@@ -4,6 +4,11 @@
 .out-tools .btn { flex: 1 1 auto; }
 .out-sec { margin: 18px 0 10px; }
 .out-sec:first-child { margin-top: 0; }
+/* スマホでは見出しを言葉の切れ目（・）で折り返し、虹の線は短く */
+.out-sec { word-break: keep-all; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .out-sec::after { min-width: 24px; } }
+.saved-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.saved-links .btn { white-space: normal; text-align: left; height: auto; line-height: 1.45; max-width: 100%; }
 label.item.rec-pick { align-items: center; }
 label.item.rec-pick:has(input:checked) { box-shadow: 0 0 0 3px var(--ink), 4px 5px 0 3px var(--shadow-ink); background: var(--field); }
 .out-pickbar .grow { flex: 1 1 auto; min-width: 0; font-weight: 900; }

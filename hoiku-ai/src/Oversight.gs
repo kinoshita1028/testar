@@ -329,7 +329,8 @@ var Dashboard = (function () {
     } catch (e) { /* その月の記録なし */ }
     var rows = facs.map(function (f) {
       var mine = recs.filter(function (r) { return r.facilityId === f.id; });
-      var inMonth = mine.filter(function (r) { return r.date >= from && r.date <= to; });
+      // 書類の数・日誌の数は「別保存」を数えない（同じクラス・同じ日の日誌が2件にならないように）
+      var inMonth = mine.filter(function (r) { return !r.conflictOf && r.date >= from && r.date <= to; });
       var diaryClasses = classes.filter(function (c) { return c.facilityId === f.id; });
       var diaries = inMonth.filter(function (r) { return r.docType === 'diary'; });
       return {
@@ -341,7 +342,7 @@ var Dashboard = (function () {
         waiting: mine.filter(function (r) { return r.status === 'submitted'; }).length,
         returned: mine.filter(function (r) { return r.status === 'returned'; }).length,
         incidents: inMonth.filter(function (r) { return r.docType === 'incident'; }).length,
-        incidentsPrev: mine.filter(function (r) { return r.docType === 'incident' && r.date >= prevFrom && r.date < from; }).length,
+        incidentsPrev: mine.filter(function (r) { return !r.conflictOf && r.docType === 'incident' && r.date >= prevFrom && r.date < from; }).length,
         documents: inMonth.length,
         ai: aiCount[f.id] || 0
       };
@@ -353,7 +354,7 @@ var Dashboard = (function () {
     var to = p.to || U.today();
     var from = p.from || U.addDays(to, -90);
     return Db.all('records').filter(function (r) {
-      return !r.deleted && r.docType === 'incident' && ctx.facilities.indexOf(r.facilityId) >= 0 &&
+      return !r.deleted && !r.conflictOf && r.docType === 'incident' && ctx.facilities.indexOf(r.facilityId) >= 0 &&
         (!p.facilityId || r.facilityId === p.facilityId) && r.date >= from && r.date <= to;
     });
   }

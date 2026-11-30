@@ -502,8 +502,20 @@ test('エラーの伝え方：GPT（OpenAI）', () => {
   expect('AI_LENGTH', /途中で止まり/);
   F.push({ provider: 'openai', throw: 'DNS error: api.openai.com', times: 1 });
   assert(refine().text, '通信の失敗は1回だけ呼び直す');
-  F.push({ provider: 'openai', throw: 'Timeout: https://api.openai.com/v1/chat/completions', times: 2 });
+  F.push({ provider: 'openai', throw: 'Address unavailable: https://api.openai.com/v1/chat/completions', times: 2 });
   expect('AI_NETWORK', /つながりませんでした/);
+  // 時間切れ：本物では1回で数十秒〜かかるので、呼び直さない（呼び直すと6分の上限を超えて、失敗の記録も残らない）
+  F.push({ provider: 'openai', throw: 'Timeout: https://api.openai.com/v1/chat/completions', times: 2, elapse: 90000 });
+  expect('AI_TIMEOUT', /時間がかかりすぎました/);
+  assert.strictEqual(F.length === 1 && F[0].times, 1, '時間切れは呼び直さない');
+  F.length = 0;
+  assert(/時間がかかりすぎ/.test(lastRow('AI利用記録')['エラー']), '時間切れの失敗が記録されていない');
+  // 長くかかった混み合いのあと、待ってから呼び直すと6分を超える → 呼び直さずにそのまま伝える
+  n = g.state.aiLog.length;
+  F.push({ provider: 'openai', status: 503, times: 3, elapse: 300000, body: { error: { message: 'The engine is currently overloaded' } } });
+  expect('AI_BUSY');
+  assert.strictEqual(g.state.aiLog.length - n, 1, '残り時間が足りなければ呼び直さない');
+  F.length = 0;
   F.push({ provider: 'openai', status: 400, body: { error: { message: "Unsupported value: 'reasoning_effort' does not support 'none' with this model.", type: 'invalid_request_error', code: 'unsupported_value', param: 'reasoning_effort' } } });
   n = g.state.aiCalls.length;
   assert(refine().text);
@@ -549,6 +561,58 @@ test('エラーの伝え方：Gemini（Google）', () => {
   assert(calls(n)[0].generationConfig.thinkingConfig && !calls(n)[1].generationConfig.thinkingConfig, '受け付けない考える深さの指定を外して呼び直す');
   F.push({ provider: 'gemini', throw: 'Address unavailable: generativelanguage.googleapis.com', times: 2 });
   expect('AI_NETWORK', /Gemini（Google）につながりませんでした/);
+  assert.strictEqual(F.length, 0);
+  setModels(defaults());
+});
+
+test('AIの細かい対応：Responses専用のモデル・HEICの写真・返答の上限・考える分の上限・いつも最新の名前', () => {
+  const F = g.state.fake.faults;
+  // Chat Completions で呼べないモデル → 「使えないモデル」として、おすすめのモデルで呼び直す
+  g.as(USERS.staff);
+  F.push({ provider: 'openai', model: 'gpt-6-luna', status: 400, body: { error: { message: 'This model is only supported in v1/responses and not in v1/chat/completions.', type: 'invalid_request_error', param: 'model', code: null } } });
+  let n = g.state.aiCalls.length;
+  assert(g.api('ai.refine', { text: 'はなちゃんが笑った', action: 'polish', facilityId: f1 }).text);
+  assert.deepStrictEqual(calls(n).map(c => c.model), ['gpt-6-luna', 'gpt-6.1-terra']);
+  // HEIC の写真は GPT では読めない → わかりやすいエラー（送らない）
+  setModels({ 'model.vision': 'openai:gpt-6.1-terra' });
+  g.as(USERS.staff);
+  n = g.state.aiCalls.length;
+  throwsCode(() => g.api('ai.extract', { dataUrl: 'data:image/heic;base64,' + Buffer.from('heic').toString('base64'), name: 'IMG_0001.HEIC', facilityId: f1 }), 'AI_FORMAT');
+  assert.strictEqual(calls(n).length, 0, 'HEIC を OpenAI に送っている');
+  // 返答の上限：GPT-4o は 16384 まで。途中で切れて呼び直すときも超えない
+  setModels({ 'model.draft': 'openai:gpt-4o' });
+  g.as(USERS.staff);
+  F.push({ provider: 'openai', status: 200, body: { model: 'gpt-4o', choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'length' }], usage: { total_tokens: 16000 } } });
+  n = g.state.aiCalls.length;
+  g.api('ai.draft', { docType: 'diary', facilityId: f1, classId: usagi, date: '2026-11-30', input: '砂場で遊んだ。' });
+  assert.deepStrictEqual(calls(n).map(c => c.max_completion_tokens), [16000, 16384]);
+  // 「max_tokens is too large」は入力が長すぎるのではなく、上限を合わせて呼び直す
+  F.push({ provider: 'openai', status: 400, body: { error: { message: 'max_tokens is too large: 8000. This model supports at most 4096 completion tokens, whereas you provided 8000.', type: 'invalid_request_error', param: 'max_tokens', code: 'invalid_value' } } });
+  n = g.state.aiCalls.length;
+  assert(g.api('ai.refine', { text: 'はなちゃんが笑った', action: 'polish', facilityId: f1 }).text);
+  assert.deepStrictEqual(calls(n).map(c => c.max_completion_tokens), [8000, 4096]);
+  // Gemini 2.5：考える分の上限は返答の上限より小さく
+  setModels({ 'model.summary': 'gemini:gemini-2.5-flash-lite', aiDepth: 'deep' });
+  const rt = g.context.Models.route('summary');
+  assert.strictEqual(g.context.Ai._geminiThinking(rt.family, rt.level).thinkingBudget, 4096);
+  setModels({ 'model.refine': 'gemini:gemini-2.5-flash-lite', aiDepth: 'deep' });
+  g.as(USERS.staff);
+  n = g.state.aiCalls.length;
+  g.api('ai.refine', { text: 'はなちゃんが笑った', action: 'polish', facilityId: f1 });
+  const gc = calls(n)[0].generationConfig;
+  assert(gc.thinkingConfig.thinkingBudget < gc.maxOutputTokens, JSON.stringify(gc));
+  // 「いつも最新」の名前が二重にならない
+  g.as(USERS.admin);
+  const ai = g.api('settings.get', {}).ai;
+  ai.models.filter(m => m.status === 'alias').forEach(m => assert(!/いつも最新/.test(m.label), m.label));
+  // GPT のキーがなく Gemini に自動で切り替えるときは、有料プランのみ・要確認のおすすめを避ける
+  const k = g.state.props.OPENAI_API_KEY;
+  delete g.state.props.OPENAI_API_KEY;
+  g.context.Models.reset();
+  assert.strictEqual(g.context.Models.route('analyze').model, 'gemini-3.8-flash');
+  assert.strictEqual(g.context.Models.route('template').model, 'gemini-3.8-flash');
+  assert.strictEqual(g.context.Models.route('draft').model, 'gemini-3.8-flash');
+  g.state.props.OPENAI_API_KEY = k;
   assert.strictEqual(F.length, 0);
   setModels(defaults());
 });
@@ -672,7 +736,7 @@ test('書き出し：9種類すべての書類 × PDF・Word・Googleドキュ�
     assert.deepStrictEqual(folderPath(id), ['ほいくAIのファイル', '書類', 'さくら保育園', '2026年度', label], docType + ' の保管場所: ' + folderPath(id).join('/'));
     assert(dr.name.indexOf(expect) === 0 && /^[^\\/:*?"<>|]+\.pdf$/.test(dr.name), docType + ' の保管の名前: ' + dr.name);
     const now = g.api('records.get', { id: r.id });
-    assert(now.pdfUrl === dr.url && now.docUrl === gd.url, '記録にリンクが残っていない');
+    assert(now.hasPdf && now.hasDoc && !now.pdfUrl && !now.docUrl, '記録に「保存したファイルがある」印がない（またはURLをそのまま渡している）');
   });
   assert.strictEqual(tempDocsLeft(), 0, '一時ドキュメントが残っている');
 });
@@ -771,10 +835,11 @@ test('受け取り方：リンク（閲覧で共有）・両方・大きいフ�
     const big = g.api('export.record', { id: r.id, format: 'pdf' });
     assert(!big.data && big.url && big.big, '大きいファイルをそのまま渡している');
   } finally { lim.inline = keep; }
-  // 古い一時ファイルは片づける
+  // 古い一時ファイルだけをドライブで探して、完全に消す（ゴミ箱で容量を使わない）
   g.drive.peek(id).created = new Date(Date.now() - 20 * 86400000);
-  g.api('export.record', { id: r.id, format: 'pdf', delivery: 'link' });
-  assert.strictEqual(g.drive.peek(id).trashed, true, '古い一時ファイルが残っている');
+  const fresh = g.api('export.record', { id: r.id, format: 'pdf', delivery: 'link' });
+  assert(!g.drive.peek(id), '古い一時ファイルが残っている');
+  assert(g.drive.peek(/\/d\/([^/]+)/.exec(fresh.url)[1]), '新しい一時ファイルまで消えた');
 });
 
 test('一覧：Excel（.xlsx）・CSV（文字化けしない・式にならない）', () => {
@@ -805,8 +870,11 @@ test('自動保管：確認済みでPDFを保管、失敗したら記録して�
   const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-12-04', children: 'a' } });
   g.as(USERS.director);
   const ok = g.api('records.status', { id: r.id, action: 'approve' });
-  assert(ok.autoPdf && ok.autoPdf.ok && ok.pdfUrl, '自動保管されていない');
-  assert.strictEqual(sharedWith(ok.pdfUrl, USERS.director).length, 0, '自動保管は共有しない');
+  assert(ok.autoPdf && ok.autoPdf.ok && ok.hasPdf, '自動保管されていない');
+  assert.deepStrictEqual(sharedWith(ok.autoPdf.url, USERS.director), ['reader'], '自動保管のPDFが確認した人に共有されていない');
+  assert.deepStrictEqual(sharedWith(ok.autoPdf.url, USERS.staff), ['reader'], '自動保管のPDFが作った人に共有されていない');
+  g.as(USERS.admin);
+  assert(/PDFを自動で保管/.test(JSON.stringify(g.api('audit.search', { kind: 'op', from: '2020-01-01', to: '2099-12-31', q: r.id }).items)));
   // 失敗させる
   g.as(USERS.staff);
   const r2 = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-12-05', children: 'b' } });
@@ -817,7 +885,7 @@ test('自動保管：確認済みでPDFを保管、失敗したら記録して�
   g.as(USERS.director);
   try { ng = g.api('records.status', { id: r2.id, action: 'approve' }); } finally { DA.create = orig; }
   assert.strictEqual(ng.status, 'approved', '確認が止まった');
-  assert(ng.autoPdf && ng.autoPdf.ok === false && !ng.pdfUrl);
+  assert(ng.autoPdf && ng.autoPdf.ok === false && !ng.hasPdf);
   g.as(USERS.admin);
   assert.strictEqual(g.api('boot', {}).exportIssues, 1);
   const issues = g.api('export.issues', {});
@@ -831,6 +899,47 @@ test('自動保管：確認済みでPDFを保管、失敗したら記録して�
   g.api('export.issues.clear', {});
   assert.strictEqual(g.api('boot', {}).exportIssues, 0);
   g.api('settings.save', { values: { autoPdf: 'FALSE' } });
+});
+
+test('保存したファイルを開く：見られる人だけに、そのとき共有してから開く（URLはそのまま渡さない）', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-12-08', children: '共有のテスト' } });
+  const dr = g.api('export.record', { id: r.id, format: 'drive' });
+  const gd = g.api('export.record', { id: r.id, format: 'gdoc' });
+  assert.deepStrictEqual(sharedWith(dr.url, USERS.leader), [], 'まだ共有されていないはず');
+  g.as(USERS.leader);
+  const rec = g.api('records.get', { id: r.id });
+  assert(rec.hasPdf && rec.hasDoc && !rec.pdfUrl && !rec.docUrl);
+  const o = g.api('export.open', { id: r.id, kind: 'pdf' });
+  assert.strictEqual(o.url, dr.url);
+  assert.deepStrictEqual(sharedWith(dr.url, USERS.leader), ['reader'], '開いた人に閲覧で共有されていない');
+  const od = g.api('export.open', { id: r.id, kind: 'doc' });
+  const fid = (u) => (/\/d\/([^/?]+)|[?&]id=([^&]+)/.exec(u) || []).slice(1).find(Boolean);
+  assert.strictEqual(fid(od.url), fid(gd.url));
+  assert.deepStrictEqual(sharedWith(gd.url, USERS.leader), ['reader'], 'ドキュメントは閲覧で共有（編集は作った人だけ）');
+  assert.deepStrictEqual(sharedWith(gd.url, USERS.staff), ['writer']);
+  // ほかの園の人は開けない（共有もされない）
+  g.as(USERS.staff2);
+  let denied = false;
+  try { g.api('export.open', { id: r.id, kind: 'pdf' }); } catch (e) { denied = true; }
+  assert(denied, 'ほかの園の人が開けた');
+  // 画面から silent を送っても、自動保管のふりはできない（共有され、記録は「PDFで保管」）
+  g.as(USERS.staff);
+  const sp = g.api('records.pdf', { id: r.id, silent: true });
+  assert.deepStrictEqual(sharedWith(sp.url, USERS.staff), ['reader']);
+  g.as(USERS.admin);
+  const ops = JSON.stringify(g.api('audit.search', { kind: 'op', from: '2020-01-01', to: '2099-12-31', q: r.id }).items);
+  assert(!/PDFを自動で保管/.test(ops), '手で保管したのに「自動で保管」と記録された');
+  // ドライブでファイルを消したら、わかりやすく伝える
+  g.drive.peek(/\/d\/([^/]+)/.exec(sp.url)[1]).trashed = true;
+  g.as(USERS.staff);
+  throwsCode(() => g.api('export.open', { id: r.id, kind: 'pdf' }), 'NOT_FOUND');
+  // ゴミ箱の記録は書き出せない（1件のどの形でも）
+  g.api('records.delete', { id: r.id });
+  ['pdf', 'docx', 'gdoc', 'drive'].forEach(fmt => throwsCode(() => g.api('export.record', { id: r.id, format: fmt }), 'DELETED'));
+  throwsCode(() => g.api('records.pdf', { id: r.id }), 'DELETED');
+  // 一時ドキュメントはゴミ箱に残さず、完全に消している
+  assert.strictEqual(g.drive.find(f => /^一時_/.test(f.name)).length, 0, '一時ファイルがドライブ（ゴミ箱）に残っている');
 });
 
 /* ---------- 同時に直したとき（別保存） ---------- */
@@ -1148,6 +1257,124 @@ test('個人情報：「名前はAIに送られません」のような、事実
     const t = fs.readFileSync(path.join(dir, f), 'utf8');
     assert(!/名前が送られません|名前は送られません|名前を送りません|名前は送りません/.test(t), f + ' に不正確な説明が残っている');
   });
+});
+
+test('権限：複数の園を担当する本部の人を開いて保存しても、担当範囲は広がらない', () => {
+  g.as(USERS.admin);
+  const f3 = g.api('master.facility', { item: { name: 'たんぽぽ保育園', kind: '保育園', order: 3 } });
+  const two = [f1, f2].join(',');
+  g.api('master.user', { item: { email: 'hqx@example-hoiku.jp', name: '本部 二園', role: 'hq', facilityId: '', scope: two, auditor: true, auditScope: two } });
+  const row = () => { g.context.Db.reset(); return g.context.Db.get('users', 'hqx@example-hoiku.jp'); };
+  assert.strictEqual(row().scope, two);
+  // 画面と同じ形（担当範囲・確認できる範囲をそのまま送る）で、何も変えずに保存
+  g.api('master.user', { item: { email: 'hqx@example-hoiku.jp', name: '本部 二園', role: 'hq', facilityId: '', status: 'active', scope: two, auditor: true, auditScope: two } });
+  assert.strictEqual(row().scope, two);
+  assert.strictEqual(row().auditScope, two);
+  // 担当範囲を送らない保存（古い画面など）でも、今の値のまま
+  g.api('master.user', { item: { email: 'hqx@example-hoiku.jp', name: '本部 二園（改名）', role: 'hq', facilityId: '', status: 'active' } });
+  assert.strictEqual(row().scope, two);
+  assert.strictEqual(row().auditScope, two);
+  assert.strictEqual(row().auditor, true);
+  g.as('hqx@example-hoiku.jp');
+  assert.deepStrictEqual(g.api('boot', {}).user.facilities.slice().sort(), [f1, f2].sort());
+  assert(g.api('boot', {}).user.facilities.indexOf(f3) < 0, '担当していない園が見えている');
+  // 重なり・空白はそろえる
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'hqx@example-hoiku.jp', name: '本部 二園', role: 'hq', facilityId: '', scope: f1 + ', ' + f1 + ',' + f2 } });
+  assert.strictEqual(row().scope, two);
+  // 画面：保存してある複数の園が、そのまま選ばれた状態で出る（「すべての園」にならない）
+  const html = g.call('doGet', { parameter: {} }).getContent();
+  assert(/function scopePickHtml/.test(html) && !/id="mu-scope"><option/.test(html), '担当範囲が1つしか選べない選び方のまま');
+  g.api('master.facility', { item: { id: f3, name: 'たんぽぽ保育園', kind: '保育園', order: 3, active: false } });
+});
+
+test('権限：園長は、止められた職員を「利用中」に戻せない。ほかの園のクラスに園児を入れられない。削除された人の申請には印がつく', () => {
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'stop@example-hoiku.jp', name: '止め られた', role: 'staff', facilityId: f1, status: 'stopped' } });
+  g.as(USERS.director);
+  throwsCode(() => g.api('master.user', { item: { email: 'stop@example-hoiku.jp', name: '止め られた', role: 'staff', facilityId: f1, status: 'active' } }), 'FORBIDDEN');
+  // 止めたままの変更（名前など）はできる
+  g.api('master.user', { item: { email: 'stop@example-hoiku.jp', name: '止め られた（改名）', role: 'staff', facilityId: f1, status: 'stopped' } });
+  // 申請の承認（申請中 → 利用中）はできる
+  g.as('newbie@example-hoiku.jp');
+  g.api('register.request', { name: '新人 さん', role: 'staff', facilityId: f1 });
+  g.as(USERS.director);
+  g.api('master.user', { item: { email: 'newbie@example-hoiku.jp', name: '新人 さん', role: 'staff', facilityId: f1, status: 'active' } });
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'stop@example-hoiku.jp', name: '止め られた', role: 'staff', facilityId: f1, status: 'active' } });
+  // ほかの園のクラス
+  const f2cls = g.api('master.load', {}).classes.find(c => c.facilityId === f2);
+  g.as(USERS.director);
+  throwsCode(() => g.api('master.child', { item: { facilityId: f1, name: 'まちがい 組', classId: f2cls.id } }), 'ERROR');
+  assert(g.api('master.child', { item: { facilityId: f1, name: 'ただしい 組', classId: usagi } }));
+  // 削除された人がもう一度申請 → 管理者にわかる印
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'gone@example-hoiku.jp', name: '削除 される', role: 'staff', facilityId: f1 } });
+  g.api('master.delete', { kind: 'users', id: 'gone@example-hoiku.jp' });
+  g.as('gone@example-hoiku.jp');
+  g.api('register.request', { name: '削除 される', role: 'director', facilityId: f1, note: 'もう一度' });
+  g.context.Db.reset();
+  const u = g.context.Db.get('users', 'gone@example-hoiku.jp');
+  assert(/前に削除された職員/.test(u.note) && /pending|申請中/.test(u.status), JSON.stringify(u));
+});
+
+test('同時に保存：別保存は「今日の日誌」・参考の候補・園の状況の数に入らない', () => {
+  const today = g.context.U.today();
+  const yest = g.context.U.addDays(today, -1);
+  g.as(USERS.staff);
+  const prev = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: yest, children: '前の日' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: today, children: 'はじめ' } });
+  g.as(USERS.leader);
+  g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, content: { date: today, children: '主任' } });
+  g.as(USERS.staff);
+  const copy = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, content: { date: today, children: '先生' } });
+  assert(copy.conflict);
+  assert.strictEqual(g.api('home.counts', {}).todayDiary[usagi].id, r.id, '今日の日誌が別保存を指している');
+  const refs = g.api('records.refs', { docType: 'diary', facilityId: f1, classId: usagi, date: g.context.U.addDays(today, 1) });
+  const prevRef = refs.find(x => /前回の日誌/.test(x.label));
+  assert(prevRef && prevRef.ids[0] === r.id, '前回の日誌に別保存が選ばれている: ' + JSON.stringify(prevRef));
+  g.as(USERS.director);
+  const ov = g.api('dash.overview', {});
+  const o = ov.facilities.find(f => f.id === f1);
+  g.context.Db.reset();
+  const inMonth = g.context.Db.all('records').filter(x => !x.deleted && x.facilityId === f1 && x.docType === 'diary' && x.date >= ov.from && x.date <= ov.to);
+  assert(inMonth.some(x => x.conflictOf), '別保存がない（テストの前提）');
+  assert.strictEqual(o.diaryCount, inMonth.filter(x => !x.conflictOf).length, '別保存が日誌の数に入っている');
+});
+
+test('同時に保存：開いているあいだに削除された記録に保存すると、ゴミ箱に入れずに新しい記録として残す', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'notice', facilityId: f1, content: { date: '2026-12-09', subject: '削除のテスト', body: 'はじめ', audience: '皆さま' } });
+  g.as(USERS.leader);
+  g.api('records.delete', { id: r.id });
+  g.as(USERS.staff);
+  const res = g.api('records.save', { id: r.id, docType: 'notice', baseVersion: 1, content: { date: '2026-12-09', subject: '削除のテスト', body: '先生が直した', audience: '皆さま' } });
+  assert(res.conflict && res.conflict.originalDeleted, '削除されていたことを知らせていない');
+  assert.notStrictEqual(res.id, r.id);
+  assert(!res.deleted && !res.conflictOf, '新しい記録になっていない');
+  assert.strictEqual(res.content.body, '先生が直した');
+  assert.strictEqual(res.conflict.savedBy, '主任 美香');
+  g.context.Db.reset();
+  assert.strictEqual(g.context.Db.get('bodies', r.id).content.body, 'はじめ', 'ゴミ箱の記録が書き換えられた');
+});
+
+test('同時に保存：ロックを外す前に書き込みを確定させる（本物のスプレッドシートは書き込みをまとめて送るため）', () => {
+  const S = g.context.SpreadsheetApp;
+  const orig = S.flush;
+  let n = 0;
+  S.flush = () => { n++; };
+  try {
+    g.as(USERS.staff);
+    const r = g.api('records.save', { docType: 'notice', facilityId: f1, content: { date: '2026-12-10', subject: '確定', body: 'a', audience: '皆さま' } });
+    n = 0;
+    g.api('records.save', { id: r.id, docType: 'notice', baseVersion: 1, content: { date: '2026-12-10', subject: '確定', body: 'b', audience: '皆さま' } });
+    assert(n >= 1, '保存のあとに flush していない');
+    g.as(USERS.leader);
+    const t = g.api('templates.save', { template: { docType: 'notice', facilityId: f1, name: 'ロックの書式' } });
+    n = 0;
+    g.api('templates.save', { template: Object.assign({}, t, { name: 'ロックの書式2' }) });
+    assert(n >= 1, '書式の保存のあとに flush していない');
+  } finally { S.flush = orig; }
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

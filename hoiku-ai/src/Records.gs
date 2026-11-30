@@ -13,7 +13,7 @@ var Records = (function () {
       id: r.id, facilityId: r.facilityId, classId: r.classId, docType: r.docType, templateId: r.templateId,
       date: r.date, title: r.title, summary: r.summary, status: r.status, approvals: r.approvals || [],
       createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt, submittedAt: r.submittedAt || '',
-      updatedBy: r.updatedBy, updatedAt: r.updatedAt, deleted: !!r.deleted, docUrl: r.docUrl, pdfUrl: r.pdfUrl,
+      updatedBy: r.updatedBy, updatedAt: r.updatedAt, deleted: !!r.deleted, hasDoc: !!r.docUrl, hasPdf: !!r.pdfUrl,
       facets: r.facets || {}, version: Number(r.version) || 1, conflictOf: r.conflictOf || ''
     };
   }
@@ -243,7 +243,7 @@ var Records = (function () {
     if (!DOC_TYPES[p.docType]) throw new AppError('書類の種類が正しくありません。');
     var res;
     if (p.id) {
-      res = Db.withLock(function () { return writeExisting(p, ctx); });
+      res = Db.withLock(function () { return writeExisting(p, ctx); }, ['records', 'bodies']);
     } else {
       res = { id: insertNew(prepare(p, ctx, null), ctx) };
     }
@@ -262,6 +262,18 @@ var Records = (function () {
     if (p.untouched) return { id: existing.id, unchanged: true };
     var d = prepare(p, ctx, existing);
     var id = existing.id;
+    if (existing.deleted) {
+      // 開いているあいだに、ほかの人がこの記録を削除していた → 書いた内容はゴミ箱に入れず、同じ場所に新しい記録として残す
+      var newId = insertNew(d, ctx);
+      History.add(ctx, 'records', id, existing.facilityId, '別保存', {}, { conflictCopy: newId }, ['conflictCopy']);
+      return {
+        id: newId,
+        conflict: {
+          originalId: id, originalTitle: existing.title, copyId: newId, originalDeleted: true,
+          savedBy: userName(existing.updatedBy), savedAt: existing.updatedAt, savedByMe: existing.updatedBy === ctx.email, canEditOriginal: false
+        }
+      };
+    }
     var oldBody = Db.get('bodies', id);
     var oldContent = oldBody ? oldBody.content || {} : {};
     var before = flatten(existing, oldContent);
@@ -344,7 +356,7 @@ var Records = (function () {
         History.add(ctx, 'records', copy.id, copy.facilityId, '削除（反映済み）', { deleted: false }, { deleted: true }, ['deleted']);
       }
       return get({ id: orig.id }, ctx);
-    });
+    }, ['records', 'bodies']);
   }
 
   function setStatus(p, ctx) {
@@ -483,7 +495,8 @@ var Records = (function () {
     var facilityId = p.facilityId || ctx.facilityId;
     Auth.assertFacility(ctx, facilityId);
     var date = p.date || U.today();
-    var all = Db.all('records').filter(function (r) { return !r.deleted && r.facilityId === facilityId && r.id !== p.excludeId; });
+    // 「別保存」は同じ日の記録が2つあるのと同じなので、参考の候補には元の記録だけを出す
+    var all = Db.all('records').filter(function (r) { return !r.deleted && !r.conflictOf && r.facilityId === facilityId && r.id !== p.excludeId; });
     var same = function (type) { return all.filter(function (r) { return r.docType === type && (!p.classId || r.classId === p.classId); }); };
     var before = function (list, d) { return list.filter(function (r) { return r.date < d; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; }); };
     var range = function (list, from, to) { return list.filter(function (r) { return r.date >= from && r.date <= to; }); };
@@ -552,7 +565,8 @@ var Records = (function () {
       if (r.status === 'submitted' && ctx.can.approve && !(r.approvals || []).some(function (a) { return a.type === 'approve' && a.email === ctx.email; })) res.review++;
       if (r.createdBy === ctx.email && r.status === 'draft') res.drafts++;
       if (r.createdBy === ctx.email && r.status === 'returned') res.returned++;
-      if (r.docType === 'diary' && r.date === today && r.classId) res.todayDiary[r.classId] = { id: r.id, status: r.status };
+      // 今日の日誌は元の記録を指す（別保存しかなければ別保存）
+      if (r.docType === 'diary' && r.date === today && r.classId && (!r.conflictOf || !res.todayDiary[r.classId])) res.todayDiary[r.classId] = { id: r.id, status: r.status, copy: !!r.conflictOf };
     });
     return res;
   }

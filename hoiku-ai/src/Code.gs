@@ -6,7 +6,7 @@
 function doGet(e) {
   var p = (e && e.parameter) || {};
   try {
-    Db.reset(); Auth.reset(); Settings.reset(); Models.reset();
+    Db.reset(); Auth.reset(); Settings.reset(); Models.reset(); Ai.reset();
     if (p.page === 'print') return Print.page(p);
     return Page.app();
   } catch (err) {
@@ -21,7 +21,7 @@ function doGet(e) {
 function api(action, payload) {
   var started = Date.now();
   try {
-    Db.reset(); Auth.reset(); Settings.reset(); Models.reset();
+    Db.reset(); Auth.reset(); Settings.reset(); Models.reset(); Ai.reset();
     payload = payload || {};
     if (action === 'register.request') return ok_(Master.requestAccess(payload));
     if (action === 'register.facilities') return ok_(Page.publicFacilities());
@@ -62,6 +62,7 @@ function Handlers_() {
     'records.doc': Exporter.toDoc,
     'records.pdf': Exporter.toPdf,
     'export.record': Exporter.record,
+    'export.open': Exporter.openSaved,
     'export.bulk': Exporter.bulk,
     'export.list': Exporter.list,
     'export.issues': Exporter.issues,

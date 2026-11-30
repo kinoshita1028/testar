@@ -60,9 +60,24 @@ var Exporter = (function () {
     }
   }
 
+  /** 一時ファイルを消す。ゴミ箱に入れるだけだと30日間ドライブの容量を使うので、できれば完全に消す */
   function trash(fileId) {
     if (!fileId) return;
-    try { DriveApp.getFileById(fileId).setTrashed(true); } catch (e) { console.error('一時ファイルを片づけられませんでした: ' + fileId + ' ' + e); }
+    try {
+      if (typeof Drive !== 'undefined' && Drive && Drive.Files) { Drive.Files.remove(fileId, { supportsAllDrives: true }); return; }
+    } catch (e) { /* ゴミ箱へ */ }
+    try { DriveApp.getFileById(fileId).setTrashed(true); } catch (e2) { console.error('一時ファイルを片づけられませんでした: ' + fileId + ' ' + e2); }
+  }
+
+  /** ドライブのファイルのURLから ID を取り出す */
+  function fileIdOf(url) {
+    var m = /\/d\/([A-Za-z0-9_\-]{6,})/.exec(U.str(url)) || /[?&]id=([A-Za-z0-9_\-]{6,})/.exec(U.str(url));
+    return m ? m[1] : '';
+  }
+
+  /** ゴミ箱の記録は書き出さない（1件でも、まとめてでも同じ） */
+  function assertLive(rec) {
+    if (rec && rec.deleted) throw new AppError('ゴミ箱（削除したもの）の記録は書き出せません。「削除したもの」から元に戻してからお試しください。', 'DELETED');
   }
 
   /** 保管先：書類／園／年度／書類の種類 */
@@ -278,13 +293,13 @@ var Exporter = (function () {
 
   function tempFolder() {
     var folder = Folders.get([TEMP_FOLDER]);
-    // 古い一時ファイルを片づける（1回に少しずつ）
+    // 古い一時ファイルを片づける（古いものだけをドライブで探す。1回に少しずつ）
     try {
-      var limit = Date.now() - TEMP_DAYS * 86400000;
-      var it = folder.getFiles(), n = 0;
+      var limit = new Date(Date.now() - TEMP_DAYS * 86400000).toISOString().slice(0, 19);
+      var it = folder.searchFiles("modifiedDate < '" + limit + "' and trashed = false"), n = 0;
       while (it.hasNext() && n < 40) {
         var f = it.next(); n++;
-        if (f.getDateCreated().getTime() < limit) f.setTrashed(true);
+        trash(f.getId());
       }
     } catch (e) { console.error('一時ファイルの片づけ: ' + e); }
     return folder;
@@ -329,6 +344,7 @@ var Exporter = (function () {
   /** Googleドキュメントで開く（編集できるコピーを作って、開いた人に編集で共有） */
   function toDoc(p, ctx) {
     var rec = Records.get({ id: p.id }, ctx);
+    assertLive(rec);
     var folder = folderFor(rec);
     var doc = buildDoc([rec], uniqueName(folder, baseName(rec)));
     var file = DriveApp.getFileById(doc.getId());
@@ -339,20 +355,46 @@ var Exporter = (function () {
     return { url: doc.getUrl(), name: file.getName(), place: placeOf(rec) };
   }
 
-  /** PDFをドライブに保管（書類／園／年度／種類のフォルダ） */
-  function archive(rec, ctx, silent) {
+  /**
+   * PDFをドライブに保管（書類／園／年度／種類のフォルダ）
+   * 保管した人には閲覧で共有。自動保管（確認済みになったとき）は、確認した人と作った人に共有します。
+   * ほかの人は、記録の「保管したPDFを開く」（export.open）で、そのとき見る権限を確かめてから共有します。
+   */
+  function archive(rec, ctx, auto) {
+    assertLive(rec);
     var folder = folderFor(rec);
     var name = uniqueName(folder, baseName(rec) + '.pdf');
     var blob = withTempDoc([rec], name, function (id) { return pdfBlob(id, name); });
     var file = folder.createFile(blob);
-    if (!silent) share(file.getId(), ctx.email, 'reader');
+    share(file.getId(), ctx.email, 'reader');
+    if (auto && rec.createdBy && rec.createdBy !== ctx.email) share(file.getId(), rec.createdBy, 'reader');
     Db.update('records', rec.id, { pdfUrl: file.getUrl() });
-    Logs.op(ctx, silent ? 'PDFを自動で保管' : 'PDFで保管', rec.id, rec.title + '（' + file.getName() + '）', rec.facilityId);
+    Logs.op(ctx, auto ? 'PDFを自動で保管' : 'PDFで保管', rec.id, rec.title + '（' + file.getName() + '）', rec.facilityId);
     return { url: file.getUrl(), name: file.getName(), place: placeOf(rec) };
   }
 
+  /** 画面からの「ドライブに保管」。自動保管の扱い（silent など）は画面からは選べない */
   function toPdf(p, ctx) {
-    return archive(Records.get({ id: p.id }, ctx), ctx, !!p.silent);
+    return archive(Records.get({ id: p.id }, ctx), ctx, false);
+  }
+
+  /**
+   * 記録に保存してあるドキュメント・PDFを開く。見る権限を確かめてから、開く人に閲覧で共有してURLを返す
+   * （ファイルは作った人にしか共有されていないので、ほかの人がURLを直接開くと「アクセス権が必要です」になるため）
+   */
+  function openSaved(p, ctx) {
+    var r = Db.get('records', p.id);
+    if (!r) throw new AppError('記録が見つかりませんでした。', 'NOT_FOUND');
+    Auth.assert(Auth.canView(ctx, r), 'この記録を見る権限がありません。');
+    var kind = p.kind === 'doc' ? 'doc' : 'pdf';
+    var id = fileIdOf(kind === 'doc' ? r.docUrl : r.pdfUrl);
+    if (!id) throw new AppError(kind === 'doc' ? 'この記録のドキュメントはまだ作られていません。' : 'この記録のPDFはまだ保管されていません。', 'NOT_FOUND');
+    var file = null;
+    try { file = DriveApp.getFileById(id); if (file.isTrashed()) file = null; } catch (e) { file = null; }
+    if (!file) throw new AppError('ファイルが見つかりませんでした。ドライブで削除されたかもしれません。「印刷・保存」からもう一度作ってください。', 'NOT_FOUND');
+    share(id, ctx.email, 'reader');
+    Logs.op(ctx, kind === 'doc' ? '保存したドキュメントを開く' : '保管したPDFを開く', r.id, r.title + '（' + file.getName() + '）', r.facilityId);
+    return { url: file.getUrl(), name: file.getName() };
   }
 
   /** 1件を PDF・Word・ドキュメント・ドライブ保管で */
@@ -362,6 +404,7 @@ var Exporter = (function () {
     if (format === 'drive') return toPdf({ id: p.id }, ctx);
     if (format !== 'pdf' && format !== 'docx') throw new AppError('ファイルの形式が正しくありません。');
     var rec = Records.get({ id: p.id }, ctx);
+    assertLive(rec);
     var name = baseName(rec) + (format === 'pdf' ? '.pdf' : '.docx');
     var blob = withTempDoc([rec], name, function (id) { return format === 'pdf' ? pdfBlob(id, name) : docxBlob(id, name); });
     Logs.op(ctx, (format === 'pdf' ? 'PDF' : 'Word') + 'でダウンロード', rec.id, rec.title, rec.facilityId);
@@ -587,7 +630,7 @@ var Exporter = (function () {
   }
 
   return {
-    toDoc: toDoc, toPdf: toPdf, record: record, bulk: bulk, list: list, autoArchive: autoArchive,
+    toDoc: toDoc, toPdf: toPdf, record: record, openSaved: openSaved, bulk: bulk, list: list, autoArchive: autoArchive,
     issues: issues, clearIssues: clearIssues, issueCount: issueCount,
     share: share, moveToFolder: moveToFolder, baseName: baseName, uniqueName: uniqueName, csvText: csvText,
     PRESETS: PRESETS, LIMITS: LIM

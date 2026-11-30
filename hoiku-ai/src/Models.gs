@@ -27,6 +27,7 @@ var AI_PROVIDERS = {
  * efforts：OpenAI の reasoning_effort に使える値（なし＝指定しない）
  * levels：Gemini の thinkingConfig.thinkingLevel に使える値
  * budgets：Gemini 2.5 の thinkingConfig.thinkingBudget（0〜3 の順）
+ * maxOut：そのなかまが一度に返せる長さの上限（トークン。モデルごとの maxOut があればそちらを使う）
  */
 var AI_FAMILIES = {
   // OpenAI
@@ -34,8 +35,8 @@ var AI_FAMILIES = {
   'gpt6': { provider: 'openai', efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },        // GPT-6.1 Terra・6 Sol・6 Luna
   'gpt5x': { provider: 'openai', efforts: ['none', 'low', 'medium', 'high', 'xhigh'] },              // GPT-5.1〜5.6
   'gpt5': { provider: 'openai', efforts: ['minimal', 'low', 'medium', 'high'] },                     // GPT-5（2025年）
-  'o': { provider: 'openai', efforts: ['low', 'medium', 'high'] },                                   // o3
-  'gpt4': { provider: 'openai', efforts: [] },                                                       // GPT-4.1・4o（考える深さの指定なし）
+  'o': { provider: 'openai', efforts: ['low', 'medium', 'high'], maxOut: 100000 },                                   // o3
+  'gpt4': { provider: 'openai', efforts: [], maxOut: 32768 },                                                       // GPT-4.1・4o（考える深さの指定なし）
   'otr': { provider: 'openai', transcribe: true, languagesField: 'languages[]' },                     // GPT Transcribe
   'otr-old': { provider: 'openai', transcribe: true, languagesField: 'language' },                   // GPT-4o Transcribe・Whisper
   // Gemini
@@ -43,8 +44,8 @@ var AI_FAMILIES = {
   'g38': { provider: 'gemini', levels: ['low', 'medium', 'high'] },                                  // 3.8 Flash（minimal は送らない）
   'g4x': { provider: 'gemini', levels: ['low', 'medium', 'high', 'xhigh'] },                         // 4 Hydrogen・4 Neon
   'g4': { provider: 'gemini', levels: ['low', 'medium', 'high'] },                                   // 4 Carbon・4 Argon・3.1 Pro
-  'g25': { provider: 'gemini', budgets: [0, 1024, 4096, 8192] },                                     // 2.5 Flash・Flash-Lite
-  'g25pro': { provider: 'gemini', budgets: [128, 1024, 4096, 8192] }                                 // 2.5 Pro（考えるのを止められない）
+  'g25': { provider: 'gemini', budgets: [0, 1024, 4096, 8192], maxOut: 65536 },                                     // 2.5 Flash・Flash-Lite
+  'g25pro': { provider: 'gemini', budgets: [128, 1024, 4096, 8192], maxOut: 65536 }                                 // 2.5 Pro（考えるのを止められない）
 };
 
 /**
@@ -80,8 +81,8 @@ var AI_MODELS = [
   { provider: 'openai', id: 'o3', label: 'o3', tier: 'flagship', status: 'deprecated', shutdown: '2026-12-11', family: 'o', inputs: ['text', 'image', 'pdf'], replacement: 'gpt-6.2-sol' },
   { provider: 'openai', id: 'gpt-4.1', label: 'GPT-4.1', tier: 'balanced', status: 'deprecated', shutdown: '2027-01-14', family: 'gpt4', inputs: ['text', 'image', 'pdf'], replacement: 'gpt-6-luna' },
   { provider: 'openai', id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', tier: 'fast', status: 'deprecated', shutdown: '2027-01-14', family: 'gpt4', inputs: ['text', 'image', 'pdf'], replacement: 'gpt-6-luna' },
-  { provider: 'openai', id: 'gpt-4o', label: 'GPT-4o', tier: 'balanced', status: 'deprecated', shutdown: '2027-01-14', family: 'gpt4', inputs: ['text', 'image', 'pdf'], replacement: 'gpt-6-luna' },
-  { provider: 'openai', id: 'gpt-4o-mini', label: 'GPT-4o mini', tier: 'fast', status: 'deprecated', shutdown: '2027-01-14', family: 'gpt4', inputs: ['text', 'image', 'pdf'], replacement: 'gpt-6-luna' },
+  { provider: 'openai', id: 'gpt-4o', label: 'GPT-4o', tier: 'balanced', status: 'deprecated', shutdown: '2027-01-14', family: 'gpt4', maxOut: 16384, inputs: ['text', 'image', 'pdf'], replacement: 'gpt-6-luna' },
+  { provider: 'openai', id: 'gpt-4o-mini', label: 'GPT-4o mini', tier: 'fast', status: 'deprecated', shutdown: '2027-01-14', family: 'gpt4', maxOut: 16384, inputs: ['text', 'image', 'pdf'], replacement: 'gpt-6-luna' },
   // ---- GPT（OpenAI）文字起こし ----
   { provider: 'openai', id: 'gpt-transcribe', label: 'GPT Transcribe', kind: 'transcribe', tier: 'balanced', status: 'ga', latest: true, released: '2026-07-28', family: 'otr', inputs: ['audio'],
     note: 'OpenAI がすすめる文字起こし（1分あたり約0.0045ドル）' },
@@ -100,7 +101,7 @@ var AI_MODELS = [
     note: '複雑な分析が得意。有料プランのみ（$3／$15）' },
   { provider: 'gemini', id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', tier: 'flagship', status: 'ga', latest: true, released: '2026-11-10', family: 'g4', inputs: ['text', 'image', 'pdf', 'audio'], paid: true,
     note: 'いちばん賢いが遅め。有料プランのみ（2026年12月から$4／$20）' },
-  { provider: 'gemini', id: 'gemini-4-argon', label: 'Gemini 4 Argon', tier: 'flagship', status: 'previous', released: '2026-10-13', family: 'g4', inputs: ['text', 'image', 'pdf', 'audio'], paid: true },
+  { provider: 'gemini', id: 'gemini-4-argon', label: 'Gemini 4 Argon', tier: 'flagship', status: 'previous', released: '2026-10-13', family: 'g4', maxOut: 32768, inputs: ['text', 'image', 'pdf', 'audio'], paid: true },
   { provider: 'gemini', id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', tier: 'balanced', status: 'previous', released: '2026-07-21', family: 'gfl', inputs: ['text', 'image', 'pdf', 'audio'] },
   { provider: 'gemini', id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro', tier: 'flagship', status: 'preview', released: '2026-02-19', family: 'g4', inputs: ['text', 'image', 'pdf', 'audio'], paid: true },
   { provider: 'gemini', id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', tier: 'fast', status: 'deprecated', shutdown: '2027-05-07', family: 'gfl', inputs: ['text', 'image', 'pdf', 'audio'], replacement: 'gemini-3.5-flash-lite' },
@@ -108,9 +109,9 @@ var AI_MODELS = [
     note: '前から使っているキーだけ使えます' },
   { provider: 'gemini', id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', tier: 'balanced', status: 'deprecated', shutdown: '2026-12-01', family: 'g25', inputs: ['text', 'image', 'pdf', 'audio'], replacement: 'gemini-3.5-flash-lite' },
   { provider: 'gemini', id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', tier: 'flagship', status: 'deprecated', shutdown: '2026-12-01', family: 'g25pro', inputs: ['text', 'image', 'pdf', 'audio'], replacement: 'gemini-3.8-flash' },
-  { provider: 'gemini', id: 'gemini-flash-latest', label: 'Gemini Flash（いつも最新）', tier: 'balanced', status: 'alias', family: 'g38', inputs: ['text', 'image', 'pdf', 'audio'],
+  { provider: 'gemini', id: 'gemini-flash-latest', label: 'Gemini Flash', tier: 'balanced', status: 'alias', family: 'g38', inputs: ['text', 'image', 'pdf', 'audio'],
     note: 'Google が新しい Flash を出すと自動で切り替わります（いまは 3.8 Flash）' },
-  { provider: 'gemini', id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite（いつも最新）', tier: 'fast', status: 'alias', family: 'gfl', inputs: ['text', 'image', 'pdf', 'audio'],
+  { provider: 'gemini', id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite', tier: 'fast', status: 'alias', family: 'gfl', inputs: ['text', 'image', 'pdf', 'audio'],
     note: 'Google が新しい Flash-Lite を出すと自動で切り替わります（いまは 3.5 Flash-Lite）' }
 ];
 
@@ -222,6 +223,22 @@ var Models = (function () {
     return f.rec[p];
   }
 
+  /**
+   * 実際に使うおすすめ：「最新のモデル一覧を取得」でこのキーの一覧にないとわかったモデルや、
+   * もう一方のキーしかなくて自動で切り替えたときの「有料プランのみ・要確認」のモデルは避けて、標準のモデルにする
+   * （1回失敗してから呼び直す無駄と、管理者への余計な知らせを減らすため）
+   */
+  function usableRec(fk, p, auto) {
+    var f = feature(fk) || feature('draft');
+    var rec = f.rec[p];
+    var safe = f.key === 'transcribe' ? AI_PROVIDERS[p].safeTranscribe : AI_PROVIDERS[p].safe;
+    var list = fetched(p);
+    if (list && list.ids && list.ids.length && list.ids.indexOf(rec) < 0 && list.ids.indexOf(safe) >= 0) return safe;
+    var m = find(p, rec);
+    if (auto && m && (m.paid || m.unverified)) return safe;
+    return rec;
+  }
+
   /** 設定されている「会社:モデル」 */
   function setting(fk) {
     var stored = Settings.stored('model.' + fk);
@@ -263,7 +280,7 @@ var Models = (function () {
     if (!sel) throw new AppError('AIのモデルの指定が正しくありません（' + override + '）。');
     var switched = false;
     if (!override && !hasKey(sel.provider) && hasKey(other(sel.provider))) {
-      sel = { provider: other(sel.provider), model: recommended(f.key, other(sel.provider)) };
+      sel = { provider: other(sel.provider), model: usableRec(f.key, other(sel.provider), true) };
       switched = true;
     }
     var m = info(sel.provider, sel.model);
@@ -276,7 +293,7 @@ var Models = (function () {
   /** 選んだモデルが使えないときに代わりに使うモデル（同じ会社のおすすめ。それも使えなければ標準のモデル） */
   function fallback(fk, p, failed) {
     var f = feature(fk) || feature('draft');
-    var cands = [f.rec[p], f.key === 'transcribe' ? AI_PROVIDERS[p].safeTranscribe : AI_PROVIDERS[p].safe];
+    var cands = [usableRec(f.key, p, false), f.key === 'transcribe' ? AI_PROVIDERS[p].safeTranscribe : AI_PROVIDERS[p].safe];
     for (var i = 0; i < cands.length; i++) if (cands[i] && cands[i] !== failed) return cands[i];
     return null;
   }

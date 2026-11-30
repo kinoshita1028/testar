@@ -119,8 +119,13 @@ var Master = (function () {
     var facilityId = c.facilityId || ctx.facilityId;
     Auth.assertFacility(ctx, facilityId);
     if (!U.str(c.name).trim()) throw new AppError('名前を入れてください。');
+    var classId = U.str(c.classId);
+    if (classId) {
+      var cls = Db.get('classes', classId);
+      if (!cls || cls.deleted || cls.facilityId !== facilityId) throw new AppError('クラスは、その子が通う園のクラスから選んでください。');
+    }
     var item = {
-      facilityId: facilityId, classId: U.str(c.classId), name: U.str(c.name).trim(), kana: U.str(c.kana).trim(),
+      facilityId: facilityId, classId: classId, name: U.str(c.name).trim(), kana: U.str(c.kana).trim(),
       nickname: U.str(c.nickname).trim(), active: c.active !== false, updatedAt: now(), updatedBy: ctx.email
     };
     var before = c.id ? Db.get('children', c.id) : null;
@@ -153,16 +158,27 @@ var Master = (function () {
       if (before && ['admin', 'hq'].indexOf(Auth.roleKey(before.role)) >= 0) Auth.assert(false, 'この職員の情報を変えられるのは管理者です。');
     }
     if (role !== 'hq' && role !== 'admin' && !facilityId) throw new AppError('所属する園を選んでください。');
+    var status = Auth.statusKey(u.status || 'active');
+    // 止められている職員を「利用中」に戻せるのは管理者だけ（「元に戻す」で状態を戻せるのが管理者だけなのと同じ）。申請の承認（申請中→利用中）はできる
+    if (ctx.role !== 'admin' && before && !before.deleted && Auth.statusKey(before.status) === 'stopped' && status !== 'stopped') {
+      throw new AppError('利用を止めた職員を使えるように戻せるのは管理者です。管理者に頼んでください。', 'FORBIDDEN');
+    }
     var item = {
       email: email, name: U.str(u.name).trim() || email, facilityId: facilityId, role: ROLE_DEFS[role].label,
-      classIds: U.list(u.classIds).join(','), status: USER_STATUS[Auth.statusKey(u.status || 'active')],
+      classIds: U.list(u.classIds).join(','), status: USER_STATUS[status],
       updatedAt: now(), updatedBy: ctx.email, deleted: false
     };
-    // 本部の担当範囲と、利用記録を確認できる権限は管理者だけが決める
+    // 本部の担当範囲と、利用記録を確認できる権限は管理者だけが決める。
+    // 送られてきた項目だけを変える（送られていない項目は今の値のまま。複数の園の担当範囲が勝手に「すべて」にならないように）
     if (ctx.role === 'admin') {
-      item.scope = U.str(u.scope);
-      item.auditor = !!u.auditor;
-      item.auditScope = u.auditor ? (U.str(u.auditScope) || facilityId || '*') : '';
+      if (u.scope !== undefined) item.scope = scopeValue(u.scope);
+      else if (!before) item.scope = '';
+      if (u.auditor !== undefined) item.auditor = !!u.auditor;
+      else if (!before) item.auditor = false;
+      var auditor = u.auditor !== undefined ? !!u.auditor : !!(before && before.auditor);
+      if (!auditor) item.auditScope = '';
+      else if (u.auditScope !== undefined && scopeValue(u.auditScope)) item.auditScope = scopeValue(u.auditScope);
+      else if (!before || !U.str(before.auditScope).trim()) item.auditScope = facilityId || '*';
     }
     if (before) {
       Db.update('users', email, item);
@@ -179,6 +195,14 @@ var Master = (function () {
       Logs.op(ctx, '利用記録を確認する人を指名', email, '範囲：' + item.auditScope, facilityId);
     }
     return email;
+  }
+
+  /** 担当範囲の値をそろえる（* ＝すべて / 園IDのカンマ区切り / 空欄＝なし） */
+  function scopeValue(v) {
+    var s = U.str(v).trim();
+    if (s === '*' || s === 'ALL' || s === 'すべて') return '*';
+    var seen = {};
+    return U.list(s).filter(function (id) { if (seen[id]) return false; seen[id] = true; return true; }).join(',');
   }
 
   function remove(p, ctx) {
@@ -209,6 +233,7 @@ var Master = (function () {
     var email = Auth.email();
     if (!email) throw new AppError('ログインしているアカウントを確認できませんでした。', 'NO_LOGIN');
     var before = Db.get('users', email);
+    var wasDeleted = !!(before && before.deleted);
     if (before && !before.deleted) {
       var st = Auth.statusKey(before.status);
       if (st === 'active') return { status: 'active' };
@@ -224,7 +249,7 @@ var Master = (function () {
     var item = {
       email: email, name: name, facilityId: facilityId, role: ROLE_DEFS[role].label,
       classIds: '', scope: '', auditor: false, auditScope: '',
-      status: USER_STATUS.pending, note: U.truncate(p.note, 200), deleted: false, updatedAt: now(), updatedBy: email
+      status: USER_STATUS.pending, note: (wasDeleted ? '【前に削除された職員からの申請です】' : '') + U.truncate(p.note, 200), deleted: false, updatedAt: now(), updatedBy: email
     };
     if (before) Db.update('users', email, item);
     else { item.createdAt = now(); Db.insert('users', item); }

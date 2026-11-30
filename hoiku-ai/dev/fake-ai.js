@@ -69,6 +69,7 @@ function createFakeAi(state, BlobClass) {
     const f = state.fake.faults[i];
     f.times = (f.times || 1) - 1;
     if (f.times <= 0) state.fake.faults.splice(i, 1);
+    if (f.elapse) state.clock = (state.clock || 0) + f.elapse;   // 本物で時間がかかった呼び出しのふり
     if (f.throw) throw new Error(f.throw);
     return resp(f.status, f.body, f.headers);
   }

@@ -13,6 +13,12 @@ var Ai = (function () {
   var GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
   var GEMINI_UPLOAD = 'https://generativelanguage.googleapis.com/upload/v1beta/files';
   var MAX_WAIT = 20000;        // 1回に待つ最長（ミリ秒）
+  // Apps Script は1回の実行が6分（360秒）で強制終了されます。止められると失敗の記録も残せないので、
+  // AIの呼び出しに使う時間を330秒までにして、それを超えそうなら呼び直さずにわかりやすいエラーにします。
+  var BUDGET = 330000;
+  var MIN_CALL = 15000;        // 新しく呼ぶのに最低限ほしい残り時間
+  var SLOW_FAIL = 20000;       // これより長くかかって失敗した呼び出しは、呼び直しても同じになりやすい
+  var t0 = Date.now();
   var MB = 1024 * 1024;
   var OPENAI_AUDIO_MAX = 25 * MB;
   var GEMINI_INLINE_MAX = 15 * MB;   // これより大きい音声は Files API で送る
@@ -32,6 +38,15 @@ var Ai = (function () {
     if (extra) Object.keys(extra).forEach(function (k) { e[k] = extra[k]; });
     return e;
   }
+
+  /** 実行の始まり（api() の最初に呼ぶ。Apps Script では実行ごとにこのファイルも読み直されます） */
+  function reset() { t0 = Date.now(); }
+  function elapsed() { return Date.now() - t0; }
+  function timeoutErr(p) {
+    return err((p ? P(p).label + 'の' : 'AIの') + '処理に時間がかかりすぎました。入力や参考資料を短くするか、管理者に「考える深さ」を浅くしてもらってから、もう一度お試しください。', 'AI_TIMEOUT', { aiKind: 'timeout' });
+  }
+  /** 残り時間で、もう1回呼べるか（expectMs＝その呼び出しにかかりそうな時間） */
+  function canCall(expectMs) { return elapsed() + Math.max(expectMs || 0, MIN_CALL) <= BUDGET; }
 
   function requireKey(p) {
     var k = key(p);
@@ -102,8 +117,15 @@ var Ai = (function () {
           return out('param', { code: code, param: param || ((/'([A-Za-z_.\[\]]+)'/.exec(msg) || [])[1] || '') });
         }
         if (/invalid_prompt|content_policy/.test(code) || /flagged|usage polic/i.test(msg)) return out('safety');
+        // 返答の上限がモデルの上限より大きい（「max_tokens is too large … supports at most 16384」）→ 上限に合わせて呼び直す
+        if (/max_(completion_)?tokens/.test(param + ' ' + msg) && /too large|at most/i.test(msg)) {
+          var cap = /at most (\d+)/i.exec(msg);
+          return out('param', { code: code, param: 'max_tokens_cap', cap: cap ? parseInt(cap[1], 10) : 0 });
+        }
         if (/context_length/.test(code) || /maximum context length|too (long|large)/i.test(msg)) return out('tooLong');
         if (/model_not_found/.test(code) || (param === 'model' && /not exist|not found|access/i.test(msg))) return out('model');
+        // Responses API だけに対応したモデル（Chat Completions では呼べない）→ おすすめのモデルで呼び直す
+        if (/only supported in v1\/responses|not supported in v1\/chat\/completions|not a chat model/i.test(msg)) return out('model');
         return out('other');
       }
       if (c === 429) {
@@ -183,21 +205,32 @@ var Ai = (function () {
     else if (o.payload !== undefined) { fo.contentType = 'application/json'; fo.payload = JSON.stringify(o.payload); }
     var tries = 0, netFails = 0;
     for (;;) {
-      var res;
+      if (!canCall(0)) throw timeoutErr(p);
+      var res, began = Date.now();
       try {
         res = UrlFetchApp.fetch(url, fo);
       } catch (e) {
-        if (netFails++ < 1) { Utilities.sleep(1000); continue; }
-        throw err(P(p).label + 'につながりませんでした（通信が途切れたか、時間がかかりすぎました）。少し待ってからもう一度お試しください。', 'AI_NETWORK', { aiKind: 'network', detail: sanitize(e && e.message) });
+        var took = Date.now() - began;
+        var m = U.str(e && e.message);
+        var slow = /timeout|timed out|deadline/i.test(m) || took >= SLOW_FAIL;
+        // 時間切れ（長く待たされた失敗）は呼び直さない。もう一度待つと6分の上限を超えてしまうため
+        if (slow) throw timeoutErr(p);
+        if (netFails++ < 1 && canCall(took + 1000)) { Utilities.sleep(1000); continue; }
+        throw err(P(p).label + 'につながりませんでした（通信が途切れました）。電波やネットワークを確かめて、少し待ってからもう一度お試しください。', 'AI_NETWORK', { aiKind: 'network', detail: sanitize(m) });
       }
+      var dur = Date.now() - began;
       var r = { code: res.getResponseCode(), text: res.getContentText(), headers: lowerKeys(res.getHeaders ? res.getHeaders() : {}) };
       r.json = U.parseJson(r.text, null);
       if (r.code >= 200 && r.code < 300) return r;
       r.cls = classify(p, r);
       if (r.cls.retry && tries < 2) {
-        Utilities.sleep(Math.min(r.cls.waitMs || 2000 * Math.pow(2, tries), MAX_WAIT));
-        tries++;
-        continue;
+        var wait = Math.min(r.cls.waitMs || 2000 * Math.pow(2, tries), MAX_WAIT);
+        // 待ってからもう一度呼ぶ時間が残っていなければ、呼び直さずにそのまま伝える
+        if (canCall(wait + dur)) {
+          Utilities.sleep(wait);
+          tries++;
+          continue;
+        }
       }
       return r;
     }
@@ -247,6 +280,9 @@ var Ai = (function () {
         role: m.role,
         content: m.content.map(function (x) {
           if (x.type === 'text') return { type: 'text', text: U.str(x.text) };
+          if (x.type === 'file' && /^image\/hei[cf]$/.test(x.mime)) {
+            throw err('この写真の形式（HEIC）は、GPT（OpenAI）では読めません。写真をJPEGで保存し直すか、スクリーンショットにしてからお試しください。', 'AI_FORMAT', { aiKind: 'format' });
+          }
           if (x.type === 'file' && /^image\//.test(x.mime)) return { type: 'image_url', image_url: { url: 'data:' + x.mime + ';base64,' + x.data, detail: 'high' } };
           if (x.type === 'file' && x.mime === 'application/pdf') return { type: 'file', file: { filename: x.name || 'file.pdf', file_data: 'data:application/pdf;base64,' + x.data } };
           return null;
@@ -283,6 +319,11 @@ var Ai = (function () {
   /** 対応していない指定を外す（外せたら true） */
   function dropOpenAiParam(body, cls) {
     var p = U.str(cls.param) + ' ' + cls.msg;
+    if (cls.param === 'max_tokens_cap') {
+      var f = body.max_completion_tokens ? 'max_completion_tokens' : 'max_tokens';
+      if (cls.cap && body[f] && body[f] > cls.cap) { body[f] = cls.cap; return true; }
+      return false;
+    }
     if (/reasoning/.test(p) && body.reasoning_effort) {
       if (/unsupported_value|Unsupported value/i.test(cls.code + ' ' + cls.msg) && /^(none|minimal)$/.test(body.reasoning_effort)) body.reasoning_effort = 'low';
       else delete body.reasoning_effort;
@@ -302,7 +343,7 @@ var Ai = (function () {
     var body = { model: rt.model, messages: toOpenAi(messages) };
     var effort = pickEffort((rt.family || {}).efforts, rt.level);
     if (effort) body.reasoning_effort = effort;
-    body.max_completion_tokens = opts.maxTokens || rt.maxTokens;
+    body.max_completion_tokens = capOut(rt, opts.maxTokens || rt.maxTokens);
     if (opts.json) body.response_format = { type: 'json_object' };
     var r, fixes = 0;
     for (;;) {
@@ -336,8 +377,10 @@ var Ai = (function () {
 
   function geminiChat(rt, messages, opts) {
     var body = toGemini(messages);
-    var gc = { maxOutputTokens: opts.maxTokens || rt.maxTokens };
+    var gc = { maxOutputTokens: capOut(rt, opts.maxTokens || rt.maxTokens) };
     var th = geminiThinking(rt.family, rt.level);
+    // 考える分の上限は、返答の上限より小さく（同じだと考えるだけで終わってしまう）
+    if (th && th.thinkingBudget && th.thinkingBudget >= gc.maxOutputTokens / 2) th.thinkingBudget = Math.floor(gc.maxOutputTokens / 2);
     if (th) gc.thinkingConfig = th;
     if (opts.json) gc.responseMimeType = 'application/json';
     if (opts.media) gc.mediaResolution = 'MEDIA_RESOLUTION_HIGH';
@@ -370,16 +413,23 @@ var Ai = (function () {
   }
 
   /* ---------- 呼び出しの共通部分 ---------- */
+  /** 返答の上限を、モデルが出せる上限（maxOut）までにする */
+  function capOut(rt, n) {
+    var max = (rt.def && rt.def.maxOut) || (rt.family && rt.family.maxOut) || 0;
+    return max ? Math.min(n, max) : n;
+  }
+
   /** 返答が途中で切れたら（考える分で上限を使い切ったときなど）、上限を増やして1回だけ呼び直す */
   function once(rt, messages, opts) {
     var fn = rt.provider === 'openai' ? openaiChat : geminiChat;
     var res = fn(rt, messages, opts);
     var tokens = res.tokens;
     var cut = function (x) { return x.truncated && (!x.text.trim() || opts.json); };
+    if (cut(res) && !canCall(0)) throw timeoutErr(rt.provider);
     if (cut(res)) {
       var more = {};
       Object.keys(opts).forEach(function (k) { more[k] = opts[k]; });
-      more.maxTokens = Math.min((opts.maxTokens || rt.maxTokens) * 2, 64000);
+      more.maxTokens = capOut(rt, Math.min((opts.maxTokens || rt.maxTokens) * 2, 64000));
       var rt2 = {};
       Object.keys(rt).forEach(function (k) { rt2[k] = rt[k]; });
       rt2.level = Math.max(0, rt.level - 1);
@@ -402,7 +452,7 @@ var Ai = (function () {
       if (!opts.model && !rt.switched) Models.clearIssue(rt.feature.key, rt.provider, rt.model);
       return res;
     } catch (e) {
-      if (e && e.code === 'AI_MODEL' && !opts.model && !opts.noFallback) {
+      if (e && e.code === 'AI_MODEL' && !opts.model && !opts.noFallback && canCall(0)) {
         var alt = Models.fallback(rt.feature.key, rt.provider, rt.model);
         if (alt) {
           var rt2 = Models.route(rt.feature.key, rt.provider + ':' + alt);
@@ -580,7 +630,7 @@ var Ai = (function () {
 
   return {
     chat: chat, transcribe: transcribe, hasKey: hasKey, contentWithFiles: contentWithFiles, checkModel: checkModel, listModels: listModels,
-    sanitize: sanitize, audioMime: audioMime,
+    sanitize: sanitize, audioMime: audioMime, reset: reset,
     _classify: classify, _pickEffort: pickEffort, _geminiThinking: geminiThinking
   };
 })();

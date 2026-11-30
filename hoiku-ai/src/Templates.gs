@@ -171,43 +171,51 @@ var Templates = (function () {
       Logs.op(ctx, '書式を作成', rec.id, rec.name, facilityId === 'ALL' ? '' : facilityId);
       id = rec.id;
     } else {
-      var before = Db.get('templates', id);
-      if (!before) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
-      Auth.assert(canManage(ctx, before.facilityId));
-      var cur = Number(before.version) || 1;
-      var changed = History.diff(flat(before), flat(rec)).filter(function (k) { return ['name', 'fields', 'print', 'note', 'facilityId'].indexOf(k) >= 0; });
-      var base = t.version;
-      if (changed.length && base !== undefined && base !== null && base !== '' && Number(base) !== cur) {
-        // 開いたあとに、ほかの人がこの書式を保存していた → 上書きせずに「（別保存）」として同じ園に作る
-        rec.id = U.id('T');
-        rec.facilityId = before.facilityId;
-        rec.name = rec.name + '（別保存）';
-        rec.version = 1;
-        rec.deleted = false;
-        rec.isDefault = false;
-        rec.conflictOf = id;
-        Db.insert('templates', rec);
-        History.add(ctx, 'templates', rec.id, rec.facilityId, '作成（別保存）', {}, flat(rec), ['name', 'fields', 'print']);
-        Logs.op(ctx, '同時に直されたため書式を別に保存', rec.id, rec.name + '（元の書式：' + id + '）', rec.facilityId === 'ALL' ? '' : rec.facilityId);
-        var copy = get({ id: rec.id }, ctx);
-        copy.addedLocked = fixed.added;
-        copy.conflict = {
-          originalId: id, originalName: before.name, copyId: rec.id,
-          savedBy: userName(before.updatedBy), savedAt: before.updatedAt, savedByMe: before.updatedBy === ctx.email
-        };
-        return copy;
-      }
-      if (changed.length) {
-        rec.version = cur + 1;
-        Db.update('templates', id, rec);
-        History.add(ctx, 'templates', id, before.facilityId, '更新', flat(before), flat(rec), changed);
-        Logs.op(ctx, '書式を更新', id, rec.name, before.facilityId === 'ALL' ? '' : before.facilityId);
-      }
+      // 読む → 版を比べる → 書く を、ロックの中でまとめて行う（同じ時に保存した2人が、どちらも「版が同じ」と判断しないように）
+      var copied = Db.withLock(function () { return updateExisting(id, t, rec, fixed, ctx); }, ['templates']);
+      if (copied) return copied;
     }
     if (t.isDefault) setDefault({ id: id }, ctx);
     var out = get({ id: id }, ctx);
     out.addedLocked = fixed.added;
     return out;
+  }
+
+  /** 今ある書式を書き換える。ほかの人が先に保存していたら「（別保存）」を作ってそれを返す（書き換えたときは null） */
+  function updateExisting(id, t, rec, fixed, ctx) {
+    var before = Db.get('templates', id);
+    if (!before) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
+    Auth.assert(canManage(ctx, before.facilityId));
+    var cur = Number(before.version) || 1;
+    var changed = History.diff(flat(before), flat(rec)).filter(function (k) { return ['name', 'fields', 'print', 'note', 'facilityId'].indexOf(k) >= 0; });
+    var base = t.version;
+    if (changed.length && base !== undefined && base !== null && base !== '' && Number(base) !== cur) {
+      // 開いたあとに、ほかの人がこの書式を保存していた → 上書きせずに「（別保存）」として同じ園に作る
+      rec.id = U.id('T');
+      rec.facilityId = before.facilityId;
+      rec.name = rec.name + '（別保存）';
+      rec.version = 1;
+      rec.deleted = false;
+      rec.isDefault = false;
+      rec.conflictOf = id;
+      Db.insert('templates', rec);
+      History.add(ctx, 'templates', rec.id, rec.facilityId, '作成（別保存）', {}, flat(rec), ['name', 'fields', 'print']);
+      Logs.op(ctx, '同時に直されたため書式を別に保存', rec.id, rec.name + '（元の書式：' + id + '）', rec.facilityId === 'ALL' ? '' : rec.facilityId);
+      var copy = get({ id: rec.id }, ctx);
+      copy.addedLocked = fixed.added;
+      copy.conflict = {
+        originalId: id, originalName: before.name, copyId: rec.id,
+        savedBy: userName(before.updatedBy), savedAt: before.updatedAt, savedByMe: before.updatedBy === ctx.email
+      };
+      return copy;
+    }
+    if (changed.length) {
+      rec.version = cur + 1;
+      Db.update('templates', id, rec);
+      History.add(ctx, 'templates', id, before.facilityId, '更新', flat(before), flat(rec), changed);
+      Logs.op(ctx, '書式を更新', id, rec.name, before.facilityId === 'ALL' ? '' : before.facilityId);
+    }
+    return null;
   }
 
   function userName(email) {
@@ -266,6 +274,7 @@ var Templates = (function () {
   function saveBoxes(p, ctx) {
     var t = get({ id: p.id }, ctx);
     if (t.builtin) throw new AppError('標準の書式は変更できません。「書式の登録」で園用の書式を作ってから保存してください。');
+    if (p.version !== undefined) t.version = p.version;
     t.print.boxes = p.boxes || t.print.boxes;
     if (p.offsetX !== undefined) t.print.offsetX = p.offsetX;
     if (p.offsetY !== undefined) t.print.offsetY = p.offsetY;

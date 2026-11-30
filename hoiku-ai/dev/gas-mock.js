@@ -206,6 +206,9 @@ function createGas(opts) {
     __esc: s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
   };
   context = vm.createContext(sandbox);
+  // 時計：Utilities.sleep で待った時間や、AIの呼び出しにかかったことにした時間（state.clock）だけ Date.now() を進める
+  sandbox.__clock = () => state.clock || 0;
+  vm.runInContext('(function () { var n = Date.now; Date.now = function () { return n() + __clock(); }; })()', context);
   const files = fs.readdirSync(SRC).filter(f => f.endsWith('.gs')).sort();
   files.forEach(f => vm.runInContext(fs.readFileSync(path.join(SRC, f), 'utf8'), context, { filename: f }));
 

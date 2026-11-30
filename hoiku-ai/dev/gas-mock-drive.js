@@ -385,6 +385,14 @@ function createDriveDocs(state) {
       getFolders() { return iterator('FolderIterator', childrenOf(f.id).filter(x => x.mime === FOLDER_MIME).map(folderApi)); },
       getFilesByName(n) { return iterator('FileIterator', childrenOf(f.id).filter(x => x.mime !== FOLDER_MIME && x.name === n).map(fileApi)); },
       getFiles() { return iterator('FileIterator', childrenOf(f.id).filter(x => x.mime !== FOLDER_MIME).map(fileApi)); },
+      /** 検索（Drive API v2 の書き方。ここでは modifiedDate < "…" と trashed = false だけ読む） */
+      searchFiles(q) {
+        const m = /modifiedDate\s*<\s*["']([^"']+)["']/.exec(q);
+        const before = m ? Date.parse(/Z|[+-]\d\d:\d\d$/.test(m[1]) ? m[1] : m[1] + 'Z') : Infinity;
+        if (m && isNaN(before)) throw new Error('Invalid argument: q');
+        const notTrashed = /trashed\s*=\s*false/.test(q);
+        return iterator('FileIterator', childrenOf(f.id).filter(x => x.mime !== FOLDER_MIME && x.created.getTime() < before && (!notTrashed || !x.trashed)).map(fileApi));
+      },
       createFile(a, content, mime) {
         if (isBlob(a)) {
           if (!a.getName()) throw new Error('Blob に名前がありません（本物では "Untitled" になります）');
@@ -438,7 +446,9 @@ function createDriveDocs(state) {
         if (/google-apps/.test(f.mime)) f.ocrText = '（テスト）ドライブで変換した文字です。年間行事予定：4月 入園式、7月 夏祭り、10月 運動会';
         return { id: f.id, name: f.name, mimeType: f.mime };
       },
-      get(id) { const f = files[id]; if (!f) throw missing(); return { id: f.id, name: f.name, mimeType: f.mime, trashed: f.trashed }; }
+      get(id) { const f = files[id]; if (!f) throw missing(); return { id: f.id, name: f.name, mimeType: f.mime, trashed: f.trashed }; },
+      /** 完全に消す（ゴミ箱に入れない） */
+      remove(id) { const f = files[id]; if (!f) throw missing(); delete files[id]; state.removedFiles = (state.removedFiles || 0) + 1; }
     }),
     Permissions: strict('Drive.Permissions', methodsOf('DriveV3', 'PermissionsCollection'), {
       create(res, fileId) {
@@ -465,7 +475,7 @@ function createDriveDocs(state) {
     base64Encode: b => toBuf(b).toString('base64'),
     base64EncodeWebSafe: b => toBuf(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
     newBlob: (data, type, name) => newBlob(data, type, name),
-    sleep: (ms) => { state.slept = (state.slept || 0) + (ms || 0); },
+    sleep: (ms) => { state.slept = (state.slept || 0) + (ms || 0); state.clock = (state.clock || 0) + (ms || 0); },
     jsonStringify: o => JSON.stringify(o),
     jsonParse: s => JSON.parse(s),
     zip(blobs, name) {

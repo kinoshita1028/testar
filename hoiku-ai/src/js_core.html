@@ -257,7 +257,13 @@ function call(action, payload) {
       })
       .withFailureHandler(e => {
         const m = String((e && e.message) || e || '');
-        if (/NetworkError|Failed to fetch|network/i.test(m)) reject(new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK'));
+        if (/Exceeded maximum execution time|最大実行時間|timed out|Timeout/i.test(m)) {
+          const aiish = /^(ai\.|consult\.send|dash\.analyze|templates\.ai|master\.ai|materials\.save|settings\.test)/.test(action);
+          reject(new AppErr(aiish
+            ? 'AIの処理に時間がかかりすぎて止まりました。入力を短くするか、管理者に「考える深さ」を浅くしてもらってください。'
+            : '処理に時間がかかりすぎて止まりました。まとめて書き出すときは件数を減らして、もう一度お試しください。', 'TIMEOUT'));
+        }
+        else if (/NetworkError|Failed to fetch|network/i.test(m)) reject(new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK'));
         else if (/authoriz|ScriptError|権限/i.test(m)) reject(new AppErr('ログインの確認に失敗しました。画面を開き直してください。', 'AUTH'));
         else reject(new AppErr('通信でエラーが起きました：' + m, 'NETWORK'));
       })

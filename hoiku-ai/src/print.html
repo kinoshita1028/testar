@@ -518,10 +518,15 @@ function saveTemplate(extra) {
   google.script.run.withSuccessHandler(r => {
     const res = JSON.parse(r);
     btns.forEach(b => { b.disabled = false; b.textContent = res.ok ? '✓ 書式に保存しました' : '保存できませんでした'; });
-    if (res.ok) { P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes; }
+    if (res.ok) {
+      P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes;
+      // ほかの人が先にこの書式を保存していたら、「（別保存）」の書式に保存されている。次からはそちらに保存する
+      if (res.data.conflict) { TPL.id = res.data.id; btns.forEach(b => { b.textContent = '✓ 別保存の書式に保存しました'; }); alert('この書式は、開いているあいだにほかの人が保存していました。上書きせずに「' + res.data.name + '」として保存しました。'); }
+      TPL.version = res.data.version;
+    }
     else alert(res.error);
   }).withFailureHandler(e => { alert('保存できませんでした：' + (e.message || e)); btns.forEach(b => b.disabled = false); })
-    .api('templates.boxes', Object.assign({ id: TPL.id }, extra));
+    .api('templates.boxes', Object.assign({ id: TPL.id, version: TPL.version }, extra));
 }
 function draw() {
   toolbar();

@@ -352,6 +352,8 @@ p, .s, .msg, .notice { text-wrap: pretty; }
 .btn-lg { min-height: 58px; font-size: 18px; padding: 12px 22px; border-radius: 18px; font-weight: 900; }
 .btn-lg .icon { width: 24px; height: 24px; }
 .btn-sm { min-height: 44px; padding: 6px 12px; font-size: 14.5px; border-radius: 12px; }
+/* 長いラベルのボタン：せまい画面では折り返す */
+.btn.btn-wrap { white-space: normal; max-width: 100%; height: auto; text-align: left; line-height: 1.45; }
 .btn-icon { width: 44px; padding: 0; flex: none; }
 .btn-block { width: 100%; }
 .btn-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -469,6 +471,9 @@ textarea.input { resize: vertical; min-height: 104px; }
 .input.missing { border-color: var(--danger); border-style: dashed; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; }
 .row > * { flex: 1 1 160px; min-width: 0; }
+/* 担当する園・確認できる範囲（すべて／選んだ園だけ／なし） */
+.scope-pick .seg { margin-bottom: 4px; }
+.scope-facs:not([hidden]) { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 6px; }
 .check { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; font-size: 15.5px; }
 .check input, .ref-chip input, .item > input[type="checkbox"] {
   appearance: none; -webkit-appearance: none; width: 26px; height: 26px; flex: none; margin: 0; border: 2.5px solid var(--ink); border-radius: 8px;

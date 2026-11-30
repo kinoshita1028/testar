@@ -481,7 +481,7 @@ const Editor = {
     } else if (t === 'incident') {
       h = `<div class="notice" style="margin-top:4px">${icon('bulb')}<div class="small"><b>要因は4つの視点で：</b>人（保育者・子ども）／物（遊具・おもちゃ）／環境（場所・天候・時間帯）／しくみ（人の配置・ルール・確認の流れ）。<br>報告は責めるためではなく、次の事故を防ぐためのものです。</div></div>`;
     } else if (t === 'weekly' && E.rec) {
-      h = `<div class="card"><h2>${icon('book')}週の終わりに</h2><p class="small muted">この週の日誌をもとに、「評価・反省」を書き足せます。</p><button class="btn" id="wk-reflect">${icon('sparkle')}今週の日誌から評価・反省を書く</button></div>`;
+      h = `<div class="card"><h2>${icon('book')}週の終わりに</h2><p class="small muted">この週の日誌をもとに、「評価・反省」を書き足せます。</p><button class="btn btn-wrap" id="wk-reflect">${icon('sparkle')}今週の日誌から評価・反省を書く</button></div>`;
     }
     box.innerHTML = h;
     const cp = $('#nx-copy');
@@ -638,9 +638,9 @@ const Editor = {
         <button class="item" data-mode="paste"><span class="ti" style="background:var(--c-orange)">${icon('copy')}</span><div class="body"><div class="t">枠ごとに切り取って貼る</div><div class="m">項目ごとに、週案簿の枠の大きさ（mm）で印刷。切って貼り付けます。</div></div></button>
       </div>
       <p class="tiny" style="margin-top:8px">印刷画面が開きます。印刷の設定で倍率を「100%（実際のサイズ）」にしてください。</p>
-      <h3 class="section-title out-sec">${icon('download')}ファイルにする・保管する</h3>
+      <h3 class="section-title out-sec">${icon('download')}ファイルにする・<wbr>保管する</h3>
       <div class="list">${Out.fileItems()}</div>
-      ${E.rec && (E.rec.docUrl || E.rec.pdfUrl) ? `<p class="small" style="margin-top:10px">${E.rec.docUrl ? `<a href="${esc(E.rec.docUrl)}" target="_blank" rel="noopener">前に作ったドキュメントを開く</a>` : ''}${E.rec.docUrl && E.rec.pdfUrl ? '　' : ''}${E.rec.pdfUrl ? `<a href="${esc(E.rec.pdfUrl)}" target="_blank" rel="noopener">保管したPDFを開く</a>` : ''}</p>` : ''}
+      ${E.rec && (E.rec.hasDoc || E.rec.hasPdf) ? `<div class="saved-links">${E.rec.hasPdf ? `<button type="button" class="btn btn-sm" data-saved="pdf">${icon('external')}保管したPDFを開く</button>` : ''}${E.rec.hasDoc ? `<button type="button" class="btn btn-sm" data-saved="doc">${icon('external')}前に作ったドキュメントを開く</button>` : ''}</div>` : ''}
       <p class="tiny" style="margin-top:10px">いくつかの記録をまとめたいときは「記録をさがす」から。</p>`);
     $$('[data-mode]', m.el).forEach(b => b.onclick = async () => {
       if (b.disabled) return;
@@ -652,8 +652,17 @@ const Editor = {
       m.close();
       if (!(await Editor.ensureSaved())) return;
       const res = await Out.record(E.rec.id, b.dataset.fmt);
-      if (res && b.dataset.fmt === 'gdoc') E.rec.docUrl = res.url;
-      if (res && b.dataset.fmt === 'drive') E.rec.pdfUrl = res.url;
+      if (res && b.dataset.fmt === 'gdoc') E.rec.hasDoc = true;
+      if (res && b.dataset.fmt === 'drive') E.rec.hasPdf = true;
+    });
+    // 保存してあるファイルは、開く人に見る権限があるか確かめてから共有して開く
+    $$('[data-saved]', m.el).forEach(b => b.onclick = async () => {
+      const kind = b.dataset.saved;
+      m.close();
+      try {
+        const res = await run('export.open', { id: E.rec.id, kind }, 'ファイルを準備しています…');
+        UI.openTab(res.url, kind === 'pdf' ? '保管したPDFを開く' : 'ドキュメントを開く');
+      } catch (e) { showError(e); }
     });
   },
   moreMenu() {
@@ -700,6 +709,16 @@ const Conflict = {
   show(c, opts) {
     opts = opts || {};
     const who = c.savedByMe ? 'あなた（別の画面やタブ）' : (c.savedBy || 'ほかの人') + 'さん';
+    if (c.originalDeleted) {
+      // 開いているあいだに、元の記録が削除されていた → 新しい記録として残した
+      UI.modal('開いているあいだに削除されていました', `
+        <div class="conflict-msg">
+          <p>${esc(who)}が <b>${esc(fmtAt(c.savedAt))}</b> に、この記録（${esc(c.originalTitle || '')}）を削除していました。</p>
+          <p>あなたの内容は消さずに、同じ場所へ<b>新しい記録</b>として保存しました。削除された記録は「削除したもの」に残っています。${opts.submitted ? '<br><b>提出はまだしていません。</b>内容を確かめてから、あらためて提出してください。' : ''}</p>
+        </div>
+        <div class="btn-row end" style="margin-top:12px"><button class="btn btn-primary" data-close>${icon('check')}わかりました</button></div>`);
+      return;
+    }
     const m = UI.modal('ほかの人が先に保存していました', `
       <div class="conflict-msg">
         <p>${esc(who)}が <b>${esc(fmtAt(c.savedAt))}</b> に、この記録を先に保存していました。</p>

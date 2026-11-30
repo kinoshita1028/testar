@@ -155,12 +155,33 @@ var Db = (function () {
 
   var lockDepth = 0;
   /** ロックをかけて実行（すでにこの処理がロックを持っているときは、そのまま実行） */
-  function withLock(fn) {
+  /**
+   * ほかの人と同時に書かないように、ロックを取ってから fn を実行する
+   * fresh：ロックを取ったあとに読み直す表（読んでから比べて書く処理で、ロックの前に読んだ古い内容を使わないように）
+   * ロックを外す前に SpreadsheetApp.flush() で書き込みを確定させる（Apps Script は書き込みをまとめて後で送るため、
+   * そのままだと次にロックを取った人が古い内容を読んでしまう）
+   */
+  function withLock(fn, fresh) {
     if (lockDepth > 0) return fn();
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(30000)) throw new AppError('ほかの人が保存中です。少し待ってからもう一度お試しください。', 'BUSY');
     lockDepth++;
-    try { return fn(); } finally { lockDepth--; lock.releaseLock(); }
+    try {
+      (fresh || []).forEach(forget);
+      return fn();
+    } finally {
+      lockDepth--;
+      try { SpreadsheetApp.flush(); } catch (e) { /* 確定できなくてもロックは外す */ }
+      lock.releaseLock();
+    }
+  }
+
+  /** その表の、この実行の中で覚えている内容を忘れる（月ごと・年ごとのシートも） */
+  function forget(table) {
+    var d = def(table);
+    Object.keys(memo.tables).forEach(function (name) {
+      if (name === d.sheet || name.indexOf(d.sheet + '_') === 0) delete memo.tables[name];
+    });
   }
 
   /** シートの全行を読む（1回の処理の中では使い回す） */
@@ -315,7 +336,7 @@ var Db = (function () {
   return {
     ss: ss, sheet: sheet, header: header, all: all, get: get, getMany: getMany, insert: insert, update: update,
     upsert: upsert, parts: parts, partName: partName, search: search, whereEquals: whereEquals,
-    withLock: withLock, invalidate: invalidate, createSheet: createSheet, CELL_LIMIT: CELL_LIMIT,
+    withLock: withLock, invalidate: invalidate, forget: forget, createSheet: createSheet, CELL_LIMIT: CELL_LIMIT,
     reset: function () { memo = { ss: null, headers: {}, tables: {} }; }
   };
 })();
