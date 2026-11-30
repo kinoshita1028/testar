@@ -22,16 +22,31 @@ var Logs = (function () {
     return text.slice(0, LIMIT - 200) + '\n…（長いため省略。全文：' + url + '）';
   }
 
+  /**
+   * AIの利用記録。entry.res（Ai.chat の返り値）や entry.err（失敗したときのエラー）を渡すと、
+   * 会社・モデル・トークン数・エラーを自動で入れます。失敗も必ず記録します。
+   */
   function ai(ctx, entry) {
     try {
+      var res = entry.res || null, e = entry.err || null;
+      if (e) {
+        entry.ok = false;
+        entry.error = entry.error || U.str(e.message || e);
+        if (entry.output === undefined) entry.output = entry.error;
+      }
+      var provider = entry.provider || (res && res.provider) || (e && e.aiProvider) || '';
+      var model = entry.model || (res && res.model) || (e && e.aiModel) || '';
+      var note = res && res.fallbackFrom ? '選んだモデル（' + res.fallbackFrom + '）が使えなかったため、' + model + ' で作りました' : '';
       Db.insert('aiLog', {
         id: U.id('AI'), at: U.now(),
         email: ctx ? ctx.email : Auth.email(), name: ctx ? ctx.name : '', role: ctx ? ctx.roleLabel : '',
         facilityId: entry.facilityId || (ctx ? ctx.facilityId : '') || '本部',
         feature: entry.feature || '', instruction: fit(entry.instruction, 'instruction'),
         input: fit(entry.input, 'input'), output: fit(entry.output, 'output'),
-        model: entry.model || '', tokens: entry.tokens || 0, masked: entry.masked || 0,
-        refId: entry.refId || '', ok: entry.ok !== false
+        model: model, tokens: entry.tokens || (res && res.tokens) || 0, masked: entry.masked || 0,
+        refId: entry.refId || '', ok: entry.ok !== false,
+        provider: provider ? (AI_PROVIDERS[provider] ? AI_PROVIDERS[provider].label : provider) : '',
+        error: fit(entry.error || note, 'error')
       });
     } catch (e) {
       console.error('AIログを保存できませんでした: ' + e);

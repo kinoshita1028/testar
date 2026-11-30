@@ -51,6 +51,15 @@ var U = {
     }
     throw new AppError('AIの返答をうまく読み取れませんでした。もう一度お試しください。', 'AI_PARSE');
   },
+  /**
+   * data URL を分ける（'data:audio/webm;codecs=opus;base64,....' のような付け足しのある形も読める）
+   * 返り値：{ mime: 'audio/webm', params: ';codecs=opus', data: 'base64の部分' } または null
+   */
+  dataUrl: function (s) {
+    var m = /^data:([^,;]*)((?:;[^,;]*)*?);base64,([\s\S]*)$/.exec(U.str(s));
+    if (!m) return null;
+    return { mime: (m[1] || 'application/octet-stream').trim().toLowerCase(), params: m[2] || '', data: m[3].replace(/\s+/g, '') };
+  },
   bool: function (v) {
     return v === true || v === 'TRUE' || v === 'true' || v === 1 || v === '1' || v === 'はい';
   },

@@ -28,13 +28,40 @@ var STATUS_DEFS = {
 /** 職員の状態（シートには日本語で保存） */
 var USER_STATUS = { active: '利用中', pending: '申請中', stopped: '停止' };
 
+/**
+ * AIの機能（設定の「機能ごとのモデル」の1行ずつ）
+ * needs: そのモデルに必要な入力（image・pdf＝写真やPDF、audio＝音声）
+ * level: 「考える深さ」がおすすめのときの深さ（0＝最小・1＝浅め・2＝ふつう・3＝深め）
+ * maxTokens: AIの返答（考える分も含む）の上限
+ * 初期値（rec）は 2026年11月30日時点の各社の最新モデルから選んだおすすめです（くわしくは Models.gs）。
+ */
+var AI_FEATURES = [
+  { key: 'draft', label: '書類の下書き', desc: '話した内容から、日誌・週案・おたよりなどを項目ごとに下書きします', needs: [], level: 1, maxTokens: 16000,
+    rec: { openai: 'gpt-6.2-sol', gemini: 'gemini-3.8-flash' } },
+  { key: 'refine', label: '文章を整える・翻訳', desc: '言い回しを整える・短くする・やさしい日本語・翻訳など', needs: [], level: 0, maxTokens: 8000,
+    rec: { openai: 'gpt-6-luna', gemini: 'gemini-3.5-flash-lite' } },
+  { key: 'consult', label: 'AIに相談', desc: '保育や保護者対応の相談に、続けてやり取りしながら答えます', needs: [], level: 1, maxTokens: 8000,
+    rec: { openai: 'gpt-6.1-terra', gemini: 'gemini-3.8-flash' } },
+  { key: 'vision', label: '写真・PDFの読み取り', desc: '写真やPDFに書かれた文字を書き起こします（資料・参考にするファイル）', needs: ['image', 'pdf'], level: 1, maxTokens: 12000,
+    rec: { openai: 'gpt-6.1-terra', gemini: 'gemini-3.8-flash' } },
+  { key: 'template', label: '用紙から書式を作る', desc: '用紙の写真から、項目と印刷する枠の位置を読み取ります', needs: ['image', 'pdf'], level: 2, maxTokens: 16000,
+    rec: { openai: 'gpt-6.2-sol', gemini: 'gemini-4-hydrogen' } },
+  { key: 'import', label: '名簿をまとめて登録', desc: '名簿の文章や写真から、園児・職員・クラスを取り出します', needs: ['image', 'pdf'], level: 1, maxTokens: 16000,
+    rec: { openai: 'gpt-6.1-terra', gemini: 'gemini-3.8-flash' } },
+  { key: 'summary', label: '資料の要約', desc: '登録した資料を、あとで探しやすいように短くまとめます', needs: [], level: 0, maxTokens: 4000,
+    rec: { openai: 'gpt-6-luna', gemini: 'gemini-3.5-flash-lite' } },
+  { key: 'analyze', label: 'ヒヤリハットの傾向分析', desc: '報告をまとめて読み、傾向と対策を安全会議の資料にします', needs: [], level: 2, maxTokens: 16000,
+    rec: { openai: 'gpt-6.2-sol', gemini: 'gemini-4-neon' } },
+  { key: 'transcribe', label: '録音の文字起こし', desc: '録音した声や録音ファイルを文字にします', needs: ['audio'], level: 0, maxTokens: 32000,
+    rec: { openai: 'gpt-transcribe', gemini: 'gemini-3.8-flash' } }
+];
+/** はじめに使うAIの会社（GPT） */
+var AI_DEFAULT_PROVIDER = 'openai';
+
 /** アプリの設定（[キー, 説明, 初期値]）。「設定」シートにも同じ内容が入ります。 */
 var SETTING_DEFS = [
   ['corpName', '法人名', ''],
-  ['model', 'AIのモデル（文章・相談）', 'gpt-5-mini'],
-  ['visionModel', 'AIのモデル（写真・用紙の読み取り）。空欄なら文章と同じ', ''],
-  ['transcribeModel', 'AIのモデル（録音の文字起こし）', 'gpt-4o-mini-transcribe'],
-  ['reasoningEffort', 'AIの考える深さ（low / medium / high。空欄なら指定しない）', 'low'],
+  ['aiDepth', 'AIの考える深さ（fast＝速さ優先 / auto＝おすすめ / deep＝じっくり）', 'auto'],
   ['maskNames', 'AIに送る前に子どもと職員の名前を記号に置き換える', 'TRUE'],
   ['useAudioAI', '録音した音声をAIで文字起こしする', 'TRUE'],
   ['notifyIncident', 'ヒヤリハットが提出されたら園長・主任にメールで知らせる', 'TRUE'],
@@ -42,7 +69,12 @@ var SETTING_DEFS = [
   ['approveFlow', '確認の完了（any＝主任か園長が確認したら完了 / director＝園長が確認したら完了）', 'any'],
   ['autoPdf', '確認済みになった書類をPDFでドライブに保管する', 'FALSE'],
   ['consultNotice', '相談画面の注意書き', '相談の内容は、法人が指名した管理者が確認できます。子どもや職員の名前は、AIに送る前に記号に置き換えられます。']
-];
+].concat(AI_FEATURES.map(function (f) {
+  return ['model.' + f.key, 'AIのモデル：' + f.label + '（「会社:モデル名」。会社は openai か gemini）', AI_DEFAULT_PROVIDER + ':' + f.rec[AI_DEFAULT_PROVIDER]];
+}));
+
+/** 前の版の設定（モデルが1つだった頃）。読み込んで新しい設定に移します */
+var LEGACY_AI_SETTINGS = ['model', 'visionModel', 'transcribeModel', 'reasoningEffort'];
 
 /**
  * データベース（スプレッドシート）のシート定義
@@ -110,7 +142,8 @@ var TABLES = {
   aiLog: { sheet: 'AI利用記録', key: 'id', part: 'month', cols: [
     ['id', 'ID'], ['at', '日時'], ['email', '利用者'], ['name', '氏名'], ['role', '役割'], ['facilityId', '園ID'],
     ['feature', '機能'], ['instruction', 'AIへの指示'], ['input', '入力・相談の内容'], ['output', 'AIの回答'],
-    ['model', 'モデル'], ['tokens', 'トークン数', 'num'], ['masked', '名前の置き換え数', 'num'], ['refId', '関連ID'], ['ok', '成功', 'bool']
+    ['model', 'モデル'], ['tokens', 'トークン数', 'num'], ['masked', '名前の置き換え数', 'num'], ['refId', '関連ID'], ['ok', '成功', 'bool'],
+    ['provider', 'AIの会社'], ['error', 'エラー']
   ]},
   opLog: { sheet: '操作記録', key: 'id', part: 'month', cols: [
     ['id', 'ID'], ['at', '日時'], ['email', '操作した人'], ['name', '氏名'], ['facilityId', '園ID'],

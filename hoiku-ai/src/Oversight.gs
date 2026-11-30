@@ -364,9 +364,16 @@ var Dashboard = (function () {
       '',
       Mask.apply(text, mask)
     ].join('\n');
-    var res = Ai.chat([{ role: 'system', content: Generate.BASE_RULES }, { role: 'user', content: prompt }], { maxTokens: 8000 });
+    var instruction = '傾向と対策をまとめる（' + (p.from || '') + '〜' + (p.to || '') + '）';
+    var res;
+    try {
+      res = Ai.chat([{ role: 'system', content: Generate.BASE_RULES }, { role: 'user', content: prompt }], { feature: 'analyze' });
+    } catch (e) {
+      Logs.ai(ctx, { feature: 'ヒヤリハットの傾向分析', facilityId: p.facilityId || '', instruction: instruction, input: rows.length + '件の報告', err: e, masked: mask.count });
+      throw e;
+    }
     var out = Mask.restore(res.text.trim(), mask);
-    Logs.ai(ctx, { feature: 'ヒヤリハットの傾向分析', instruction: '傾向と対策をまとめる（' + (p.from || '') + '〜' + (p.to || '') + '）', input: rows.length + '件の報告', output: out, model: res.model, tokens: res.tokens, masked: mask.count });
+    Logs.ai(ctx, { feature: 'ヒヤリハットの傾向分析', facilityId: p.facilityId || '', instruction: instruction, input: rows.length + '件の報告', output: out, res: res, masked: mask.count });
     return { text: out };
   }
 

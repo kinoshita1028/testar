@@ -259,6 +259,10 @@ function showError(e) {
     UI.alert('AIの設定がまだです', esc(e.message) + '<br><br>「アプリの設定」でAPIキーを登録してください。', [{ label: '設定を開く', primary: true, fn: () => go('/settings') }]);
     return;
   }
+  if (e && (e.code === 'AI_KEY' || e.code === 'AI_MODEL' || e.code === 'AI_QUOTA') && can('settings')) {
+    UI.alert('AIの設定を確かめてください', esc(e.message), [{ label: '設定を開く', primary: true, fn: () => go('/settings') }, { label: 'とじる' }]);
+    return;
+  }
   UI.toast((e && e.message) || String(e), true);
 }
 
@@ -587,7 +591,8 @@ const Voice = {
       stream.getTracks().forEach(t => t.stop());
       Voice.cur = null;
       Voice.hideBar();
-      const blob = new Blob(chunks, { type: mr.mimeType || mime || 'audio/webm' });
+      // 'audio/webm;codecs=opus' のような付け足しは外して送る（サーバー・AIの会社が読みやすい形に）
+      const blob = new Blob(chunks, { type: String(mr.mimeType || mime || 'audio/webm').split(';')[0] });
       if (blob.size < 2000) { UI.toast('音声が短すぎました。もう一度お試しください。', true); return; }
       await Voice.transcribeBlob(blob, (Date.now() - t0) / 1000, target, onChange);
     };

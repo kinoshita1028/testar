@@ -434,6 +434,20 @@ p, .s, .msg, .notice { text-wrap: pretty; }
 .notice.warn { --nb: var(--warn); } .notice.danger { --nb: var(--danger); } .notice.ok { --nb: var(--ok); }
 .notice .icon { margin-top: 3px; width: 24px; height: 24px; --ic-wax: var(--cr-yellow); --ic-wax-o: .7; }
 .notice b { font-weight: 900; }
+/* アプリの設定：AIのつなぎ先・機能ごとのモデル（入力まわりなので落ち着いた見た目） */
+.ai-prov { padding: 14px 0 2px; border-top: 2px dashed var(--line); }
+.ai-prov h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.ai-row { padding-top: 14px; border-top: 2px dashed var(--line); }
+.ai-row .ai-desc { margin: -4px 0 8px; }
+.ai-warn { margin-top: 8px; display: grid; gap: 6px; }
+.ai-warn:empty { display: none; }
+.ai-note { display: flex; gap: 8px; align-items: flex-start; margin: 0; font-size: 14px; line-height: 1.6; color: var(--text-2); font-weight: 600; }
+.ai-note .icon { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+.ai-note.warn { color: var(--warn); font-weight: 800; }
+.ai-note.danger { color: var(--danger); font-weight: 800; }
+.ai-note.tag { color: var(--text); font-weight: 800; }
+.ai-test { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 12px; }
+code.prop { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; background: var(--surface-2); border: 1.5px solid var(--line); border-radius: 6px; padding: 0 5px; overflow-wrap: anywhere; }
 .grid2 { display: grid; gap: 22px; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 720px) { .grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 .stack > * + * { margin-top: 12px; }

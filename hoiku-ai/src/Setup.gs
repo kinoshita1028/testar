@@ -13,7 +13,7 @@ function onOpen() {
   try {
     SpreadsheetApp.getUi().createMenu(APP_NAME)
       .addItem('初期設定を行う', 'setup')
-      .addItem('OpenAIのAPIキーを設定する', 'menuSetApiKey')
+      .addItem('AIのAPIキーを設定する（GPT・Gemini）', 'menuSetApiKey')
       .addItem('アプリのURLを表示する', 'menuShowUrl')
       .addSeparator()
       .addItem('お試し用のデータを入れる', 'setupSampleData')
@@ -50,6 +50,10 @@ function setup() {
   // 設定の初期値
   var existing = {};
   Db.all('settings').forEach(function (r) { existing[r.key] = true; });
+  // AIのモデルは、前の版の設定（モデルが1つ）があれば機能ごとの設定に移してから、足りないものを初期値で入れる
+  Settings.reset();
+  try { Models.migrate(null); } catch (e) { console.warn('AIの設定の移行: ' + e); }
+  Db.all('settings').forEach(function (r) { existing[r.key] = true; });
   SETTING_DEFS.forEach(function (d) {
     if (!existing[d[0]]) Db.insert('settings', { key: d[0], value: d[2], note: d[1] });
   });
@@ -77,7 +81,7 @@ function setup() {
   Folders.root();
 
   var msg = '初期設定が終わりました。\n\n次に：\n1. Apps Script の「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」で公開します\n' +
-    '   （実行するユーザー：自分／アクセスできるユーザー：組織内の全員）\n2. 公開したURLを開き、「アプリの設定」でAPIキーと園を登録します\n3. Googleサイトに「埋め込む」→「URL」で貼り付けます';
+    '   （実行するユーザー：自分／アクセスできるユーザー：組織内の全員）\n2. 公開したURLを開き、「アプリの設定」でAIのAPIキー（GPT か Gemini）と園を登録します\n3. Googleサイトに「埋め込む」→「URL」で貼り付けます';
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) { console.log(msg); }
   return msg;
 }
@@ -104,21 +108,47 @@ function writeGuideSheet_(db) {
     ['日々の登録や変更はアプリの画面から行ってください。画面から行うと、変更の記録が残り、項目ごとに元に戻せます。'],
     ['「役割」は 保育者／主任／園長／本部・経営／管理者 のいずれか。「状態」は 利用中／申請中／停止 のいずれかです。'],
     ['「AI利用記録」「操作記録」は月ごと、「変更履歴」は年ごとにシートが増えます。'],
-    ['APIキーはこのシートではなく、スクリプトのプロパティに安全に保存されます。']
+    ['AIのAPIキーはこのシートではなく、スクリプトのプロパティ（OPENAI_API_KEY / GEMINI_API_KEY）に保存されます。アプリの「アプリの設定」か、Apps Script の「プロジェクトの設定」→「スクリプト プロパティ」で設定します。'],
+    ['「設定」シートの model.〜 の行は、機能ごとに使うAIのモデルです（「会社:モデル名」の形。アプリの「アプリの設定」→「機能ごとのモデル」で選ぶのがおすすめです）。']
   ];
   s.getRange(1, 1, rows.length, 1).setValues(rows);
   s.getRange(1, 1).setFontSize(14).setFontWeight('bold');
   s.setColumnWidth(1, 900);
 }
 
+/** メニューから：どちらの会社のキーかを選んで、形を確かめてからスクリプトのプロパティに保存 */
 function menuSetApiKey() {
   guardOwner_();
   var ui = SpreadsheetApp.getUi();
-  var r = ui.prompt('OpenAIのAPIキー', 'sk- で始まるキーを貼り付けてください（空欄でOKを押すと削除します）', ui.ButtonSet.OK_CANCEL);
+  var ids = Object.keys(AI_PROVIDERS);
+  var list = ids.map(function (p, i) {
+    var d = AI_PROVIDERS[p];
+    var k = Props.get(d.prop);
+    return (i + 1) + '：' + d.label + (k ? '（設定済み・末尾 ' + k.slice(-4) + '）' : '（まだ）');
+  }).join('\n');
+  var a = ui.prompt('どちらのAPIキーを設定しますか？', list + '\n\n番号を入れてください。', ui.ButtonSet.OK_CANCEL);
+  if (a.getSelectedButton() !== ui.Button.OK) return;
+  var n = parseInt(String(a.getResponseText()).replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }), 10);
+  var p = ids[n - 1];
+  if (!p) { ui.alert('1 か 2 を入れてください。'); return; }
+  var d = AI_PROVIDERS[p];
+  var r = ui.prompt(d.label + 'のAPIキー', d.keyHint + 'のキーを貼り付けてください（空欄でOKを押すと削除します）。\n保存先：スクリプトのプロパティ ' + d.prop, ui.ButtonSet.OK_CANCEL);
   if (r.getSelectedButton() !== ui.Button.OK) return;
-  var key = r.getResponseText().trim();
-  if (key) Props.set('OPENAI_API_KEY', key); else Props.del('OPENAI_API_KEY');
-  ui.alert(key ? 'APIキーを保存しました。' : 'APIキーを削除しました。');
+  var key = String(r.getResponseText()).replace(/^\s+|\s+$/g, '');
+  var me = Session.getEffectiveUser().getEmail();
+  if (!key) {
+    Props.del(d.prop);
+    Logs.op({ email: me, name: '管理者' }, d.label + 'のAPIキーを削除', '設定', 'メニューから');
+    ui.alert(d.label + 'のAPIキーを削除しました。');
+    return;
+  }
+  if (/\s/.test(key) || !d.keyRe.test(key)) {
+    ui.alert('キーの形が正しくないようです（' + d.keyHint + 'です）。保存しませんでした。\n形がちがうキーを使う場合は、Apps Script の「プロジェクトの設定」→「スクリプト プロパティ」に ' + d.prop + ' という名前で直接入れてください。');
+    return;
+  }
+  Props.set(d.prop, key);
+  Logs.op({ email: me, name: '管理者' }, d.label + 'のAPIキーを登録', '設定', 'メニューから・末尾 ' + key.slice(-4));
+  ui.alert(d.label + 'のAPIキーを保存しました（末尾 ' + key.slice(-4) + '）。アプリの「アプリの設定」→「接続を試す」で確かめてください。');
 }
 
 function menuShowUrl() {
