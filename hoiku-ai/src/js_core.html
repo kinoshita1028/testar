@@ -227,6 +227,23 @@ function classOptions(fid, selected, blank) {
   return h;
 }
 
+/* ---------- 個人情報の小さな注意書きと「AIの利用ルール」 ---------- */
+/** AIに入力するところに添える、小さな注意書き（AIの利用ルールへのリンクつき）。extra は後ろに足す一言 */
+function piiNote(extra) {
+  return `<p class="pii-note">${icon('shield')}<span>個人を特定できる情報（氏名・住所・電話番号・顔写真など）は入力しないでください。${extra ? esc(extra) : ''}<button type="button" class="pii-link" data-policy>AIの利用ルール</button></span></p>`;
+}
+function policyHtml() {
+  const t = String((S.boot.settings || {}).aiPolicy || '').trim();
+  return t ? `<div class="policy-text">${nl2br(t)}</div>` : '<p class="small muted">法人のルールはまだ登録されていません。</p>';
+}
+function showPolicy() {
+  UI.modal('AIの利用ルール', `${policyHtml()}<div class="btn-row end" style="margin-top:14px"><button class="btn btn-primary" data-close>わかりました</button></div>`);
+}
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('[data-policy]') : null;
+  if (b) { e.preventDefault(); showPolicy(); }
+});
+
 /* ---------- サーバーとの通信 ---------- */
 class AppErr extends Error { constructor(m, code) { super(m); this.code = code; } }
 function call(action, payload) {
@@ -911,7 +928,7 @@ const Register = {
           <p class="muted small">このアカウント（${esc(b.email || '不明')}）はまだ登録されていません。必要なことを入れて、利用を申請してください。</p>
           <div class="field"><label for="rg-name">お名前</label><input class="input" id="rg-name" autocomplete="name" placeholder="例：山田 花子"></div>
           <div class="field"><label for="rg-fac">所属している園</label><select class="input" id="rg-fac"><option value="">選んでください</option>${(b.facilities || []).map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select></div>
-          <div class="field"><label for="rg-role">役割</label><select class="input" id="rg-role"><option value="staff">保育者</option><option value="leader">主任</option><option value="director">園長</option><option value="hq">本部・経営</option></select></div>
+          <div class="field"><label for="rg-role">役割</label><select class="input" id="rg-role"><option value="staff">保育者</option><option value="leader">主任</option><option value="director">園長</option></select><p class="tiny" style="margin:6px 0 0">本部・経営の方は、法人の管理者に登録を頼んでください。</p></div>
           <div class="field"><label for="rg-note">ひとこと（担当クラスなど）</label><input class="input" id="rg-note" placeholder="例：りす組の担任です"></div>
           <button class="btn btn-primary btn-lg btn-block" id="rg-send">利用を申請する</button>`}
         </div>

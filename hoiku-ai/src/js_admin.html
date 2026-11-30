@@ -185,10 +185,33 @@ route('/settings', 'アプリの設定', async (el) => {
         <li>スマホでは、このURLを開いて「ホーム画面に追加」するとアプリのように使えます。</li>
       </ul>
       <div class="btn-row">${s.dbUrl ? `<a class="btn" href="${esc(s.dbUrl)}" target="_blank" rel="noopener">${icon('external')}データのスプレッドシート</a>` : ''}${s.folderUrl ? `<a class="btn" href="${esc(s.folderUrl)}" target="_blank" rel="noopener">${icon('folder')}ドライブのフォルダ</a>` : ''}</div>
-      <p class="tiny">データのスプレッドシートは職員に共有しないでください。閲覧の範囲はアプリが役割に応じて管理しています。</p></div>`;
+      <p class="tiny">データのスプレッドシートは職員に共有しないでください。閲覧の範囲はアプリが役割に応じて管理しています。</p></div>
+
+    <div class="card" id="st-policy-card"><h2>${icon('check')}AIの利用ルール</h2>
+      <p class="small muted" style="margin-top:0">職員が「使い方」の画面や、AIに入力するところの「AIの利用ルール」から読めます。法人の個人情報保護の決まりに合わせて書きかえてください。空にすると初期の文章になります。</p>
+      <div class="field"><label for="st-policy">ルールの文章</label><textarea class="input" id="st-policy" rows="10">${esc(String(v.aiPolicy || '').trim() || s.aiPolicyDefault || '')}</textarea></div>
+      <div class="btn-row"><button class="btn btn-primary" id="st-policy-save">${icon('check')}ルールを保存</button><button class="btn" id="st-policy-reset">${icon('undo')}初期の文章に戻す</button></div></div>`;
   $$('[data-path]', el).forEach(b => b.onclick = () => go(b.dataset.path));
   aiSettingsBind(el, s);
   $('#st-copyurl').onclick = () => UI.copy(s.appUrl);
+  const savePolicy = async (text) => {
+    const def = String(s.aiPolicyDefault || '').trim();
+    const t = String(text || '').trim();
+    const value = t === def ? '' : t;
+    try {
+      await run('settings.save', { values: { aiPolicy: value } }, '保存しています…');
+      v.aiPolicy = value;
+      S.boot.settings.aiPolicy = value || def;
+      $('#st-policy').value = value || def;
+      autosize($('#st-policy'));
+      UI.toast(value ? 'AIの利用ルールを保存しました。' : '初期の文章にしました。');
+    } catch (e) { showError(e); }
+  };
+  $('#st-policy-save').onclick = () => savePolicy($('#st-policy').value);
+  $('#st-policy-reset').onclick = async () => {
+    if (!(await UI.confirm('初期の文章に戻しますか？', '書きかえたルールの文章は消えます。', '戻す'))) return;
+    savePolicy('');
+  };
   $('#st-save').onclick = async () => {
     const values = { approveFlow: $('#st-flow').value, consultNotice: $('#st-notice').value, corpName: $('#st-corp').value };
     $$('[data-b]', el).forEach(c => { values[c.dataset.b] = c.checked ? 'TRUE' : 'FALSE'; });

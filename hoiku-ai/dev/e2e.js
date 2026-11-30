@@ -57,6 +57,14 @@ async function nav(page, label) {
     await page.waitForSelector('#mk-input');
     await page.waitForTimeout(400);
     await shot(page, 'phone_diary_empty');
+    if (!(await page.locator('.input-panel .pii-note [data-policy]').count())) errors.push('日誌の入力パネルに個人情報の注意書きがない');
+    await page.click('.input-panel .pii-note [data-policy]');
+    await page.waitForSelector('.modal .policy-text');
+    const pol = await page.textContent('.modal .policy-text');
+    if (!/個人を特定できる情報/.test(pol) || !/OpenAI/.test(pol)) errors.push('AIの利用ルールが表示されない: ' + pol.slice(0, 80));
+    await shot(page, 'phone_ai_policy');
+    await page.click('.modal button:has-text("わかりました")');
+    await page.waitForSelector('.modal', { state: 'detached' });
     await page.fill('#mk-input', '今日は天気がよくて園庭で砂遊び。はなちゃんが初めてスコップで山を作れて「みて！」と嬉しそうだった。そうくんは友だちと順番にブランコを使えた。欠席は1名で発熱。午睡はみんなよく眠れた');
     await page.click('#mk-draft');
     await waitIdle(page);
@@ -114,6 +122,7 @@ async function nav(page, label) {
     await shot(page, 'phone_consult_top');
     await page.click('.starter >> nth=0');
     await page.waitForSelector('#cs-text');
+    if (!(await page.locator('#view .pii-note').count())) errors.push('相談の入力欄に個人情報の注意書きがない');
     await page.click('#cs-send');
     await page.waitForSelector('.msg.assistant .msg-tools', { timeout: 15000 });
     await page.fill('#cs-text', '保護者にはどう伝えたらいい？');
@@ -273,6 +282,19 @@ async function nav(page, label) {
     await nav(page, '/settings');
     await page.waitForSelector('#st-models select[data-model="draft"]');
     await shot(page, 'pc_settings');
+    const lastCard = await page.evaluate(() => { const c = Array.from(document.querySelectorAll('#view > .card')); return c.length ? c[c.length - 1].id : ''; });
+    if (lastCard !== 'st-policy-card') errors.push('AIの利用ルールのカードが設定の最後にない: ' + lastCard);
+    await page.fill('#st-policy', '法人のルール（テスト）：氏名は入力しない。');
+    await page.click('#st-policy-save');
+    await waitIdle(page);
+    await page.evaluate(() => { const b = document.querySelector('#toast'); if (b) b.hidden = true; });
+    await page.click('#st-policy-reset');
+    await page.click('.modal button:has-text("戻す")');
+    await waitIdle(page);
+    const polVal = await page.inputValue('#st-policy');
+    if (!/個人を特定できる情報/.test(polVal)) errors.push('AIの利用ルールを初期の文章に戻せない');
+    await page.locator('#st-policy-card').scrollIntoViewIfNeeded();
+    await shot(page, 'pc_settings_ai_policy');
     /* 4a. AIのつなぎ先・機能ごとのモデル：GPT と Gemini を選べ、注意が出て、保存・接続の確認・一覧の取得ができる */
     const groups = await page.$$eval('#st-m-draft optgroup', gs => gs.map(g => g.label));
     if (!groups.includes('GPT（OpenAI）') || !groups.includes('Gemini（Google）')) errors.push('モデルの選択に会社ごとのまとまりがない: ' + groups.join(','));
@@ -316,9 +338,86 @@ async function nav(page, label) {
     await shot(page, 'pc_master_users');
     await ctx.close();
 
+    /* 4b. 同じ記録を2人が同時に直す：あとから保存した方は「別保存」になる */
+    const A = await open(browser, 'staff', phone);
+    const B = await open(browser, 'leader', { viewport: { width: 1280, height: 860 } });
+    const recId = await A.page.evaluate(async () => (await call('records.save', { docType: 'minutes', facilityId: user().facilityId, content: { date: todayIso(), kind: '職員会議', agenda: '発表会の役割分担', summary: 'はじめの内容', decisions: 'まだ決まっていない' } })).id);
+    await nav(A.page, '/record/' + recId);
+    await nav(B.page, '/record/' + recId);
+    await A.page.waitForSelector('[data-key="decisions"]');
+    await B.page.waitForSelector('[data-key="decisions"]');
+    await B.page.fill('[data-key="decisions"]', '主任：衣装は各クラスで用意する');
+    await B.page.click('#ac-save');
+    await waitIdle(B.page);
+    await A.page.fill('[data-key="decisions"]', '先生：衣装は保護者にお願いする');
+    await A.page.click('#ac-save');
+    await waitIdle(A.page);
+    await A.page.waitForSelector('.modal:has-text("ほかの人が先に保存していました")', { timeout: 8000 });
+    const cfText = await A.page.textContent('.modal');
+    if (!/主任 美香さん/.test(cfText)) errors.push('だれが先に保存したかが出ない: ' + cfText.slice(0, 120));
+    await shot(A.page, 'phone_conflict_saved_as_copy');
+    const copyId = await A.page.evaluate(() => E.rec.id);
+    if (copyId === recId) errors.push('別保存になっていない（上書きされた）');
+    const copyTitle = await A.page.evaluate(() => E.rec.title);
+    if (!/（先生 一郎の別保存 \d{2}\/\d{2} \d{2}:\d{2}）$/.test(copyTitle)) errors.push('別保存のタイトルがちがう: ' + copyTitle);
+    const origNow = await B.page.evaluate(async id => (await call('records.get', { id })).content.decisions, recId);
+    if (!/主任/.test(origNow)) errors.push('元の記録が上書きされた: ' + origNow);
+    await A.page.click('.modal [data-cf="copy"]');
+    await A.page.waitForSelector('.modal', { state: 'detached' });
+    await A.page.waitForSelector('#cf-cmp');
+    await shot(A.page, 'phone_conflict_copy_record');
+    // 一覧に「別保存」の札
+    await nav(A.page, '/records');
+    await A.page.waitForSelector('.item .chip.copy', { timeout: 8000 });
+    await shot(A.page, 'phone_conflict_list_tag');
+    // 見くらべる → 元の記録に反映
+    await nav(A.page, '/record/' + copyId);
+    await A.page.click('#cf-cmp');
+    await waitIdle(A.page);
+    await A.page.waitForSelector('.modal .cmp-row');
+    const cmp = await A.page.textContent('.modal');
+    if (!/決まったこと/.test(cmp) || !/保護者にお願い/.test(cmp) || !/各クラスで用意/.test(cmp)) errors.push('見くらべる画面にちがいが出ない: ' + cmp.slice(0, 160));
+    await shot(A.page, 'phone_conflict_compare');
+    await B.page.setViewportSize({ width: 1280, height: 860 });
+    await nav(B.page, '/record/' + copyId);
+    await B.page.click('#cf-cmp');
+    await waitIdle(B.page);
+    await B.page.waitForSelector('.modal .cmp-row');
+    await shot(B.page, 'pc_conflict_compare');
+    await B.page.click('.modal [data-cf="keep"]');
+    await A.page.click('.modal [data-cf="apply"]');
+    await A.page.click('.modal button:has-text("反映する") >> nth=-1');
+    await waitIdle(A.page);
+    await A.page.waitForFunction(id => typeof E !== 'undefined' && E.rec && E.rec.id === id && !!document.querySelector('[data-key="decisions"]'), recId, { timeout: 8000 });
+    const applied = await A.page.inputValue('[data-key="decisions"]');
+    if (!/保護者にお願い/.test(applied)) errors.push('元の記録に反映されていない: ' + applied);
+    await shot(A.page, 'phone_conflict_applied');
+    await A.ctx.close();
+    await B.ctx.close();
+
+    /* 4c. 書式を2人が同時に直す */
+    const TA = await open(browser, 'leader', { viewport: { width: 1280, height: 860 } });
+    const TB = await open(browser, 'director', { viewport: { width: 1280, height: 860 } });
+    const tplId = await TA.page.evaluate(async () => (await call('templates.save', { template: { docType: 'custom', facilityId: user().facilityId, name: 'いっしょに直す書式', fields: [] } })).id);
+    await nav(TA.page, '/template/' + tplId);
+    await nav(TB.page, '/template/' + tplId);
+    await TB.page.fill('#te-name', 'いっしょに直す書式（園長）');
+    await TB.page.click('#te-save');
+    await waitIdle(TB.page);
+    await TA.page.fill('#te-name', 'いっしょに直す書式（主任）');
+    await TA.page.click('#te-save');
+    await waitIdle(TA.page);
+    await TA.page.waitForSelector('.modal:has-text("ほかの人が先に保存していました")', { timeout: 8000 });
+    const tName = await TA.page.evaluate(() => T.tpl.name);
+    if (tName !== 'いっしょに直す書式（主任）（別保存）') errors.push('書式の別保存の名前がちがう: ' + tName);
+    await shot(TA.page, 'pc_template_conflict');
+    await TA.ctx.close();
+    await TB.ctx.close();
+
     /* 5. まだ登録されていない人 */
     ({ ctx, page } = await open(browser, 'newbie', phone));
     await shot(page, 'phone_register');
+    if (await page.locator('#rg-role option[value="hq"], #rg-role option[value="admin"]').count()) errors.push('申請の画面で本部・経営を選べてしまう');
     await page.fill('#rg-name', '新人 ゆき');
     await page.selectOption('#rg-fac', { index: 1 });
     await page.click('#rg-send');
