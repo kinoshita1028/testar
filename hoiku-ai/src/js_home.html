@@ -1,0 +1,217 @@
+<script>
+/* ===== ホーム・メニュー・記録をさがす・確認・削除したもの・使い方 ===== */
+
+/** ホームに並べる機能（誰が・何のために使うかをひと言で） */
+const TILES = [
+  { id: 'diary', label: '保育日誌', sub: '話すだけで、今日の日誌の下書き', path: '/make/diary', icon: 'book', color: 'var(--c-green)' },
+  { id: 'weekly', label: '週案', sub: '先週の日誌から来週の計画を', path: '/make/weekly', icon: 'calendar', color: 'var(--c-teal)' },
+  { id: 'notice', label: '保護者への連絡', sub: 'お知らせ・お願いの文章を作って配る', path: '/make/notice', icon: 'mail', color: 'var(--c-orange)' },
+  { id: 'incident', label: 'ヒヤリハット', sub: 'その場で話して、報告書に', path: '/make/incident', icon: 'alert', color: 'var(--c-red)' },
+  { id: 'consult', label: 'AIに相談', sub: '声かけ・保護者対応の悩みを相談', path: '/consult', icon: 'chat', color: 'var(--c-indigo)' },
+  { id: 'newsletter', label: '園だより', sub: '日誌から各クラスの様子を集めて', path: '/make/newsletter', icon: 'news', color: 'var(--c-pink)' },
+  { id: 'event', label: '行事の書類', sub: '計画書と保護者向けの案内を一緒に', path: '/make/event', icon: 'flag', color: 'var(--c-purple)' },
+  { id: 'monthly', label: '月案', sub: '前月の姿から今月の計画を', path: '/make/monthly', icon: 'month', color: 'var(--c-blue)' },
+  { id: 'minutes', label: '会議・研修の記録', sub: '録音から議事録を作る', path: '/make/minutes', icon: 'minutes', color: 'var(--c-indigo)' },
+  { id: 'custom', label: 'その他の書類', sub: '園独自の書式で作る', path: '/make/custom', icon: 'file', color: 'var(--c-brown)' },
+  { id: 'records', label: '記録をさがす', sub: '過去の日誌や書類を見る・印刷する', path: '/records', icon: 'search', color: 'var(--c-gray)' },
+  { id: 'review', label: '確認・承認', sub: '提出された書類に確認印', path: '/review', icon: 'stamp', color: 'var(--c-red)', show: () => can('approve'), badge: () => (S.boot.counts || {}).review },
+  { id: 'materials', label: '園の資料', sub: '方針や年間計画を登録してAIが参照', path: '/materials', icon: 'folder', color: 'var(--c-brown)' },
+  { id: 'dashboard', label: '園の状況', sub: '提出状況とヒヤリハットの傾向', path: '/dashboard', icon: 'chart', color: 'var(--c-teal)', show: () => can('dashboard') || can('approve') },
+  { id: 'templates', label: '書式の登録', sub: '今使っている用紙に合わせる', path: '/templates', icon: 'layout', color: 'var(--c-blue)', show: () => can('manageTemplates') },
+  { id: 'master', label: 'クラス・職員', sub: 'クラス・職員・園児の登録', path: '/master', icon: 'users', color: 'var(--c-purple)', show: () => can('manageClasses') || can('manageUsers') },
+  { id: 'audit', label: '利用記録の確認', sub: 'AIへの指示や相談の内容を確認', path: '/audit', icon: 'shield', color: 'var(--c-gray)', show: () => user().auditor },
+  { id: 'trash', label: '削除したもの', sub: '消した記録を元に戻す', path: '/trash', icon: 'trash', color: 'var(--c-gray)' },
+  { id: 'settings', label: 'アプリの設定', sub: 'AIのキーや通知の設定', path: '/settings', icon: 'settings', color: 'var(--c-gray)', show: () => can('settings') },
+  { id: 'help', label: '使い方', sub: 'はじめての方へ', path: '/help', icon: 'help', color: 'var(--c-gray)' }
+];
+/** 役割ごとの、はじめの並び */
+const DEFAULT_TILES = {
+  staff: ['diary', 'weekly', 'notice', 'incident', 'consult', 'newsletter', 'event', 'monthly', 'records', 'materials', 'minutes', 'help'],
+  leader: ['review', 'diary', 'weekly', 'incident', 'consult', 'notice', 'minutes', 'newsletter', 'event', 'records', 'templates', 'master', 'dashboard', 'materials'],
+  director: ['review', 'dashboard', 'consult', 'notice', 'newsletter', 'incident', 'minutes', 'event', 'records', 'templates', 'master', 'materials', 'audit'],
+  hq: ['dashboard', 'audit', 'consult', 'minutes', 'records', 'templates', 'materials', 'master', 'notice', 'settings'],
+  admin: ['settings', 'master', 'templates', 'dashboard', 'audit', 'consult', 'records', 'materials', 'trash', 'help']
+};
+function tilesFor() {
+  const prefs = user().prefs || {};
+  const ids = (prefs.home && prefs.home.length) ? prefs.home : (DEFAULT_TILES[user().role] || DEFAULT_TILES.staff);
+  return ids.map(id => TILES.find(t => t.id === id)).filter(t => t && (!t.show || t.show()));
+}
+function tileHtml(t) {
+  const b = t.badge ? t.badge() : 0;
+  return `<button class="tile" data-path="${esc(t.path)}"><span class="ti" style="background:${t.color}">${icon(t.icon)}</span><b>${esc(t.label)}</b><small>${esc(t.sub)}</small>${b ? `<span class="badge">${b}</span>` : ''}</button>`;
+}
+
+route('/', 'ホーム', async (el) => {
+  const u = user();
+  const c = S.boot.counts || {};
+  const hour = new Date().getHours();
+  const greet = hour < 11 ? 'おはようございます' : hour < 17 ? 'こんにちは' : 'おつかれさまです';
+  const myClasses = (u.classIds || []).map(id => (S.boot.classes || []).find(x => x.id === id)).filter(Boolean);
+  let html = `<div class="hello"><div><h2>${esc(greet)}、${esc(u.name)}さん</h2><div class="muted small">${esc(fmtDate(todayIso()))}・${esc(u.roleLabel)}${u.facilityId ? '・' + esc(facName(u.facilityId)) : ''}</div></div></div>`;
+
+  if (S.boot.setup && S.boot.setup.some(x => !x.done)) {
+    const left = S.boot.setup.filter(x => !x.done).length;
+    html += `<div class="card" style="margin-bottom:14px"><h2>${icon('check')}導入の準備（あと${left}つ）</h2><ol class="checklist small" style="padding-left:1.3em;margin:0">${S.boot.setup.map(x => `<li>${x.done ? '✅ <s class="muted">' + esc(x.label) + '</s>' : `<button class="btn btn-sm btn-ghost" data-path="${esc(x.route)}" style="padding:0 4px;min-height:30px">${esc(x.label)} ${icon('next')}</button>`}</li>`).join('')}</ol></div>`;
+  }
+  if (!S.boot.settings.aiReady) {
+    html += `<div class="notice warn" style="margin-bottom:14px">${icon('alert')}<div>AIの設定がまだ終わっていません。書類の保存や印刷はできますが、AIで作る・相談するには管理者の設定が必要です。</div></div>`;
+  }
+  const alerts = [];
+  if (c.review) alerts.push(`<button class="today-item" data-path="/review">${icon('stamp')}<div><b>確認待ち ${c.review}件</b><div class="tiny">提出された書類があります</div></div></button>`);
+  if (c.returned) alerts.push(`<button class="today-item" data-path="/records?status=returned&mine=1">${icon('undo')}<div><b>差し戻し ${c.returned}件</b><div class="tiny">直して再提出してください</div></div></button>`);
+  myClasses.forEach(cl => {
+    const d = (c.todayDiary || {})[cl.id];
+    const st = d ? (S.boot.statuses[d.status] || {}).label : 'まだ';
+    alerts.push(`<button class="today-item" data-path="${d ? '/record/' + esc(d.id) : '/make/diary?classId=' + esc(cl.id)}">${icon('book')}<div><b>${esc(cl.name)}の今日の日誌</b><div class="tiny">${esc(st)}${d ? '' : '・話して作る'}</div></div></button>`);
+  });
+  if (c.drafts) alerts.push(`<button class="today-item" data-path="/records?status=draft&mine=1">${icon('edit')}<div><b>下書き ${c.drafts}件</b><div class="tiny">続きを書く</div></div></button>`);
+  if (alerts.length) html += `<div class="today-strip" style="margin-bottom:16px">${alerts.join('')}</div>`;
+
+  html += `<div class="tiles">${tilesFor().map(tileHtml).join('')}</div>
+    <div class="btn-row" style="margin-top:14px;justify-content:center"><button class="btn btn-ghost btn-sm" data-path="/prefs">${icon('grip')}ホームの並びを変える</button></div>`;
+  el.innerHTML = html;
+  $$('[data-path]', el).forEach(b => b.onclick = () => openPath(b.dataset.path));
+  Shell.refreshCounts();
+});
+
+/** パス（?つき）を開く */
+function openPath(p) {
+  const [path, qs] = p.split('?');
+  S.query = {};
+  (qs || '').split('&').filter(Boolean).forEach(kv => { const [k, v] = kv.split('='); S.query[k] = decodeURIComponent(v || ''); });
+  go(path);
+}
+
+/* ---------- メニュー（スマホの「メニュー」） ---------- */
+route('/menu', 'メニュー', async (el) => {
+  el.innerHTML = NAV.map(g => {
+    const items = g.items.filter(i => !i.show || i.show());
+    return `<div class="section"><div class="tiny" style="margin:0 4px 6px">${esc(g.group)}</div><div class="list">${items.map(i => {
+      const b = i.badge ? i.badge() : 0;
+      return `<button class="item" data-path="${esc(i.path)}"><span class="ti" style="background:var(--primary)">${icon(i.icon)}</span><div class="body"><div class="t">${esc(i.label)} ${b ? `<span class="badge">${b}</span>` : ''}</div></div>${icon('next')}</button>`;
+    }).join('')}</div></div>`;
+  }).join('') + `<p class="tiny" style="text-align:center;margin-top:18px">${esc(user().name)}（${esc(user().email)}）・${esc(S.boot.app.name)} ${esc(S.boot.app.version)}</p>`;
+  $$('[data-path]', el).forEach(b => b.onclick = () => go(b.dataset.path));
+});
+
+/* ---------- ホームの並び替え ---------- */
+route('/prefs', 'ホームの並びを変える', async (el) => {
+  let order = tilesFor().map(t => t.id);
+  const all = TILES.filter(t => !t.show || t.show());
+  const draw = () => {
+    const hidden = all.filter(t => order.indexOf(t.id) < 0);
+    el.innerHTML = `<p class="muted small">よく使う機能を上に。表示しない機能は「隠す」を押してください。</p>
+      <div class="field-list">${order.map((id, i) => { const t = TILES.find(x => x.id === id); return `<div class="fl-item"><span class="ti" style="background:${t.color};width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:#fff">${icon(t.icon)}</span><div class="grow"><b>${esc(t.label)}</b></div>
+        <button class="btn btn-sm btn-ghost" data-up="${i}" aria-label="上へ" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button><button class="btn btn-sm btn-ghost" data-down="${i}" aria-label="下へ" ${i === order.length - 1 ? 'disabled' : ''}>${icon('down')}</button><button class="btn btn-sm" data-hide="${i}">隠す</button></div>`; }).join('')}</div>
+      ${hidden.length ? `<h3 class="section-title" style="margin-top:18px">隠している機能</h3><div class="field-list">${hidden.map(t => `<div class="fl-item"><div class="grow">${esc(t.label)}</div><button class="btn btn-sm" data-show="${t.id}">${icon('plus')}表示する</button></div>`).join('')}</div>` : ''}
+      <div class="actionbar"><button class="btn" id="pf-reset">はじめの並びに戻す</button><span class="spacer"></span><button class="btn btn-primary" id="pf-save">${icon('check')}保存する</button></div>`;
+    $$('[data-up]', el).forEach(b => b.onclick = () => { const i = +b.dataset.up; [order[i - 1], order[i]] = [order[i], order[i - 1]]; draw(); });
+    $$('[data-down]', el).forEach(b => b.onclick = () => { const i = +b.dataset.down; [order[i + 1], order[i]] = [order[i], order[i + 1]]; draw(); });
+    $$('[data-hide]', el).forEach(b => b.onclick = () => { order.splice(+b.dataset.hide, 1); draw(); });
+    $$('[data-show]', el).forEach(b => b.onclick = () => { order.push(b.dataset.show); draw(); });
+    $('#pf-reset').onclick = () => { order = (DEFAULT_TILES[user().role] || DEFAULT_TILES.staff).filter(id => all.some(t => t.id === id)); draw(); };
+    $('#pf-save').onclick = async () => {
+      try {
+        const prefs = await run('prefs.save', { prefs: { home: order } }, '保存しています…');
+        S.boot.user.prefs = prefs;
+        UI.toast('ホームの並びを保存しました。');
+        go('/');
+      } catch (e) { showError(e); }
+    };
+  };
+  draw();
+});
+
+/* ---------- 記録をさがす ---------- */
+function recordItem(r) {
+  const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
+  return `<button class="item" data-id="${esc(r.id)}"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
+    <div class="body"><div class="t">${esc(r.title)} ${statusChip(r.status)}</div>
+    <div class="s">${esc(r.summary || '')}</div>
+    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}</div></div></button>`;
+}
+route('/records', '記録をさがす', async (el) => {
+  const q = Object.assign({}, S.query || {});
+  S.query = {};
+  const f = { docType: q.docType || '', classId: q.classId || '', status: q.status || '', mine: !!q.mine, q: q.q || '', period: q.period || '3m', facilityId: '' };
+  const periods = { '1m': ['1か月', 31], '3m': ['3か月', 92], '1y': ['1年', 366], all: ['すべて', 0] };
+  el.innerHTML = `
+    <div class="filters">
+      <input class="input" id="rf-q" type="search" placeholder="ことばで探す（例：水遊び、かみつき）" value="${esc(f.q)}" style="flex:2 1 220px">
+      <select class="input" id="rf-type"><option value="">すべての書類</option>${Object.keys(S.boot.docTypes).map(k => `<option value="${k}" ${f.docType === k ? 'selected' : ''}>${esc(docLabel(k))}</option>`).join('')}</select>
+      ${(S.boot.facilities || []).length > 1 ? `<select class="input" id="rf-fac">${facilityOptions('', { blank: 'すべての園' })}</select>` : ''}
+      <select class="input" id="rf-class"><option value="">すべてのクラス</option>${(S.boot.classes || []).map(c => `<option value="${esc(c.id)}" ${f.classId === c.id ? 'selected' : ''}>${esc(c.name)}${(S.boot.facilities || []).length > 1 ? '（' + esc(facName(c.facilityId)) + '）' : ''}</option>`).join('')}</select>
+      <select class="input" id="rf-status"><option value="">すべての状態</option>${Object.keys(S.boot.statuses).map(k => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${esc(S.boot.statuses[k].label)}</option>`).join('')}</select>
+      <select class="input" id="rf-period">${Object.keys(periods).map(k => `<option value="${k}" ${f.period === k ? 'selected' : ''}>${periods[k][0]}</option>`).join('')}</select>
+      <label class="check small"><input type="checkbox" id="rf-mine" ${f.mine ? 'checked' : ''}>自分の記録だけ</label>
+    </div>
+    <div id="rf-list" class="list"></div>`;
+  const load = async () => {
+    const days = periods[$('#rf-period').value][1];
+    const p = {
+      q: $('#rf-q').value.trim(), docType: $('#rf-type').value, classId: $('#rf-class').value, status: $('#rf-status').value,
+      mine: $('#rf-mine').checked, from: days ? addDays(todayIso(), -days) : '', facilityId: $('#rf-fac') ? $('#rf-fac').value : ''
+    };
+    const box = $('#rf-list');
+    box.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+    try {
+      const res = await call('records.list', p);
+      box.innerHTML = res.items.length ? `<div class="tiny">${res.total}件${res.total > res.items.length ? '（新しい' + res.items.length + '件を表示）' : ''}</div>` + res.items.map(recordItem).join('')
+        : `<div class="empty">${icon('search')}<p>見つかりませんでした。条件を変えてみてください。</p></div>`;
+      $$('[data-id]', box).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
+    } catch (e) { box.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`; }
+  };
+  $$('select, input[type=checkbox]', el).forEach(x => x.onchange = load);
+  $('#rf-q').oninput = debounce(load, 500);
+  load();
+});
+
+/* ---------- 確認・承認 ---------- */
+route('/review', '確認・承認', async (el) => {
+  const res = await call('records.review');
+  el.innerHTML = `<p class="muted small">提出された書類です。開いて内容を確かめ、「確認しました」または「差し戻す」を押してください。</p>
+    <div class="list">${res.items.length ? res.items.map(recordItem).join('') : `<div class="empty">${icon('check')}<p>確認待ちの書類はありません。</p></div>`}</div>`;
+  $$('[data-id]', el).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
+  Shell.refreshCounts();
+});
+
+/* ---------- 削除したもの ---------- */
+route('/trash', '削除したもの', async (el) => {
+  const items = await call('trash.list');
+  el.innerHTML = `<div class="notice" style="margin-bottom:12px">${icon('undo')}<div>まちがえて削除したものは、ここから元に戻せます。内容の一部だけを前の状態に戻したいときは、記録を開いて「変更の記録」から項目を選んで戻せます。</div></div>
+    <div class="list">${items.length ? items.map((t, i) => `<div class="item" style="cursor:default"><span class="ti" style="background:var(--c-gray)">${icon('trash')}</span>
+      <div class="body"><div class="t">${esc(t.title)} <span class="chip">${esc(t.kind)}</span></div><div class="m">${esc(facName(t.facilityId))}・削除：${esc(fmtAt(t.at))}${t.by ? '・' + esc(t.by) : ''}</div></div>
+      ${t.canRestore ? `<button class="btn btn-sm" data-i="${i}">${icon('undo')}元に戻す</button>` : ''}</div>`).join('') : `<div class="empty">${icon('trash')}<p>削除したものはありません。</p></div>`}</div>`;
+  $$('[data-i]', el).forEach(b => b.onclick = async () => {
+    const t = items[+b.dataset.i];
+    try {
+      await run('trash.restore', { entity: t.entity, id: t.id }, '元に戻しています…');
+      UI.toast('元に戻しました。');
+      if (t.entity === 'records') go('/record/' + t.id); else render('/trash');
+    } catch (e) { showError(e); }
+  });
+});
+
+/* ---------- 使い方 ---------- */
+route('/help', '使い方', async (el) => {
+  const role = user().role;
+  const sections = [
+    ['話して書類を作る', 'mic', `<ol><li>ホームで作りたい書類（保育日誌など）を押します。</li><li>「話して入力」を押して、今日あったことを普段の言葉で話します。メモを打ったり、写真やファイルから読み込んだりもできます。</li><li>「AIで下書きを作る」を押すと、項目ごとに下書きが入ります。黄色の欄がAIが書いたところです。必ず読んで直してください。</li><li>「下書き保存」または「提出する」を押します。</li></ol>`],
+    ['音声入力がうまくいかないとき', 'keyboard', `<ul><li>スマホのキーボードにある<b>マイクボタン</b>でも話して入力できます。</li><li>Googleサイトに埋め込んだ画面ではマイクが使えないことがあります。右上の「？」から開ける使い方の画面か、アプリを別のタブで開いてください。</li><li>会議などの長い話は、スマホの録音アプリで録って「録音ファイル」から読み込めます。</li></ul>`],
+    ['週案簿・日誌の用紙に印刷する', 'print', `<ul><li>記録を開いて「印刷」を押し、<b>書類として</b>（A4にきれいに）／<b>用紙の枠に合わせて</b>（今使っている週案簿などに直接）／<b>貼り付け用</b>（枠の大きさで切り取って貼る）から選びます。</li><li>枠に入りきらないときは、文字が自動で小さくなります。それでも入らないときは画面に表示されるので「枠に収まるように短く」を使ってください。</li><li>印刷するときは、印刷の設定で倍率を<b>100%（実際のサイズ）</b>にしてください。</li><li>用紙とずれるときは、印刷画面の「位置の調整」で mm 単位で直せます。</li></ul>`],
+    ['保護者への連絡を配る', 'mail', `<ul><li>「連絡アプリ用にコピー」で、園で使っている連絡アプリやメールにそのまま貼り付けられます。</li><li>プリントで配るときは「印刷」から。日本語が得意でない保護者には「やさしい日本語」や「翻訳」も使えます。</li><li>園長の確認が必要な場合は「提出する」を押すと、確認待ちに入ります。</li></ul>`],
+    ['AIに相談する', 'chat', `<ul><li>「こんなとき、どう声をかけたらいい？」のように、普段の言葉で相談できます。続けて質問すると、前の話をふまえて答えます。</li><li>答えの下の「書類にする」で、そのまま連絡文や記録づくりに進めます。</li><li>${esc(S.boot.settings.consultNotice || '')}</li></ul>`],
+    ['まちがえて消した・変えたとき', 'undo', `<ul><li>削除した記録は「削除したもの」から元に戻せます。</li><li>内容を書き換えてしまったときは、記録を開いて「変更の記録」を押し、戻したい項目だけを選んで「元に戻す」を押します。</li></ul>`],
+    ['個人情報について', 'shield', `<ul><li>${S.boot.settings.maskNames ? 'AIに送る前に、登録された子どもと職員の名前は [子ども1] のような記号に置き換えられ、返ってきた文章で元の名前に戻ります。' : '名前の置き換えは現在オフになっています。'}</li><li>AIが書いた文章は、必ず人が確かめてから使ってください。</li><li>だれがAIにどんな指示を出したかは、法人が指名した管理者が確認できます。</li></ul>`]
+  ];
+  if (['leader', 'director', 'hq', 'admin'].includes(role)) {
+    sections.push(['園の書式に合わせる（主任・園長）', 'layout', `<ul><li>「書式の登録」で、今使っている用紙の写真を撮ると、AIが項目と枠の位置を読み取ります。</li><li>項目の名前は園の言い方に変えられます。法人の標準項目（「必須」マーク）は消せないので、必要な記録が漏れません。</li><li>「印刷の枠」で枠をドラッグして位置を合わせ、「位置合わせのテスト印刷」で用紙と重ねて確かめます。</li></ul>`]);
+  }
+  if (['hq', 'admin'].includes(role) || user().auditor) {
+    sections.push(['利用記録の確認（指名された管理者）', 'shield', `<ul><li>「利用記録の確認」で、担当する園の職員がAIにどんな指示を出し、何を入力・相談したかを確認できます。</li><li>確認したこと自体も記録に残ります。必要に応じてスプレッドシートに書き出せます。</li></ul>`]);
+  }
+  el.innerHTML = sections.map(s => `<div class="card"><h2>${icon(s[1])}${esc(s[0])}</h2><div class="small" style="line-height:1.9">${s[2]}</div></div>`).join('') +
+    `<p class="tiny" style="text-align:center;margin-top:16px">${esc(S.boot.app.name)} ${esc(S.boot.app.version)}</p>`;
+});
+</script>

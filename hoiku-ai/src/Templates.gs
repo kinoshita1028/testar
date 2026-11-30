@@ -1,0 +1,349 @@
+/**
+ * ほいくAI — 書式（入力の項目と印刷の枠）
+ *
+ * ・法人共通の書式（facilityId = ALL）と、園ごとの書式があります。
+ * ・園の書式は、今使っている用紙（週案簿・日誌など）に合わせて項目名や印刷位置を変えられます。
+ * ・標準項目（locked）は名前を変えられますが、消すことはできません（消すと自動で戻ります）。
+ */
+var Templates = (function () {
+  var FIELD_TYPES = ['text', 'textarea', 'date', 'datetime', 'month', 'time', 'number', 'select', 'table'];
+
+  function builtin(docType) {
+    var dt = DOC_TYPES[docType];
+    if (!dt) throw new AppError('書類の種類が正しくありません。');
+    return {
+      id: 'builtin-' + docType, facilityId: 'ALL', docType: docType, name: dt.label + '（標準）',
+      fields: JSON.parse(JSON.stringify(dt.fields)), print: normalizePrint(DEFAULT_PRINT[docType] || {}),
+      isDefault: true, builtin: true, version: 0
+    };
+  }
+
+  function visible(ctx) {
+    return Db.all('templates').filter(function (t) {
+      return !t.deleted && (t.facilityId === 'ALL' || ctx.facilities.indexOf(t.facilityId) >= 0);
+    });
+  }
+
+  function slim(t) {
+    return {
+      id: t.id, facilityId: t.facilityId, docType: t.docType, name: t.name, isDefault: !!t.isDefault,
+      fields: t.fields, print: t.print, note: t.note || '', updatedAt: t.updatedAt, updatedBy: t.updatedBy, version: t.version
+    };
+  }
+
+  /** 使う書式を決める：指定 → 園のいつも使う書式 → 法人共通 → 標準 */
+  function resolve(docType, facilityId, templateId, ctx) {
+    var list = Db.all('templates').filter(function (t) { return !t.deleted && t.docType === docType; });
+    if (templateId && templateId.indexOf('builtin-') !== 0) {
+      var t = list.filter(function (x) { return x.id === templateId; })[0] || Db.get('templates', templateId);
+      if (t && (t.facilityId === 'ALL' || !ctx || ctx.facilities.indexOf(t.facilityId) >= 0)) return withDefaults(t);
+    }
+    var own = list.filter(function (t) { return t.facilityId === facilityId; });
+    var pick = own.filter(function (t) { return t.isDefault; })[0] || own[0];
+    if (!pick) {
+      var corp = list.filter(function (t) { return t.facilityId === 'ALL'; });
+      pick = corp.filter(function (t) { return t.isDefault; })[0] || corp[0];
+    }
+    return pick ? withDefaults(pick) : builtin(docType);
+  }
+
+  function withDefaults(t) {
+    var o = slim(t);
+    o.fields = ensureLocked(t.docType, normalizeFields(t.fields || [])).fields;
+    o.print = normalizePrint(t.print || {});
+    return o;
+  }
+
+  function normalizeFields(fields) {
+    var seen = {};
+    return (fields || []).map(function (f, i) {
+      var key = U.str(f.key).trim().replace(/[^A-Za-z0-9_]/g, '');
+      if (!key || seen[key]) key = 'f' + (i + 1) + '_' + Utilities.getUuid().slice(0, 4);
+      seen[key] = true;
+      var type = FIELD_TYPES.indexOf(f.type) >= 0 ? f.type : 'textarea';
+      var o = { key: key, label: U.str(f.label).trim() || '項目' + (i + 1), type: type };
+      if (f.required) o.required = true;
+      if (f.locked) o.locked = true;
+      if (f.hint) o.hint = U.str(f.hint);
+      if (f.aiHint) o.aiHint = U.str(f.aiHint);
+      if (type === 'select') o.options = U.list(Array.isArray(f.options) ? f.options : U.str(f.options).split(/[,、\n]/)).map(String);
+      if (type === 'table') {
+        var cols = (f.columns || []).map(function (c, j) {
+          return { key: U.str(c.key).replace(/[^A-Za-z0-9_]/g, '') || 'c' + (j + 1), label: U.str(c.label) || '列' + (j + 1) };
+        });
+        o.columns = cols.length ? cols : [{ key: 'c1', label: '内容' }];
+        if (f.rows && f.rows.length) o.rows = U.list(f.rows).map(String);
+      }
+      return o;
+    });
+  }
+
+  /** 標準項目が消えていたら戻す */
+  function ensureLocked(docType, fields) {
+    var dt = DOC_TYPES[docType];
+    var added = [];
+    if (!dt) return { fields: fields, added: added };
+    dt.fields.forEach(function (std) {
+      if (!std.locked) return;
+      var f = fields.filter(function (x) { return x.key === std.key; })[0];
+      if (!f) {
+        fields.push(JSON.parse(JSON.stringify(std)));
+        added.push(std.label);
+      } else {
+        f.locked = true;
+        f.required = true;
+        if (std.type === 'table' && f.type !== 'table') { f.type = 'table'; f.columns = std.columns; f.rows = std.rows; }
+      }
+    });
+    return { fields: fields, added: added };
+  }
+
+  function normalizePrint(p) {
+    p = p || {};
+    var paper = PAPERS[p.paper] ? p.paper : 'A4';
+    return {
+      paper: paper,
+      orientation: p.orientation === 'landscape' ? 'landscape' : 'portrait',
+      offsetX: Number(p.offsetX) || 0,
+      offsetY: Number(p.offsetY) || 0,
+      fontMax: Number(p.fontMax) || 10.5,
+      fontMin: Number(p.fontMin) || 6,
+      frame: p.frame !== false,
+      labels: p.labels !== false,
+      stamps: p.stamps && p.stamps.length ? U.list(p.stamps) : ['園長', '主任', '担任'],
+      bgFileId: p.bgFileId || '',
+      boxes: (p.boxes || []).map(function (b, i) {
+        return {
+          id: b.id || 'b' + (i + 1), field: U.str(b.field), row: b.row === undefined || b.row === null || b.row === '' ? null : Number(b.row),
+          col: b.col || null, x: round(b.x), y: round(b.y), w: Math.max(3, round(b.w)), h: Math.max(3, round(b.h)),
+          fontMax: b.fontMax ? Number(b.fontMax) : null, label: b.label ? U.str(b.label) : ''
+        };
+      }).filter(function (b) { return b.field; })
+    };
+  }
+
+  function round(v) { return Math.round((Number(v) || 0) * 10) / 10; }
+
+  function canManage(ctx, facilityId) {
+    if (facilityId === 'ALL') return ctx.can.manageCorp;
+    return ctx.can.manageTemplates && ctx.facilities.indexOf(facilityId) >= 0;
+  }
+
+  function list(p, ctx) {
+    var rows = visible(ctx);
+    if (p.docType) rows = rows.filter(function (t) { return t.docType === p.docType; });
+    if (p.facilityId) rows = rows.filter(function (t) { return t.facilityId === p.facilityId || t.facilityId === 'ALL'; });
+    return rows.map(slim);
+  }
+
+  function get(p, ctx) {
+    if (U.str(p.id).indexOf('builtin-') === 0) return builtin(p.id.slice(8));
+    var t = Db.get('templates', p.id);
+    if (!t || t.deleted) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
+    if (t.facilityId !== 'ALL') Auth.assertFacility(ctx, t.facilityId);
+    var o = withDefaults(t);
+    o.canEdit = canManage(ctx, t.facilityId);
+    return o;
+  }
+
+  function save(p, ctx) {
+    var t = p.template || {};
+    var docType = t.docType;
+    if (!DOC_TYPES[docType]) throw new AppError('書類の種類を選んでください。');
+    var facilityId = t.facilityId || ctx.facilityId;
+    Auth.assert(canManage(ctx, facilityId), facilityId === 'ALL' ? '法人共通の書式を変えられるのは本部・管理者です。' : '書式を変えられるのは主任・園長です。');
+    var fixed = ensureLocked(docType, normalizeFields(t.fields || DOC_TYPES[docType].fields));
+    var rec = {
+      facilityId: facilityId, docType: docType, name: U.str(t.name).trim() || DOC_TYPES[docType].label,
+      fields: fixed.fields, print: normalizePrint(t.print), note: U.str(t.note),
+      updatedAt: U.now(), updatedBy: ctx.email
+    };
+    var id = t.id && U.str(t.id).indexOf('builtin-') !== 0 ? t.id : '';
+    if (!id) {
+      rec.id = U.id('T');
+      rec.version = 1;
+      rec.deleted = false;
+      var hasDefault = Db.all('templates').some(function (x) { return !x.deleted && x.docType === docType && x.facilityId === facilityId && x.isDefault; });
+      rec.isDefault = t.isDefault !== undefined ? !!t.isDefault : !hasDefault;
+      Db.insert('templates', rec);
+      History.add(ctx, 'templates', rec.id, facilityId, '作成', {}, flat(rec), ['name', 'fields', 'print']);
+      Logs.op(ctx, '書式を作成', rec.id, rec.name, facilityId === 'ALL' ? '' : facilityId);
+      id = rec.id;
+    } else {
+      var before = Db.get('templates', id);
+      if (!before) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
+      Auth.assert(canManage(ctx, before.facilityId));
+      rec.version = (Number(before.version) || 1) + 1;
+      var changed = History.diff(flat(before), flat(rec)).filter(function (k) { return ['name', 'fields', 'print', 'note', 'facilityId'].indexOf(k) >= 0; });
+      Db.update('templates', id, rec);
+      if (changed.length) History.add(ctx, 'templates', id, before.facilityId, '更新', flat(before), flat(rec), changed);
+      Logs.op(ctx, '書式を更新', id, rec.name, before.facilityId === 'ALL' ? '' : before.facilityId);
+    }
+    if (t.isDefault) setDefault({ id: id }, ctx);
+    var out = get({ id: id }, ctx);
+    out.addedLocked = fixed.added;
+    return out;
+  }
+
+  function flat(t) {
+    return {
+      name: t.name, facilityId: t.facilityId, note: t.note || '',
+      fields: JSON.stringify(t.fields || []), print: JSON.stringify(t.print || {})
+    };
+  }
+
+  function setDefault(p, ctx) {
+    var t = Db.get('templates', p.id);
+    if (!t) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
+    Auth.assert(canManage(ctx, t.facilityId));
+    Db.all('templates').forEach(function (x) {
+      if (x.docType === t.docType && x.facilityId === t.facilityId && !x.deleted) {
+        var want = x.id === t.id;
+        if (!!x.isDefault !== want) Db.update('templates', x.id, { isDefault: want });
+      }
+    });
+    Db.invalidate('書式');
+    return true;
+  }
+
+  function duplicate(p, ctx) {
+    var src = p.id.indexOf('builtin-') === 0 ? builtin(p.id.slice(8)) : withDefaults(Db.get('templates', p.id));
+    var facilityId = p.facilityId || ctx.facilityId;
+    return save({ template: {
+      docType: src.docType, facilityId: facilityId, name: (p.name || src.name.replace(/（標準）$/, '') + '（' + facilityName(facilityId) + '用）'),
+      fields: src.fields, print: src.print, note: src.note, isDefault: true
+    } }, ctx);
+  }
+
+  function facilityName(id) {
+    if (id === 'ALL') return '法人共通';
+    var f = Db.get('facilities', id);
+    return f ? f.name : id;
+  }
+
+  function remove(p, ctx) {
+    var t = Db.get('templates', p.id);
+    if (!t || t.deleted) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
+    Auth.assert(canManage(ctx, t.facilityId));
+    Db.update('templates', p.id, { deleted: true, isDefault: false, updatedAt: U.now(), updatedBy: ctx.email });
+    History.add(ctx, 'templates', p.id, t.facilityId, '削除', { deleted: false }, { deleted: true }, ['deleted']);
+    Logs.op(ctx, '書式を削除', p.id, t.name, t.facilityId === 'ALL' ? '' : t.facilityId);
+    return true;
+  }
+
+  /** 印刷枠だけ保存（印刷画面の「この大きさを書式に保存」） */
+  function saveBoxes(p, ctx) {
+    var t = get({ id: p.id }, ctx);
+    if (t.builtin) throw new AppError('標準の書式は変更できません。「書式の登録」で園用の書式を作ってから保存してください。');
+    t.print.boxes = p.boxes || t.print.boxes;
+    if (p.offsetX !== undefined) t.print.offsetX = p.offsetX;
+    if (p.offsetY !== undefined) t.print.offsetY = p.offsetY;
+    return save({ template: t }, ctx);
+  }
+
+  /** 用紙の写真（背景）を保存 */
+  function saveBackground(p, ctx) {
+    var t = Db.get('templates', p.id);
+    if (!t) throw new AppError('先に書式を保存してください。');
+    Auth.assert(canManage(ctx, t.facilityId));
+    var m = /^data:([^;]+);base64,(.*)$/.exec(p.dataUrl || '');
+    if (!m) throw new AppError('画像を読み取れませんでした。');
+    var blob = Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], 'form_' + t.id + '.jpg');
+    var file = Folders.get(['書式の画像']).createFile(blob);
+    var print = normalizePrint(t.print);
+    print.bgFileId = file.getId();
+    Db.update('templates', t.id, { print: print, updatedAt: U.now(), updatedBy: ctx.email });
+    return { bgFileId: file.getId() };
+  }
+
+  function background(p, ctx) {
+    var t = get({ id: p.id }, ctx);
+    if (!t.print.bgFileId) return { dataUrl: '' };
+    try {
+      var blob = DriveApp.getFileById(t.print.bgFileId).getBlob();
+      return { dataUrl: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
+    } catch (e) {
+      return { dataUrl: '' };
+    }
+  }
+
+  /**
+   * AIで書式を読み取る：用紙の写真・PDF、または文章の説明から、項目と印刷枠の案を作る
+   */
+  function aiPropose(p, ctx) {
+    var docType = DOC_TYPES[p.docType] ? p.docType : 'custom';
+    var dt = DOC_TYPES[docType];
+    var paper = PAPERS[p.paper] ? p.paper : 'A4';
+    var orientation = p.orientation === 'landscape' ? 'landscape' : 'portrait';
+    var size = PAPERS[paper];
+    var W = orientation === 'landscape' ? size.h : size.w;
+    var H = orientation === 'landscape' ? size.w : size.h;
+    var std = dt.fields.map(function (f) {
+      return '- key: ' + f.key + ' / 名前: ' + f.label + ' / 形式: ' + f.type + (f.locked ? ' / 必須' : '') +
+        (f.rows ? ' / 行: ' + f.rows.join(',') : '') + (f.columns ? ' / 列: ' + f.columns.map(function (c) { return c.key + '(' + c.label + ')'; }).join(',') : '');
+    }).join('\n');
+    var prompt = [
+      'あなたは保育園の書類（週案簿・日誌・報告書など）の書式を読み取り、入力アプリの「項目」と「印刷する枠」に変換する担当です。',
+      'この書式は「' + dt.label + '」です。用紙は ' + paper + '・' + (orientation === 'landscape' ? '横向き' : '縦向き') + '（幅' + W + 'mm × 高さ' + H + 'mm）です。',
+      '',
+      '# アプリの標準項目',
+      std,
+      '',
+      '# やること',
+      '1. 用紙にある記入欄を、上から順に項目として並べる。標準項目と同じ意味の欄には同じ key を使い、名前（label）は用紙に書かれている言葉にする。',
+      '2. 標準項目にない欄は、新しい key（英小文字と数字）を作り、形式（text / textarea / date / select / table）を選ぶ。',
+      '3. 曜日ごとの表など、表になっている欄は table とし、rows（行の見出し）と columns（列の key と label）を書く。',
+      '4. 記入欄（文字を書く空白部分）の位置を、用紙の左上を原点として、用紙の幅・高さに対する割合（0〜100）で boxes に書く。見出しの文字の部分は含めない。',
+      '   表のセルごとに枠がある場合は、field に表の key、row に行番号（0から）、col に列の key を入れた枠を作る。表全体で1つの枠でもよい。',
+      '5. 読み取れなかった点や、確認してほしい点を notes に短く書く。',
+      p.text ? '\n# 書式についての説明（園からのメモ）\n' + p.text : '',
+      '',
+      '# 出力（JSONのみ）',
+      '{"name":"書式の名前","fields":[{"key":"","label":"","type":"","hint":"","rows":[],"columns":[{"key":"","label":""}],"options":[]}],',
+      ' "boxes":[{"field":"key","row":null,"col":null,"x":0,"y":0,"w":0,"h":0}],"notes":""}'
+    ].join('\n');
+    var files = (p.files || []).filter(function (f) { return f && f.dataUrl; });
+    var messages = [{ role: 'user', content: files.length ? Ai.contentWithFiles(prompt, files) : prompt }];
+    var model = files.length ? (Settings.get('visionModel') || Settings.get('model')) : Settings.get('model');
+    var res, data;
+    try {
+      res = Ai.chat(messages, { json: true, model: model, maxTokens: 8000 });
+      data = U.extractJson(res.text);
+    } catch (e) {
+      Logs.ai(ctx, { feature: '書式の読み取り', instruction: '用紙から書式を作る（' + dt.label + '）', input: p.text || '（画像・PDF ' + files.length + '件）', output: String(e.message || e), ok: false });
+      throw e;
+    }
+    var fields = normalizeFields(data.fields || []);
+    var fixed = ensureLocked(docType, fields);
+    var keys = {};
+    fixed.fields.forEach(function (f) { keys[f.key] = true; });
+    var boxes = (data.boxes || []).filter(function (b) { return keys[b.field]; }).map(function (b) {
+      var pct = function (v) { v = Number(v) || 0; return v <= 1 && v > 0 ? v * 100 : v; };
+      return {
+        field: b.field, row: b.row === undefined ? null : b.row, col: b.col || null,
+        x: pct(b.x) * W / 100, y: pct(b.y) * H / 100, w: pct(b.w) * W / 100, h: pct(b.h) * H / 100
+      };
+    });
+    Logs.ai(ctx, {
+      feature: '書式の読み取り', instruction: '用紙から書式を作る（' + dt.label + '・' + paper + '）',
+      input: (p.text || '') + (files.length ? '\n（画像・PDF ' + files.length + '件）' : ''),
+      output: res.text, model: res.model, tokens: res.tokens
+    });
+    return {
+      template: {
+        docType: docType, facilityId: p.facilityId || ctx.facilityId,
+        name: U.str(data.name) || dt.label, fields: fixed.fields,
+        print: normalizePrint({ paper: paper, orientation: orientation, boxes: boxes })
+      },
+      addedLocked: fixed.added,
+      notes: U.str(data.notes)
+    };
+  }
+
+  return {
+    builtin: builtin, resolve: resolve, list: list, get: get, save: save, setDefault: setDefault,
+    duplicate: duplicate, remove: remove, saveBoxes: saveBoxes, saveBackground: saveBackground,
+    background: background, aiPropose: aiPropose, normalizePrint: normalizePrint, visible: visible, slim: slim,
+    withDefaults: withDefaults, normalizeFields: normalizeFields, ensureLocked: ensureLocked
+  };
+})();

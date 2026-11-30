@@ -1,0 +1,623 @@
+<script>
+/* ===== ほいくAI 画面の土台（共通の道具・通信・音声入力・画面の切り替え） ===== */
+'use strict';
+const S = { boot: window.BOOT || {}, route: '/', params: {}, cache: {}, pending: null, dirty: false };
+
+/* ---------- アイコン（線で描くシンプルな絵） ---------- */
+const ICON_PATHS = {
+  home: 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
+  book: 'M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10M9 8h5',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M8 14h3M13 14h3M8 17h3',
+  month: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M7.5 13.5h1M11.5 13.5h1M15.5 13.5h1M7.5 16.5h1M11.5 16.5h1',
+  mail: 'M3 6h18v12H3zM3 7l9 7 9-7',
+  news: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 12.5h7M7 16h4',
+  flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
+  alert: 'M12 3.5l9.5 16.5h-19zM12 10v4.5M12 17.2v.3',
+  mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6',
+  chat: 'M4 5h16v11H10l-5 4v-4H4z',
+  search: 'M11 4a7 7 0 1 1 0 14a7 7 0 0 1 0-14zM20 20l-4.2-4.2',
+  stamp: 'M9.5 3.5h5v5.5l3 3h-11l3-3zM5 15h14v3H5zM5 21h14',
+  folder: 'M3 6h6l2 2h10v11H3z',
+  layout: 'M4 4h16v16H4zM4 10h16M10 10v10',
+  users: 'M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7zM3 20a6 6 0 0 1 12 0M15.5 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.2A6 6 0 0 1 21 20',
+  chart: 'M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6',
+  shield: 'M12 3l8 3v6c0 5-3.5 8-8 9c-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
+  settings: 'M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h11M19 17h1M17 15v4',
+  help: 'M12 21a9 9 0 1 1 0-18a9 9 0 0 1 0 18zM9.5 9.2a2.5 2.5 0 1 1 3.4 2.4c-.6.3-.9.8-.9 1.4v.6M12 16.8v.4',
+  back: 'M15 5l-7 7 7 7',
+  next: 'M9 5l7 7-7 7',
+  plus: 'M12 5v14M5 12h14',
+  print: 'M7 9V3h10v6M7 17H4v-8h16v8h-3M7 14h10v7H7z',
+  copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
+  sparkle: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
+  upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
+  camera: 'M4 7h4l2-3h4l2 3h4v12H4zM12 17a4 4 0 1 0 0-8a4 4 0 0 0 0 8z',
+  history: 'M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4M12 8v4l3 2',
+  x: 'M6 6l12 12M18 6L6 18',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  send: 'M4 12l16-8-6 16-3-7z',
+  stop: 'M7 7h10v10H7z',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  doc: 'M6 3h8l4 4v14H6zM9 13h6M9 17h6M9 9h2',
+  archive: 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
+  undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+  user: 'M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+  check: 'M4 12.5l5 5L20 6.5',
+  bulb: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.6.6 1 1.4 1 2.5h6c0-1.1.4-1.9 1-2.5A6 6 0 0 0 12 3z',
+  minutes: 'M9 4h6v3H9zM7 5.5H5V21h14V5.5h-2M8 11h8M8 15h8M8 19h5',
+  translate: 'M4 5h8M8 3v2M6 5c0 4 2 7 5 8M10.5 5c-1 4-3 7-6 8M13 21l4-9 4 9M14.4 18h5.2',
+  link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
+  external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+  grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
+  keyboard: 'M3 7h18v10H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10'
+};
+function icon(name, cls) {
+  const d = ICON_PATHS[name] || ICON_PATHS.file;
+  const sw = name === 'more' || name === 'grip' ? 3 : 1.9;
+  return `<svg class="icon ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+
+/* ---------- 書類の種類ごとの見た目 ---------- */
+const DOC_LOOK = {
+  diary: { icon: 'book', color: 'var(--c-green)' },
+  weekly: { icon: 'calendar', color: 'var(--c-teal)' },
+  monthly: { icon: 'month', color: 'var(--c-blue)' },
+  notice: { icon: 'mail', color: 'var(--c-orange)' },
+  newsletter: { icon: 'news', color: 'var(--c-pink)' },
+  event: { icon: 'flag', color: 'var(--c-purple)' },
+  incident: { icon: 'alert', color: 'var(--c-red)' },
+  minutes: { icon: 'minutes', color: 'var(--c-indigo)' },
+  custom: { icon: 'file', color: 'var(--c-brown)' }
+};
+
+/* ---------- 小さな道具 ---------- */
+const $ = (sel, el) => (el || document).querySelector(sel);
+const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function nl2br(s) { return esc(s).replace(/\n/g, '<br>'); }
+/** AIの文章の **太字**・見出し・箇条書きだけを表示用に整える（それ以外はそのまま文字として出す） */
+function mdLite(s) {
+  return String(s || '').split('\n').map(line => {
+    let h = esc(line).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    const m = /^(#{1,4})\s+(.*)$/.exec(h);
+    if (m) return `<b class="md-h">${m[2]}</b>`;
+    h = h.replace(/^\s*[-*]\s+/, '・');
+    return h;
+  }).join('\n');
+}
+const DOW = '日月火水木金土';
+function dUtc(iso) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null; }
+function fmtDate(iso, opt) {
+  const d = dUtc(iso); if (!d) return iso || '';
+  const s = (opt === 'short' ? '' : d.getUTCFullYear() + '年') + (d.getUTCMonth() + 1) + '月' + d.getUTCDate() + '日';
+  return s + '（' + DOW[d.getUTCDay()] + '）';
+}
+function fmtMd(iso) { const d = dUtc(iso); return d ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${DOW[d.getUTCDay()]}）` : (iso || ''); }
+function fmtAt(at) { if (!at) return ''; const s = String(at); return s.slice(0, 10).replace(/-/g, '/') + ' ' + s.slice(11, 16); }
+function addDays(iso, n) { const d = dUtc(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function weekStart(iso) { const d = dUtc(iso); const dow = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dow); return d.toISOString().slice(0, 10); }
+function todayIso() { return S.boot.today || new Date().toISOString().slice(0, 10); }
+function nowLocalInput() { const d = new Date(); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function uid() { return Math.random().toString(36).slice(2, 9); }
+function facName(id) { if (id === 'ALL') return '法人共通'; if (id === '本部') return '本部'; const f = (S.boot.facilities || []).find(x => x.id === id); return f ? f.name : (id || ''); }
+function className(id) { const c = (S.boot.classes || []).find(x => x.id === id); return c ? c.name : ''; }
+function classesOf(fid) { return (S.boot.classes || []).filter(c => c.facilityId === fid); }
+function docLabel(t) { return (S.boot.docTypes[t] || {}).label || t; }
+function statusChip(st) { const l = (S.boot.statuses[st] || {}).label || st; return `<span class="chip ${esc(st)}">${esc(l)}</span>`; }
+function user() { return S.boot.user || {}; }
+function can(k) { return !!(user().can || {})[k]; }
+function autosize(el) { if (!el || el.tagName !== 'TEXTAREA') return; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 2, 900) + 'px'; }
+function facilityOptions(selected, opts) {
+  opts = opts || {};
+  let h = opts.all ? `<option value="ALL" ${selected === 'ALL' ? 'selected' : ''}>法人共通（すべての園）</option>` : '';
+  if (opts.blank) h += `<option value="">${esc(opts.blank)}</option>`;
+  (S.boot.facilities || []).forEach(f => { h += `<option value="${esc(f.id)}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`; });
+  return h;
+}
+function classOptions(fid, selected, blank) {
+  let h = `<option value="">${esc(blank || 'クラスを選ぶ')}</option>`;
+  classesOf(fid).forEach(c => { h += `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}${c.age ? '（' + esc(c.age) + '）' : ''}</option>`; });
+  return h;
+}
+
+/* ---------- サーバーとの通信 ---------- */
+class AppErr extends Error { constructor(m, code) { super(m); this.code = code; } }
+function call(action, payload) {
+  return new Promise((resolve, reject) => {
+    if (!window.google || !google.script || !google.script.run) { reject(new AppErr('この画面はGoogleのWebアプリとして開いてください。')); return; }
+    google.script.run
+      .withSuccessHandler(r => {
+        let res;
+        try { res = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { reject(new AppErr('返事を読み取れませんでした。')); return; }
+        if (res && res.ok) resolve(res.data); else reject(new AppErr((res && res.error) || 'エラーが起きました。', res && res.code));
+      })
+      .withFailureHandler(e => {
+        const m = String((e && e.message) || e || '');
+        if (/NetworkError|Failed to fetch|network/i.test(m)) reject(new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK'));
+        else if (/authoriz|ScriptError|権限/i.test(m)) reject(new AppErr('ログインの確認に失敗しました。画面を開き直してください。', 'AUTH'));
+        else reject(new AppErr('通信でエラーが起きました：' + m, 'NETWORK'));
+      })
+      .api(action, payload || {});
+  });
+}
+/** 待つ表示つきで呼ぶ */
+async function run(action, payload, message) {
+  UI.loading(message || '読み込んでいます…');
+  try { return await call(action, payload); }
+  finally { UI.loading(false); }
+}
+function showError(e) {
+  console.error(e);
+  if (e && e.code === 'NO_KEY' && can('settings')) {
+    UI.alert('AIの設定がまだです', esc(e.message) + '<br><br>「アプリの設定」でAPIキーを登録してください。', [{ label: '設定を開く', primary: true, fn: () => go('/settings') }]);
+    return;
+  }
+  UI.toast((e && e.message) || String(e), true);
+}
+
+/* ---------- 画面の部品（お知らせ・確認・読み込み中） ---------- */
+const UI = {
+  toast(msg, isErr) {
+    let el = $('#toast');
+    el.className = 'toast' + (isErr ? ' err' : '');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(UI._t);
+    UI._t = setTimeout(() => { el.hidden = true; }, isErr ? 6000 : 2600);
+  },
+  loading(msg) {
+    const el = $('#overlay');
+    if (msg === false) { UI._lc = Math.max(0, (UI._lc || 1) - 1); if (!UI._lc) el.hidden = true; return; }
+    UI._lc = (UI._lc || 0) + 1;
+    $('#overlay-msg').innerHTML = esc(msg).replace(/\n/g, '<br>');
+    el.hidden = false;
+  },
+  /** モーダル。content は HTML。戻り値の close() で閉じる */
+  modal(title, content, opts) {
+    opts = opts || {};
+    const wrap = document.createElement('div');
+    wrap.className = 'modal';
+    wrap.innerHTML = `<div class="modal-box ${opts.wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="modal-head"><h2>${esc(title)}</h2><button class="btn btn-ghost btn-icon" data-close aria-label="閉じる">${icon('x')}</button></div>
+      <div class="modal-body">${content}</div></div>`;
+    document.body.appendChild(wrap);
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); opts.onClose && opts.onClose(); };
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    wrap.addEventListener('click', e => { if (e.target === wrap && !opts.sticky) close(); if (e.target.closest('[data-close]')) close(); });
+    $$('textarea', wrap).forEach(autosize);
+    const first = $('input, textarea, select', wrap);
+    if (first && opts.focus !== false && window.innerWidth > 720) setTimeout(() => first.focus(), 30);
+    return { el: wrap, close };
+  },
+  alert(title, html, buttons) {
+    const btns = (buttons || [{ label: 'OK', primary: true }]);
+    const m = UI.modal(title, `<div class="stack"><div>${html}</div><div class="btn-row end">${btns.map((b, i) => `<button class="btn ${b.primary ? 'btn-primary' : ''} ${b.danger ? 'btn-danger' : ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div></div>`);
+    $$('[data-i]', m.el).forEach(el => el.onclick = () => { m.close(); const b = btns[+el.dataset.i]; b.fn && b.fn(); });
+    return m;
+  },
+  confirm(title, html, okLabel, danger) {
+    return new Promise(res => {
+      UI.alert(title, html, [{ label: 'やめる', fn: () => res(false) }, { label: okLabel || 'OK', primary: !danger, danger: !!danger, fn: () => res(true) }]);
+    });
+  },
+  prompt(title, label, value, opts) {
+    opts = opts || {};
+    return new Promise(res => {
+      const m = UI.modal(title, `<div class="field"><label>${esc(label)}</label>${opts.multiline ? `<textarea class="input" id="pr-in" rows="4">${esc(value || '')}</textarea>` : `<input class="input" id="pr-in" value="${esc(value || '')}">`}</div>
+        <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="pr-ok">${esc(opts.ok || 'OK')}</button></div>`, { onClose: () => res(null) });
+      $('#pr-ok', m.el).onclick = () => { const v = $('#pr-in', m.el).value; m.el.remove(); res(v); };
+    });
+  },
+  /** 新しいタブで開く（埋め込みで開けないときはリンクを出す） */
+  openTab(url, label) {
+    let w = null;
+    try { w = window.open(url, '_blank'); if (w) w.opener = null; } catch (e) { w = null; }
+    if (!w) {
+      UI.alert(label || '新しいタブで開く', `下のボタンを押すと開きます。<br><br><a class="btn btn-primary" href="${esc(url)}" target="_blank" rel="noopener">${icon('external')}${esc(label || '開く')}</a>`, [{ label: '閉じる' }]);
+    }
+  },
+  copy(text) {
+    const done = () => UI.toast('コピーしました。貼り付けて使えます。');
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done).catch(() => UI.copyFallback(text, done));
+    } else UI.copyFallback(text, done);
+  },
+  copyFallback(text, done) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    if (ok) done();
+    else UI.modal('コピーできませんでした', `<p class="small muted">下の文章を長押し（右クリック）してコピーしてください。</p><textarea class="input" rows="10">${esc(text)}</textarea>`);
+  }
+};
+
+/* ---------- ファイル・写真を選ぶ ---------- */
+function pickFile(accept, opts) {
+  opts = opts || {};
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = accept || '*/*';
+    if (opts.capture) inp.setAttribute('capture', opts.capture);
+    inp.style.display = 'none';
+    document.body.appendChild(inp);
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0];
+      inp.remove();
+      if (!f) { resolve(null); return; }
+      const max = opts.maxMb || 20;
+      if (f.size > max * 1024 * 1024) { UI.toast(`ファイルが大きすぎます（${max}MBまで）。`, true); resolve(null); return; }
+      try {
+        let dataUrl = await readAsDataUrl(f);
+        if (/^image\//.test(f.type) && opts.shrink !== false) dataUrl = await shrinkImage(dataUrl, opts.maxPx || 2000);
+        resolve({ name: f.name, type: f.type || 'application/octet-stream', size: f.size, dataUrl });
+      } catch (e) { UI.toast('ファイルを読み込めませんでした。', true); resolve(null); }
+    };
+    inp.click();
+  });
+}
+function readAsDataUrl(blob) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+}
+function shrinkImage(dataUrl, maxPx) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, maxPx / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL('image/jpeg', 0.86));
+    };
+    img.onerror = () => res(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+/* ---------- 音声入力 ----------
+   1) 端末の音声認識（話しながら文字になる）
+   2) 使えないときは録音 → AIで文字起こし
+   3) どちらも使えないときは、キーボードのマイクや録音ファイルの案内 */
+const Voice = {
+  cur: null,
+  canLive() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
+  canRecord() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); },
+  toggle(target, onChange) {
+    if (Voice.cur) { Voice.stop(); return; }
+    Voice.start(target, onChange);
+  },
+  start(target, onChange) {
+    if (Voice.canLive() && !Voice._liveBroken) Voice.startLive(target, onChange);
+    else Voice.startRecord(target, onChange);
+  },
+  insert(target, text, onChange) {
+    if (!text) return;
+    const v = target.value;
+    const sep = v && !/\s$/.test(v) ? '\n' : '';
+    target.value = v + sep + text;
+    autosize(target);
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    onChange && onChange();
+  },
+  bar(label, onStop) {
+    Voice.hideBar();
+    const el = document.createElement('div');
+    el.className = 'recbar';
+    el.id = 'recbar';
+    el.innerHTML = `<span class="dot"></span><div class="live"><b>${esc(label)}</b><div id="rec-live" class="small"></div></div><span id="rec-time" class="small muted">0:00</span><button class="btn btn-danger" id="rec-stop">${icon('stop')}止める</button>`;
+    document.body.appendChild(el);
+    const t0 = Date.now();
+    Voice._timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); const tEl = $('#rec-time'); if (tEl) tEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 500);
+    $('#rec-stop', el).onclick = onStop;
+  },
+  hideBar() { clearInterval(Voice._timer); const b = $('#recbar'); if (b) b.remove(); $$('.voice-big.rec, [data-mic].rec').forEach(x => x.classList.remove('rec')); },
+  startLive(target, onChange) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const rec = new SR();
+    rec.lang = 'ja-JP'; rec.continuous = true; rec.interimResults = true;
+    const base = target.value;
+    let finals = '';
+    const state = { rec, stopping: false, mode: 'live', target, started: false };
+    Voice.cur = state;
+    const render = (interim) => {
+      const sep = base && !/\s$/.test(base) ? '\n' : '';
+      target.value = base + sep + finals + interim;
+      autosize(target);
+      const live = $('#rec-live'); if (live) live.textContent = (finals + interim).slice(-60);
+    };
+    rec.onresult = e => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) { let t = r[0].transcript.trim(); if (t && !/[。！？!?、.]$/.test(t)) t += '。'; finals += t; }
+        else interim += r[0].transcript;
+      }
+      render(interim);
+    };
+    rec.onstart = () => { state.started = true; };
+    rec.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      state.stopping = true;
+      Voice.cur = null;
+      Voice.hideBar();
+      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(e.error)) {
+        Voice._liveBroken = true;
+        if (Voice.canRecord() && S.boot.settings.useAudioAI && e.error !== 'not-allowed') Voice.startRecord(target, onChange);
+        else Voice.help(e.error);
+      }
+    };
+    rec.onend = () => {
+      if (Voice.cur === state && !state.stopping) { try { rec.start(); return; } catch (x) { /* 続けられない */ } }
+      if (Voice.cur === state) Voice.cur = null;
+      Voice.hideBar();
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      onChange && onChange();
+    };
+    try { rec.start(); } catch (e) { Voice.cur = null; Voice._liveBroken = true; Voice.startRecord(target, onChange); return; }
+    Voice.bar('聞き取っています。話し終わったら「止める」', () => Voice.stop());
+  },
+  async startRecord(target, onChange) {
+    if (!Voice.canRecord() || !S.boot.settings.useAudioAI) { Voice.help(); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { Voice.help('not-allowed'); return; }
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(m => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const chunks = [];
+    const t0 = Date.now();
+    const state = { mr, mode: 'record', target };
+    Voice.cur = state;
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      Voice.cur = null;
+      Voice.hideBar();
+      const blob = new Blob(chunks, { type: mr.mimeType || mime || 'audio/webm' });
+      if (blob.size < 2000) { UI.toast('音声が短すぎました。もう一度お試しください。', true); return; }
+      await Voice.transcribeBlob(blob, (Date.now() - t0) / 1000, target, onChange);
+    };
+    mr.start(1000);
+    Voice.bar('録音しています。止めると文字にします', () => Voice.stop());
+    setTimeout(() => { if (Voice.cur === state) Voice.stop(); }, 10 * 60 * 1000);
+  },
+  async transcribeBlob(blob, seconds, target, onChange) {
+    try {
+      const dataUrl = await readAsDataUrl(blob);
+      const res = await run('ai.transcribe', { dataUrl, seconds, facilityId: user().facilityId }, '音声を文字にしています…');
+      Voice.insert(target, res.text, onChange);
+      UI.toast('文字にしました。内容を確かめてください。');
+    } catch (e) { showError(e); }
+  },
+  stop() {
+    const c = Voice.cur;
+    if (!c) return;
+    if (c.mode === 'live') { c.stopping = true; try { c.rec.stop(); } catch (e) { /* 止まっている */ } }
+    else if (c.mode === 'record') { try { c.mr.stop(); } catch (e) { /* 止まっている */ } }
+  },
+  /** 録音ファイル（スマホの録音アプリなど）から */
+  async fromFile(target, onChange) {
+    if (!S.boot.settings.useAudioAI) { UI.toast('録音ファイルの文字起こしは、法人の設定で使えません。', true); return; }
+    const f = await pickFile('audio/*,video/mp4,.m4a,.mp3,.wav,.webm', { maxMb: 24 });
+    if (!f) return;
+    try {
+      const res = await run('ai.transcribe', { dataUrl: f.dataUrl, facilityId: user().facilityId }, '録音を文字にしています…\n長い録音は1〜2分かかります');
+      Voice.insert(target, res.text, onChange);
+      UI.toast('文字にしました。内容を確かめてください。');
+    } catch (e) { showError(e); }
+  },
+  help(err) {
+    Voice.hideBar();
+    const appUrl = (S.boot.app || {}).url;
+    UI.alert('この画面ではマイクが使えないようです', `
+      <ol class="small" style="padding-left:1.2em;line-height:1.9">
+        <li><b>キーボードのマイクボタン</b>で話して入力できます（iPhone・Androidのキーボード右下や左下にあります）。</li>
+        ${appUrl ? `<li><b>アプリを別のタブで開く</b>と、マイクが使えることがあります。<br><a class="btn btn-sm" href="${esc(appUrl)}" target="_blank" rel="noopener">${icon('external')}別のタブで開く</a></li>` : ''}
+        <li>スマホの<b>録音アプリ</b>で録音して、「録音ファイル」から読み込むこともできます。</li>
+        ${err === 'not-allowed' ? '<li>ブラウザで「マイクの使用」を許可しているか確かめてください。</li>' : ''}
+      </ol>`, [{ label: 'わかりました', primary: true }]);
+  }
+};
+
+/* ---------- 画面の切り替え ---------- */
+const ROUTES = [];
+function route(pattern, title, view, opts) { ROUTES.push(Object.assign({ pattern, title, view }, opts || {})); }
+function match(path) {
+  for (const r of ROUTES) {
+    const keys = [];
+    const re = new RegExp('^' + r.pattern.replace(/:([a-zA-Z]+)/g, (m, k) => { keys.push(k); return '([^/]+)'; }) + '$');
+    const m = re.exec(path);
+    if (m) { const params = {}; keys.forEach((k, i) => params[k] = decodeURIComponent(m[i + 1])); return { r, params }; }
+  }
+  return null;
+}
+async function go(path, opts) {
+  opts = opts || {};
+  if (S.dirty && !opts.force) {
+    const ok = await UI.confirm('保存していない内容があります', 'このまま移動すると、保存していない内容は消えます。移動しますか？', '移動する', true);
+    if (!ok) return;
+  }
+  S.dirty = false;
+  Voice.stop();
+  const t = $('#toast'); if (t && !t.classList.contains('err')) t.hidden = true;
+  render(path);
+  if (!opts.replace && window.google && google.script && google.script.history) {
+    try { google.script.history.push({ path }, {}, path === '/' ? '' : path); } catch (e) { /* 履歴なし */ }
+  }
+}
+function back() {
+  if (S.stack && S.stack.length > 1) { S.stack.pop(); const prev = S.stack.pop(); go(prev); return; }
+  go('/');
+}
+async function render(path) {
+  const m = match(path) || match('/');
+  S.route = path; S.params = m.params;
+  S.stack = S.stack || [];
+  if (S.stack[S.stack.length - 1] !== path) S.stack.push(path);
+  if (S.stack.length > 40) S.stack.shift();
+  Shell.update(m.r, path);
+  const main = $('#view');
+  main.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+  window.scrollTo(0, 0);
+  try {
+    await m.r.view(main, m.params);
+  } catch (e) {
+    main.innerHTML = `<div class="card"><h2>${icon('alert')}開けませんでした</h2><p>${esc(e.message || e)}</p><button class="btn" onclick="go('/')">ホームに戻る</button></div>`;
+    console.error(e);
+  }
+  $$('textarea', main).forEach(autosize);
+}
+function setTitle(t) { const h = $('#page-title'); if (h) h.textContent = t; }
+
+/* ---------- 共通の骨組み（サイドメニュー・下のメニュー） ---------- */
+const NAV = [
+  { group: 'つくる', items: [
+    { id: 'home', label: 'ホーム', icon: 'home', path: '/' },
+    { id: 'diary', label: '保育日誌', icon: 'book', path: '/make/diary' },
+    { id: 'weekly', label: '週案', icon: 'calendar', path: '/make/weekly' },
+    { id: 'notice', label: '保護者への連絡', icon: 'mail', path: '/make/notice' },
+    { id: 'incident', label: 'ヒヤリハット', icon: 'alert', path: '/make/incident' },
+    { id: 'consult', label: 'AIに相談', icon: 'chat', path: '/consult' }
+  ]},
+  { group: 'さがす・確認する', items: [
+    { id: 'records', label: '記録をさがす', icon: 'search', path: '/records' },
+    { id: 'review', label: '確認・承認', icon: 'stamp', path: '/review', show: () => can('approve'), badge: () => (S.boot.counts || {}).review },
+    { id: 'materials', label: '園の資料', icon: 'folder', path: '/materials' },
+    { id: 'dashboard', label: '園の状況', icon: 'chart', path: '/dashboard', show: () => can('dashboard') || can('approve') },
+    { id: 'audit', label: '利用記録の確認', icon: 'shield', path: '/audit', show: () => user().auditor }
+  ]},
+  { group: '設定', items: [
+    { id: 'templates', label: '書式の登録', icon: 'layout', path: '/templates', show: () => can('manageTemplates') },
+    { id: 'master', label: 'クラス・職員', icon: 'users', path: '/master', show: () => can('manageClasses') || can('manageUsers') },
+    { id: 'trash', label: '削除したもの', icon: 'trash', path: '/trash' },
+    { id: 'settings', label: 'アプリの設定', icon: 'settings', path: '/settings', show: () => can('settings') },
+    { id: 'help', label: '使い方', icon: 'help', path: '/help' }
+  ]}
+];
+const Shell = {
+  mount() {
+    const u = user();
+    const corp = (S.boot.app || {}).corpName;
+    document.getElementById('app').innerHTML = `
+      <div class="shell">
+        <nav class="sidebar" aria-label="メニュー">
+          <div class="side-brand"><span class="brand-mark">ほ</span><div><b>${esc(S.boot.app.name)}</b><small>${esc(corp || '')}</small></div></div>
+          <div id="side-nav"></div>
+          <div class="side-user">${icon('user')} ${esc(u.name)}<br><span class="tiny">${esc(u.roleLabel)}・${esc(['hq', 'admin'].includes(u.role) ? (u.facilities || []).length + '園を担当' : facName(u.facilityId))}</span></div>
+        </nav>
+        <div class="main">
+          <header class="topbar">
+            <button class="btn btn-ghost btn-icon" id="btn-back" aria-label="戻る">${icon('back')}</button>
+            <div class="brand" id="brand"><span class="brand-mark">ほ</span></div>
+            <h1 id="page-title"></h1>
+            <button class="btn btn-ghost btn-icon" id="btn-help" aria-label="使い方">${icon('help')}</button>
+          </header>
+          <main class="content" id="view"></main>
+        </div>
+        <nav class="bottomnav" aria-label="メニュー">
+          <button data-path="/">${icon('home')}<span>ホーム</span></button>
+          <button data-path="/consult">${icon('chat')}<span>AIに相談</span></button>
+          <button data-path="/records">${icon('search')}<span>さがす</span></button>
+          <button data-path="/menu">${icon('menu')}<span>メニュー</span></button>
+        </nav>
+      </div>`;
+    $('#btn-back').onclick = back;
+    $('#btn-help').onclick = () => go('/help');
+    $$('.bottomnav button').forEach(b => b.onclick = () => go(b.dataset.path));
+    Shell.renderSide();
+  },
+  renderSide() {
+    const el = $('#side-nav');
+    if (!el) return;
+    el.innerHTML = NAV.map(g => {
+      const items = g.items.filter(i => !i.show || i.show());
+      if (!items.length) return '';
+      return `<div class="side-group"><span>${esc(g.group)}</span>${items.map(i => {
+        const b = i.badge ? i.badge() : 0;
+        return `<button class="side-link" data-path="${esc(i.path)}" data-id="${i.id}">${icon(i.icon)}<span>${esc(i.label)}</span>${b ? `<span class="badge">${b}</span>` : ''}</button>`;
+      }).join('')}</div>`;
+    }).join('');
+    $$('.side-link', el).forEach(b => b.onclick = () => go(b.dataset.path));
+  },
+  update(r, path) {
+    setTitle(r.title || S.boot.app.name);
+    const isHome = path === '/';
+    $('#btn-back').style.display = isHome ? 'none' : '';
+    $('#brand').style.display = isHome ? '' : 'none';
+    $$('.side-link').forEach(b => b.classList.toggle('on', b.dataset.path === path || (b.dataset.path !== '/' && path.indexOf(b.dataset.path) === 0)));
+    const tab = path === '/' ? '/' : path.indexOf('/consult') === 0 ? '/consult' : (path.indexOf('/records') === 0 || path.indexOf('/record/') === 0) ? '/records' : '/menu';
+    $$('.bottomnav button').forEach(b => b.classList.toggle('on', b.dataset.path === tab && (tab !== '/menu' || path === '/menu')));
+  },
+  async refreshCounts() {
+    try { S.boot.counts = await call('home.counts'); Shell.renderSide(); } catch (e) { /* 表示だけなので無視 */ }
+  }
+};
+
+/* ---------- 起動 ---------- */
+const App = {
+  start() {
+    const b = S.boot;
+    if (b.state === 'register') return Register.render();
+    if (b.state !== 'ok') return App.message(b);
+    Shell.mount();
+    window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+    if (window.google && google.script && google.script.history) {
+      google.script.history.setChangeHandler(e => { const p = (e.state && e.state.path) || (e.location && e.location.hash) || '/'; S.dirty = false; render(p.charAt(0) === '/' ? p : '/' + p); });
+    }
+    const startAt = p => render(p && p.charAt(0) === '/' ? p : (p ? '/' + p : '/'));
+    if (window.google && google.script && google.script.url) google.script.url.getLocation(loc => startAt(loc.hash));
+    else startAt('/');
+  },
+  message(b) {
+    const msgs = {
+      nologin: ['ログインが必要です', '法人のGoogleアカウントでログインしてから、もう一度開いてください。複数のアカウントでログインしている場合は、法人のアカウントだけでログインした画面（シークレットウィンドウなど）で開くとうまくいきます。'],
+      setup: ['初期設定がまだです', '管理者が、Apps Script で「setup」を実行してください。']
+    };
+    const m = msgs[b.state] || ['開けませんでした', b.message || ''];
+    document.getElementById('app').innerHTML = `<div class="content" style="max-width:560px"><div class="card"><h2>${icon('alert')}${esc(m[0])}</h2><p>${esc(b.message || '')}</p><p class="muted">${esc(m[1])}</p></div></div>`;
+  }
+};
+
+/* ---------- まだ登録されていない人 ---------- */
+const Register = {
+  render() {
+    const b = S.boot;
+    const pending = b.code === 'PENDING';
+    const stopped = b.code === 'STOPPED';
+    document.getElementById('app').innerHTML = `
+      <div class="content" style="max-width:560px">
+        <div class="side-brand" style="padding:12px 0"><span class="brand-mark">ほ</span><div><b>${esc(b.app.name)}</b><small>保育の仕事を、AIでもっと楽に</small></div></div>
+        <div class="card">
+          ${pending ? `<h2>${icon('check')}申請を受け付けました</h2><p>園長または管理者が承認すると使えるようになります。承認されたら、この画面を開き直してください。</p>`
+          : stopped ? `<h2>${icon('alert')}利用が止められています</h2><p>${esc(b.message)}</p>`
+          : `<h2>はじめて使う方へ</h2>
+          <p class="muted small">このアカウント（${esc(b.email || '不明')}）はまだ登録されていません。必要なことを入れて、利用を申請してください。</p>
+          <div class="field"><label for="rg-name">お名前</label><input class="input" id="rg-name" autocomplete="name" placeholder="例：山田 花子"></div>
+          <div class="field"><label for="rg-fac">所属している園</label><select class="input" id="rg-fac"><option value="">選んでください</option>${(b.facilities || []).map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select></div>
+          <div class="field"><label for="rg-role">役割</label><select class="input" id="rg-role"><option value="staff">保育者</option><option value="leader">主任</option><option value="director">園長</option><option value="hq">本部・経営</option></select></div>
+          <div class="field"><label for="rg-note">ひとこと（担当クラスなど）</label><input class="input" id="rg-note" placeholder="例：りす組の担任です"></div>
+          <button class="btn btn-primary btn-lg btn-block" id="rg-send">利用を申請する</button>`}
+        </div>
+      </div>`;
+    const btn = $('#rg-send');
+    if (btn) btn.onclick = async () => {
+      try {
+        await run('register.request', { name: $('#rg-name').value, facilityId: $('#rg-fac').value, role: $('#rg-role').value, note: $('#rg-note').value }, '送っています…');
+        S.boot.code = 'PENDING';
+        Register.render();
+      } catch (e) { showError(e); }
+    };
+  }
+};
+</script>

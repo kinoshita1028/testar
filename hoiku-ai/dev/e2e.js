@@ -1,0 +1,234 @@
+/**
+ * 画面の自動確認（Playwright）
+ *   node dev/server.js を起動してから  node dev/e2e.js [出力フォルダ]
+ */
+'use strict';
+const { chromium, devices } = require('playwright');
+const path = require('path');
+const fs = require('fs');
+
+const BASE = 'http://localhost:' + (process.env.PORT || 8787);
+const OUT = process.argv[2] || path.join(__dirname, 'shots');
+fs.mkdirSync(OUT, { recursive: true });
+const U = {
+  admin: 'admin@example-hoiku.jp', hq: 'keiei@example-hoiku.jp', director: 'encho@example-hoiku.jp',
+  leader: 'shunin@example-hoiku.jp', staff: 'sensei@example-hoiku.jp', newbie: 'new@example-hoiku.jp'
+};
+const errors = [];
+let step = 0;
+
+async function open(browser, who, ctxOpts) {
+  const ctx = await browser.newContext(Object.assign({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }, ctxOpts || {}));
+  const page = await ctx.newPage();
+  page.on('pageerror', e => errors.push(`[${who}] pageerror: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error') errors.push(`[${who}] console: ${m.text()}`); });
+  page.on('dialog', d => d.accept());
+  await page.goto(`${BASE}/exec?as=${encodeURIComponent(U[who] || who)}`);
+  await page.waitForSelector('#view .tile, #view .card, .content .card', { timeout: 15000 });
+  return { ctx, page };
+}
+async function shot(page, name) {
+  step++;
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (over > 1 && !/^print/.test(name)) errors.push(`横にはみ出している（${over}px）: ${name}`);
+  const file = path.join(OUT, String(step).padStart(2, '0') + '_' + name + '.png');
+  await page.screenshot({ path: file, fullPage: true });
+  console.log('📸', path.basename(file));
+}
+async function waitIdle(page) {
+  await page.waitForFunction(() => document.getElementById('overlay').hidden, null, { timeout: 20000 });
+  await page.waitForTimeout(150);
+}
+async function nav(page, label) {
+  await page.evaluate(p => go(p, { force: true }), label);
+  await page.waitForTimeout(300);
+  await waitIdle(page);
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const phone = devices['iPhone 13'];
+  try {
+    /* 1. 先生（スマホ）：ホーム → 日誌を話して作る → 提出 */
+    let { ctx, page } = await open(browser, 'staff', phone);
+    await shot(page, 'phone_staff_home');
+    await page.click('.tile[data-path="/make/diary"]');
+    await page.waitForSelector('#mk-input');
+    await page.waitForTimeout(400);
+    await shot(page, 'phone_diary_empty');
+    await page.fill('#mk-input', '今日は天気がよくて園庭で砂遊び。はなちゃんが初めてスコップで山を作れて「みて！」と嬉しそうだった。そうくんは友だちと順番にブランコを使えた。欠席は1名で発熱。午睡はみんなよく眠れた');
+    await page.click('#mk-draft');
+    await waitIdle(page);
+    await page.waitForSelector('.filled-ai');
+    await shot(page, 'phone_diary_ai_filled');
+    const allText = await page.evaluate(() => JSON.stringify(Editor.read()));
+    if (!/はな/.test(allText) || /\[(子ども|職員)\d/.test(allText)) errors.push('名前の置き換えが元に戻っていない: ' + allText.slice(0, 200));
+    await page.click('#ac-submit');
+    await page.waitForTimeout(300);
+    const confirmBtn = page.locator('.modal button:has-text("このまま提出する")');
+    if (await confirmBtn.count()) await confirmBtn.click();
+    await waitIdle(page);
+    await page.waitForSelector('.chip.submitted');
+    await shot(page, 'phone_diary_submitted');
+    const diaryUrl = page.url();
+    const diaryId = await page.evaluate(() => E.rec.id);
+
+    /* 1b. 編集して保存 → 変更の記録から1項目だけ戻す */
+    await page.fill('[data-key="reflection"]', 'まちがえて書き換えた内容');
+    await page.click('#ac-save');
+    await waitIdle(page);
+    await page.click('#ac-more');
+    await page.click('.modal [data-a="history"]');
+    await waitIdle(page);
+    await page.waitForSelector('.modal [data-restore]');
+    await page.locator('.modal input[data-k="c.reflection"]').first().check();
+    await shot(page, 'phone_history_restore');
+    await page.locator('.modal [data-restore]').first().click();
+    await page.locator('.modal button:has-text("元に戻す")').last().click();
+    await waitIdle(page);
+    await page.waitForTimeout(500);
+    const refl = await page.inputValue('[data-key="reflection"]');
+    if (/まちがえて/.test(refl)) errors.push('項目の復元ができていない: ' + refl);
+
+    /* 1c. 保護者への連絡（コピー・やさしい日本語） */
+    await nav(page, '/make/notice');
+    await page.fill('#mk-input', '来週金曜に芋ほり遠足。汚れてもいい服と軍手とタオルを持ってきてほしい。雨なら翌週に延期');
+    await page.click('#mk-draft');
+    await waitIdle(page);
+    await page.click('#nx-easy');
+    await waitIdle(page);
+    await shot(page, 'phone_notice_easy_japanese');
+    await page.click('.modal [data-close]');
+
+    /* 1d. AIに相談（続けてやり取り） */
+    await nav(page, '/consult');
+    await shot(page, 'phone_consult_top');
+    await page.click('.starter >> nth=0');
+    await page.waitForSelector('#cs-text');
+    await page.click('#cs-send');
+    await page.waitForSelector('.msg.assistant .msg-tools', { timeout: 15000 });
+    await page.fill('#cs-text', '保護者にはどう伝えたらいい？');
+    await page.click('#cs-send');
+    await page.waitForFunction(() => document.querySelectorAll('.msg.assistant .msg-tools').length >= 2, null, { timeout: 15000 });
+    await shot(page, 'phone_consult_chat');
+
+    /* 1e. ヒヤリハット */
+    await nav(page, '/make/incident');
+    await page.fill('#mk-input', '10時半ごろ園庭で2歳の子がすべり台の階段で足をすべらせそうになった。近くの保育士が支えてけがはなし。階段が朝露でぬれていた');
+    await page.click('#mk-draft');
+    await waitIdle(page);
+    await page.click('#ac-submit');
+    await page.waitForTimeout(300);
+    if (await confirmBtn.count()) await confirmBtn.click();
+    await waitIdle(page);
+    await shot(page, 'phone_incident_submitted');
+
+    /* 1f. 印刷画面（書類として・枠に合わせて・貼り付け） */
+    const pr = await ctx.newPage();
+    pr.on('pageerror', e => errors.push('[print] ' + e.message));
+    await pr.setViewportSize({ width: 1100, height: 900 });
+    for (const mode of ['sheet', 'form', 'paste']) {
+      await pr.goto(`${BASE}/exec?page=print&id=${diaryId}&mode=${mode}`);
+      await pr.waitForTimeout(600);
+      await shot(pr, 'print_diary_' + mode);
+    }
+    await ctx.close();
+
+    /* 2. 主任（タブレット）：確認・承認、週案（先週の日誌から） */
+    ({ ctx, page } = await open(browser, 'leader', devices['iPad (gen 7)']));
+    await shot(page, 'tablet_leader_home');
+    await nav(page, '/review');
+    await shot(page, 'tablet_review_list');
+    await page.locator('.item').first().click();
+    await page.waitForSelector('#ap-ok');
+    await waitIdle(page);
+    const order = await page.evaluate(() => document.getElementById('ap-ok').getBoundingClientRect().top < document.getElementById('mk-fields').getBoundingClientRect().top);
+    if (!order) errors.push('確認のボタンが項目より下にある');
+    await shot(page, 'tablet_review_open');
+    await page.fill('#ap-comment', 'よく見ています。');
+    await page.click('#ap-ok');
+    await waitIdle(page);
+    await page.waitForSelector('.stamp');
+    await shot(page, 'tablet_approved');
+    await page.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id }; });
+    await nav(page, '/make/weekly');
+    await page.selectOption('#mk-class', { label: 'うさぎ組（2歳児）' });
+    await page.waitForTimeout(800);
+    await page.fill('#mk-input', '来週は発表会の練習が中心。先週は友だちとの関わりが増えたので、ごっこ遊びを広げたい');
+    await page.click('#mk-draft');
+    await waitIdle(page);
+    await shot(page, 'tablet_weekly_ai');
+    await page.click('#ac-save');
+    await waitIdle(page);
+    const weeklyId = await page.evaluate(() => E.rec.id);
+    const pr2 = await ctx.newPage();
+    pr2.on('pageerror', e => errors.push('[print2] ' + e.message));
+    await pr2.setViewportSize({ width: 1300, height: 950 });
+    await pr2.goto(`${BASE}/exec?page=print&id=${weeklyId}&mode=form`);
+    await pr2.waitForTimeout(600);
+    await shot(pr2, 'print_weekly_form');
+    await pr2.click('[data-on="0"]');
+    await pr2.waitForTimeout(300);
+    await shot(pr2, 'print_weekly_form_frames');
+
+    /* 2b. 書式の登録：用紙の写真から読み取る → 印刷の枠 */
+    await nav(page, '/templates');
+    await shot(page, 'tablet_templates');
+    await page.locator('[data-dup]').first().click();
+    await waitIdle(page);
+    await page.waitForSelector('#te-name');
+    await page.click('[data-tab="ai"]');
+    await page.fill('#ai-text', '上にねらい、真ん中に曜日の表、下に反省欄がある週案簿');
+    await page.click('#ai-go');
+    await waitIdle(page);
+    await page.click('#ai-use');
+    await page.waitForSelector('#pp-paperbox .pbox');
+    await page.locator('#pp-paperbox .pbox').first().click();
+    await shot(page, 'tablet_template_boxes');
+    await page.click('#te-save');
+    await waitIdle(page);
+    await ctx.close();
+
+    /* 3. 本部・経営（PC）：園の状況、利用記録の確認 */
+    ({ ctx, page } = await open(browser, 'hq', { viewport: { width: 1440, height: 900 } }));
+    await shot(page, 'pc_hq_home');
+    await nav(page, '/dashboard');
+    await page.waitForSelector('.stat-grid');
+    await page.waitForSelector('#db-ai, #db-incidents .empty');
+    await shot(page, 'pc_dashboard');
+    await nav(page, '/audit');
+    await page.waitForSelector('#au-list table');
+    await shot(page, 'pc_audit_ai');
+    await page.locator('#au-list tr.click').first().click();
+    await waitIdle(page);
+    await page.waitForSelector('.modal');
+    await shot(page, 'pc_audit_detail');
+    await page.click('.modal [data-close]');
+    await ctx.close();
+
+    /* 4. 管理者（PC）：設定、職員 */
+    ({ ctx, page } = await open(browser, 'admin', { viewport: { width: 1280, height: 860 } }));
+    await nav(page, '/settings');
+    await shot(page, 'pc_settings');
+    await nav(page, '/master/users');
+    await shot(page, 'pc_master_users');
+    await ctx.close();
+
+    /* 5. まだ登録されていない人 */
+    ({ ctx, page } = await open(browser, 'newbie', phone));
+    await shot(page, 'phone_register');
+    await page.fill('#rg-name', '新人 ゆき');
+    await page.selectOption('#rg-fac', { index: 1 });
+    await page.click('#rg-send');
+    await waitIdle(page);
+    await shot(page, 'phone_register_done');
+    await ctx.close();
+  } catch (e) {
+    errors.push('TEST FAILED: ' + (e.stack || e));
+  } finally {
+    await browser.close();
+  }
+  console.log('\n=== errors (' + errors.length + ') ===');
+  errors.forEach(e => console.log(e));
+  process.exit(errors.length ? 1 : 0);
+})();

@@ -1,0 +1,575 @@
+<script>
+/* ===== 書式の登録・クラスと職員・園の資料 ===== */
+
+/* ---------- 書式の一覧 ---------- */
+route('/templates', '書式の登録', async (el) => {
+  if (!can('manageTemplates')) { el.innerHTML = '<div class="notice warn">書式の登録は主任・園長・本部が使えます。</div>'; return; }
+  const list = await call('templates.list', {});
+  S.boot.templates = list.map(t => Object.assign({}, S.boot.templates.find(x => x.id === t.id) || {}, t));
+  const types = Object.keys(S.boot.docTypes);
+  el.innerHTML = `
+    <div class="notice" style="margin-bottom:14px">${icon('layout')}<div>今使っている週案簿・日誌などの用紙に合わせて、<b>項目の名前</b>と<b>印刷する枠の位置</b>を登録できます。用紙の写真を撮れば、AIが読み取って案を作ります。<br><span class="small">「必須」の項目は法人として必ず記録する項目です。名前は変えられますが、消すことはできません。</span></div></div>
+    <div class="btn-row" style="margin-bottom:14px"><button class="btn btn-primary" id="tp-new">${icon('plus')}新しい書式を作る</button></div>
+    ${types.map(t => {
+      const items = list.filter(x => x.docType === t);
+      return `<div class="section"><h2 class="section-title"><span class="ti" style="background:${DOC_LOOK[t].color};width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:#fff">${icon(DOC_LOOK[t].icon)}</span>${esc(docLabel(t))}</h2>
+        <div class="list">${items.length ? items.map(x => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(x.name)} <span class="chip">${esc(facName(x.facilityId))}</span>${x.isDefault ? '<span class="chip approved">いつも使う</span>' : ''}${(x.print && x.print.boxes && x.print.boxes.length) ? '<span class="chip std">印刷枠あり</span>' : ''}</div>
+          <div class="m">項目 ${x.fields.length}・更新 ${esc(fmtAt(x.updatedAt))}</div></div>
+          <div class="btn-row">${x.facilityId === 'ALL' && !can('manageCorp') ? '' : `<button class="btn btn-sm" data-edit="${esc(x.id)}">${icon('edit')}編集</button>`}
+          ${x.facilityId === 'ALL' ? `<button class="btn btn-sm" data-dup="${esc(x.id)}">${icon('copy')}園用に作る</button>` : ''}
+          ${!x.isDefault && x.facilityId !== 'ALL' ? `<button class="btn btn-sm btn-ghost" data-def="${esc(x.id)}">いつも使う</button>` : ''}</div></div>`).join('') : `<div class="item" style="cursor:default"><div class="body"><div class="m">まだ書式がありません（標準の項目で作れます）</div></div><button class="btn btn-sm" data-newtype="${t}">${icon('plus')}作る</button></div>`}</div></div>`;
+    }).join('')}`;
+  $$('[data-edit]', el).forEach(b => b.onclick = () => go('/template/' + b.dataset.edit));
+  $$('[data-def]', el).forEach(b => b.onclick = async () => { try { await run('templates.default', { id: b.dataset.def }, '設定しています…'); await refreshTemplates(); render('/templates'); } catch (e) { showError(e); } });
+  $$('[data-dup]', el).forEach(b => b.onclick = async () => {
+    const fid = await chooseFacility('どの園の書式にしますか？');
+    if (!fid) return;
+    try { const t = await run('templates.duplicate', { id: b.dataset.dup, facilityId: fid }, '書式を作っています…'); await refreshTemplates(); go('/template/' + t.id); } catch (e) { showError(e); }
+  });
+  const newTpl = async (docType) => {
+    const m = UI.modal('新しい書式を作る', `
+      <div class="field"><label>書類の種類</label><select class="input" id="nt-type">${types.map(t => `<option value="${t}" ${t === docType ? 'selected' : ''}>${esc(docLabel(t))}</option>`).join('')}</select></div>
+      <div class="field"><label>使う園</label><select class="input" id="nt-fac">${facilityOptions(user().facilityId, { all: can('manageCorp') })}</select></div>
+      <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="nt-ok">作る</button></div>`);
+    $('#nt-ok', m.el).onclick = () => {
+      const t = $('#nt-type', m.el).value, fid = $('#nt-fac', m.el).value;
+      const base = resolveTemplate(t, fid);
+      S.pending = { template: Object.assign(JSON.parse(JSON.stringify(base)), { id: '', facilityId: fid, name: docLabel(t) + '（' + facName(fid) + '）', isDefault: true }) };
+      m.close();
+      go('/template/new');
+    };
+  };
+  $('#tp-new').onclick = () => newTpl('weekly');
+  $$('[data-newtype]', el).forEach(b => b.onclick = () => newTpl(b.dataset.newtype));
+});
+
+async function refreshTemplates() {
+  const list = await call('templates.list', {});
+  S.boot.templates = list;
+}
+function chooseFacility(title) {
+  const facs = S.boot.facilities || [];
+  if (facs.length === 1) return Promise.resolve(facs[0].id);
+  return new Promise(res => {
+    const m = UI.modal(title, `<div class="field"><select class="input" id="cf-f">${facilityOptions(user().facilityId)}</select></div><div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="cf-ok">決める</button></div>`, { onClose: () => res(null) });
+    $('#cf-ok', m.el).onclick = () => { const v = $('#cf-f', m.el).value; m.el.remove(); res(v); };
+  });
+}
+
+/* ---------- 書式の編集 ---------- */
+const T = {};
+const FIELD_TYPES = { text: '1行の文字', textarea: '文章', date: '日付', datetime: '日時', month: '年月', time: '時刻', number: '数字', select: '選ぶ（選択肢）', table: '表' };
+
+route('/template/:id', '書式の編集', async (el, p) => {
+  if (p.id === 'new') {
+    const pend = S.pending || {};
+    S.pending = null;
+    if (!pend.template) { go('/templates', { replace: true }); return; }
+    T.tpl = pend.template;
+  } else {
+    T.tpl = await call('templates.get', { id: p.id });
+  }
+  T.tab = T.tab && p.id !== 'new' ? T.tab : 'fields';
+  T.sel = -1;
+  T.bg = '';
+  if (T.tpl.print && T.tpl.print.bgFileId) call('templates.bg', { id: T.tpl.id }).then(r => { T.bg = r.dataUrl; if (T.tab === 'print') TplEditor.drawPaper(); }).catch(() => {});
+  TplEditor.render(el);
+});
+
+const TplEditor = {
+  render(el) {
+    const t = T.tpl;
+    el.innerHTML = `
+      <div class="card">
+        <div class="row">
+          <div class="field" style="flex:2 1 260px"><label for="te-name">書式の名前</label><input class="input" id="te-name" value="${esc(t.name)}"></div>
+          <div class="field"><div class="label">種類・使う園</div><div style="min-height:46px;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="chip">${esc(docLabel(t.docType))}</span><span class="chip">${esc(facName(t.facilityId))}</span></div></div>
+        </div>
+        <label class="check"><input type="checkbox" id="te-def" ${t.isDefault ? 'checked' : ''}>この園でいつも使う書式にする</label>
+      </div>
+      <div class="tabs" style="margin-top:14px"><button data-tab="fields">${icon('file')}項目</button><button data-tab="print">${icon('print')}印刷の枠</button><button data-tab="ai">${icon('sparkle')}用紙の写真から読み取る</button></div>
+      <div id="te-body"></div>
+      <div class="actionbar">${t.id ? `<button class="btn" id="te-hist">${icon('history')}変更の記録</button><button class="btn btn-danger" id="te-del">${icon('trash')}削除</button>` : ''}<span class="spacer"></span><button class="btn btn-primary" id="te-save">${icon('check')}保存する</button></div>`;
+    $('#te-name').oninput = e => { T.tpl.name = e.target.value; S.dirty = true; };
+    $('#te-def').onchange = e => { T.tpl.isDefault = e.target.checked; S.dirty = true; };
+    $$('[data-tab]', el).forEach(b => b.onclick = () => { T.tab = b.dataset.tab; TplEditor.renderTab(); });
+    $('#te-save').onclick = () => TplEditor.save();
+    const h = $('#te-hist'); if (h) h.onclick = () => HistoryView.open('templates', t.id, t.name, () => render('/template/' + t.id));
+    const d = $('#te-del'); if (d) d.onclick = async () => {
+      if (!(await UI.confirm('この書式を削除しますか？', 'この書式で作った記録は消えません。「削除したもの」から元に戻せます。', '削除する', true))) return;
+      try { await run('templates.delete', { id: t.id }, '削除しています…'); await refreshTemplates(); S.dirty = false; go('/templates'); } catch (e) { showError(e); }
+    };
+    TplEditor.renderTab();
+  },
+  renderTab() {
+    $$('.tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === T.tab));
+    const body = $('#te-body');
+    if (T.tab === 'fields') TplEditor.renderFields(body);
+    else if (T.tab === 'print') TplEditor.renderPrint(body);
+    else TplEditor.renderAi(body);
+  },
+
+  /* 項目 */
+  renderFields(body) {
+    const f = T.tpl.fields;
+    body.innerHTML = `<p class="small muted">園の用紙にある欄の名前に変えたり、欄を足したりできます。並び順は入力画面と書類の印刷に使われます。</p>
+      <div class="field-list">${f.map((x, i) => `<div class="fl-item">
+        <div class="grow"><b>${esc(x.label)}</b> ${x.required ? '<span class="chip req">必須</span>' : ''}${x.locked ? '<span class="chip std">法人の標準項目</span>' : ''}<div class="tiny">${esc(FIELD_TYPES[x.type] || x.type)}${x.type === 'table' ? '（' + (x.columns || []).map(c => c.label).join('・') + (x.rows ? '／行：' + x.rows.join('・') : '') + '）' : ''}${x.type === 'select' ? '（' + (x.options || []).join('・') + '）' : ''}</div></div>
+        <button class="btn btn-sm btn-ghost" data-up="${i}" ${i ? '' : 'disabled'} aria-label="上へ">${icon('up')}</button><button class="btn btn-sm btn-ghost" data-down="${i}" ${i < f.length - 1 ? '' : 'disabled'} aria-label="下へ">${icon('down')}</button>
+        <button class="btn btn-sm" data-edit="${i}">${icon('edit')}変更</button></div>`).join('')}</div>
+      <button class="btn" id="tf-add">${icon('plus')}項目を足す</button>`;
+    $$('[data-up]', body).forEach(b => b.onclick = () => { const i = +b.dataset.up; [f[i - 1], f[i]] = [f[i], f[i - 1]]; S.dirty = true; TplEditor.renderFields(body); });
+    $$('[data-down]', body).forEach(b => b.onclick = () => { const i = +b.dataset.down; [f[i + 1], f[i]] = [f[i], f[i + 1]]; S.dirty = true; TplEditor.renderFields(body); });
+    $$('[data-edit]', body).forEach(b => b.onclick = () => TplEditor.editField(+b.dataset.edit));
+    $('#tf-add').onclick = () => { f.push({ key: 'f' + uid(), label: '新しい項目', type: 'textarea' }); S.dirty = true; TplEditor.editField(f.length - 1, true); };
+  },
+  editField(i, isNew) {
+    const x = T.tpl.fields[i];
+    const m = UI.modal(isNew ? '項目を足す' : '項目を変える', `
+      <div class="field"><label>項目の名前（用紙での呼び方）</label><input class="input" id="ef-label" value="${esc(x.label)}"></div>
+      <div class="field"><label>入力のしかた</label><select class="input" id="ef-type" ${x.locked ? 'disabled' : ''}>${Object.keys(FIELD_TYPES).map(k => `<option value="${k}" ${k === x.type ? 'selected' : ''}>${esc(FIELD_TYPES[k])}</option>`).join('')}</select>${x.locked ? '<div class="tiny">法人の標準項目のため、入力のしかたは変えられません。</div>' : ''}</div>
+      <div class="field" id="ef-opt-wrap"><label>選択肢（1行に1つ）</label><textarea class="input" id="ef-opt" rows="4">${esc((x.options || []).join('\n'))}</textarea></div>
+      <div id="ef-table-wrap"><div class="field"><label>表の列（1行に1つ）</label><textarea class="input" id="ef-cols" rows="3">${esc((x.columns || []).map(c => c.label).join('\n'))}</textarea></div>
+        <div class="field"><label>決まった行の見出し（例：月 火 水…。空欄なら行を自由に足せます）</label><input class="input" id="ef-rows" value="${esc((x.rows || []).join(' '))}"></div></div>
+      <div class="field"><label>入力のヒント（任意）</label><input class="input" id="ef-hint" value="${esc(x.hint || '')}" placeholder="例：在籍○名／出席○名"></div>
+      <div class="field"><label>AIへの書き方のお願い（任意）</label><input class="input" id="ef-ai" value="${esc(x.aiHint || '')}" placeholder="例：箇条書きで3つまで"></div>
+      <label class="check"><input type="checkbox" id="ef-req" ${x.required ? 'checked' : ''} ${x.locked ? 'disabled' : ''}>必ず書く項目にする</label>
+      <div class="btn-row end" style="margin-top:12px">${x.locked ? '<span class="tiny" style="margin-right:auto">法人の標準項目は消せません</span>' : `<button class="btn btn-danger" id="ef-del" style="margin-right:auto">${icon('trash')}この項目を消す</button>`}<button class="btn" data-close>やめる</button><button class="btn btn-primary" id="ef-ok">決める</button></div>`);
+    const sync = () => { const ty = $('#ef-type', m.el).value; $('#ef-opt-wrap', m.el).hidden = ty !== 'select'; $('#ef-table-wrap', m.el).hidden = ty !== 'table'; };
+    $('#ef-type', m.el).onchange = sync; sync();
+    const del = $('#ef-del', m.el);
+    if (del) del.onclick = () => { T.tpl.fields.splice(i, 1); T.tpl.print.boxes = (T.tpl.print.boxes || []).filter(b => b.field !== x.key); S.dirty = true; m.close(); TplEditor.renderTab(); };
+    $('#ef-ok', m.el).onclick = () => {
+      x.label = $('#ef-label', m.el).value.trim() || x.label;
+      if (!x.locked) { x.type = $('#ef-type', m.el).value; x.required = $('#ef-req', m.el).checked; }
+      x.hint = $('#ef-hint', m.el).value.trim();
+      x.aiHint = $('#ef-ai', m.el).value.trim();
+      if (x.type === 'select') x.options = $('#ef-opt', m.el).value.split('\n').map(s => s.trim()).filter(Boolean);
+      if (x.type === 'table' && !x.locked) {
+        const old = x.columns || [];
+        x.columns = $('#ef-cols', m.el).value.split('\n').map(s => s.trim()).filter(Boolean).map((lab, j) => ({ key: (old[j] && old[j].label === lab) ? old[j].key : (old.find(o => o.label === lab) || {}).key || 'c' + (j + 1), label: lab }));
+        const rows = $('#ef-rows', m.el).value.split(/[\s,、]+/).filter(Boolean);
+        x.rows = rows.length ? rows : undefined;
+      } else if (x.type === 'table' && x.locked) {
+        const labels = $('#ef-cols', m.el).value.split('\n').map(s => s.trim()).filter(Boolean);
+        x.columns = x.columns.map((c, j) => ({ key: c.key, label: labels[j] || c.label }));
+      }
+      S.dirty = true; m.close(); TplEditor.renderTab();
+    };
+  },
+
+  /* 印刷の枠 */
+  boxFieldOptions(sel) {
+    let h = '';
+    T.tpl.fields.forEach(f => {
+      const v = `${f.key}||`;
+      h += `<option value="${esc(v)}" ${sel === v ? 'selected' : ''}>${esc(f.label)}${f.type === 'table' ? '（表全体）' : ''}</option>`;
+      if (f.type === 'table' && f.rows) {
+        f.rows.forEach((r, ri) => f.columns.forEach(c => {
+          const vv = `${f.key}|${ri}|${c.key}`;
+          h += `<option value="${esc(vv)}" ${sel === vv ? 'selected' : ''}>　${esc(f.label)}：${esc(r)}・${esc(c.label)}</option>`;
+        }));
+      }
+    });
+    return h;
+  },
+  boxLabel(b) {
+    const f = T.tpl.fields.find(x => x.key === b.field);
+    if (!f) return b.field;
+    if (b.row !== null && b.row !== undefined && f.rows) return f.label + '：' + f.rows[b.row] + (b.col ? '・' + ((f.columns.find(c => c.key === b.col) || {}).label || '') : '');
+    return f.label;
+  },
+  renderPrint(body) {
+    const p = T.tpl.print = T.tpl.print || {};
+    p.boxes = p.boxes || [];
+    body.innerHTML = `
+      <p class="small muted">今使っている用紙の、文字を書く欄の位置と大きさ（mm）を登録します。枠はドラッグで動かし、右下の角で大きさを変えられます。用紙の写真を背景にすると合わせやすくなります。</p>
+      <div class="row">
+        <div class="field"><label>用紙</label><select class="input" id="pp-paper">${Object.keys(S.boot.papers).map(k => `<option ${k === p.paper ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+        <div class="field"><label>向き</label><select class="input" id="pp-or"><option value="portrait" ${p.orientation !== 'landscape' ? 'selected' : ''}>縦</option><option value="landscape" ${p.orientation === 'landscape' ? 'selected' : ''}>横</option></select></div>
+        <div class="field"><label>文字の大きさ（最大pt）</label><input class="input" type="number" step="0.5" id="pp-font" value="${esc(p.fontMax || 10.5)}"></div>
+        <div class="field"><label>位置の調整 右へ（mm）</label><input class="input" type="number" step="0.5" id="pp-ox" value="${esc(p.offsetX || 0)}"></div>
+        <div class="field"><label>位置の調整 下へ（mm）</label><input class="input" type="number" step="0.5" id="pp-oy" value="${esc(p.offsetY || 0)}"></div>
+      </div>
+      <div class="btn-row" style="margin-bottom:10px">
+        <button class="btn" id="pp-add">${icon('plus')}枠を足す</button>
+        <button class="btn" id="pp-bg">${icon('camera')}用紙の写真を背景にする</button>
+        ${T.bg ? `<button class="btn btn-ghost" id="pp-bgoff">背景を消す</button>` : ''}
+        <button class="btn" id="pp-test" ${T.tpl.id ? '' : 'disabled title="先に保存してください"'}>${icon('print')}位置合わせのテスト印刷</button>
+      </div>
+      <div class="paper-wrap"><div class="paper" id="pp-paperbox"></div></div>
+      <div id="pp-selpanel" style="margin-top:12px"></div>
+      <h3 class="section-title" style="margin-top:16px">枠の一覧</h3>
+      <div class="table-wrap"><table class="tbl"><thead><tr><th>項目</th><th>左</th><th>上</th><th>幅</th><th>高さ</th></tr></thead><tbody id="pp-list"></tbody></table></div>`;
+    const num = id => Number($(id).value) || 0;
+    $('#pp-paper').onchange = e => { p.paper = e.target.value; S.dirty = true; TplEditor.drawPaper(); };
+    $('#pp-or').onchange = e => { p.orientation = e.target.value; S.dirty = true; TplEditor.drawPaper(); };
+    $('#pp-font').onchange = () => { p.fontMax = num('#pp-font'); S.dirty = true; };
+    $('#pp-ox').onchange = () => { p.offsetX = num('#pp-ox'); S.dirty = true; };
+    $('#pp-oy').onchange = () => { p.offsetY = num('#pp-oy'); S.dirty = true; };
+    $('#pp-add').onclick = () => {
+      const used = p.boxes.map(b => b.field);
+      const f = T.tpl.fields.find(x => used.indexOf(x.key) < 0) || T.tpl.fields[0];
+      p.boxes.push({ id: 'b' + uid(), field: f.key, row: null, col: null, x: 15, y: 15, w: 80, h: 30 });
+      T.sel = p.boxes.length - 1; S.dirty = true; TplEditor.drawPaper();
+    };
+    $('#pp-bg').onclick = async () => {
+      const f = await pickFile('image/*', { maxPx: 1600 });
+      if (!f) return;
+      T.bg = f.dataUrl;
+      TplEditor.renderPrint(body);
+      if (T.tpl.id) { try { await call('templates.bg.save', { id: T.tpl.id, dataUrl: f.dataUrl }); } catch (e) { /* 背景の保存は任意 */ } }
+      else T.pendingBg = f.dataUrl;
+    };
+    const off = $('#pp-bgoff'); if (off) off.onclick = () => { T.bg = ''; T.tpl.print.bgFileId = ''; S.dirty = true; TplEditor.renderPrint(body); };
+    $('#pp-test').onclick = async () => {
+      if (S.dirty && !(await TplEditor.save(true))) return;
+      UI.openTab(`${S.boot.app.url}?page=print&template=${encodeURIComponent(T.tpl.id)}&mode=test`, 'テスト印刷を開く');
+    };
+    TplEditor.drawPaper();
+  },
+  paperSize() {
+    const p = T.tpl.print;
+    const s = S.boot.papers[p.paper] || S.boot.papers.A4;
+    return p.orientation === 'landscape' ? { w: s.h, h: s.w } : { w: s.w, h: s.h };
+  },
+  drawPaper() {
+    const box = $('#pp-paperbox');
+    if (!box) return;
+    const size = TplEditor.paperSize();
+    const avail = Math.min(($('.paper-wrap') || box.parentElement).clientWidth - 24, 900);
+    const k = avail / size.w;
+    T.k = k;
+    box.style.width = size.w * k + 'px';
+    box.style.height = size.h * k + 'px';
+    box.style.backgroundImage = T.bg ? `url(${T.bg})` : 'none';
+    box.style.opacity = '1';
+    const boxes = T.tpl.print.boxes;
+    box.innerHTML = boxes.map((b, i) => `<div class="pbox ${i === T.sel ? 'sel' : ''}" data-i="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px">${esc(TplEditor.boxLabel(b))}<span class="rz" data-rz="${i}"></span></div>`).join('');
+    $('#pp-list').innerHTML = boxes.map((b, i) => `<tr class="click" data-sel="${i}" ${i === T.sel ? 'style="background:var(--accent-soft)"' : ''}><td>${esc(TplEditor.boxLabel(b))}</td><td>${b.x}</td><td>${b.y}</td><td>${b.w}</td><td>${b.h}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">まだ枠がありません。「枠を足す」か「用紙の写真から読み取る」で作れます。</td></tr>';
+    $$('[data-sel]').forEach(tr => tr.onclick = () => { T.sel = +tr.dataset.sel; TplEditor.drawPaper(); });
+    $$('.pbox', box).forEach(el => el.addEventListener('pointerdown', TplEditor.drag));
+    TplEditor.drawSel();
+  },
+  drawSel() {
+    const panel = $('#pp-selpanel');
+    const b = T.tpl.print.boxes[T.sel];
+    if (!b) { panel.innerHTML = '<p class="tiny">枠を押すと、ここで細かく調整できます。</p>'; return; }
+    const v = `${b.field}|${b.row === null || b.row === undefined ? '' : b.row}|${b.col || ''}`;
+    panel.innerHTML = `<div class="card" style="padding:12px"><div class="row">
+      <div class="field" style="flex:2 1 220px"><label>この枠に入れる項目</label><select class="input" id="sb-field">${TplEditor.boxFieldOptions(v)}</select></div>
+      ${['x', 'y', 'w', 'h'].map(k => `<div class="field" style="flex:1 1 80px"><label>${{ x: '左から', y: '上から', w: '幅', h: '高さ' }[k]}（mm）</label><input class="input" type="number" step="0.5" data-bk="${k}" value="${b[k]}"></div>`).join('')}
+      </div><button class="btn btn-danger btn-sm" id="sb-del">${icon('trash')}この枠を消す</button></div>`;
+    $('#sb-field').onchange = e => { const [f, r, c] = e.target.value.split('|'); b.field = f; b.row = r === '' ? null : +r; b.col = c || null; S.dirty = true; TplEditor.drawPaper(); };
+    $$('[data-bk]', panel).forEach(inp => inp.onchange = () => { b[inp.dataset.bk] = Math.max(0, Number(inp.value) || 0); S.dirty = true; TplEditor.drawPaper(); });
+    $('#sb-del').onclick = () => { T.tpl.print.boxes.splice(T.sel, 1); T.sel = -1; S.dirty = true; TplEditor.drawPaper(); };
+  },
+  drag(ev) {
+    const el = ev.currentTarget;
+    const i = +el.dataset.i;
+    const b = T.tpl.print.boxes[i];
+    const resize = !!ev.target.dataset.rz;
+    T.sel = i;
+    $$('.pbox').forEach(x => x.classList.toggle('sel', x === el));
+    const k = T.k, sx = ev.clientX, sy = ev.clientY;
+    const o = { x: b.x, y: b.y, w: b.w, h: b.h };
+    const size = TplEditor.paperSize();
+    el.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+    const r1 = v => Math.round(v * 2) / 2;
+    const move = e => {
+      const dx = (e.clientX - sx) / k, dy = (e.clientY - sy) / k;
+      if (resize) { b.w = Math.max(5, r1(Math.min(o.w + dx, size.w - b.x))); b.h = Math.max(5, r1(Math.min(o.h + dy, size.h - b.y))); }
+      else { b.x = Math.max(0, r1(Math.min(o.x + dx, size.w - b.w))); b.y = Math.max(0, r1(Math.min(o.y + dy, size.h - b.h))); }
+      el.style.left = b.x * k + 'px'; el.style.top = b.y * k + 'px'; el.style.width = b.w * k + 'px'; el.style.height = b.h * k + 'px';
+    };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); S.dirty = true; TplEditor.drawPaper(); };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  },
+
+  /* 用紙の写真から読み取る */
+  renderAi(body) {
+    const p = T.tpl.print;
+    body.innerHTML = `<div class="card">
+      <h2>${icon('camera')}今使っている用紙をAIに読み取ってもらう</h2>
+      <ol class="small" style="padding-left:1.3em;line-height:1.9;margin-top:0"><li>何も書いていない用紙を、真上から、用紙全体が入るように撮ります（PDFやスキャンでもかまいません）。</li><li>用紙のサイズと向きを選んで「AIで読み取る」を押します。</li><li>読み取った項目と枠の位置を確かめて、「この内容を使う」を押します。あとから「項目」「印刷の枠」で直せます。</li></ol>
+      <div class="row"><div class="field"><label>用紙</label><select class="input" id="ai-paper">${Object.keys(S.boot.papers).map(k => `<option ${k === p.paper ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+      <div class="field"><label>向き</label><select class="input" id="ai-or"><option value="portrait" ${p.orientation !== 'landscape' ? 'selected' : ''}>縦</option><option value="landscape" ${p.orientation === 'landscape' ? 'selected' : ''}>横</option></select></div></div>
+      <div class="btn-row"><button class="btn" id="ai-photo">${icon('camera')}写真・PDFを選ぶ</button><span id="ai-file" class="small muted"></span></div>
+      <div class="field" style="margin-top:12px"><label for="ai-text">用紙についての説明（任意）</label><textarea class="input" id="ai-text" rows="3" placeholder="例：上の段にねらい、真ん中に月〜土の表、下に反省欄がある週案簿です"></textarea></div>
+      <button class="btn btn-primary btn-lg" id="ai-go">${icon('sparkle')}AIで読み取る</button>
+      <div id="ai-result" style="margin-top:14px"></div></div>`;
+    let file = null;
+    $('#ai-photo').onclick = async () => {
+      file = await pickFile('image/*,application/pdf', { maxPx: 2200, maxMb: 15 });
+      $('#ai-file').textContent = file ? file.name + ' を選びました' : '';
+    };
+    $('#ai-go').onclick = async () => {
+      const text = $('#ai-text').value;
+      if (!file && !text.trim()) { UI.toast('用紙の写真を選ぶか、説明を書いてください。', true); return; }
+      try {
+        const res = await run('templates.ai', { docType: T.tpl.docType, facilityId: T.tpl.facilityId, paper: $('#ai-paper').value, orientation: $('#ai-or').value, text, files: file ? [{ dataUrl: file.dataUrl, name: file.name }] : [] }, 'AIが用紙を読み取っています…\n1分ほどかかることがあります');
+        const r = res.template;
+        $('#ai-result').innerHTML = `<div class="notice ok">${icon('check')}<div><b>読み取りました：${esc(r.name)}</b><br>項目 ${r.fields.length}つ・印刷の枠 ${r.print.boxes.length}つ
+          ${res.addedLocked && res.addedLocked.length ? `<br>法人の標準項目のうち、用紙になかった「${res.addedLocked.map(esc).join('」「')}」を足しました（印刷は書類の形式で出せます）。` : ''}
+          ${res.notes ? `<br><span class="small">AIからのメモ：${esc(res.notes)}</span>` : ''}</div></div>
+          <div class="field-list" style="margin-top:10px">${r.fields.map(f => `<div class="fl-item"><div class="grow"><b>${esc(f.label)}</b> ${f.locked ? '<span class="chip std">標準</span>' : ''}<div class="tiny">${esc(FIELD_TYPES[f.type] || f.type)}</div></div></div>`).join('')}</div>
+          <div class="btn-row"><button class="btn btn-primary" id="ai-use">${icon('check')}この内容を使う</button></div>`;
+        $('#ai-use').onclick = () => {
+          T.tpl.fields = r.fields;
+          T.tpl.print = Object.assign({}, T.tpl.print, { paper: r.print.paper, orientation: r.print.orientation, boxes: r.print.boxes });
+          if (!T.tpl.id || /（.*）$/.test(T.tpl.name)) T.tpl.name = r.name || T.tpl.name;
+          if (file && /^data:image/.test(file.dataUrl)) { T.bg = file.dataUrl; T.pendingBg = file.dataUrl; }
+          S.dirty = true;
+          T.tab = 'print';
+          TplEditor.render($('#view'));
+          UI.toast('読み取った内容を入れました。枠の位置を確かめて保存してください。');
+        };
+      } catch (e) { showError(e); }
+    };
+  },
+
+  async save(quiet) {
+    try {
+      const res = await run('templates.save', { template: T.tpl }, '保存しています…');
+      const wasNew = !T.tpl.id;
+      T.tpl = res;
+      S.dirty = false;
+      if (T.pendingBg) { try { await call('templates.bg.save', { id: res.id, dataUrl: T.pendingBg }); } catch (e) { /* 任意 */ } T.pendingBg = null; }
+      await refreshTemplates();
+      if (res.addedLocked && res.addedLocked.length) UI.toast('法人の標準項目「' + res.addedLocked.join('」「') + '」は消せないため、戻しました。');
+      else if (!quiet) UI.toast('書式を保存しました。');
+      if (wasNew) { const path = '/template/' + res.id; S.stack[S.stack.length - 1] = path; try { google.script.history.replace({ path }, {}, path); } catch (e) { /* なし */ } }
+      TplEditor.render($('#view'));
+      return true;
+    } catch (e) { showError(e); return false; }
+  }
+};
+
+/* ---------- クラス・職員・園児・園 ---------- */
+const MASTER_TABS = [
+  { id: 'classes', label: 'クラス', show: () => can('manageClasses') },
+  { id: 'users', label: '職員', show: () => can('manageUsers') },
+  { id: 'children', label: '園児（名前の置き換え用）', show: () => can('manageChildren') },
+  { id: 'facilities', label: '園', show: () => can('manageFacilities') || user().role === 'director' }
+];
+route('/master', 'クラス・職員', async (el) => { const t = MASTER_TABS.find(x => x.show()); go('/master/' + (t ? t.id : 'classes'), { replace: true }); });
+route('/master/:tab', 'クラス・職員', async (el, p) => {
+  const tabs = MASTER_TABS.filter(t => t.show());
+  if (!tabs.length) { el.innerHTML = '<div class="notice warn">この画面は主任・園長・本部・管理者が使えます。</div>'; return; }
+  const tab = tabs.find(t => t.id === p.tab) ? p.tab : tabs[0].id;
+  const data = await call('master.load');
+  S.master = data;
+  let fid = S.masterFac || user().facilityId || (data.facilities[0] || {}).id || '';
+  const facSel = data.facilities.length > 1 && tab !== 'facilities';
+  el.innerHTML = `<div class="tabs">${tabs.map(t => `<button data-tab="${t.id}" class="${t.id === tab ? 'on' : ''}">${esc(t.label)}</button>`).join('')}</div>
+    ${facSel ? `<div class="field" style="max-width:360px"><label>園</label><select class="input" id="ms-fac">${data.facilities.map(f => `<option value="${esc(f.id)}" ${f.id === fid ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>` : ''}
+    <div id="ms-body"></div>`;
+  $$('[data-tab]', el).forEach(b => b.onclick = () => go('/master/' + b.dataset.tab, { replace: true }));
+  const fs = $('#ms-fac'); if (fs) fs.onchange = () => { S.masterFac = fs.value; Master.draw(tab, fs.value); };
+  Master.draw(tab, fid);
+});
+
+const Master = {
+  draw(tab, fid) {
+    const d = S.master;
+    const body = $('#ms-body');
+    const aiBtn = tab !== 'facilities' ? `<button class="btn" id="ms-ai">${icon('sparkle')}AIでまとめて登録</button>` : '';
+    const roleLabel = r => (S.boot.roles[r] || {}).label || r;
+    if (tab === 'classes') {
+      const rows = d.classes.filter(c => c.facilityId === fid);
+      body.innerHTML = `<div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}クラスを足す</button>${aiBtn}</div>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>クラス名</th><th>年齢</th><th>担任</th><th>人数</th><th></th></tr></thead><tbody>${rows.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.age)}</td><td>${esc(c.teachers)}</td><td>${esc(c.count)}</td><td><button class="btn btn-sm" data-e="${esc(c.id)}">${icon('edit')}変更</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">まだクラスがありません。</td></tr>'}</tbody></table></div>`;
+    } else if (tab === 'users') {
+      const rows = d.users.filter(u => u.facilityId === fid || (!u.facilityId && ['hq', 'admin'].includes(u.role)) || (u.status === 'pending' && !u.facilityId));
+      const pend = rows.filter(u => u.status === 'pending');
+      body.innerHTML = `${pend.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--accent)"><h2>${icon('user')}利用の申請（${pend.length}件）</h2>${pend.map(u => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(u.name)}</div><div class="m">${esc(u.email)}・${esc(roleLabel(u.role))}${u.note ? '・' + esc(u.note) : ''}</div></div><button class="btn btn-primary btn-sm" data-ok="${esc(u.email)}">確かめて承認</button></div>`).join('')}</div>` : ''}
+        <div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}職員を足す</button>${aiBtn}</div>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>氏名</th><th>役割</th><th>担当クラス</th><th>状態</th>${user().role === 'admin' ? '<th>利用記録の確認</th>' : ''}<th></th></tr></thead><tbody>${rows.filter(u => u.status !== 'pending').map(u => `<tr><td><b>${esc(u.name)}</b><div class="tiny">${esc(u.email)}</div></td><td>${esc(roleLabel(u.role))}</td><td>${esc((u.classIds ? String(u.classIds).split(',') : []).map(className).filter(Boolean).join('、'))}</td><td>${esc({ active: '利用中', pending: '申請中', stopped: '停止' }[u.status] || u.status)}</td>${user().role === 'admin' ? `<td>${u.auditor ? '✅ ' + esc(u.auditScope === '*' ? 'すべての園' : String(u.auditScope || '').split(',').map(facName).join('、')) : ''}</td>` : ''}<td><button class="btn btn-sm" data-e="${esc(u.email)}">${icon('edit')}変更</button></td></tr>`).join('')}</tbody></table></div>
+        ${user().role === 'admin' ? '<p class="tiny">「利用記録の確認」は、AIへの指示や相談の内容を確認できる人です。法人が指名する経営層に、担当する園の範囲で設定してください。</p>' : ''}`;
+      $$('[data-ok]', body).forEach(b => b.onclick = () => Master.editUser(d.users.find(u => u.email === b.dataset.ok), fid, true));
+    } else if (tab === 'children') {
+      const rows = d.children.filter(c => c.facilityId === fid);
+      body.innerHTML = `<div class="notice" style="margin-bottom:12px">${icon('shield')}<div class="small">登録した名前は、AIに送る前に [子ども1] のような記号に置き換えるために使います（AIには名前が送られません）。呼び名（「はなちゃん」の「はな」など）も入れておくと確実です。</div></div>
+        <div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}園児を足す</button>${aiBtn}</div>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>名前</th><th>ふりがな</th><th>呼び名</th><th>クラス</th><th></th></tr></thead><tbody>${rows.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.kana)}</td><td>${esc(c.nickname)}</td><td>${esc(className(c.classId))}</td><td><button class="btn btn-sm" data-e="${esc(c.id)}">${icon('edit')}変更</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">まだ登録がありません。</td></tr>'}</tbody></table></div>`;
+    } else {
+      body.innerHTML = `<div class="btn-row" style="margin-bottom:10px">${can('manageFacilities') ? `<button class="btn btn-primary" id="ms-add">${icon('plus')}園を足す</button>` : ''}</div>
+        <div class="list">${d.facilities.map(f => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(f.name)} <span class="chip">${esc(f.kind || '')}</span></div><div class="m">${esc(f.address || '')} ${esc(f.tel || '')}${f.director ? '・園長 ' + esc(f.director) : ''}</div>${f.policy ? `<div class="s">${esc(f.policy)}</div>` : ''}<div class="tiny">園ID：${esc(f.id)}</div></div><button class="btn btn-sm" data-e="${esc(f.id)}">${icon('edit')}変更</button></div>`).join('') || '<div class="empty">まだ園がありません。</div>'}</div>`;
+    }
+    const add = $('#ms-add'); if (add) add.onclick = () => Master.edit(tab, null, fid);
+    const ai = $('#ms-ai'); if (ai) ai.onclick = () => Master.aiImport(tab, fid);
+    $$('[data-e]', body).forEach(b => b.onclick = () => {
+      const list = d[tab];
+      const item = list.find(x => (x.id || x.email) === b.dataset.e);
+      Master.edit(tab, item, fid);
+    });
+  },
+  edit(tab, item, fid) {
+    if (tab === 'users') return Master.editUser(item, fid);
+    const defs = {
+      classes: [['name', 'クラス名', 'text', '例：ひよこ組'], ['age', '年齢', 'text', '例：0歳児'], ['teachers', '担任', 'text', '例：山田、佐藤'], ['count', '人数', 'number', ''], ['order', '並び順', 'number', '小さいほど上']],
+      children: [['name', '名前（姓と名の間に空白）', 'text', '例：山田 はな'], ['kana', 'ふりがな', 'text', '例：やまだ はな'], ['nickname', '呼び名（カンマ区切り）', 'text', '例：はなちゃん, はーちゃん'], ['classId', 'クラス', 'class', '']],
+      facilities: [['name', '園名', 'text', ''], ['kind', '種別', 'text', '例：保育園／認定こども園／小規模保育'], ['address', '住所', 'text', ''], ['tel', '電話番号', 'text', ''], ['director', '園長名', 'text', ''], ['policy', '保育方針・大切にしていること（AIが書類を作るときに参考にします）', 'textarea', ''], ['order', '並び順', 'number', '']]
+    }[tab];
+    const it = Object.assign({}, item || {});
+    const m = UI.modal((item ? '変更：' : '追加：') + ({ classes: 'クラス', children: '園児', facilities: '園' })[tab], defs.map(d => `<div class="field"><label>${esc(d[1])}</label>${d[2] === 'textarea' ? `<textarea class="input" data-f="${d[0]}" rows="4">${esc(it[d[0]] || '')}</textarea>` : d[2] === 'class' ? `<select class="input" data-f="${d[0]}">${(S.master.classes.filter(c => c.facilityId === fid)).map(c => `<option value="${esc(c.id)}" ${c.id === it.classId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : `<input class="input" type="${d[2]}" data-f="${d[0]}" value="${esc(it[d[0]] === undefined || it[d[0]] === null ? '' : it[d[0]])}" placeholder="${esc(d[3])}">`}</div>`).join('') +
+      `<div class="btn-row end">${item ? `<button class="btn" id="me-hist" style="margin-right:auto">${icon('history')}変更の記録</button><button class="btn btn-danger" id="me-del">${icon('trash')}削除</button>` : ''}<button class="btn" data-close>やめる</button><button class="btn btn-primary" id="me-ok">保存</button></div>`);
+    $('#me-ok', m.el).onclick = async () => {
+      $$('[data-f]', m.el).forEach(x => { it[x.dataset.f] = x.value; });
+      if (tab !== 'facilities') it.facilityId = it.facilityId || fid;
+      try {
+        await run({ classes: 'master.class', children: 'master.child', facilities: 'master.facility' }[tab], { item: it }, '保存しています…');
+        m.close(); UI.toast('保存しました。');
+        await Master.reloadBoot();
+        render('/master/' + tab);
+      } catch (e) { showError(e); }
+    };
+    const del = $('#me-del', m.el);
+    if (del) del.onclick = async () => {
+      if (!(await UI.confirm('削除しますか？', '「削除したもの」から元に戻せます。', '削除する', true))) return;
+      try { await run('master.delete', { kind: tab, id: item.id }, '削除しています…'); m.close(); await Master.reloadBoot(); render('/master/' + tab); } catch (e) { showError(e); }
+    };
+    const hist = $('#me-hist', m.el);
+    if (hist) hist.onclick = () => { m.close(); HistoryView.open(tab, item.id, item.name, () => render('/master/' + tab)); };
+  },
+  editUser(item, fid, approving) {
+    const it = Object.assign({ role: 'staff', status: 'active', facilityId: fid }, item || {});
+    if (approving) it.status = 'active';
+    const isAdmin = user().role === 'admin';
+    const roles = Object.keys(S.boot.roles).filter(r => isAdmin || (user().role === 'hq' ? r !== 'admin' && r !== 'hq' : ['staff', 'leader'].includes(r)));
+    const cls = S.master.classes.filter(c => c.facilityId === (it.facilityId || fid));
+    const myCls = it.classIds ? String(it.classIds).split(',') : [];
+    const m = UI.modal(approving ? '利用の申請を承認' : item ? '職員の変更' : '職員を足す', `
+      <div class="field"><label>メールアドレス（Googleアカウント）</label><input class="input" id="mu-email" value="${esc(it.email || '')}" ${item ? 'readonly' : ''} placeholder="example@your-corp.jp"></div>
+      <div class="field"><label>氏名</label><input class="input" id="mu-name" value="${esc(it.name || '')}"></div>
+      <div class="row"><div class="field"><label>役割</label><select class="input" id="mu-role">${roles.map(r => `<option value="${r}" ${r === it.role ? 'selected' : ''}>${esc(S.boot.roles[r].label)}</option>`).join('')}</select></div>
+      <div class="field"><label>所属する園</label><select class="input" id="mu-fac">${S.master.facilities.map(f => `<option value="${esc(f.id)}" ${f.id === it.facilityId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}${isAdmin ? `<option value="" ${!it.facilityId ? 'selected' : ''}>（本部・どの園にも所属しない）</option>` : ''}</select></div></div>
+      <div class="field"><div class="label">担当クラス</div>${cls.map(c => `<label class="check" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-cls="${esc(c.id)}" ${myCls.includes(c.id) ? 'checked' : ''}>${esc(c.name)}</label>`).join('') || '<span class="tiny">この園にクラスがありません</span>'}</div>
+      <div class="field"><label>状態</label><select class="input" id="mu-status"><option value="active" ${it.status === 'active' ? 'selected' : ''}>利用中</option><option value="stopped" ${it.status === 'stopped' ? 'selected' : ''}>停止（使えなくする）</option></select></div>
+      ${isAdmin ? `<div class="card" style="background:var(--surface-2);box-shadow:none"><h3 style="margin-top:0">管理者だけが設定できること</h3>
+        <div class="field"><label>担当する園（本部・経営の人）</label><select class="input" id="mu-scope"><option value="*" ${it.scope === '*' || !it.scope ? 'selected' : ''}>すべての園</option>${S.master.facilities.map(f => `<option value="${esc(f.id)}" ${it.scope === f.id ? 'selected' : ''}>${esc(f.name)}だけ</option>`).join('')}</select></div>
+        <label class="check"><input type="checkbox" id="mu-aud" ${it.auditor ? 'checked' : ''}>利用記録（AIへの指示・相談の内容）を確認できる人に指名する</label>
+        <div class="field"><label>確認できる範囲</label><select class="input" id="mu-audscope"><option value="*" ${it.auditScope === '*' ? 'selected' : ''}>すべての園</option>${S.master.facilities.map(f => `<option value="${esc(f.id)}" ${it.auditScope === f.id ? 'selected' : ''}>${esc(f.name)}だけ</option>`).join('')}</select></div></div>` : ''}
+      <div class="btn-row end" style="margin-top:12px">${item && !approving ? `<button class="btn" id="mu-hist" style="margin-right:auto">${icon('history')}変更の記録</button><button class="btn btn-danger" id="mu-del">${icon('trash')}削除</button>` : ''}<button class="btn" data-close>やめる</button><button class="btn btn-primary" id="mu-ok">${approving ? '承認する' : '保存'}</button></div>`);
+    $('#mu-ok', m.el).onclick = async () => {
+      const payload = {
+        email: $('#mu-email', m.el).value, name: $('#mu-name', m.el).value, role: $('#mu-role', m.el).value, facilityId: $('#mu-fac', m.el).value,
+        classIds: $$('[data-cls]:checked', m.el).map(c => c.dataset.cls).join(','), status: $('#mu-status', m.el).value
+      };
+      if (isAdmin) { payload.scope = $('#mu-scope', m.el).value; payload.auditor = $('#mu-aud', m.el).checked; payload.auditScope = $('#mu-audscope', m.el).value; }
+      try { await run('master.user', { item: payload }, '保存しています…'); m.close(); UI.toast(approving ? '承認しました。' : '保存しました。'); render('/master/users'); } catch (e) { showError(e); }
+    };
+    const del = $('#mu-del', m.el);
+    if (del) del.onclick = async () => {
+      if (!(await UI.confirm('この職員を削除しますか？', 'アプリが使えなくなります。「削除したもの」から元に戻せます。', '削除する', true))) return;
+      try { await run('master.delete', { kind: 'users', id: item.email }, '削除しています…'); m.close(); render('/master/users'); } catch (e) { showError(e); }
+    };
+    const hist = $('#mu-hist', m.el);
+    if (hist) hist.onclick = () => { m.close(); HistoryView.open('users', item.email, item.name, () => render('/master/users')); };
+  },
+  async reloadBoot() {
+    try { const b = await call('boot'); Object.assign(S.boot, b); } catch (e) { /* 次回開いたときに反映 */ }
+  },
+  aiImport(kind, fid) {
+    const label = { classes: 'クラス', users: '職員', children: '園児' }[kind];
+    const cols = { classes: [['name', 'クラス名'], ['age', '年齢'], ['teachers', '担任'], ['count', '人数']], users: [['name', '氏名'], ['email', 'メール'], ['role', '役割'], ['className', '担当クラス']], children: [['name', '名前'], ['kana', 'ふりがな'], ['nickname', '呼び名'], ['className', 'クラス']] }[kind];
+    const m = UI.modal(label + 'をAIでまとめて登録', `
+      <p class="small muted">名簿や一覧表の文章（Excelからコピーしたものでもかまいません）を貼り付けるか、名簿の写真・ファイルを選んでください。AIが表にまとめるので、確かめてから登録します。</p>
+      <textarea class="input" id="ai-src" rows="7" placeholder="例：\nひよこ組 0歳児 6名 担任 山田・佐藤\nりす組 1歳児 12名 担任 田中"></textarea>
+      <div class="btn-row" style="margin-top:8px"><button class="btn" id="ai-f">${icon('camera')}写真・ファイルを選ぶ</button><span class="small muted" id="ai-fn"></span></div>
+      <div class="btn-row end" style="margin-top:12px"><button class="btn btn-primary" id="ai-run">${icon('sparkle')}AIで表にする</button></div>
+      <div id="ai-prev"></div>`, { wide: true });
+    let files = [];
+    $('#ai-f', m.el).onclick = async () => {
+      const f = await pickFile('image/*,application/pdf,.csv,.txt,.xlsx,.xls', { maxMb: 10 });
+      if (!f) return;
+      if (/^image\/|pdf/.test(f.type)) { files = [{ dataUrl: f.dataUrl, name: f.name }]; $('#ai-fn', m.el).textContent = f.name; }
+      else { try { const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name }, '読み込んでいます…'); $('#ai-src', m.el).value = r.text; autosize($('#ai-src', m.el)); } catch (e) { showError(e); } }
+    };
+    $('#ai-run', m.el).onclick = async () => {
+      try {
+        const res = await run('master.ai', { kind, text: $('#ai-src', m.el).value, files, facilityId: fid }, 'AIが表にまとめています…');
+        const rows = res.rows;
+        $('#ai-prev', m.el).innerHTML = `<h3>読み取った${label}（${rows.length}件）</h3>${res.notes ? `<p class="tiny">${esc(res.notes)}</p>` : ''}
+          <div class="table-wrap"><table class="tbl"><thead><tr><th></th>${cols.map(c => `<th>${esc(c[1])}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr><td><input type="checkbox" data-row="${i}" checked></td>${cols.map(c => `<td><input class="input" style="min-height:36px;padding:4px 8px;font-size:14px" data-r="${i}" data-c="${c[0]}" value="${esc(r[c[0]] || '')}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+          <div class="btn-row end" style="margin-top:10px"><button class="btn btn-primary" id="ai-save">${icon('check')}チェックした${label}を登録する</button></div>`;
+        $('#ai-save', m.el).onclick = async () => {
+          $$('[data-r]', m.el).forEach(inp => { rows[+inp.dataset.r][inp.dataset.c] = inp.value; });
+          const pick = $$('[data-row]:checked', m.el).map(c => rows[+c.dataset.row]);
+          try {
+            const r = await run('master.bulk', { kind, rows: pick, facilityId: fid }, '登録しています…');
+            m.close();
+            UI.alert('登録しました', `${r.ok}件を登録しました。${r.errors.length ? `<br><br>登録できなかったもの：<ul>${r.errors.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`);
+            await Master.reloadBoot();
+            render('/master/' + kind);
+          } catch (e) { showError(e); }
+        };
+      } catch (e) { showError(e); }
+    };
+  }
+};
+
+/* ---------- 園の資料 ---------- */
+route('/materials', '園の資料', async (el) => {
+  el.innerHTML = `<div class="notice" style="margin-bottom:12px">${icon('folder')}<div class="small">保育方針、年間計画、行事予定、マニュアル、過去のおたよりなどを登録しておくと、書類を作るときや相談するときにAIが参考にします。</div></div>
+    <div class="filters"><input class="input" id="mt-q" type="search" placeholder="ことばで探す"><select class="input" id="mt-cat"><option value="">すべての分類</option>${S.boot.materialCategories.map(c => `<option>${esc(c)}</option>`).join('')}</select><button class="btn btn-primary" id="mt-add">${icon('plus')}資料を登録</button></div>
+    <div id="mt-list" class="list"></div>`;
+  const load = async () => {
+    const box = $('#mt-list');
+    try {
+      const list = await call('materials.list', { q: $('#mt-q').value, category: $('#mt-cat').value });
+      box.innerHTML = list.length ? list.map(x => `<button class="item" data-id="${esc(x.id)}"><span class="ti" style="background:var(--c-brown)">${icon('folder')}</span><div class="body"><div class="t">${esc(x.title)} <span class="chip">${esc(x.category)}</span>${x.facilityId === 'ALL' ? '<span class="chip std">法人共通</span>' : ''}</div><div class="s">${esc(x.summary || '')}</div><div class="m">${esc(facName(x.facilityId))}・${x.length}字・${esc(fmtAt(x.updatedAt))}</div></div></button>`).join('') : `<div class="empty">${icon('folder')}<p>まだ資料がありません。</p></div>`;
+      $$('[data-id]', box).forEach(b => b.onclick = () => Materials.open(b.dataset.id, load));
+    } catch (e) { box.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`; }
+  };
+  $('#mt-q').oninput = debounce(load, 400);
+  $('#mt-cat').onchange = load;
+  $('#mt-add').onclick = () => Materials.edit(null, load);
+  load();
+});
+const Materials = {
+  async open(id, after) {
+    try {
+      const m0 = await run('materials.get', { id }, '開いています…');
+      const m = UI.modal(m0.title, `<div class="btn-row" style="margin-bottom:8px"><span class="chip">${esc(m0.category)}</span><span class="chip">${esc(facName(m0.facilityId))}</span></div>
+        ${m0.summary ? `<div class="notice small" style="margin-bottom:10px">${icon('sparkle')}<div>${esc(m0.summary)}</div></div>` : ''}
+        <div class="prewrap small" style="max-height:50vh;overflow:auto;background:var(--surface-2);padding:12px;border-radius:10px">${esc(m0.text)}</div>
+        <div class="btn-row end" style="margin-top:12px"><button class="btn" id="mo-copy">${icon('copy')}コピー</button><button class="btn" id="mo-use">${icon('chat')}この資料について相談</button>${m0.canEdit ? `<button class="btn" id="mo-hist">${icon('history')}変更の記録</button><button class="btn btn-danger" id="mo-del">${icon('trash')}削除</button><button class="btn btn-primary" id="mo-edit">${icon('edit')}変更</button>` : ''}</div>`, { wide: true });
+      $('#mo-copy', m.el).onclick = () => UI.copy(m0.text);
+      $('#mo-use', m.el).onclick = () => { m.close(); S.pending = { consultText: '「' + m0.title + '」の資料について相談です。\n\n' }; go('/consult/new'); };
+      const ed = $('#mo-edit', m.el); if (ed) ed.onclick = () => { m.close(); Materials.edit(m0, after); };
+      const hs = $('#mo-hist', m.el); if (hs) hs.onclick = () => { m.close(); HistoryView.open('materials', m0.id, m0.title, after); };
+      const dl = $('#mo-del', m.el); if (dl) dl.onclick = async () => {
+        if (!(await UI.confirm('この資料を削除しますか？', '「削除したもの」から元に戻せます。', '削除する', true))) return;
+        try { await run('materials.delete', { id: m0.id }, '削除しています…'); m.close(); after && after(); } catch (e) { showError(e); }
+      };
+    } catch (e) { showError(e); }
+  },
+  edit(item, after) {
+    const it = Object.assign({ category: S.boot.materialCategories[0], facilityId: user().facilityId }, item || {});
+    const m = UI.modal(item ? '資料の変更' : '資料を登録', `
+      <div class="field"><label>タイトル</label><input class="input" id="me-title" value="${esc(it.title || '')}" placeholder="例：2026年度 年間行事予定"></div>
+      <div class="row"><div class="field"><label>分類</label><select class="input" id="me-cat">${S.boot.materialCategories.map(c => `<option ${c === it.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      <div class="field"><label>どの園の資料</label><select class="input" id="me-fac">${facilityOptions(it.facilityId, { all: can('manageCorp') })}</select></div></div>
+      <div class="field"><label>内容</label><textarea class="input" id="me-text" rows="10" placeholder="文章を貼り付けるか、下のボタンでファイル・写真から読み込みます">${esc(it.text || '')}</textarea>
+        <div class="btn-row" style="margin-top:6px"><button class="btn btn-sm" id="me-file">${icon('camera')}ファイル・写真から読み込む</button><button class="btn btn-sm" id="me-mic" data-mic>${icon('mic')}話して入力</button></div></div>
+      <div class="field"><label>タグ（任意・検索用）</label><input class="input" id="me-tags" value="${esc(it.tags || '')}" placeholder="例：運動会, 安全"></div>
+      <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="me-ok">${icon('check')}保存</button></div>`, { wide: true });
+    const ta = $('#me-text', m.el);
+    $('#me-file', m.el).onclick = async () => {
+      const f = await pickFile('image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv', { maxMb: 15 });
+      if (!f) return;
+      try { const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, purpose: '園の資料として登録' }, 'ファイルを読み込んでいます…'); ta.value = (ta.value ? ta.value + '\n\n' : '') + r.text; autosize(ta); if (!$('#me-title', m.el).value) $('#me-title', m.el).value = f.name.replace(/\.[^.]+$/, ''); } catch (e) { showError(e); }
+    };
+    $('#me-mic', m.el).onclick = () => Voice.toggle(ta);
+    $('#me-ok', m.el).onclick = async () => {
+      const payload = Object.assign({}, it, { title: $('#me-title', m.el).value, category: $('#me-cat', m.el).value, facilityId: $('#me-fac', m.el).value, text: ta.value, tags: $('#me-tags', m.el).value });
+      if (item && item.text !== ta.value) payload.summary = '';
+      try { await run('materials.save', { item: payload }, '保存しています（AIが要約を作ります）…'); m.close(); UI.toast('保存しました。'); after && after(); } catch (e) { showError(e); }
+    };
+  }
+};
+</script>

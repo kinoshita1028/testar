@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="format-detection" content="telephone=no">
+<title>ほいくAI</title>
+<?!= include_('styles') ?>
+</head>
+<body>
+<div id="app"></div>
+<div id="overlay" class="overlay" hidden><div class="loading-box" role="status" aria-live="polite"><div class="spinner"></div><div id="overlay-msg"></div></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script>window.BOOT = <?!= bootJson ?>;</script>
+<?!= include_('js_core') ?>
+<?!= include_('js_home') ?>
+<?!= include_('js_editor') ?>
+<?!= include_('js_consult') ?>
+<?!= include_('js_manage') ?>
+<?!= include_('js_admin') ?>
+<script>App.start();</script>
+</body>
+</html>

@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>印刷</title>
+<style id="page-style"></style>
+<style>
+:root { --ink: #222; --line: #666; --soft: #f3f1ec; --pri: #23766a; --warn: #b8423a; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #e9e6df; color: var(--ink); font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "BIZ UDPGothic", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.toolbar { position: sticky; top: 0; z-index: 10; background: #fff; border-bottom: 1px solid #ddd; padding: 10px 14px; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+.toolbar h1 { font-size: 16px; margin: 0 0 8px; }
+.tb-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 6px; }
+.seg { display: inline-flex; border: 1px solid #bbb; border-radius: 10px; overflow: hidden; flex-wrap: wrap; }
+.seg button { border: 0; background: #fff; padding: 8px 12px; font: inherit; font-weight: 700; cursor: pointer; color: #555; min-height: 40px; }
+.seg button + button { border-left: 1px solid #ddd; }
+.seg button.on { background: var(--pri); color: #fff; }
+.tb-row label { display: inline-flex; align-items: center; gap: 6px; }
+.tb-row input[type=number] { width: 70px; padding: 6px; font: inherit; border: 1px solid #bbb; border-radius: 8px; }
+.tb-row select { padding: 6px; font: inherit; border: 1px solid #bbb; border-radius: 8px; }
+.btn { border: 1px solid #bbb; background: #fff; border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 700; cursor: pointer; min-height: 40px; }
+.btn.pri { background: var(--pri); border-color: var(--pri); color: #fff; font-size: 16px; padding: 9px 20px; }
+.hint { color: #666; font-size: 12.5px; }
+.warns { margin-top: 8px; background: #fbe8e6; color: var(--warn); border-radius: 10px; padding: 8px 12px; font-size: 13.5px; }
+.warns:empty { display: none; }
+.paste-list { margin-top: 8px; display: grid; gap: 4px 14px; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); max-height: 30vh; overflow: auto; }
+.paste-list label { gap: 4px; font-size: 13.5px; }
+.paste-list input[type=number] { width: 60px; }
+.pages { padding: 16px 0 40px; }
+.page { position: relative; background: #fff; margin: 0 auto 12px; box-shadow: 0 2px 12px rgba(0,0,0,.18); overflow: hidden; }
+/* 書類として（流し込み） */
+.sheet { background: #fff; margin: 0 auto; box-shadow: 0 2px 12px rgba(0,0,0,.18); font-size: 10.5pt; line-height: 1.6; }
+.sheet h1 { font-size: 17pt; margin: 0; }
+.doc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 4mm; }
+.doc-meta { font-size: 9.5pt; color: #444; margin-top: 2mm; }
+.stamps { border-collapse: collapse; font-size: 8pt; }
+.stamps th { border: 0.3mm solid var(--line); padding: 0.5mm 2mm; font-weight: 500; background: #f6f6f6; min-width: 17mm; }
+.stamps td { border: 0.3mm solid var(--line); height: 15mm; text-align: center; vertical-align: middle; }
+.stamp-mark { display: inline-block; border: 0.5mm solid #c4453c; color: #c4453c; border-radius: 50%; width: 13mm; height: 13mm; font-size: 7pt; line-height: 1.15; padding-top: 2.6mm; font-weight: 700; }
+table.ft { width: 100%; border-collapse: collapse; }
+table.ft > tbody > tr > th { width: 26mm; background: #f6f6f6; text-align: left; font-weight: 700; font-size: 9.5pt; vertical-align: top; }
+table.ft > tbody > tr > th, table.ft > tbody > tr > td { border: 0.3mm solid var(--line); padding: 1.6mm 2.4mm; white-space: pre-wrap; word-break: break-word; vertical-align: top; }
+table.inner { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+table.inner th, table.inner td { border: 0.25mm solid #999; padding: 1mm 1.6mm; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
+table.inner th { background: #f6f6f6; font-weight: 700; }
+table.inner td.rh { width: 9mm; text-align: center; font-weight: 700; background: #fafafa; }
+.letter .date { text-align: right; }
+.letter .from { text-align: right; margin: 2mm 0 6mm; }
+.letter .subject { text-align: center; font-size: 15pt; font-weight: 700; margin: 6mm 0; }
+.letter .body { white-space: pre-wrap; font-size: 11pt; line-height: 1.85; }
+.letter .box { border: 0.3mm solid var(--line); padding: 2mm 3mm; margin-top: 5mm; white-space: pre-wrap; }
+.nl-banner { border: 0.6mm solid #c25483; border-radius: 4mm; padding: 4mm 6mm; display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 5mm; background: #fdf1f6; }
+.nl-banner .t { font-size: 22pt; font-weight: 800; color: #a3416c; }
+.nl-sec { break-inside: avoid; margin-bottom: 4mm; }
+.nl-sec h2 { font-size: 12pt; margin: 0 0 1.5mm; padding: 0.8mm 3mm; background: #f3f1ec; border-left: 1.6mm solid #c25483; }
+.nl-sec .tx { white-space: pre-wrap; font-size: 10.5pt; line-height: 1.75; }
+.nl-cols { column-count: 2; column-gap: 7mm; }
+/* 枠に合わせて */
+.fbox { position: absolute; overflow: hidden; }
+.fbox.frame { outline: 0.25mm solid #888; }
+.fbox .lbl { position: absolute; left: 0.6mm; top: 0.3mm; font-size: 6pt; color: #777; line-height: 1; }
+.fbox .tx { position: absolute; inset: 0.8mm; white-space: pre-wrap; word-break: break-word; line-height: 1.32; overflow: hidden; }
+.fbox.haslbl .tx { top: 3mm; }
+.fbox.over { box-shadow: 0 0 0 0.6mm var(--warn) inset; }
+.fbox table.inner { height: 100%; font-size: inherit; }
+.cut { position: absolute; outline: 0.25mm dashed #555; outline-offset: 0; }
+.cut .cap { position: absolute; left: 0; top: -3.6mm; font-size: 6.5pt; color: #666; white-space: nowrap; }
+.grid-line { position: absolute; background: rgba(53,103,181,.25); }
+.ruler-n { position: absolute; font-size: 5.5pt; color: #3567b5; }
+.tbox { position: absolute; outline: 0.3mm solid #3567b5; background: rgba(53,103,181,.06); font-size: 7pt; color: #1d3f78; padding: 0.5mm 1mm; overflow: hidden; }
+.cross { position: absolute; width: 8mm; height: 8mm; }
+.cross::before, .cross::after { content: ""; position: absolute; background: #000; }
+.cross::before { left: 50%; top: 0; bottom: 0; width: 0.2mm; }
+.cross::after { top: 50%; left: 0; right: 0; height: 0.2mm; }
+@media print {
+  body { background: #fff; }
+  .toolbar { display: none !important; }
+  .pages { padding: 0; }
+  .page, .sheet { box-shadow: none; margin: 0; }
+  .sheet { padding: 0 !important; width: auto !important; }
+  .page { page-break-after: always; break-after: page; }
+  .page:last-child { page-break-after: auto; break-after: auto; }
+  .fbox.over { box-shadow: none; }
+}
+@media screen and (max-width: 820px) { .pages { overflow-x: auto; padding-left: 8px; padding-right: 8px; } }
+</style>
+</head>
+<body>
+<div class="toolbar" id="toolbar"></div>
+<div class="pages" id="pages"></div>
+<script>window.DATA = <?!= dataJson ?>;</script>
+<script>
+'use strict';
+const D = window.DATA;
+const R = D.record || null;
+const TPL = D.template;
+const P = TPL.print || {};
+const st = {
+  mode: D.mode === 'test' ? 'test' : (['sheet', 'form', 'paste'].indexOf(D.mode) >= 0 ? D.mode : 'sheet'),
+  onForm: true,               // 用紙に直接（枠線・項目名なし）
+  ox: Number(P.offsetX) || 0, oy: Number(P.offsetY) || 0,
+  fontMax: Number(P.fontMax) || 10.5, fontMin: Number(P.fontMin) || 6,
+  sheetFont: 10.5,
+  pasteSel: {}, pasteSize: {}, pasteLabels: true,
+  grid: true
+};
+const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = s => document.querySelector(s);
+const DOW = '日月火水木金土';
+function dateJa(v) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); if (!m) return v || ''; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return `${+m[1]}年${+m[2]}月${+m[3]}日（${DOW[d.getUTCDay()]}）`; }
+function val(f, v) {
+  if (v === undefined || v === null) return '';
+  if (f.type === 'date') return dateJa(v);
+  if (f.type === 'datetime') return v ? dateJa(String(v).slice(0, 10)) + ' ' + String(v).slice(11, 16) : '';
+  if (f.type === 'month') return String(v).replace(/^(\d{4})-(\d{2}).*$/, (a, y, m) => `${y}年${+m}月`);
+  if (f.type === 'weekStart') return v;
+  return String(v);
+}
+function weekLabel(v) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); if (!m) return v || ''; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); const e = new Date(d); e.setUTCDate(e.getUTCDate() + 5); return `${+m[2]}月${+m[3]}日（月）〜${e.getUTCMonth() + 1}月${e.getUTCDate()}日（土）`; }
+function fieldText(f, c) {
+  const v = c[f.key];
+  if (f.key === 'weekStart') return weekLabel(v);
+  return val(f, v);
+}
+function innerTable(f, rows) {
+  rows = Array.isArray(rows) ? rows : [];
+  const fixed = !!(f.rows && f.rows.length);
+  if (!rows.length && !fixed) return '';
+  const data = fixed ? f.rows.map((r, i) => Object.assign({ row: r }, rows[i] || {})) : rows;
+  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${f.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${f.columns.map(c => `<td>${esc(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+function paperSize(name, orientation) {
+  const s = D.papers[name] || D.papers.A4;
+  return orientation === 'landscape' ? { w: s.h, h: s.w } : { w: s.w, h: s.h };
+}
+function setPage(w, h, margin) {
+  $('#page-style').textContent = `@page { size: ${w}mm ${h}mm; margin: ${margin || 0}; }`;
+}
+/** 枠に入るまで文字を小さくする */
+function fit(el, max, min) {
+  let size = max;
+  el.style.fontSize = size + 'pt';
+  let guard = 0;
+  while ((el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) && size > min && guard++ < 80) {
+    size = Math.round((size - 0.25) * 100) / 100;
+    el.style.fontSize = size + 'pt';
+  }
+  return el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1;
+}
+
+/* ---------- 書類として ---------- */
+function stampsHtml() {
+  const labels = (P.stamps && P.stamps.length) ? P.stamps : ['園長', '主任', '担任'];
+  const ap = (R && R.approvals || []).filter(a => a.type === 'approve');
+  const cell = lab => {
+    let who = null;
+    if (/園長/.test(lab)) who = ap.filter(a => a.role === 'director' || a.role === 'admin').slice(-1)[0];
+    else if (/主任/.test(lab)) who = ap.filter(a => a.role === 'leader').slice(-1)[0];
+    else if (/担任|記録|作成/.test(lab) && R && (R.status === 'submitted' || R.status === 'approved')) who = { name: R.createdByName, at: R.updatedAt };
+    if (!who) return '<td></td>';
+    const n = String(who.name || '').split(/\s|　/)[0];
+    return `<td><span class="stamp-mark">${esc(n.slice(0, 4))}<br>${esc(String(who.at || '').slice(5, 10).replace('-', '/'))}</span></td>`;
+  };
+  return `<table class="stamps"><tr>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${labels.map(cell).join('')}</tr></table>`;
+}
+function renderSheet() {
+  const style = D.printStyle;
+  const c = R.content || {};
+  const fields = TPL.fields;
+  const land = R.docType === 'weekly';
+  const size = paperSize('A4', land ? 'landscape' : 'portrait');
+  setPage(size.w, size.h, '11mm 12mm');
+  let h = '';
+  if (style === 'letter') {
+    const fac = D.facility || {};
+    const used = ['date', 'audience', 'subject', 'body', 'deadline', 'contact', 'kind'];
+    h = `<div class="letter"><div class="date">${esc(dateJa(c.date))}</div><div>${esc(c.audience || '')}</div>
+      <div class="from">${esc(fac.name || '')}${fac.director ? '<br>園長　' + esc(fac.director) : ''}</div>
+      <div class="subject">${esc(c.subject || R.title)}</div><div class="body">${esc(c.body || '')}</div>
+      ${c.deadline ? `<div class="box"><b>締切・期日：</b>${esc(c.deadline)}</div>` : ''}
+      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => `<div class="box"><b>${esc(f.label)}：</b>${f.type === 'table' ? innerTable(f, c[f.key]) : esc(val(f, c[f.key]))}</div>`).join('')}
+      ${c.contact ? `<div style="text-align:right;margin-top:8mm">お問い合わせ：${esc(c.contact)}</div>` : ''}</div>`;
+  } else if (style === 'newsletter') {
+    const fac = D.facility || {};
+    const used = ['issueDate', 'volume', 'title', 'greeting', 'schedule', 'classes', 'closing'];
+    const sec = (title, inner) => inner ? `<div class="nl-sec"><h2>${esc(title)}</h2>${inner}</div>` : '';
+    const lab = k => (fields.find(f => f.key === k) || {}).label || k;
+    h = `<div class="nl-banner"><div><div class="t">${esc(c.title || 'えんだより')}</div><div>${esc(c.volume || '')}</div></div><div style="text-align:right">${esc(fac.name || '')}<br>${esc(dateJa(c.issueDate))}</div></div>
+      ${c.greeting ? `<div class="nl-sec"><div class="tx">${esc(c.greeting)}</div></div>` : ''}
+      ${sec(lab('schedule'), innerTable(fields.find(f => f.key === 'schedule') || { columns: [{ key: 'date', label: '日にち' }, { key: 'event', label: '行事' }] }, c.schedule))}
+      <div class="nl-cols">${(Array.isArray(c.classes) ? c.classes : []).filter(r => r.text).map(r => sec(r.class, `<div class="tx">${esc(r.text)}</div>`)).join('')}
+      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => sec(f.label, f.type === 'table' ? innerTable(f, c[f.key]) : `<div class="tx">${esc(val(f, c[f.key]))}</div>`)).join('')}</div>
+      ${c.closing ? `<div class="nl-sec" style="margin-top:4mm"><div class="tx">${esc(c.closing)}</div></div>` : ''}`;
+  } else {
+    const fac = D.facility || {};
+    const meta = [fac.name, D.className, R.createdByName ? '記入：' + R.createdByName : ''].filter(Boolean).join('　');
+    h = `<div class="doc-head"><div><h1>${esc(D.docLabel)}</h1><div class="doc-meta">${esc(R.title)}<br>${esc(meta)}</div></div>${stampsHtml()}</div>
+      <table class="ft"><tbody>${fields.map(f => {
+        if (f.type === 'table') return `<tr><th>${esc(f.label)}</th><td style="padding:1mm">${innerTable(f, c[f.key]) || ''}</td></tr>`;
+        return `<tr><th>${esc(f.label)}</th><td>${esc(fieldText(f, c))}</td></tr>`;
+      }).join('')}</tbody></table>
+      ${(R.approvals || []).filter(a => a.comment).map(a => `<div style="margin-top:3mm;font-size:9.5pt"><b>${esc(a.roleLabel)}（${esc(a.name)}）より：</b>${esc(a.comment)}</div>`).join('')}`;
+  }
+  const inner = size.w - 24;
+  $('#pages').innerHTML = `<div class="sheet" style="width:${size.w}mm;padding:11mm 12mm;font-size:${st.sheetFont}pt"><div style="width:${inner}mm">${h}</div></div>`;
+  $('#warns').innerHTML = '';
+}
+
+/* ---------- 用紙の枠に合わせて ---------- */
+function boxContent(b, c) {
+  const f = TPL.fields.find(x => x.key === b.field);
+  if (!f) return { html: '', label: b.field };
+  if (f.type === 'table') {
+    if (b.row !== null && b.row !== undefined) {
+      const rows = Array.isArray(c[f.key]) ? c[f.key] : [];
+      const r = rows[b.row] || {};
+      const col = b.col ? [b.col] : f.columns.map(x => x.key);
+      const txt = col.map(k => r[k] || '').filter(Boolean).join('\n');
+      return { html: esc(txt), label: f.label + '：' + ((f.rows || [])[b.row] || '') + (b.col ? '・' + ((f.columns.find(x => x.key === b.col) || {}).label || '') : ''), table: false };
+    }
+    return { html: innerTable(f, c[f.key]), label: f.label, table: true };
+  }
+  return { html: esc(fieldText(f, c)), label: f.label };
+}
+function renderForm() {
+  const size = paperSize(P.paper, P.orientation);
+  setPage(size.w, size.h, '0');
+  const c = R ? R.content || {} : {};
+  const showFrame = !st.onForm, showLabel = !st.onForm;
+  const boxes = P.boxes || [];
+  $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${boxes.map((b, i) => {
+    const bc = boxContent(b, c);
+    return `<div class="fbox ${showFrame ? 'frame' : ''} ${showLabel ? 'haslbl' : ''}" data-i="${i}" style="left:${b.x + st.ox}mm;top:${b.y + st.oy}mm;width:${b.w}mm;height:${b.h}mm">${showLabel ? `<span class="lbl">${esc(bc.label)}</span>` : ''}<div class="tx">${bc.html}</div></div>`;
+  }).join('')}</div>`;
+  const warns = [];
+  document.querySelectorAll('.fbox').forEach(el => {
+    const b = boxes[+el.dataset.i];
+    const ok = fit(el.querySelector('.tx'), b.fontMax || st.fontMax, st.fontMin);
+    if (!ok) { el.classList.add('over'); warns.push(boxContent(b, c).label); }
+  });
+  $('#warns').innerHTML = warns.length ? `⚠ 文字を小さくしても入りきらない枠があります：<b>${warns.map(esc).join('、')}</b>。アプリに戻って、その項目の「枠に収まるよう短く」を使ってください。` : '';
+}
+
+/* ---------- 枠ごとに切り取って貼る ---------- */
+function pasteItems() {
+  const items = [];
+  TPL.fields.forEach(f => {
+    if (f.type === 'date' || f.type === 'datetime' || f.type === 'month' || f.type === 'select') return;
+    const box = (P.boxes || []).find(b => b.field === f.key && (b.row === null || b.row === undefined));
+    items.push({ key: f.key, f, w: box ? box.w : (f.type === 'table' ? 180 : f.type === 'text' ? 80 : 120), h: box ? box.h : (f.type === 'table' ? 80 : f.type === 'text' ? 10 : 40), hasBox: !!box });
+  });
+  return items;
+}
+function renderPasteList() {
+  const c = R.content || {};
+  const items = pasteItems();
+  if (!Object.keys(st.pasteSel).length) items.forEach(it => { const v = c[it.key]; st.pasteSel[it.key] = Array.isArray(v) ? v.some(r => Object.keys(r).some(k => k !== 'row' && r[k])) : !!String(v || '').trim(); });
+  items.forEach(it => { if (!st.pasteSize[it.key]) st.pasteSize[it.key] = { w: it.w, h: it.h }; });
+  $('#paste-list').innerHTML = items.map(it => `<label><input type="checkbox" data-ps="${it.key}" ${st.pasteSel[it.key] ? 'checked' : ''}><b style="min-width:7em">${esc(it.f.label)}</b> 幅<input type="number" step="0.5" data-pw="${it.key}" value="${st.pasteSize[it.key].w}">×高さ<input type="number" step="0.5" data-ph="${it.key}" value="${st.pasteSize[it.key].h}">mm</label>`).join('');
+  document.querySelectorAll('[data-ps]').forEach(x => x.onchange = () => { st.pasteSel[x.dataset.ps] = x.checked; renderPaste(); });
+  document.querySelectorAll('[data-pw]').forEach(x => x.onchange = () => { st.pasteSize[x.dataset.pw].w = Number(x.value) || 10; renderPaste(); });
+  document.querySelectorAll('[data-ph]').forEach(x => x.onchange = () => { st.pasteSize[x.dataset.ph].h = Number(x.value) || 10; renderPaste(); });
+}
+function renderPaste() {
+  const size = paperSize('A4', 'portrait');
+  setPage(size.w, size.h, '0');
+  const c = R.content || {};
+  const items = pasteItems().filter(it => st.pasteSel[it.key]).map(it => Object.assign(it, st.pasteSize[it.key]));
+  const M = 10, GAP = 7, CAP = 4;
+  const pages = [[]];
+  let x = M, y = M + CAP, rowH = 0;
+  items.forEach(it => {
+    const w = Math.min(it.w, size.w - M * 2), h = Math.min(it.h, size.h - M * 2 - CAP);
+    if (x + w > size.w - M) { x = M; y += rowH + GAP + CAP; rowH = 0; }
+    if (y + h > size.h - M) { pages.push([]); x = M; y = M + CAP; rowH = 0; }
+    pages[pages.length - 1].push({ it, x, y, w, h });
+    x += w + GAP; rowH = Math.max(rowH, h);
+  });
+  $('#pages').innerHTML = pages.map(pg => `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${pg.map((p, i) => {
+    const f = p.it.f;
+    const html = f.type === 'table' ? innerTable(f, c[f.key]) : esc(fieldText(f, c));
+    return `<div class="cut" style="left:${p.x}mm;top:${p.y}mm;width:${p.w}mm;height:${p.h}mm">${st.pasteLabels ? `<span class="cap">✂ ${esc(f.label)}（${p.w}×${p.h}mm）</span>` : ''}<div class="fbox" style="left:0;top:0;width:${p.w}mm;height:${p.h}mm" data-k="${esc(f.key)}"><div class="tx">${html}</div></div></div>`;
+  }).join('')}</div>`).join('');
+  const warns = [];
+  document.querySelectorAll('.cut .fbox').forEach(el => { if (!fit(el.querySelector('.tx'), st.fontMax, st.fontMin)) { el.classList.add('over'); warns.push((TPL.fields.find(f => f.key === el.dataset.k) || {}).label); } });
+  $('#warns').innerHTML = warns.length ? `⚠ 入りきらない項目があります：<b>${warns.map(esc).join('、')}</b>。枠を大きくするか、アプリで文章を短くしてください。` : '';
+}
+
+/* ---------- 位置合わせのテスト ---------- */
+function renderTest() {
+  const size = paperSize(P.paper, P.orientation);
+  setPage(size.w, size.h, '0');
+  let g = '';
+  if (st.grid) {
+    for (let x = 10; x < size.w; x += 10) g += `<div class="grid-line" style="left:${x}mm;top:0;width:0.15mm;height:${size.h}mm"></div><span class="ruler-n" style="left:${x + 0.5}mm;top:1mm">${x}</span>`;
+    for (let y = 10; y < size.h; y += 10) g += `<div class="grid-line" style="top:${y}mm;left:0;height:0.15mm;width:${size.w}mm"></div><span class="ruler-n" style="top:${y + 0.3}mm;left:1mm">${y}</span>`;
+  }
+  const cr = [[5, 5], [size.w - 13, 5], [5, size.h - 13], [size.w - 13, size.h - 13]].map(p => `<div class="cross" style="left:${p[0] + st.ox}mm;top:${p[1] + st.oy}mm"></div>`).join('');
+  const lab = b => { const f = TPL.fields.find(x => x.key === b.field); if (!f) return b.field; return f.label + (b.row !== null && b.row !== undefined && f.rows ? '：' + f.rows[b.row] : '') + (b.col ? '・' + ((f.columns || []).find(c => c.key === b.col) || {}).label : ''); };
+  $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${g}${cr}${(P.boxes || []).map(b => `<div class="tbox" style="left:${b.x + st.ox}mm;top:${b.y + st.oy}mm;width:${b.w}mm;height:${b.h}mm">${esc(lab(b))}<br>${b.w}×${b.h}mm</div>`).join('')}</div>`;
+  $('#warns').innerHTML = '';
+}
+
+/* ---------- ツールバー ---------- */
+function toolbar() {
+  const modes = R ? [['sheet', '書類として（A4）'], ['form', '用紙の枠に合わせて'], ['paste', '枠ごとに切り取って貼る']] : [['test', '位置合わせのテスト']];
+  const hasBoxes = (P.boxes || []).length > 0;
+  let opts = '';
+  if (st.mode === 'sheet') {
+    opts = `<label>文字の大きさ <select id="o-font"><option value="9.5" ${st.sheetFont === 9.5 ? 'selected' : ''}>小さめ</option><option value="10.5" ${st.sheetFont === 10.5 ? 'selected' : ''}>ふつう</option><option value="12" ${st.sheetFont === 12 ? 'selected' : ''}>大きめ</option></select></label>`;
+  } else if (st.mode === 'form') {
+    opts = hasBoxes ? `<div class="seg"><button data-on="1" class="${st.onForm ? 'on' : ''}">用紙に直接印刷（文字だけ）</button><button data-on="0" class="${!st.onForm ? 'on' : ''}">白い紙に印刷（枠と項目名あり）</button></div>
+      <label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label>
+      <label>最大の文字 <input type="number" step="0.5" id="o-fmax" value="${st.fontMax}">pt</label>
+      ${D.canSaveBoxes ? '<button class="btn" id="o-save">この位置の調整を書式に保存</button>' : ''}` : '<b style="color:#b8423a">この書式には印刷の枠がありません。「書式の登録」で枠を設定してください。</b>';
+  } else if (st.mode === 'paste') {
+    opts = `<label><input type="checkbox" id="o-cap" ${st.pasteLabels ? 'checked' : ''}>項目名と大きさを枠の外に書く</label><label>最大の文字 <input type="number" step="0.5" id="o-fmax" value="${st.fontMax}">pt</label>
+      ${D.canSaveBoxes ? '<button class="btn" id="o-savesize">この大きさを書式に保存</button>' : ''}<span class="hint">週案簿の枠の大きさを定規で測って入れてください。点線で切って貼ります。</span>`;
+  } else {
+    opts = `<label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label><label><input type="checkbox" id="o-grid" ${st.grid ? 'checked' : ''}>方眼（10mmごと）</label>
+      ${D.canSaveBoxes ? '<button class="btn" id="o-save">この位置の調整を書式に保存</button>' : ''}
+      <span class="hint">白い紙に印刷し、実際の用紙と重ねて光にすかしてずれを測り、「位置の調整」に入れます。</span>`;
+  }
+  $('#toolbar').innerHTML = `<h1>印刷：${esc(R ? R.title : TPL.name)}</h1>
+    <div class="tb-row"><div class="seg">${modes.map(m => `<button data-mode="${m[0]}" class="${st.mode === m[0] ? 'on' : ''}">${m[1]}</button>`).join('')}</div>
+      <button class="btn pri" id="o-print">🖨 印刷する</button><span class="hint">印刷の設定で「倍率：100%（実際のサイズ）」「余白：なし」を選んでください。PDFに保存もできます。</span></div>
+    <div class="tb-row">${opts}</div>
+    ${st.mode === 'paste' ? '<div class="paste-list" id="paste-list"></div>' : ''}
+    <div class="warns" id="warns"></div>`;
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { st.mode = b.dataset.mode; draw(); });
+  document.querySelectorAll('[data-on]').forEach(b => b.onclick = () => { st.onForm = b.dataset.on === '1'; draw(); });
+  const on = (id, ev, fn) => { const e = document.getElementById(id); if (e) e[ev] = fn; };
+  on('o-print', 'onclick', () => window.print());
+  on('o-font', 'onchange', e => { st.sheetFont = Number(e.target.value); draw(); });
+  on('o-ox', 'onchange', e => { st.ox = Number(e.target.value) || 0; draw(); });
+  on('o-oy', 'onchange', e => { st.oy = Number(e.target.value) || 0; draw(); });
+  on('o-fmax', 'onchange', e => { st.fontMax = Number(e.target.value) || 10.5; draw(); });
+  on('o-grid', 'onchange', e => { st.grid = e.target.checked; draw(); });
+  on('o-cap', 'onchange', e => { st.pasteLabels = e.target.checked; draw(); });
+  on('o-save', 'onclick', () => saveTemplate({ offsetX: st.ox, offsetY: st.oy }));
+  on('o-savesize', 'onclick', () => {
+    const boxes = (P.boxes || []).slice();
+    let n = 0;
+    Object.keys(st.pasteSize).forEach(k => {
+      if (!st.pasteSel[k]) return;
+      const s = st.pasteSize[k];
+      const b = boxes.find(x => x.field === k && (x.row === null || x.row === undefined));
+      if (b) { b.w = s.w; b.h = s.h; } else { boxes.push({ field: k, row: null, col: null, x: 10, y: 10 + (n++) * 12, w: s.w, h: s.h }); }
+    });
+    saveTemplate({ boxes });
+  });
+}
+function saveTemplate(extra) {
+  if (!window.google || !google.script) return;
+  const btns = document.querySelectorAll('#o-save, #o-savesize');
+  btns.forEach(b => { b.disabled = true; b.textContent = '保存しています…'; });
+  google.script.run.withSuccessHandler(r => {
+    const res = JSON.parse(r);
+    btns.forEach(b => { b.disabled = false; b.textContent = res.ok ? '✓ 書式に保存しました' : '保存できませんでした'; });
+    if (res.ok) { P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes; }
+    else alert(res.error);
+  }).withFailureHandler(e => { alert('保存できませんでした：' + (e.message || e)); btns.forEach(b => b.disabled = false); })
+    .api('templates.boxes', Object.assign({ id: TPL.id }, extra));
+}
+function draw() {
+  toolbar();
+  if (st.mode === 'sheet') renderSheet();
+  else if (st.mode === 'form') { if ((P.boxes || []).length) renderForm(); else $('#pages').innerHTML = ''; }
+  else if (st.mode === 'paste') { renderPasteList(); renderPaste(); }
+  else renderTest();
+}
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw); else draw();
+</script>
+</body>
+</html>

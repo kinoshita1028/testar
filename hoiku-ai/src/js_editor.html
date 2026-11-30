@@ -1,0 +1,665 @@
+<script>
+/* ===== 書類をつくる・ひらく（日誌・週案・連絡・園だより・行事・ヒヤリハット・会議録・その他） ===== */
+
+const E = {}; // いま開いている書類の状態
+
+function templatesFor(docType, fid) {
+  return (S.boot.templates || []).filter(t => t.docType === docType && (t.facilityId === fid || t.facilityId === 'ALL'));
+}
+function resolveTemplate(docType, fid, tid) {
+  const list = (S.boot.templates || []).filter(t => t.docType === docType);
+  if (tid) { const t = list.find(x => x.id === tid) || (S.boot.builtins || []).find(x => x.id === tid); if (t) return t; }
+  const own = list.filter(t => t.facilityId === fid);
+  const corp = list.filter(t => t.facilityId === 'ALL');
+  return own.find(t => t.isDefault) || own[0] || corp.find(t => t.isDefault) || corp[0] || (S.boot.builtins || []).find(b => b.docType === docType);
+}
+function capacityOf(tpl, key) {
+  const b = ((tpl.print || {}).boxes || []).find(x => x.field === key && (x.row === null || x.row === undefined));
+  if (!b) return 0;
+  const pt = 9 * 0.3528;
+  return Math.max(10, Math.floor(Math.floor(b.w / pt) * Math.floor(b.h / (pt * 1.4)) * 0.85));
+}
+function defaultContent(docType, classId) {
+  const t = todayIso();
+  const c = {};
+  const dow = (dUtc(t).getUTCDay() + 6) % 7;
+  if (docType === 'diary') c.date = t;
+  if (docType === 'weekly') c.weekStart = dow >= 3 ? addDays(weekStart(t), 7) : weekStart(t);
+  if (docType === 'monthly') { const d = dUtc(t); if (d.getUTCDate() >= 20) d.setUTCMonth(d.getUTCMonth() + 1); c.month = d.toISOString().slice(0, 7); }
+  if (docType === 'incident') { c.occurredAt = nowLocalInput(); if (classId) c.child = className(classId); c.reporter = user().name; }
+  if (docType === 'notice') { c.date = t; c.audience = (classId ? className(classId) + 'の' : '') + '保護者の皆さま'; const f = (S.boot.facilities || []).find(x => x.id === user().facilityId); if (f && f.tel) c.contact = f.name + '（' + f.tel + '）'; }
+  if (docType === 'newsletter' || docType === 'minutes' || docType === 'custom') { c.issueDate = t; c.date = t; }
+  if (docType === 'newsletter') { delete c.date; const d = dUtc(t); c.volume = (d.getUTCMonth() + 1) + '月号'; }
+  return c;
+}
+
+/** 入力のヒント（話す内容の例） */
+const INPUT_HINTS = {
+  diary: '例：今日は天気がよくて園庭で砂遊び。はなちゃんが初めてスコップで山を作れて「みて！」と嬉しそう。欠席は1名、発熱で。午睡はみんなよく眠れた…',
+  weekly: '例：来週は運動会の練習が中心。先週は走るのを嫌がる子が何人かいたので、楽しめる工夫をしたい。水曜は避難訓練…',
+  monthly: '例：12月は寒くなってくるので、手洗い・うがいを丁寧に。クリスマス会と発表会がある。先月は友だちとのやり取りが増えた…',
+  notice: '例：来週の金曜日に芋ほり遠足があるので、汚れてもいい服と軍手、タオルを持ってきてほしい。雨なら翌週に延期…',
+  newsletter: '例：12月号。寒くなってきた。発表会の練習をがんばっている。インフルエンザが流行り始めているので体調管理のお願い…',
+  event: '例：10月の運動会。9時から園庭で。ねらいは体を動かす楽しさと友だちと協力する喜び。かけっこ、親子競技、リレー…',
+  incident: '例：10時半ごろ園庭で、2歳の子がすべり台の階段で足をすべらせそうになった。すぐ近くにいた保育士が支えてけがはなし。階段が朝露でぬれていた…',
+  minutes: '例：職員会議。議題は発表会の役割分担と、冬の感染症対策。決まったこと：手洗いの掲示を新しくする（担当：田中、来週まで）…',
+  custom: '書きたい内容を話すか書いてください。'
+};
+
+route('/make/:type', '', async (el, p) => {
+  const docType = S.boot.docTypes[p.type] ? p.type : 'custom';
+  const pend = S.pending || {};
+  S.pending = null;
+  const q = S.query || {};
+  S.query = {};
+  const fid = pend.facilityId || user().facilityId || ((S.boot.facilities || [])[0] || {}).id || '';
+  const classId = pend.classId || q.classId || (S.boot.docTypes[docType].perClass || docType === 'incident' ? ((user().classIds || []).find(id => classesOf(fid).some(c => c.id === id)) || '') : '');
+  const tpl = resolveTemplate(docType, fid);
+  Object.assign(E, {
+    rec: null, docType, facilityId: fid, classId, template: tpl, templateId: tpl ? tpl.id : '',
+    content: Object.assign(defaultContent(docType, classId), pend.content || {}),
+    input: pend.input || '', instruction: pend.instruction || '', refs: [], extraRefs: pend.refs || [], aiFilled: {}, aiMissing: [], panelOpen: false
+  });
+  setTitle(docLabel(docType) + 'をつくる');
+  Editor.render(el);
+  if (pend.autoDraft) setTimeout(() => Editor.draft(), 300);
+});
+
+route('/record/:id', '', async (el, p) => {
+  const rec = await call('records.get', { id: p.id });
+  Object.assign(E, {
+    rec, docType: rec.docType, facilityId: rec.facilityId, classId: rec.classId, template: rec.template, templateId: rec.template.id,
+    content: rec.content || {}, input: '', instruction: '', refs: [], extraRefs: [], aiFilled: {}, aiMissing: [], panelOpen: false
+  });
+  setTitle(rec.title);
+  Editor.render(el);
+});
+
+const Editor = {
+  render(el) {
+    const isNew = !E.rec;
+    const r = E.rec || {};
+    const dt = S.boot.docTypes[E.docType];
+    const editable = isNew || r.canEdit;
+    const facs = S.boot.facilities || [];
+    const tpls = templatesFor(E.docType, E.facilityId);
+    const showClass = dt.perClass || ['incident', 'notice', 'event', 'newsletter'].includes(E.docType);
+
+    const inputPanel = editable ? `
+      <section class="input-panel card">
+        ${isNew ? `<h2>${icon('mic')}内容を話す・書く</h2>` : ''}
+        <div class="row">
+          ${facs.length > 1 && isNew ? `<div class="field"><label for="mk-fac">園</label><select class="input" id="mk-fac">${facilityOptions(E.facilityId)}</select></div>` : ''}
+          ${showClass ? `<div class="field"><label for="mk-class">クラス</label><select class="input" id="mk-class">${classOptions(E.facilityId, E.classId, dt.perClass ? 'クラスを選ぶ' : '（クラスを指定しない）')}</select></div>` : ''}
+          ${tpls.length > 1 ? `<div class="field"><label for="mk-tpl">書式</label><select class="input" id="mk-tpl">${tpls.map(t => `<option value="${esc(t.id)}" ${t.id === E.templateId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>` : ''}
+        </div>
+        <button class="voice-big" id="mk-mic" data-mic>${icon('mic')}<span>話して入力</span></button>
+        <div class="src-row">
+          <button class="btn" id="mk-file">${icon('camera')}写真・ファイル</button>
+          <button class="btn" id="mk-audio">${icon('upload')}録音ファイル</button>
+          <button class="btn" id="mk-pick">${icon('folder')}記録・資料</button>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label for="mk-input">話した内容・メモ <span class="hint">そのままの言葉で大丈夫です</span></label>
+          <textarea class="input" id="mk-input" rows="5" placeholder="${esc(INPUT_HINTS[E.docType] || INPUT_HINTS.custom)}">${esc(E.input)}</textarea>
+        </div>
+        <div class="field"><div class="label">参考にするもの</div><div id="mk-refs" class="refs"><span class="tiny">さがしています…</span></div></div>
+        <details ${E.instruction ? 'open' : ''}><summary class="small muted" style="cursor:pointer;margin-bottom:8px">AIへの追加のお願い（任意）</summary>
+          <input class="input" id="mk-inst" placeholder="例：もっと短く／保護者向けにやわらかく／箇条書きで" value="${esc(E.instruction)}"></details>
+        <div id="mk-fillmode" style="margin-top:10px"></div>
+        <button class="btn btn-primary btn-lg btn-block" id="mk-draft" style="margin-top:12px">${icon('sparkle')}AIで下書きを作る</button>
+        <p class="tiny" style="margin:8px 0 0">${S.boot.settings.maskNames ? '名前は記号に置き換えてAIに送ります。' : ''}AIの下書きは、必ず読んで直してから使ってください。</p>
+      </section>` : '';
+
+    const panel = !inputPanel ? '' : isNew ? inputPanel
+      : `<details class="ai-more" ${E.panelOpen ? 'open' : ''}><summary class="btn btn-block" style="margin-bottom:12px">${icon('sparkle')}AIで書き足す・書き直す（話す・写真・資料から）</summary>${inputPanel}<div style="height:12px"></div></details>`;
+    el.innerHTML = `
+      <div class="make ${isNew ? 'two' : ''}">
+        ${isNew ? panel : ''}
+        <section>
+          <div id="mk-head"></div>
+          ${isNew ? '' : panel}
+          <div id="mk-fields"></div>
+          <div id="mk-extra"></div>
+          <div class="actionbar" id="mk-actions"></div>
+        </section>
+      </div>`;
+    Editor.renderHead();
+    Editor.renderFields();
+    Editor.renderExtra();
+    Editor.renderActions();
+    if (editable) Editor.bindInput();
+    const det = $('details.ai-more', el);
+    if (det) det.addEventListener('toggle', () => { E.panelOpen = det.open; });
+  },
+
+  bindInput() {
+    const inp = $('#mk-input');
+    inp.oninput = () => { E.input = inp.value; autosize(inp); Editor.updateFillMode(); };
+    $('#mk-mic').onclick = () => { const b = $('#mk-mic'); if (!Voice.cur) b.classList.add('rec'); Voice.toggle(inp, () => { E.input = inp.value; Editor.updateFillMode(); }); };
+    $('#mk-audio').onclick = () => Voice.fromFile(inp, () => { E.input = inp.value; });
+    $('#mk-file').onclick = () => Editor.addFile();
+    $('#mk-pick').onclick = () => Editor.pickRefs();
+    $('#mk-draft').onclick = () => Editor.draft();
+    $('#mk-inst').oninput = e => { E.instruction = e.target.value; };
+    const fac = $('#mk-fac');
+    if (fac) fac.onchange = () => {
+      E.facilityId = fac.value; E.classId = '';
+      const t = resolveTemplate(E.docType, E.facilityId); E.content = Editor.read(); E.template = t; E.templateId = t.id;
+      Editor.render($('#view'));
+    };
+    const cls = $('#mk-class');
+    if (cls) cls.onchange = () => { E.classId = cls.value; S.dirty = true; Editor.loadRefs(); };
+    const tp = $('#mk-tpl');
+    if (tp) tp.onchange = () => { E.content = Editor.read(); E.template = resolveTemplate(E.docType, E.facilityId, tp.value); E.templateId = E.template.id; S.dirty = true; Editor.renderFields(); };
+    Editor.loadRefs();
+    Editor.updateFillMode();
+  },
+
+  updateFillMode() {
+    const box = $('#mk-fillmode');
+    if (!box) return;
+    const has = Editor.hasContent();
+    if (!has) { box.innerHTML = ''; return; }
+    if (box.dataset.on) return;
+    box.dataset.on = '1';
+    box.innerHTML = `<div class="seg" role="radiogroup" aria-label="AIの書き方"><button class="on" data-fm="empty">空いている項目だけ書く</button><button data-fm="all">全体を書き直す</button></div>`;
+    $$('[data-fm]', box).forEach(b => b.onclick = () => { $$('[data-fm]', box).forEach(x => x.classList.toggle('on', x === b)); });
+  },
+  hasContent() {
+    const c = Editor.read();
+    const dk = S.boot.docTypes[E.docType].dateKey;
+    return Object.keys(c).some(k => {
+      if (k === dk || ['audience', 'reporter', 'child', 'contact', 'volume', 'kind'].includes(k)) return false;
+      const v = c[k];
+      if (Array.isArray(v)) return v.some(r => Object.keys(r).some(x => x !== 'row' && String(r[x] || '').trim()));
+      return String(v || '').trim() && !/^\d{4}-\d{2}/.test(v);
+    });
+  },
+
+  async loadRefs() {
+    const box = $('#mk-refs');
+    if (!box) return;
+    let sug = [];
+    try {
+      const c = Editor.read();
+      const dk = S.boot.docTypes[E.docType].dateKey;
+      let date = String(c[dk] || todayIso()).slice(0, 10);
+      if (/^\d{4}-\d{2}$/.test(date)) date += '-01';
+      sug = await call('records.refs', { docType: E.docType, facilityId: E.facilityId, classId: E.classId, date, excludeId: E.rec ? E.rec.id : '' });
+    } catch (e) { sug = []; }
+    E.refs = sug.concat(E.extraRefs.map(r => Object.assign({ checked: true }, r)));
+    Editor.drawRefs();
+  },
+  drawRefs() {
+    const box = $('#mk-refs');
+    if (!box) return;
+    if (!E.refs.length) { box.innerHTML = '<span class="tiny">参考にできる記録はまだありません。「記録・資料」や「写真・ファイル」から追加できます。</span>'; return; }
+    box.innerHTML = E.refs.map((r, i) => `<label class="ref-chip"><input type="checkbox" data-ref="${i}" ${r.checked ? 'checked' : ''}><span title="${esc(r.label)}">${esc(r.label)}</span>${r.kind === 'text' ? `<button class="btn btn-sm btn-ghost" data-view="${i}">見る</button>` : ''}</label>`).join('');
+    $$('[data-ref]', box).forEach(c => c.onchange = () => { E.refs[+c.dataset.ref].checked = c.checked; });
+    $$('[data-view]', box).forEach(b => b.onclick = (ev) => {
+      ev.preventDefault();
+      const r = E.refs[+b.dataset.view];
+      const m = UI.modal(r.label, `<textarea class="input" id="rv-text" rows="12">${esc(r.text)}</textarea><div class="btn-row end" style="margin-top:10px"><button class="btn btn-danger" id="rv-del">外す</button><button class="btn btn-primary" id="rv-ok">保存</button></div>`, { wide: true });
+      $('#rv-ok', m.el).onclick = () => { r.text = $('#rv-text', m.el).value; m.close(); };
+      $('#rv-del', m.el).onclick = () => { E.refs.splice(+b.dataset.view, 1); E.extraRefs = E.extraRefs.filter(x => x !== r && x.text !== r.text); m.close(); Editor.drawRefs(); };
+    });
+  },
+  async addFile() {
+    const f = await pickFile('image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,text/plain', { maxMb: 15 });
+    if (!f) return;
+    try {
+      const res = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, facilityId: E.facilityId, purpose: docLabel(E.docType) + 'の参考' }, 'ファイルを読み込んでいます…\n写真は文字を読み取るので少し時間がかかります');
+      if (!res.text) { UI.toast('文字を読み取れませんでした。', true); return; }
+      const r = { kind: 'text', title: f.name, text: res.text, label: '📎 ' + f.name, checked: true };
+      E.extraRefs.push(r); E.refs.push(r);
+      Editor.drawRefs();
+      UI.toast('読み込みました。「見る」で内容を確かめられます。');
+    } catch (e) { showError(e); }
+  },
+  async pickRefs() {
+    const m = UI.modal('参考にする記録・資料を選ぶ', `
+      <div class="tabs"><button class="on" data-tab="records">これまでの記録</button><button data-tab="materials">園の資料</button></div>
+      <input class="input" id="pk-q" type="search" placeholder="ことばで探す" style="margin-bottom:10px">
+      <div id="pk-list" class="list" style="max-height:50vh;overflow:auto"></div>
+      <div class="btn-row end" style="margin-top:12px"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="pk-ok">${icon('plus')}追加する</button></div>`, { wide: true });
+    let tab = 'records';
+    let items = [];
+    const sel = {};
+    const load = async () => {
+      const box = $('#pk-list', m.el);
+      box.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+      const q = $('#pk-q', m.el).value;
+      try {
+        if (tab === 'records') { const res = await call('records.list', { q, facilityId: E.facilityId, limit: 60 }); items = res.items.map(r => ({ kind: 'record', id: r.id, label: r.title, sub: docLabel(r.docType) + '・' + fmtMd(r.date) })); }
+        else { const res = await call('materials.list', { q }); items = res.map(x => ({ kind: 'material', id: x.id, label: x.title, sub: x.category + '・' + (x.summary || '') })); }
+      } catch (e) { box.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`; return; }
+      box.innerHTML = items.length ? items.map((x, i) => `<label class="item" style="cursor:pointer"><input type="checkbox" data-i="${i}" ${sel[x.kind + x.id] ? 'checked' : ''} style="width:20px;height:20px;margin-top:4px"><div class="body"><div class="t">${esc(x.label)}</div><div class="m">${esc(x.sub)}</div></div></label>`).join('') : '<div class="empty">見つかりませんでした。</div>';
+      $$('[data-i]', box).forEach(c => c.onchange = () => { const x = items[+c.dataset.i]; if (c.checked) sel[x.kind + x.id] = x; else delete sel[x.kind + x.id]; });
+    };
+    $$('[data-tab]', m.el).forEach(b => b.onclick = () => { tab = b.dataset.tab; $$('[data-tab]', m.el).forEach(x => x.classList.toggle('on', x === b)); load(); });
+    $('#pk-q', m.el).oninput = debounce(load, 400);
+    $('#pk-ok', m.el).onclick = () => {
+      Object.values(sel).forEach(x => { const r = { kind: x.kind, ids: [x.id], label: (x.kind === 'material' ? '資料：' : '') + x.label, checked: true }; E.extraRefs.push(r); E.refs.push(r); });
+      m.close(); Editor.drawRefs();
+    };
+    load();
+  },
+
+  async draft() {
+    if (!S.boot.settings.aiReady) { showError(new AppErr('AIの設定がまだ終わっていません。管理者に「アプリの設定」でAPIキーを登録してもらってください。', 'NO_KEY')); return; }
+    Voice.stop();
+    const inp = $('#mk-input');
+    if (inp) E.input = inp.value;
+    const refs = E.refs.filter(r => r.checked).map(r => ({ kind: r.kind, ids: r.ids, text: r.text, title: r.title, label: r.label }));
+    if (!E.input.trim() && !refs.length && !E.instruction.trim()) { UI.toast('話した内容やメモを入れてください。', true); if (inp) inp.focus(); return; }
+    const current = Editor.read();
+    const fmBtn = $('#mk-fillmode .on');
+    const fillMode = fmBtn ? fmBtn.dataset.fm : 'all';
+    const dk = S.boot.docTypes[E.docType].dateKey;
+    let date = String(current[dk] || todayIso()).slice(0, 10);
+    if (/^\d{4}-\d{2}$/.test(date)) date += '-01';
+    try {
+      const res = await run('ai.draft', {
+        docType: E.docType, templateId: E.templateId, facilityId: E.facilityId, classId: E.classId, date,
+        input: E.input, instruction: E.instruction, refs, current: Editor.hasContent() ? current : null, fillMode, recordId: E.rec ? E.rec.id : ''
+      }, 'AIが下書きを作っています…\n30秒ほどかかることがあります');
+      const next = Object.assign({}, current);
+      E.aiFilled = {};
+      Object.keys(res.fields).forEach(k => {
+        const v = res.fields[k];
+        const empty = Array.isArray(v) ? !v.some(r => Object.keys(r).some(x => x !== 'row' && String(r[x] || '').trim())) : !String(v || '').trim();
+        if (empty) return;
+        if (fillMode === 'empty' && Editor.hasValue(current[k]) && k !== dk) return;
+        next[k] = v;
+        E.aiFilled[k] = true;
+      });
+      E.content = next;
+      E.aiMissing = res.missing || [];
+      E.aiNote = res.note || '';
+      S.dirty = true;
+      Editor.renderFields();
+      Editor.renderHead();
+      const first = $('.filled-ai');
+      if (first && window.innerWidth < 1100) first.closest('.fbox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      UI.toast('下書きができました。黄色の欄を確かめてください。');
+    } catch (e) { showError(e); }
+  },
+  hasValue(v) {
+    if (Array.isArray(v)) return v.some(r => Object.keys(r).some(x => x !== 'row' && String(r[x] || '').trim()));
+    return !!String(v || '').trim();
+  },
+
+  /* ----- 見出し（状態・確認印・足りない項目） ----- */
+  renderHead() {
+    const box = $('#mk-head');
+    if (!box) return;
+    const r = E.rec;
+    let h = '';
+    if (r) {
+      const stamps = (r.approvals || []).filter(a => a.type === 'approve');
+      const lastReturn = (r.approvals || []).filter(a => a.type === 'return').slice(-1)[0];
+      h += `<div class="card" style="margin-bottom:12px"><div class="btn-row" style="justify-content:space-between">
+          <div class="btn-row">${statusChip(r.status)}<span class="small muted">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}・作成 ${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</span></div>
+          ${stamps.length ? `<div class="stamp-row">${stamps.map(a => `<span class="stamp">${esc(a.roleLabel)} ${esc(a.name)} <small>${esc(String(a.at).slice(5, 10).replace('-', '/'))}</small></span>`).join('')}</div>` : ''}
+        </div>
+        ${r.status === 'returned' && lastReturn ? `<div class="notice danger" style="margin-top:10px">${icon('undo')}<div><b>${esc(lastReturn.name)}さんから差し戻されました</b><br>${nl2br(lastReturn.comment)}</div></div>` : ''}
+        ${stamps.filter(a => a.comment).map(a => `<div class="notice ok" style="margin-top:10px">${icon('chat')}<div><b>${esc(a.name)}さんのコメント</b><br>${nl2br(a.comment)}</div></div>`).join('')}
+        ${r.canApprove ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="field"><label for="ap-comment">コメント（差し戻すときは理由を）</label><textarea class="input" id="ap-comment" rows="2" placeholder="例：よく書けています／健康面の記録を足してください"></textarea></div>
+          <div class="btn-row"><button class="btn btn-primary" id="ap-ok">${icon('stamp')}確認しました</button><button class="btn btn-danger" id="ap-ret">${icon('undo')}差し戻す</button></div></div>` : ''}
+      </div>`;
+    }
+    const miss = Editor.missing();
+    if (E.aiMissing && E.aiMissing.length) {
+      h += `<div class="notice warn" style="margin-bottom:12px">${icon('alert')}<div><b>確かめてください</b><ul style="margin:4px 0 0;padding-left:1.2em">${E.aiMissing.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${E.aiNote ? `<div class="small" style="margin-top:4px">${esc(E.aiNote)}</div>` : ''}</div></div>`;
+    }
+    if (miss.length && (r || Object.keys(E.aiFilled || {}).length)) {
+      h += `<div class="notice" style="margin-bottom:12px">${icon('file')}<div>まだ書かれていない必須の項目：<b>${miss.map(esc).join('、')}</b></div></div>`;
+    }
+    box.innerHTML = h;
+    const ok = $('#ap-ok'), ret = $('#ap-ret');
+    if (ok) ok.onclick = () => Editor.approve('approve');
+    if (ret) ret.onclick = () => Editor.approve('return');
+  },
+  missing() {
+    const c = Editor.read();
+    return E.template.fields.filter(f => f.required && !Editor.hasValue(c[f.key])).map(f => f.label);
+  },
+
+  /* ----- 項目 ----- */
+  renderFields() {
+    const box = $('#mk-fields');
+    const editable = !E.rec || E.rec.canEdit;
+    const tpl = E.template;
+    box.innerHTML = tpl.fields.map(f => Editor.fieldHtml(f, E.content[f.key], editable, capacityOf(tpl, f.key))).join('') +
+      (tpl.fields.length ? '' : '<div class="empty">この書式には項目がありません。</div>');
+    $$('textarea', box).forEach(autosize);
+    $$('[data-key], [data-table] textarea', box).forEach(x => {
+      x.addEventListener('input', () => { S.dirty = true; x.classList.remove('filled-ai'); autosize(x); Editor.count(x); });
+      x.addEventListener('change', () => { S.dirty = true; });
+    });
+    $$('.fbox [data-key]', box).forEach(x => Editor.count(x));
+    $$('[data-fmic]', box).forEach(b => b.onclick = () => {
+      const t = $(`[data-key="${b.dataset.fmic}"]`, box);
+      if (!Voice.cur) b.classList.add('rec');
+      Voice.toggle(t, () => { S.dirty = true; Editor.count(t); });
+    });
+    $$('[data-fai]', box).forEach(b => b.onclick = () => Editor.refineMenu(b.dataset.fai));
+    $$('[data-fit]', box).forEach(b => b.onclick = () => Editor.refine(b.dataset.fit, 'fit'));
+    $$('[data-addrow]', box).forEach(b => b.onclick = () => { E.content = Editor.read(); const f = tpl.fields.find(x => x.key === b.dataset.addrow); const rows = E.content[f.key] = Array.isArray(E.content[f.key]) ? E.content[f.key] : []; const o = {}; f.columns.forEach(c => o[c.key] = ''); rows.push(o); S.dirty = true; Editor.renderFields(); });
+    $$('[data-delrow]', box).forEach(b => b.onclick = () => { E.content = Editor.read(); const [k, i] = b.dataset.delrow.split(':'); E.content[k].splice(+i, 1); S.dirty = true; Editor.renderFields(); });
+    const dk = S.boot.docTypes[E.docType].dateKey;
+    const dateInput = $(`[data-key="${dk}"]`, box);
+    if (dateInput) dateInput.addEventListener('change', debounce(() => Editor.loadRefs(), 300));
+  },
+  fieldHtml(f, v, editable, cap) {
+    const id = 'f-' + f.key;
+    const dis = editable ? '' : 'disabled';
+    const ai = E.aiFilled && E.aiFilled[f.key] ? 'filled-ai' : '';
+    v = v === undefined || v === null ? '' : v;
+    let input = '';
+    const ph = f.hint ? `placeholder="${esc(f.hint)}"` : '';
+    switch (f.type) {
+      case 'text': input = `<input class="input ${ai}" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}" ${ph} ${dis}>`; break;
+      case 'date': input = `<input class="input ${ai}" type="date" id="${id}" data-key="${esc(f.key)}" value="${esc(String(v).slice(0, 10))}" ${dis}>`; break;
+      case 'datetime': input = `<input class="input ${ai}" type="datetime-local" id="${id}" data-key="${esc(f.key)}" value="${esc(String(v).slice(0, 16))}" ${dis}>`; break;
+      case 'month': input = `<input class="input ${ai}" type="month" id="${id}" data-key="${esc(f.key)}" value="${esc(String(v).slice(0, 7))}" ${dis}>`; break;
+      case 'time': input = `<input class="input ${ai}" type="time" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}" ${dis}>`; break;
+      case 'number': input = `<input class="input ${ai}" type="number" inputmode="numeric" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}" ${dis}>`; break;
+      case 'select': input = `<select class="input ${ai}" id="${id}" data-key="${esc(f.key)}" ${dis}><option value="">選んでください</option>${(f.options || []).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`; break;
+      case 'table': input = Editor.tableHtml(f, Array.isArray(v) ? v : [], editable, ai); break;
+      default: input = `<textarea class="input ${ai}" id="${id}" data-key="${esc(f.key)}" rows="3" ${ph} ${dis}>${esc(v)}</textarea>`;
+    }
+    const textish = f.type === 'textarea' || f.type === 'text';
+    const tools = editable && textish ? `<div class="ftools"><button class="btn btn-ghost" data-fmic="${esc(f.key)}" aria-label="${esc(f.label)}を話して入力" data-mic>${icon('mic')}</button>${f.type === 'textarea' ? `<button class="btn btn-ghost" data-fai="${esc(f.key)}">${icon('sparkle')}整える</button>` : ''}</div>` : '';
+    const count = f.type === 'textarea' ? `<div class="fcount" data-count="${esc(f.key)}" data-cap="${cap || 0}"></div>` : '';
+    const missing = f.required && !Editor.hasValue(v) && E.rec ? 'missing' : '';
+    return `<div class="fbox ${missing}" data-fbox="${esc(f.key)}"><div class="fhead"><label for="${id}">${esc(f.label)}</label>${f.required ? '<span class="chip req">必須</span>' : ''}${f.hint && f.type === 'textarea' ? `<span class="hint small muted">${esc(f.hint)}</span>` : ''}${tools}</div>${input}${count}</div>`;
+  },
+  tableHtml(f, rows, editable, ai) {
+    const dis = editable ? '' : 'disabled';
+    const fixed = !!(f.rows && f.rows.length);
+    const data = fixed ? f.rows.map((r, i) => Object.assign({ row: r }, rows[i] || {})) : (rows.length ? rows : [{}]);
+    return `<div class="table-wrap" style="border:0;background:none"><table class="tbl-edit" data-table="${esc(f.key)}">
+      <thead><tr>${fixed ? '<th></th>' : ''}${f.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}${!fixed && editable ? '<th></th>' : ''}</tr></thead>
+      <tbody>${data.map((r, i) => `<tr>${fixed ? `<td class="rowh">${esc(r.row)}</td>` : ''}${f.columns.map(c => `<td data-label="${esc((fixed ? r.row + '・' : '') + c.label)}"><textarea class="input ${ai}" rows="1" data-col="${esc(c.key)}" aria-label="${esc((fixed ? r.row + ' ' : '') + c.label)}" ${dis}>${esc(r[c.key] || '')}</textarea></td>`).join('')}${!fixed && editable ? `<td><button class="btn btn-ghost btn-sm" data-delrow="${esc(f.key)}:${i}" aria-label="この行を消す">${icon('x')}</button></td>` : ''}</tr>`).join('')}</tbody></table></div>
+      ${!fixed && editable ? `<button class="btn btn-sm" data-addrow="${esc(f.key)}" style="margin-top:6px">${icon('plus')}行を追加</button>` : ''}`;
+  },
+  count(el) {
+    const key = el.dataset.key;
+    if (!key) return;
+    const c = $(`[data-count="${key}"]`);
+    if (!c) return;
+    const n = el.value.length;
+    const cap = +c.dataset.cap;
+    c.className = 'fcount' + (cap && n > cap ? ' over' : '');
+    c.innerHTML = cap ? `${n}字 ／ 印刷枠の目安 ${cap}字${n > cap ? ` <button class="btn btn-sm" data-fit="${esc(key)}">枠に収まるよう短く</button>` : ''}` : (n ? n + '字' : '');
+    const fit = $('[data-fit]', c);
+    if (fit) fit.onclick = () => Editor.refine(key, 'fit');
+  },
+  /** 画面の入力を読む */
+  read() {
+    const out = Object.assign({}, E.content);
+    const box = $('#mk-fields');
+    if (!box) return out;
+    $$('[data-key]', box).forEach(x => { out[x.dataset.key] = x.value; });
+    $$('[data-table]', box).forEach(t => {
+      const f = E.template.fields.find(x => x.key === t.dataset.table);
+      if (!f) return;
+      out[f.key] = $$('tbody tr', t).map((tr, i) => {
+        const o = {};
+        if (f.rows) o.row = f.rows[i];
+        $$('[data-col]', tr).forEach(c => { o[c.dataset.col] = c.value; });
+        return o;
+      });
+    });
+    return out;
+  },
+
+  refineMenu(key) {
+    const f = E.template.fields.find(x => x.key === key);
+    const opts = [['polish', '整える', '誤字や言い回しを直す'], ['shorten', '短くする', '大事な点を残して短く'], ['expand', 'くわしくする', '保育の視点を補って具体的に'], ['positive', '肯定的な表現に', '子どもの姿を前向きに言いかえる']];
+    if (['notice', 'newsletter'].includes(E.docType)) opts.push(['soften', 'やわらかく', '保護者が受け取りやすく'], ['formal', 'ていねいに', '失礼のない表現に']);
+    const m = UI.modal(`「${f.label}」をAIで`, `<div class="list">${opts.map(o => `<button class="item" data-act="${o[0]}"><span class="ti" style="background:var(--primary)">${icon('sparkle')}</span><div class="body"><div class="t">${esc(o[1])}</div><div class="m">${esc(o[2])}</div></div></button>`).join('')}</div>`);
+    $$('[data-act]', m.el).forEach(b => b.onclick = () => { m.close(); Editor.refine(key, b.dataset.act); });
+  },
+  async refine(key, action, extra) {
+    const el = $(`[data-key="${key}"]`);
+    const f = E.template.fields.find(x => x.key === key);
+    if (!el || !el.value.trim()) { UI.toast('先に文章を入れてください。', true); return; }
+    try {
+      const res = await run('ai.refine', Object.assign({ text: el.value, action, docType: E.docType, fieldLabel: f.label, facilityId: E.facilityId, maxChars: capacityOf(E.template, key) || undefined, recordId: E.rec ? E.rec.id : '' }, extra || {}), 'AIが文章を整えています…');
+      Editor.preview(f.label, el.value, res.text, (text) => { el.value = text; autosize(el); Editor.count(el); el.classList.add('filled-ai'); S.dirty = true; });
+    } catch (e) { showError(e); }
+  },
+  preview(label, before, after, apply) {
+    const m = UI.modal(`AIの提案：${label}`, `
+      <div class="diff"><div class="b"><div class="tiny">いまの文章</div>${esc(before)}</div><div class="a"><div class="tiny">AIの提案（${after.length}字）</div>${esc(after)}</div></div>
+      <div class="btn-row end" style="margin-top:12px"><button class="btn" data-close>使わない</button><button class="btn" id="pv-copy">${icon('copy')}コピー</button><button class="btn btn-primary" id="pv-ok">${icon('check')}置き換える</button></div>`, { wide: true });
+    $('#pv-copy', m.el).onclick = () => UI.copy(after);
+    $('#pv-ok', m.el).onclick = () => { apply(after); m.close(); };
+  },
+
+  /* ----- 書類ごとの道具 ----- */
+  renderExtra() {
+    const box = $('#mk-extra');
+    let h = '';
+    const t = E.docType;
+    if (t === 'notice') {
+      h = `<div class="card"><h2>${icon('mail')}保護者に配る</h2>
+        <div class="btn-row"><button class="btn btn-primary" id="nx-copy">${icon('copy')}連絡アプリ用にコピー</button>
+        <button class="btn" id="nx-easy">${icon('sparkle')}やさしい日本語にする</button>
+        <select class="input" id="nx-lang" style="width:auto;min-height:44px"><option value="">翻訳する…</option>${['英語', '中国語（簡体字）', '韓国語', 'ポルトガル語', 'スペイン語', 'ベトナム語', 'タガログ語', 'ネパール語', 'インドネシア語'].map(l => `<option>${l}</option>`).join('')}</select></div>
+        <p class="tiny" style="margin:8px 0 0">プリントで配るときは下の「印刷」から。園長の確認が必要なときは「提出する」を押します。</p></div>`;
+    } else if (t === 'event' && E.rec) {
+      h = `<div class="card"><h2>${icon('mail')}保護者への案内</h2><p class="small muted">この計画書から、保護者向けのお知らせ文を作ります。</p><button class="btn btn-primary" id="ev-notice">${icon('sparkle')}保護者向けのお知らせを作る</button></div>`;
+    } else if (t === 'incident') {
+      h = `<div class="notice" style="margin-top:4px">${icon('bulb')}<div class="small"><b>要因は4つの視点で：</b>人（保育者・子ども）／物（遊具・おもちゃ）／環境（場所・天候・時間帯）／しくみ（人の配置・ルール・確認の流れ）。<br>報告は責めるためではなく、次の事故を防ぐためのものです。</div></div>`;
+    } else if (t === 'weekly' && E.rec) {
+      h = `<div class="card"><h2>${icon('book')}週の終わりに</h2><p class="small muted">この週の日誌をもとに、「評価・反省」を書き足せます。</p><button class="btn" id="wk-reflect">${icon('sparkle')}今週の日誌から評価・反省を書く</button></div>`;
+    }
+    box.innerHTML = h;
+    const cp = $('#nx-copy');
+    if (cp) cp.onclick = () => { const c = Editor.read(); UI.copy([c.subject ? '【' + c.subject + '】' : '', c.audience || '', '', c.body || '', c.deadline ? '\n締切・期日：' + c.deadline : '', c.contact ? 'お問い合わせ：' + c.contact : ''].filter((x, i) => x || i === 2).join('\n').trim()); };
+    const ez = $('#nx-easy');
+    if (ez) ez.onclick = () => Editor.altText('easy');
+    const lg = $('#nx-lang');
+    if (lg) lg.onchange = () => { if (lg.value) Editor.altText('translate', lg.value); lg.value = ''; };
+    const ev = $('#ev-notice');
+    if (ev) ev.onclick = () => {
+      S.pending = { facilityId: E.facilityId, classId: '', refs: [{ kind: 'record', ids: [E.rec.id], label: '行事の計画：' + E.rec.title }], instruction: 'この行事の計画書をもとに、保護者向けのお知らせを作ってください。日時・場所・持ち物・雨天時の対応をはっきり書いてください。', autoDraft: true };
+      go('/make/notice');
+    };
+    const wr = $('#wk-reflect');
+    if (wr) wr.onclick = async () => {
+      const c = Editor.read();
+      const ws = String(c.weekStart || E.rec.date);
+      try {
+        const list = await call('records.list', { docType: 'diary', classId: E.classId, from: ws, to: addDays(ws, 6), limit: 10 });
+        if (!list.items.length) { UI.toast('この週の日誌が見つかりませんでした。', true); return; }
+        const res = await run('ai.draft', { docType: 'weekly', templateId: E.templateId, facilityId: E.facilityId, classId: E.classId, date: ws, input: '', instruction: '参考資料の日誌（この週の実際の様子）をもとに、「評価・反省」だけを書いてください。ほかの項目はいまの内容のまま返してください。', refs: [{ kind: 'record', ids: list.items.map(r => r.id) }], current: c, fillMode: 'all', recordId: E.rec.id }, '今週の日誌を読んで、評価・反省を書いています…');
+        const el = $('[data-key="reflection"]');
+        if (el && res.fields.reflection) Editor.preview('評価・反省', el.value, res.fields.reflection, (tx) => { el.value = tx; autosize(el); el.classList.add('filled-ai'); S.dirty = true; });
+      } catch (e) { showError(e); }
+    };
+  },
+  async altText(action, lang) {
+    const c = Editor.read();
+    const text = [c.subject ? '件名：' + c.subject : '', c.body || '', c.deadline ? '締切・期日：' + c.deadline : ''].filter(Boolean).join('\n\n');
+    if (!c.body) { UI.toast('先に本文を入れてください。', true); return; }
+    try {
+      const res = await run('ai.refine', { text, action, lang, docType: E.docType, fieldLabel: '本文', facilityId: E.facilityId, recordId: E.rec ? E.rec.id : '' }, action === 'translate' ? lang + 'に翻訳しています…' : 'やさしい日本語にしています…');
+      const title = action === 'translate' ? lang + 'の文章' : 'やさしい日本語の文章';
+      const m = UI.modal(title, `<textarea class="input" id="alt-text" rows="14">${esc(res.text)}</textarea><p class="tiny">AIの翻訳です。日時や持ち物などが正しいか確かめてから使ってください。</p>
+        <div class="btn-row end"><button class="btn" id="alt-add">${icon('plus')}本文の下に付ける</button><button class="btn btn-primary" id="alt-copy">${icon('copy')}コピー</button></div>`, { wide: true });
+      $('#alt-copy', m.el).onclick = () => UI.copy($('#alt-text', m.el).value);
+      $('#alt-add', m.el).onclick = () => { const b = $('[data-key="body"]'); b.value = b.value + '\n\n――― ' + title + ' ―――\n' + $('#alt-text', m.el).value; autosize(b); Editor.count(b); S.dirty = true; m.close(); };
+    } catch (e) { showError(e); }
+  },
+
+  /* ----- 下のボタン ----- */
+  renderActions() {
+    const box = $('#mk-actions');
+    const r = E.rec;
+    const editable = !r || r.canEdit;
+    let h = '';
+    if (editable) {
+      h += `<button class="btn" id="ac-save">${icon('check')}${r ? '保存' : '下書き保存'}</button>`;
+      if (!r || ['draft', 'returned'].includes(r.status)) h += `<button class="btn btn-primary" id="ac-submit">${icon('send')}${r && r.status === 'returned' ? '直して再提出' : '提出する'}</button>`;
+      if (r && r.status === 'submitted' && r.createdBy === user().email) h += `<button class="btn" id="ac-withdraw">${icon('undo')}提出を取り消す</button>`;
+    }
+    h += `<span class="spacer"></span><button class="btn" id="ac-print">${icon('print')}印刷</button><button class="btn btn-icon" id="ac-more" aria-label="ほかの操作">${icon('more')}</button>`;
+    box.innerHTML = h;
+    const on = (id, fn) => { const b = $('#' + id); if (b) b.onclick = fn; };
+    on('ac-save', () => Editor.save(false));
+    on('ac-submit', () => Editor.save(true));
+    on('ac-withdraw', () => Editor.status('withdraw'));
+    on('ac-print', () => Editor.printMenu());
+    on('ac-more', () => Editor.moreMenu());
+  },
+
+  async save(submit, quiet) {
+    Voice.stop();
+    const content = Editor.read();
+    if (submit) {
+      const miss = Editor.missing();
+      if (miss.length) {
+        const ok = await UI.confirm('まだ書かれていない項目があります', `必須の項目：<b>${miss.map(esc).join('、')}</b><br><br>このまま提出しますか？`, 'このまま提出する');
+        if (!ok) return null;
+      }
+    }
+    if (E.rec && E.rec.status === 'approved' && !can('approve') && S.dirty) {
+      const ok = await UI.confirm('確認済みの書類です', '内容を変えると「下書き」に戻り、もう一度提出が必要になります。保存しますか？', '保存する');
+      if (!ok) return null;
+    }
+    try {
+      const res = await run('records.save', {
+        id: E.rec ? E.rec.id : '', docType: E.docType, facilityId: E.facilityId, classId: E.classId, templateId: E.templateId,
+        content, submit: !!submit
+      }, submit ? '提出しています…' : '保存しています…');
+      const wasNew = !E.rec;
+      E.rec = res; E.content = res.content; E.template = res.template; E.aiFilled = {}; E.aiMissing = [];
+      S.dirty = false;
+      if (wasNew) {
+        const path = '/record/' + res.id;
+        S.stack[S.stack.length - 1] = path;
+        S.route = path;
+        try { google.script.history.replace({ path }, {}, path); } catch (e) { /* 履歴なし */ }
+      }
+      setTitle(res.title);
+      if (!quiet) UI.toast(submit ? '提出しました。' : res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。');
+      Editor.render($('#view'));
+      Shell.refreshCounts();
+      return res;
+    } catch (e) { showError(e); return null; }
+  },
+  async status(action, comment) {
+    try {
+      const res = await run('records.status', { id: E.rec.id, action, comment }, '更新しています…');
+      E.rec = res; E.content = res.content;
+      UI.toast({ approve: '確認しました。', return: '差し戻しました。', withdraw: '提出を取り消しました。', submit: '提出しました。' }[action]);
+      Editor.render($('#view'));
+      Shell.refreshCounts();
+    } catch (e) { showError(e); }
+  },
+  approve(kind) {
+    const c = $('#ap-comment').value;
+    if (kind === 'return' && !c.trim()) { UI.toast('差し戻す理由をコメントに書いてください。', true); $('#ap-comment').focus(); return; }
+    Editor.status(kind, c);
+  },
+  async ensureSaved() {
+    if (!E.rec || S.dirty) {
+      const res = await Editor.save(false, true);
+      return !!res;
+    }
+    return true;
+  },
+
+  printMenu() {
+    const boxes = ((E.template.print || {}).boxes || []).length;
+    const m = UI.modal('印刷・書き出し', `
+      <div class="list">
+        <button class="item" data-mode="sheet"><span class="ti" style="background:var(--c-teal)">${icon('doc')}</span><div class="body"><div class="t">書類として印刷（A4）</div><div class="m">見やすく整えて1枚に。提出・保管・掲示に。</div></div></button>
+        <button class="item" data-mode="form" ${boxes ? '' : 'disabled style="opacity:.55"'}><span class="ti" style="background:var(--c-blue)">${icon('layout')}</span><div class="body"><div class="t">今の用紙の枠に合わせて印刷</div><div class="m">${boxes ? '週案簿・日誌の用紙に直接印刷します。文字は枠に合わせて自動で小さくなります。' : 'この書式にはまだ印刷の枠がありません。' + (can('manageTemplates') ? '「書式の登録」で設定できます。' : '主任・園長に設定を頼んでください。')}</div></div></button>
+        <button class="item" data-mode="paste"><span class="ti" style="background:var(--c-orange)">${icon('copy')}</span><div class="body"><div class="t">枠ごとに切り取って貼る</div><div class="m">項目ごとに、週案簿の枠の大きさ（mm）で印刷。切って貼り付けます。</div></div></button>
+      </div>
+      <h3 class="section-title" style="margin-top:16px">保管・共有</h3>
+      <div class="btn-row"><button class="btn" id="pm-doc">${icon('doc')}Googleドキュメントに書き出す</button><button class="btn" id="pm-pdf">${icon('archive')}PDFでドライブに保管</button></div>
+      ${E.rec && E.rec.docUrl ? `<p class="small"><a href="${esc(E.rec.docUrl)}" target="_blank" rel="noopener">前に書き出したドキュメントを開く</a></p>` : ''}
+      ${E.rec && E.rec.pdfUrl ? `<p class="small"><a href="${esc(E.rec.pdfUrl)}" target="_blank" rel="noopener">保管したPDFを開く</a></p>` : ''}
+      <p class="tiny" style="margin-top:10px">印刷するときは、印刷の設定で倍率を「100%（実際のサイズ）」にしてください。</p>`);
+    $$('[data-mode]', m.el).forEach(b => b.onclick = async () => {
+      if (b.disabled) return;
+      m.close();
+      if (!(await Editor.ensureSaved())) return;
+      UI.openTab(`${S.boot.app.url}?page=print&id=${encodeURIComponent(E.rec.id)}&mode=${b.dataset.mode}`, '印刷画面を開く');
+    });
+    $('#pm-doc', m.el).onclick = async () => { m.close(); if (!(await Editor.ensureSaved())) return; try { const r = await run('records.doc', { id: E.rec.id }, 'Googleドキュメントを作っています…'); E.rec.docUrl = r.url; UI.openTab(r.url, 'ドキュメントを開く'); } catch (e) { showError(e); } };
+    $('#pm-pdf', m.el).onclick = async () => { m.close(); if (!(await Editor.ensureSaved())) return; try { const r = await run('records.pdf', { id: E.rec.id }, 'PDFを作ってドライブに保管しています…'); E.rec.pdfUrl = r.url; UI.toast('PDFで保管しました。'); UI.openTab(r.url, 'PDFを開く'); } catch (e) { showError(e); } };
+  },
+  moreMenu() {
+    const r = E.rec;
+    const items = [['copy', 'copy', '文章をまとめてコピー']];
+    if (r) items.push(['history', 'history', '変更の記録・元に戻す']);
+    if (r) items.push(['dup', 'plus', 'この内容をもとに新しく作る']);
+    if (r && r.canDelete) items.push(['del', 'trash', 'この記録を削除する']);
+    const m = UI.modal('ほかの操作', `<div class="list">${items.map(i => `<button class="item" data-a="${i[0]}"><span class="ti" style="background:${i[0] === 'del' ? 'var(--danger)' : 'var(--c-gray)'}">${icon(i[1])}</span><div class="body"><div class="t">${esc(i[2])}</div></div></button>`).join('')}</div>`);
+    $$('[data-a]', m.el).forEach(b => b.onclick = async () => {
+      m.close();
+      const a = b.dataset.a;
+      if (a === 'copy') UI.copy(Editor.plainText());
+      if (a === 'history') HistoryView.open('records', r.id, r.title, () => render('/record/' + r.id));
+      if (a === 'dup') {
+        const c = Editor.read();
+        const dk = S.boot.docTypes[E.docType].dateKey;
+        delete c[dk];
+        S.pending = { facilityId: E.facilityId, classId: E.classId, content: Object.assign(defaultContent(E.docType, E.classId), c) };
+        go('/make/' + E.docType);
+      }
+      if (a === 'del') {
+        if (!(await UI.confirm('この記録を削除しますか？', '削除したものは「削除したもの」から元に戻せます。', '削除する', true))) return;
+        try { await run('records.delete', { id: r.id }, '削除しています…'); S.dirty = false; UI.toast('削除しました。'); go('/records'); } catch (e) { showError(e); }
+      }
+    });
+  },
+  plainText() {
+    const c = Editor.read();
+    const lines = [E.rec ? E.rec.title : docLabel(E.docType)];
+    E.template.fields.forEach(f => {
+      const v = c[f.key];
+      if (!Editor.hasValue(v)) return;
+      if (Array.isArray(v)) lines.push('【' + f.label + '】\n' + v.map(r => (r.row ? r.row + '：' : '') + f.columns.map(col => r[col.key]).filter(Boolean).join(' ／ ')).join('\n'));
+      else lines.push('【' + f.label + '】\n' + v);
+    });
+    return lines.join('\n\n');
+  }
+};
+
+/* ---------- 変更の記録と、項目を選んで元に戻す ---------- */
+const HistoryView = {
+  async open(entity, id, title, after) {
+    let list;
+    try { list = await run('history.list', { entity, id }, '変更の記録を読んでいます…'); } catch (e) { showError(e); return; }
+    const show = v => { v = v === undefined || v === null ? '' : v; if (typeof v === 'object') v = JSON.stringify(v, null, 1); v = String(v); if (/^[\[{]/.test(v)) { try { const o = JSON.parse(v); if (Array.isArray(o)) v = o.map(r => typeof r === 'object' ? Object.keys(r).map(k => r[k]).filter(Boolean).join(' ／ ') : r).join('\n'); } catch (e) { /* そのまま */ } } return v || '（空）'; };
+    const m = UI.modal('変更の記録：' + title, `
+      <p class="small muted">いつ・だれが・どの項目を変えたかの記録です。戻したい項目にチェックを入れて「元に戻す」を押すと、その項目だけが<b>変更前</b>の内容に戻ります。</p>
+      <div class="list">${list.length ? list.map((h, i) => `<details class="card" style="padding:10px 12px" ${i === 0 ? 'open' : ''}><summary style="cursor:pointer"><b>${esc(fmtAt(h.at))}</b>　${esc(h.name || h.email)}　<span class="chip">${esc(h.action)}</span> <span class="tiny">${h.items.length}項目</span></summary>
+        <div style="margin-top:10px">${h.items.map((it, j) => `<div style="margin-bottom:10px"><label class="check" style="min-height:30px">${it.restorable && h.action !== '作成' ? `<input type="checkbox" data-h="${i}" data-k="${esc(it.key)}">` : ''}<b>${esc(it.label)}</b></label>
+          <div class="diff"><div class="b"><div class="tiny">変更前</div>${esc(show(it.before))}</div><div class="a"><div class="tiny">変更後</div>${esc(show(it.after))}</div></div></div>`).join('')}
+        ${h.items.some(it => it.restorable) && h.action !== '作成' ? `<button class="btn btn-primary btn-sm" data-restore="${i}">${icon('undo')}選んだ項目を変更前に戻す</button>` : ''}</div></details>`).join('') : '<div class="empty">変更の記録はまだありません。</div>'}</div>`, { wide: true });
+    $$('[data-restore]', m.el).forEach(b => b.onclick = async () => {
+      const i = +b.dataset.restore;
+      const keys = $$(`[data-h="${i}"]:checked`, m.el).map(c => c.dataset.k);
+      if (!keys.length) { UI.toast('戻したい項目にチェックを入れてください。', true); return; }
+      if (!(await UI.confirm('元に戻しますか？', `選んだ${keys.length}項目を、変更前の内容に戻します。今の内容は変更の記録に残るので、あとからまた戻せます。`, '元に戻す'))) return;
+      try {
+        await run('history.restore', { historyId: list[i].id, part: list[i].part, keys }, '元に戻しています…');
+        m.close();
+        UI.toast('元に戻しました。');
+        S.dirty = false;
+        after && after();
+      } catch (e) { showError(e); }
+    });
+  }
+};
+</script>
