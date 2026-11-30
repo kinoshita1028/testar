@@ -42,6 +42,8 @@ var Exporter = (function () {
   function share(fileId, email, role) {
     if (!email || U.str(email).toLowerCase() === ownerEmail()) return;
     role = role === 'reader' ? 'reader' : 'writer';
+    // すでに編集できる人に「閲覧」を付けると、Drive では編集の権限が閲覧に下がってしまうことがあるので、先に確かめる
+    if (hasEditAccess(fileId, email)) return;
     try {
       if (typeof Drive !== 'undefined' && Drive && Drive.Permissions) {
         Drive.Permissions.create({ role: role, type: 'user', emailAddress: email }, fileId, { sendNotificationEmail: false, supportsAllDrives: true });
@@ -52,6 +54,18 @@ var Exporter = (function () {
       var f = DriveApp.getFileById(fileId);
       if (role === 'reader') f.addViewer(email); else f.addEditor(email);
     } catch (e2) { console.error('共有できませんでした: ' + e2); }
+  }
+
+  /** その人がすでにファイルを編集できるか（わからないときは false） */
+  function hasEditAccess(fileId, email) {
+    var em = U.str(email).toLowerCase();
+    try {
+      var eds = DriveApp.getFileById(fileId).getEditors();
+      for (var i = 0; i < eds.length; i++) {
+        if (U.str(eds[i].getEmail()).toLowerCase() === em) return true;
+      }
+    } catch (e) { /* 確かめられないときは、そのまま共有する */ }
+    return false;
   }
 
   function moveToFolder(file, folder) {

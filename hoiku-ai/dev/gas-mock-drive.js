@@ -346,6 +346,7 @@ function createDriveDocs(state) {
       setTrashed(b) { f.trashed = !!b; return p; },
       addEditor(e) { f.shares.push({ email: e, role: 'writer' }); return p; },
       addViewer(e) { f.shares.push({ email: e, role: 'reader' }); return p; },
+      getEditors() { return f.shares.filter(x => x.role === 'writer').map(x => ({ getEmail() { return x.email; } })); },
       getParents() { return iterator('FolderIterator', f.parents.map(id => folderApi(files[id]))); },
       moveTo(folder) { f.parents = [folder.getId()]; return p; },
       makeCopy(name, folder) { const c = mkRecord(name || f.name, f.mime, folder ? folder.getId() : f.parents[0], { blob: f.blob, doc: f.doc }); return fileApi(c); },
@@ -456,7 +457,9 @@ function createDriveDocs(state) {
         if (!f) throw missing();
         if (ROLES.indexOf(res.role) < 0) throw new Error('Invalid permission role: ' + res.role);
         if (['user', 'group', 'domain', 'anyone'].indexOf(res.type) < 0) throw new Error('Invalid permission type: ' + res.type);
-        f.shares.push({ email: res.emailAddress, role: res.role });
+        // 本物の Drive と同じく、同じ人への2回目の共有は役割を置きかえる（編集→閲覧に下がることもある）
+        const had = f.shares.filter(x => String(x.email).toLowerCase() === String(res.emailAddress).toLowerCase())[0];
+        if (had) had.role = res.role; else f.shares.push({ email: res.emailAddress, role: res.role });
         return { id: 'perm_' + f.shares.length, role: res.role, type: res.type };
       }
     })

@@ -918,6 +918,10 @@ test('保存したファイルを開く：見られる人だけに、そのと�
   assert.strictEqual(fid(od.url), fid(gd.url));
   assert.deepStrictEqual(sharedWith(gd.url, USERS.leader), ['reader'], 'ドキュメントは閲覧で共有（編集は作った人だけ）');
   assert.deepStrictEqual(sharedWith(gd.url, USERS.staff), ['writer']);
+  // 作った本人が「前に作ったドキュメントを開く」を使っても、編集の権限は閲覧に下がらない
+  g.as(USERS.staff);
+  g.api('export.open', { id: r.id, kind: 'doc' });
+  assert.deepStrictEqual(sharedWith(gd.url, USERS.staff), ['writer'], '作った人の編集の権限が閲覧に下がった');
   // ほかの園の人は開けない（共有もされない）
   g.as(USERS.staff2);
   let denied = false;
