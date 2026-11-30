@@ -235,12 +235,18 @@ var Master = (function () {
       '---',
       text
     ].join('\n');
-    var model = files.length ? (Settings.get('visionModel') || Settings.get('model')) : Settings.get('model');
-    var res = Ai.chat([{ role: 'user', content: files.length ? Ai.contentWithFiles(prompt, files) : prompt }], { json: true, model: model, maxTokens: 10000 });
-    var data = U.extractJson(res.text);
+    var input = text + (files.length ? '\n（写真・PDF ' + files.length + '件）' : '');
+    var res = null, data;
+    try {
+      res = Ai.chat([{ role: 'user', content: files.length ? Ai.contentWithFiles(prompt, files) : prompt }], { feature: 'import', json: true });
+      data = U.extractJson(res.text);
+    } catch (e) {
+      Logs.ai(ctx, { feature: def.label + 'をAIで登録', facilityId: p.facilityId, instruction: def.label + 'の一覧を取り出す', input: input, output: res ? res.text : undefined, res: res, err: e });
+      throw e;
+    }
     Logs.ai(ctx, {
       feature: def.label + 'をAIで登録', facilityId: p.facilityId, instruction: def.label + 'の一覧を取り出す',
-      input: text + (files.length ? '\n（写真・PDF ' + files.length + '件）' : ''), output: res.text, model: res.model, tokens: res.tokens
+      input: input, output: res.text, res: res
     });
     return { rows: (data.rows || []).slice(0, 300), notes: U.str(data.notes) };
   }
@@ -332,10 +338,14 @@ var Materials = (function () {
     var summary = U.str(m.summary);
     if (!summary && Ai.hasKey()) {
       try {
-        var res = Ai.chat([{ role: 'user', content: '次の資料を、保育園の職員が後で探しやすいように120字以内で要約してください。要約だけを返してください。\n---\n' + U.truncate(m.text, 8000) }], { maxTokens: 2000 });
+        var res = Ai.chat([{ role: 'user', content: '次の資料を、保育園の職員が後で探しやすいように120字以内で要約してください。要約だけを返してください。\n---\n' + U.truncate(m.text, 8000) }], { feature: 'summary' });
         summary = U.truncate(res.text.trim(), 200);
-        Logs.ai(ctx, { feature: '資料の要約', facilityId: facilityId, instruction: '資料を要約', input: m.title, output: summary, model: res.model, tokens: res.tokens });
-      } catch (e) { summary = U.truncate(m.text, 120); }
+        Logs.ai(ctx, { feature: '資料の要約', facilityId: facilityId, instruction: '資料を要約', input: m.title, output: summary, res: res });
+      } catch (e) {
+        // 要約できなくても資料の保存は続ける（失敗は記録に残す）
+        Logs.ai(ctx, { feature: '資料の要約', facilityId: facilityId, instruction: '資料を要約', input: m.title, err: e });
+        summary = U.truncate(m.text, 120);
+      }
     }
     var item = {
       facilityId: facilityId, category: CATEGORIES.indexOf(m.category) >= 0 ? m.category : 'その他', title: U.str(m.title).trim(),

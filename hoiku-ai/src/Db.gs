@@ -318,13 +318,14 @@ var Db = (function () {
 
 /** 設定（「設定」シート） */
 var Settings = (function () {
-  var cache = null;
+  var cache = null, stored = null;
   function load() {
     if (cache) return cache;
     cache = {};
+    stored = {};
     SETTING_DEFS.forEach(function (d) { cache[d[0]] = d[2]; });
     try {
-      Db.all('settings').forEach(function (r) { if (r.key) cache[r.key] = r.value; });
+      Db.all('settings').forEach(function (r) { if (r.key) { cache[r.key] = r.value; stored[r.key] = r.value; } });
     } catch (e) { /* 初期設定前 */ }
     return cache;
   }
@@ -332,11 +333,14 @@ var Settings = (function () {
     get: function (k) { return load()[k]; },
     bool: function (k) { return U.bool(load()[k]); },
     all: function () { return load(); },
-    set: function (k, v) {
+    /** シートに実際に入っている値（なければ undefined。初期値は返さない） */
+    stored: function (k) { load(); return stored[k]; },
+    set: function (k, v, note) {
       var def = SETTING_DEFS.filter(function (d) { return d[0] === k; })[0];
-      Db.upsert('settings', { key: k, value: U.str(v), note: def ? def[1] : '' });
+      Db.upsert('settings', { key: k, value: U.str(v), note: note !== undefined ? note : (def ? def[1] : '') });
       load()[k] = U.str(v);
+      stored[k] = U.str(v);
     },
-    reset: function () { cache = null; }
+    reset: function () { cache = null; stored = null; }
   };
 })();

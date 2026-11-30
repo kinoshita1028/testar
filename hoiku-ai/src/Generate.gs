@@ -157,12 +157,18 @@ var Generate = (function () {
     ];
     var res;
     try {
-      res = Ai.chat(messages, { json: true, maxTokens: 12000 });
+      res = Ai.chat(messages, { feature: 'draft', json: true });
     } catch (e) {
-      Logs.ai(ctx, { feature: dt.label + 'の下書き', facilityId: facilityId, instruction: U.str(p.instruction), input: input, output: String(e.message || e), ok: false });
+      Logs.ai(ctx, { feature: dt.label + 'の下書き', facilityId: facilityId, instruction: U.str(p.instruction), input: input, err: e, refId: p.recordId || '' });
       throw e;
     }
-    var data = U.extractJson(res.text);
+    var data;
+    try {
+      data = U.extractJson(res.text);
+    } catch (e2) {
+      Logs.ai(ctx, { feature: dt.label + 'の下書き', facilityId: facilityId, instruction: U.str(p.instruction), input: input, output: res.text, res: res, err: e2, refId: p.recordId || '' });
+      throw e2;
+    }
     data = Mask.restoreDeep(data, mask);
     var fields = data.fields || {};
     var out = {};
@@ -192,7 +198,7 @@ var Generate = (function () {
       feature: dt.label + 'の下書き', facilityId: facilityId,
       instruction: 'AIで' + dt.label + 'の下書きを作る' + (p.instruction ? '／指示：' + p.instruction : '') + (refs.length ? '／参考：' + refs.map(function (r) { return r.title; }).join('、') : ''),
       input: input, output: JSON.stringify({ fields: out, missing: data.missing }, null, 1),
-      model: res.model, tokens: res.tokens, masked: mask.count, refId: p.recordId || ''
+      res: res, masked: mask.count, refId: p.recordId || ''
     });
     return {
       fields: out, title: U.str(data.title), missing: (data.missing || []).map(String).slice(0, 10),
@@ -232,15 +238,15 @@ var Generate = (function () {
     ].join('\n');
     var res;
     try {
-      res = Ai.chat([{ role: 'system', content: BASE_RULES }, { role: 'user', content: prompt }], { maxTokens: 6000 });
+      res = Ai.chat([{ role: 'system', content: BASE_RULES }, { role: 'user', content: prompt }], { feature: 'refine' });
     } catch (e) {
-      Logs.ai(ctx, { feature: '文章を整える', facilityId: facilityId, instruction: how, input: text, output: String(e.message || e), ok: false });
+      Logs.ai(ctx, { feature: '文章を整える', facilityId: facilityId, instruction: how, input: text, err: e, refId: p.recordId || '' });
       throw e;
     }
     var out = Mask.restore(res.text.trim().replace(/^---\s*/, ''), mask);
     Logs.ai(ctx, {
       feature: '文章を整える', facilityId: facilityId, instruction: how + (p.fieldLabel ? '（' + p.fieldLabel + '）' : ''),
-      input: text, output: out, model: res.model, tokens: res.tokens, masked: mask.count, refId: p.recordId || ''
+      input: text, output: out, res: res, masked: mask.count, refId: p.recordId || ''
     });
     return { text: out };
   }
@@ -248,29 +254,34 @@ var Generate = (function () {
   /** 録音した音声を文字にする */
   function transcribe(p, ctx) {
     if (!Settings.bool('useAudioAI')) throw new AppError('録音の文字起こしは、法人の設定で使えないようになっています。キーボードのマイクボタンをお使いください。', 'AUDIO_OFF');
-    var m = /^data:([^;]+);base64,(.*)$/.exec(p.dataUrl || '');
-    if (!m) throw new AppError('音声を読み取れませんでした。');
-    var mime = m[1].split(';')[0];
-    var ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /mpeg|mp3/.test(mime) ? 'mp3' : /wav/.test(mime) ? 'wav' : /ogg/.test(mime) ? 'ogg' : 'webm';
-    var blob = Utilities.newBlob(Utilities.base64Decode(m[2]), mime, 'voice.' + ext);
+    // ブラウザの録音は 'data:audio/webm;codecs=opus;base64,…' のように付け足しがつくので、それも読めるようにする
+    var d = U.dataUrl(p.dataUrl);
+    if (!d || !d.data) throw new AppError('音声を読み取れませんでした。もう一度録音してください。');
+    var mime = Ai.audioMime(d.mime, p.name);
+    var ext = { 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg', 'audio/flac': 'flac', 'audio/webm': 'webm' }[mime] || 'webm';
+    var bytes = Utilities.base64Decode(d.data);
+    var kb = Math.round(bytes.length / 1024);
+    if (bytes.length < 200) throw new AppError('音声が短すぎました。もう一度お試しください。');
+    var blob = Utilities.newBlob(bytes, mime, 'voice.' + ext);
+    var label = '音声 ' + (p.seconds ? Math.round(p.seconds) + '秒' : '') + '（' + kb + 'KB・' + mime + '）';
     var res;
     try {
       res = Ai.transcribe(blob);
     } catch (e) {
-      Logs.ai(ctx, { feature: '音声の文字起こし', instruction: '録音を文字にする', input: '音声 ' + (p.seconds || '?') + '秒', output: String(e.message || e), ok: false });
+      Logs.ai(ctx, { feature: '音声の文字起こし', facilityId: p.facilityId, instruction: '録音を文字にする', input: label, err: e });
       throw e;
     }
-    Logs.ai(ctx, { feature: '音声の文字起こし', facilityId: p.facilityId, instruction: '録音を文字にする', input: '音声 ' + (p.seconds ? Math.round(p.seconds) + '秒' : '') + '（' + Math.round(blob.getBytes().length / 1024) + 'KB）', output: res.text, model: res.model });
+    Logs.ai(ctx, { feature: '音声の文字起こし', facilityId: p.facilityId, instruction: '録音を文字にする', input: label, output: res.text, res: res });
     return { text: res.text };
   }
 
   /** ファイル・写真から文字を取り出す */
   function extract(p, ctx) {
-    var m = /^data:([^;]*);base64,(.*)$/.exec(p.dataUrl || '');
-    if (!m) throw new AppError('ファイルを読み取れませんでした。');
-    var mime = m[1] || 'application/octet-stream';
+    var d = U.dataUrl(p.dataUrl);
+    if (!d) throw new AppError('ファイルを読み取れませんでした。');
+    var mime = d.mime;
     var name = p.name || 'file';
-    var bytes = Utilities.base64Decode(m[2]);
+    var bytes = Utilities.base64Decode(d.data);
     var blob = Utilities.newBlob(bytes, mime, name);
     var text = '', method = '';
     if (/^text\/|json|csv/.test(mime) || /\.(txt|csv|md|tsv)$/i.test(name)) {
@@ -299,15 +310,14 @@ var Generate = (function () {
   function visionText(dataUrl, name, purpose, ctx) {
     var prompt = '画像（またはPDF）に書かれている文字を、できるだけそのまま書き起こしてください。表は「項目：内容」の形にしてください。手書きで読めない部分は「（判読不可）」と書いてください。' +
       (purpose ? '\n用途：' + purpose : '') + '\n書き起こした文章だけを返してください。';
-    var model = Settings.get('visionModel') || Settings.get('model');
     var res;
     try {
-      res = Ai.chat([{ role: 'user', content: Ai.contentWithFiles(prompt, [{ dataUrl: dataUrl, name: name }]) }], { model: model, maxTokens: 8000 });
+      res = Ai.chat([{ role: 'user', content: Ai.contentWithFiles(prompt, [{ dataUrl: dataUrl, name: name }]) }], { feature: 'vision' });
     } catch (e) {
-      Logs.ai(ctx, { feature: '資料の読み取り', instruction: '写真・PDFの文字を書き起こす', input: name, output: String(e.message || e), ok: false });
+      Logs.ai(ctx, { feature: '資料の読み取り', instruction: '写真・PDFの文字を書き起こす', input: name, err: e });
       throw e;
     }
-    Logs.ai(ctx, { feature: '資料の読み取り', instruction: '写真・PDFの文字を書き起こす', input: name, output: res.text, model: res.model, tokens: res.tokens });
+    Logs.ai(ctx, { feature: '資料の読み取り', instruction: '写真・PDFの文字を書き起こす', input: name, output: res.text, res: res });
     return res.text;
   }
 

@@ -140,10 +140,11 @@ async function auditDetail(kind, row) {
     const d = await run('audit.detail', { kind, id: row.id, part: row.part }, '開いています…');
     let html;
     if (kind === 'ai') {
-      html = `<div class="small muted">${esc(fmtAt(d.at))}・${esc(d.name)}（${esc(d.email)}）・${esc(d.role)}・${esc(facName(d.facilityId))}・${esc(d.model || '')}${d.tokens ? '・' + d.tokens + 'トークン' : ''}</div>
+      html = `<div class="small muted">${esc(fmtAt(d.at))}・${esc(d.name)}（${esc(d.email)}）・${esc(d.role)}・${esc(facName(d.facilityId))}・${d.provider ? esc(d.provider) + '・' : ''}${esc(d.model || '')}${d.tokens ? '・' + d.tokens + 'トークン' : ''}</div>
         <h3>機能</h3><div>${esc(d.feature)}${d.ok === false ? ' <span class="chip returned">エラー</span>' : ''}</div>
         <h3>AIへの指示</h3><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px">${esc(d.instruction)}</div>
         <h3>入力・相談の内容</h3><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px;max-height:40vh;overflow:auto">${esc(d.input)}</div>
+        ${d.error ? `<h3>${d.ok === false ? 'エラー' : 'メモ'}</h3><div class="prewrap small">${esc(d.error)}</div>` : ''}
         <h3>AIの回答</h3><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px;max-height:40vh;overflow:auto">${esc(d.output)}</div>
         ${d.masked ? `<p class="tiny">AIに送るときに、名前を${d.masked}か所記号に置き換えました。</p>` : ''}
         ${d.thread ? `<h3>この相談のやり取り全体</h3><div class="chat">${d.thread.map(m => `<div class="msg ${m.role === 'AI' ? 'assistant' : 'user'}" style="font-size:14px">${m.role === 'AI' ? mdLite(m.content) : esc(m.content)}</div>`).join('')}</div>` : ''}`;
@@ -164,17 +165,7 @@ route('/settings', 'アプリの設定', async (el) => {
   el.innerHTML = `
     <div class="card"><h2>${icon('check')}導入の準備</h2><ol class="checklist small" style="padding-left:1.3em;margin:0">${s.checklist.map(x => `<li>${x.done ? '<span class="ck done" aria-hidden="true"></span><span class="sr-only">済み：</span>' : '<span class="ck" aria-hidden="true"></span><span class="sr-only">まだ：</span>'}${x.done ? esc(x.label) : `<button class="btn btn-sm btn-ghost" data-path="${esc(x.route)}" style="padding:0 4px;min-height:30px">${esc(x.label)} ${icon('next')}</button>`}</li>`).join('')}</ol></div>
 
-    <div class="card"><h2>${icon('sparkle')}AI（OpenAI GPT）</h2>
-      <div class="field"><label for="st-key">APIキー</label>
-        <div class="small" style="margin-bottom:6px">${s.apiKey ? `<span class="chip ok">${esc(s.apiKey)}</span>` : '<span class="chip returned">まだ設定されていません</span>'}</div>
-        <div class="row"><input class="input" id="st-key" type="password" autocomplete="off" placeholder="sk- で始まるキーを貼り付け" style="flex:3 1 260px"><button class="btn btn-primary" id="st-key-save">キーを保存</button>${s.apiKey ? '<button class="btn" id="st-test">接続を試す</button><button class="btn btn-danger" id="st-key-del">キーを削除</button>' : ''}</div>
-        <p class="tiny">キーは OpenAI の管理画面（API keys）で作れます。保存したキーはこの画面にもシートにも表示されず、スクリプトのプロパティに保存されます。</p></div>
-      <div class="row">
-        <div class="field"><label for="st-model">文章・相談のモデル</label><input class="input" id="st-model" list="st-models" value="${esc(v.model)}"><datalist id="st-models"><option value="gpt-5-mini"><option value="gpt-5"><option value="gpt-5-nano"><option value="gpt-4.1-mini"><option value="gpt-4o-mini"></datalist></div>
-        <div class="field"><label for="st-vision">写真の読み取りのモデル（空欄なら同じ）</label><input class="input" id="st-vision" list="st-models" value="${esc(v.visionModel)}"></div>
-        <div class="field"><label for="st-tr">録音の文字起こしのモデル</label><input class="input" id="st-tr" list="st-tmodels" value="${esc(v.transcribeModel)}"><datalist id="st-tmodels"><option value="gpt-4o-mini-transcribe"><option value="gpt-4o-transcribe"><option value="whisper-1"></datalist></div>
-        <div class="field"><label for="st-effort">考える深さ（GPT-5など）</label><select class="input" id="st-effort">${['', 'minimal', 'low', 'medium', 'high'].map(x => `<option value="${x}" ${x === v.reasoningEffort ? 'selected' : ''}>${x || '指定しない'}${x === 'low' ? '（おすすめ：速い）' : ''}</option>`).join('')}</select></div>
-      </div></div>
+    ${aiSettingsHtml(s.ai, v)}
 
     <div class="card"><h2>${icon('shield')}個人情報とお知らせ</h2>
       <label class="check"><input type="checkbox" data-b="maskNames" ${bool('maskNames') ? 'checked' : ''}>AIに送る前に、子どもと職員の名前を記号に置き換える（おすすめ）</label>
@@ -196,18 +187,10 @@ route('/settings', 'アプリの設定', async (el) => {
       <div class="btn-row">${s.dbUrl ? `<a class="btn" href="${esc(s.dbUrl)}" target="_blank" rel="noopener">${icon('external')}データのスプレッドシート</a>` : ''}${s.folderUrl ? `<a class="btn" href="${esc(s.folderUrl)}" target="_blank" rel="noopener">${icon('folder')}ドライブのフォルダ</a>` : ''}</div>
       <p class="tiny">データのスプレッドシートは職員に共有しないでください。閲覧の範囲はアプリが役割に応じて管理しています。</p></div>`;
   $$('[data-path]', el).forEach(b => b.onclick = () => go(b.dataset.path));
-  $('#st-key-save').onclick = async () => {
-    const key = $('#st-key').value.trim();
-    if (!key) { UI.toast('キーを貼り付けてください。', true); return; }
-    try { await run('settings.key', { key }, '保存しています…'); S.boot.settings.aiReady = true; UI.toast('APIキーを保存しました。「接続を試す」で確かめてください。'); render('/settings'); } catch (e) { showError(e); }
-  };
-  const del = $('#st-key-del');
-  if (del) del.onclick = async () => { if (!(await UI.confirm('APIキーを削除しますか？', 'AIの機能が使えなくなります。', '削除する', true))) return; try { await run('settings.key', { key: '' }, '削除しています…'); S.boot.settings.aiReady = false; render('/settings'); } catch (e) { showError(e); } };
-  const test = $('#st-test');
-  if (test) test.onclick = async () => { try { const r = await run('settings.test', {}, 'AIにつないでいます…'); UI.alert('接続できました', `AIの返事：「${esc(r.text)}」<br><span class="tiny">モデル：${esc(r.model)}</span>`); } catch (e) { showError(e); } };
+  aiSettingsBind(el, s);
   $('#st-copyurl').onclick = () => UI.copy(s.appUrl);
   $('#st-save').onclick = async () => {
-    const values = { model: $('#st-model').value.trim(), visionModel: $('#st-vision').value.trim(), transcribeModel: $('#st-tr').value.trim(), reasoningEffort: $('#st-effort').value, approveFlow: $('#st-flow').value, consultNotice: $('#st-notice').value, corpName: $('#st-corp').value };
+    const values = { approveFlow: $('#st-flow').value, consultNotice: $('#st-notice').value, corpName: $('#st-corp').value };
     $$('[data-b]', el).forEach(c => { values[c.dataset.b] = c.checked ? 'TRUE' : 'FALSE'; });
     try {
       await run('settings.save', { values }, '保存しています…');
@@ -219,4 +202,189 @@ route('/settings', 'アプリの設定', async (el) => {
     } catch (e) { showError(e); }
   };
 });
+
+/* ---------- アプリの設定：AIのつなぎ先・機能ごとのモデル ---------- */
+const AI_TIER = { flagship: '高性能', fast: '速い' };
+function aiDateJa(iso) {
+  const p = String(iso || '').split('-');
+  if (p.length < 3) return String(iso || '');
+  return (p[0] !== todayIso().slice(0, 4) ? +p[0] + '年' : '') + (+p[1]) + '月' + (+p[2]) + '日';
+}
+function aiKey(m) { return m.provider + ':' + m.id; }
+function aiSplit(v) { const i = String(v).indexOf(':'); return { provider: String(v).slice(0, i), id: String(v).slice(i + 1) }; }
+function aiFind(ai, provider, id) { return ai.models.find(m => m.provider === provider && m.id === id) || null; }
+function aiLabel(ai, provider, id) { const m = aiFind(ai, provider, id); return m ? m.label : id; }
+function aiTags(m, f, ai) {
+  const t = [];
+  if (f && f.rec[m.provider] === m.id) t.push('おすすめ');
+  if (m.latest) t.push('最新');
+  if (m.status === 'alias') t.push('いつも最新');
+  if (AI_TIER[m.tier] && m.kind !== 'transcribe') t.push(AI_TIER[m.tier]);
+  if (m.status === 'preview') t.push('プレビュー');
+  if (m.status === 'previous') t.push('前の版');
+  if (m.status === 'legacy') t.push('旧型');
+  if (m.paid) t.push('有料プランのみ');
+  if (m.unverified) t.push('要確認');
+  if (m.discovered) t.push('未確認');
+  if (m.shutdown) t.push(aiDateJa(m.shutdown) + 'で終了');
+  const list = ai.lists[m.provider];
+  if (list && list.ids.length && !m.discovered && m.status !== 'alias' && list.ids.indexOf(m.id) < 0) t.push('このキーの一覧になし');
+  return t;
+}
+function aiSelectHtml(f, ai) {
+  const groups = [];
+  Object.keys(ai.providers).forEach(p => {
+    const ok = m => m.provider === p && f.capable.indexOf(aiKey(m)) >= 0;
+    groups.push({ label: ai.providers[p].label, items: ai.models.filter(m => ok(m) && !m.discovered) });
+    const found = ai.models.filter(m => ok(m) && m.discovered);
+    if (found.length) groups.push({ label: ai.providers[p].short + '：一覧から取得（未確認）', items: found });
+  });
+  const known = groups.some(g => g.items.some(m => aiKey(m) === f.value));
+  const opt = m => { const t = aiTags(m, f, ai); return `<option value="${esc(aiKey(m))}"${aiKey(m) === f.value ? ' selected' : ''}>${esc(m.label + (t.length ? '（' + t.join('・') + '）' : ''))}</option>`; };
+  return `<select class="input" id="st-m-${esc(f.key)}" data-model="${esc(f.key)}" aria-describedby="st-w-${esc(f.key)}">`
+    + groups.filter(g => g.items.length).map(g => `<optgroup label="${esc(g.label)}">${g.items.map(opt).join('')}</optgroup>`).join('')
+    + (known ? '' : `<optgroup label="シートで指定"><option value="${esc(f.value)}" selected>${esc(f.value)}</option></optgroup>`)
+    + '</select>';
+}
+/** 選んだモデルについての注意（キーがない・終了が近い・使えなくなった など） */
+function aiWarnings(fkey, value, ai) {
+  const f = ai.features.find(x => x.key === fkey);
+  const sel = aiSplit(value);
+  const m = aiFind(ai, sel.provider, sel.id);
+  const prov = ai.providers[sel.provider];
+  const out = [];
+  if (prov && !prov.hasKey) {
+    const other = Object.keys(ai.providers).find(x => x !== sel.provider && ai.providers[x].hasKey);
+    out.push({ lv: 'danger', text: prov.label + 'のAPIキーがまだ登録されていません。' + (other ? '今は ' + ai.providers[other].short + ' のおすすめ（' + aiLabel(ai, other, f.rec[other]) + '）で動きます。' : 'このままではAIが使えません。') });
+  }
+  const issue = ai.issues.find(x => x.feature === fkey && x.provider === sel.provider && x.model === sel.id);
+  if (issue) out.push({ lv: 'danger', text: '選んだモデルが使えなくなっています' + (issue.instead ? '（いまは ' + aiLabel(ai, sel.provider, issue.instead) + ' で動いています）' : '') + '。選び直してください。' });
+  if (m) {
+    const tags = aiTags(m, f, ai);
+    out.unshift({ lv: 'tag', text: m.label + (tags.length ? '：' + tags.join('・') : '') });
+    if (m.shutdown) {
+      const soon = m.daysLeft !== null && m.daysLeft <= 60;
+      out.push({ lv: soon ? 'danger' : 'warn', text: aiDateJa(m.shutdown) + 'に提供が終わります' + (m.daysLeft !== null ? '（あと' + m.daysLeft + '日）' : '') + '。' + (m.replacement ? '代わりのおすすめ：' + aiLabel(ai, m.provider, m.replacement) : '') });
+    } else if (m.status === 'preview') out.push({ lv: 'warn', text: 'お試し版（プレビュー）です。短い予告で終わることがあります。' });
+    if (m.discovered) out.push({ lv: 'warn', text: '一覧から取得したモデルです。保存したら「接続を試す」で動くか確かめてください。' });
+    if (m.paid) out.push({ lv: 'info', text: '有料プランのキーが必要です（無料枠のキーでは、代わりにおすすめのモデルで動きます）。' });
+    if (m.note && m.status !== 'deprecated') out.push({ lv: 'info', text: m.note });
+  }
+  return out;
+}
+function aiWarnHtml(list) {
+  return list.map(w => w.lv === 'tag' ? `<p class="ai-note tag"><span>${esc(w.text)}</span></p>` : `<p class="ai-note ${w.lv}">${icon(w.lv === 'info' ? 'bulb' : 'alert')}<span>${w.lv === 'info' ? '' : '<span class="sr-only">注意：</span>'}${esc(w.text)}</span></p>`).join('');
+}
+function aiListStatus(ai) {
+  return Object.keys(ai.providers).map(p => {
+    const l = ai.lists[p];
+    if (!l) return '';
+    const n = ai.models.filter(m => m.provider === p && m.discovered).length;
+    return `<span style="display:block">${esc(ai.providers[p].short)}：${l.at ? esc(fmtAt(l.at)) + 'に取得（' + l.count + '件' + (n ? '・新しいモデル ' + n + '件' : '') + '）' : ''}${l.error ? ' 取得できませんでした：' + esc(l.error) : ''}</span>`;
+  }).filter(Boolean).join('');
+}
+
+function aiSettingsHtml(ai, v) {
+  const provs = Object.keys(ai.providers).map(p => ai.providers[p]);
+  const depth = [['fast', '速さ優先（いちばん浅く・安く）'], ['auto', 'おすすめ（機能ごとにちょうどよく）'], ['deep', 'じっくり（ていねいだが時間と費用がかかる）']];
+  const issues = ai.issues.length ? `<div class="notice danger" role="alert" style="margin-bottom:16px">${icon('alert')}<div><b>選んだモデルが使えなくなっています</b>
+      <ul class="small" style="margin:4px 0;padding-left:1.2em">${ai.issues.map(x => `<li>「${esc(x.label)}」の ${esc(aiLabel(ai, x.provider, x.model))}：${x.instead ? 'いまは ' + esc(aiLabel(ai, x.provider, x.instead)) + ' で動いています' : '動いていません'}</li>`).join('')}</ul>
+      <div class="small">下で選び直して「モデルを保存」を押してください。</div></div></div>` : '';
+  return `<div class="card" id="st-ai"><h2>${icon('sparkle')}AIのつなぎ先</h2>
+      <p class="small">GPT（OpenAI）と Gemini（Google）の、どちらか一方または両方の APIキーを登録します。キーは Apps Script の「スクリプト プロパティ」にだけ保存され、この画面・シート・記録には末尾4文字しか出ません。</p>
+      ${provs.map(pv => `<div class="ai-prov" data-prov="${esc(pv.key)}">
+        <h3>${esc(pv.label)} ${pv.hasKey ? `<span class="chip ok">登録済み（…${esc(pv.last4)}）</span>` : '<span class="chip returned">まだ登録されていません</span>'}</h3>
+        <div class="row"><label class="sr-only" for="st-key-${esc(pv.key)}">${esc(pv.label)}のAPIキー</label><input class="input" id="st-key-${esc(pv.key)}" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${esc(pv.keyHint)}を貼り付け" style="flex:3 1 220px"><button class="btn btn-primary" data-keysave="${esc(pv.key)}">${pv.hasKey ? 'キーを差し替え' : 'キーを保存'}</button>${pv.hasKey ? `<button class="btn btn-danger" data-keydel="${esc(pv.key)}">削除</button>` : ''}</div>
+        <p class="tiny">キーは <a href="${esc(pv.console)}" target="_blank" rel="noopener">${esc(pv.console.replace(/^https:\/\//, ''))}</a> で作れます。Apps Script エディタの「プロジェクトの設定」→「スクリプト プロパティ」に <code class="prop">${esc(pv.prop)}</code> という名前で入れても使えます。</p>
+      </div>`).join('')}
+      <div class="btn-row"><button class="btn" id="st-test">${icon('check')}接続を試す</button><button class="btn" id="st-list">${icon('history')}最新のモデル一覧を取得</button></div>
+      <div class="tiny" id="st-list-at" style="margin-top:8px">${aiListStatus(ai)}</div>
+      <div id="st-test-out" aria-live="polite"></div></div>
+
+    <div class="card" id="st-models"><h2>${icon('settings')}機能ごとのモデル</h2>
+      <p class="small">機能ごとに、使う AI の会社とモデルを選べます。「おすすめ」は 2026年11月30日時点の各社の最新モデルから選んだものです（はじめは GPT のおすすめ）。</p>
+      ${issues}
+      ${ai.features.map(f => `<div class="field ai-row"><label for="st-m-${esc(f.key)}">${esc(f.label)}</label><div class="hint ai-desc">${esc(f.desc)}</div>${aiSelectHtml(f, ai)}<div class="ai-warn" id="st-w-${esc(f.key)}"></div></div>`).join('')}
+      <div class="field ai-row"><label for="st-depth">考える深さ</label><div class="hint ai-desc">深いほど文章や分析がていねいになりますが、待ち時間と費用が増えます。各社のモデルに合わせた指定に自動で置きかえます。</div>
+        <select class="input" id="st-depth">${depth.map(d => `<option value="${d[0]}"${(v.aiDepth || 'auto') === d[0] ? ' selected' : ''}>${esc(d[1])}</option>`).join('')}</select></div>
+      <div class="btn-row"><button class="btn btn-primary" id="st-models-save">${icon('check')}モデルを保存</button><button class="btn" id="st-models-rec">${icon('undo')}おすすめに戻す</button>
+        ${provs.map(pv => `<button class="btn btn-ghost" data-allto="${esc(pv.key)}">すべて ${esc(pv.short)} のおすすめに</button>`).join('')}</div>
+      <p class="tiny">料金はモデルの説明にある100万トークンあたりの目安です。最新の料金は各社のページで確かめてください。新しいモデルが出たら「最新のモデル一覧を取得」で、ここから選べるようになります。</p></div>`;
+}
+
+function aiSettingsBind(el, s) {
+  const ai = s.ai;
+  const warn = k => { const sel = $('#st-m-' + k); $('#st-w-' + k).innerHTML = aiWarnHtml(aiWarnings(k, sel.value, ai)); };
+  // 一覧を取得し直す前に選んでいた（まだ保存していない）モデルを戻す
+  const pending = S.aiPending || {};
+  S.aiPending = null;
+  ai.features.forEach(f => {
+    const sel = $('#st-m-' + f.key);
+    if (pending[f.key] && $$('option', sel).some(o => o.value === pending[f.key])) sel.value = pending[f.key];
+    warn(f.key);
+    sel.onchange = () => warn(f.key);
+  });
+  if (pending.aiDepth) $('#st-depth').value = pending.aiDepth;
+  const keepPending = () => { const p = { aiDepth: $('#st-depth').value }; ai.features.forEach(f => { p[f.key] = $('#st-m-' + f.key).value; }); S.aiPending = p; };
+
+  $$('[data-keysave]', el).forEach(b => b.onclick = async () => {
+    const p = b.dataset.keysave;
+    const inp = $('#st-key-' + p);
+    const key = inp.value.trim();
+    if (!key) { UI.toast('キーを貼り付けてください。', true); inp.focus(); return; }
+    try {
+      await run('settings.key', { provider: p, key }, '保存しています…');
+      inp.value = '';
+      S.boot.settings.aiReady = true;
+      keepPending();
+      UI.toast(ai.providers[p].label + 'のAPIキーを保存しました。「接続を試す」で確かめてください。');
+      render('/settings');
+    } catch (e) { showError(e); }
+  });
+  $$('[data-keydel]', el).forEach(b => b.onclick = async () => {
+    const p = b.dataset.keydel;
+    const other = Object.keys(ai.providers).some(x => x !== p && ai.providers[x].hasKey);
+    if (!(await UI.confirm(ai.providers[p].label + 'のAPIキーを削除しますか？', other ? 'この会社のモデルを選んでいる機能は、もう一方の会社のおすすめで動きます。' : 'AIの機能が使えなくなります。', '削除する', true))) return;
+    try { await run('settings.key', { provider: p, key: '' }, '削除しています…'); S.boot.settings.aiReady = other; keepPending(); render('/settings'); } catch (e) { showError(e); }
+  });
+  $('#st-test').onclick = async () => {
+    try {
+      const r = await run('settings.test', {}, 'AIにつないでいます…\nモデルごとに短い返事をもらいます');
+      const ok = r.results.every(x => x.ok);
+      $('#st-test-out').innerHTML = `<div class="notice ${ok ? 'ok' : 'warn'}" style="margin-top:14px">${icon(ok ? 'check' : 'alert')}<div><b>${ok ? 'すべてつながりました' : 'つながらないモデルがあります'}</b>
+        <ul class="ai-test">${r.results.map(x => `<li><span class="chip ${x.ok ? 'ok' : 'returned'}">${x.ok ? 'OK' : 'エラー'}</span> <b>${esc(x.providerLabel)}・${esc(aiLabel(ai, x.provider, x.model))}</b>
+          <div class="tiny">${esc(x.features.join('・'))}${x.ms ? '・' + (x.ms / 1000).toFixed(1) + '秒' : ''}</div>
+          <div class="small">${esc(x.ok ? (x.transcribe ? x.text : 'AIの返事：「' + x.text + '」') : x.error)}</div></li>`).join('')}</ul></div></div>`;
+    } catch (e) { showError(e); }
+  };
+  $('#st-list').onclick = async () => {
+    try {
+      const r = await run('settings.models', {}, '各社のモデル一覧を取得しています…');
+      const msg = Object.keys(r.refreshed).map(p => ai.providers[p].short + '：' + (r.refreshed[p].ok ? (r.refreshed[p].extra.length ? '新しいモデル ' + r.refreshed[p].extra.length + '件（' + r.refreshed[p].extra.slice(0, 3).join('、') + '）' : '新しいモデルはありません') : '取得できませんでした')).join('／');
+      keepPending();
+      UI.toast(msg);
+      render('/settings');
+    } catch (e) { showError(e); }
+  };
+  $('#st-models-rec').onclick = () => {
+    ai.features.forEach(f => { const sel = $('#st-m-' + f.key); const p = aiSplit(sel.value).provider; if (f.rec[p]) sel.value = p + ':' + f.rec[p]; warn(f.key); });
+    $('#st-depth').value = 'auto';
+    UI.toast('おすすめにしました。「モデルを保存」で保存されます。');
+  };
+  $$('[data-allto]', el).forEach(b => b.onclick = () => {
+    const p = b.dataset.allto;
+    ai.features.forEach(f => { $('#st-m-' + f.key).value = p + ':' + f.rec[p]; warn(f.key); });
+    UI.toast('すべて ' + ai.providers[p].short + ' のおすすめにしました。「モデルを保存」で保存されます。');
+  });
+  $('#st-models-save').onclick = async () => {
+    const values = { aiDepth: $('#st-depth').value };
+    ai.features.forEach(f => { values['model.' + f.key] = $('#st-m-' + f.key).value; });
+    try {
+      const r = await run('settings.save', { values }, '保存しています…');
+      S.boot.settings.modelIssues = (r.ai && r.ai.issues || []).length;
+      UI.toast('モデルを保存しました。');
+      render('/settings');
+    } catch (e) { showError(e); }
+  };
+}
 </script>

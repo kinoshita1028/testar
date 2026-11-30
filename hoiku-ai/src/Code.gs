@@ -6,7 +6,7 @@
 function doGet(e) {
   var p = (e && e.parameter) || {};
   try {
-    Db.reset(); Auth.reset(); Settings.reset();
+    Db.reset(); Auth.reset(); Settings.reset(); Models.reset();
     if (p.page === 'print') return Print.page(p);
     return Page.app();
   } catch (err) {
@@ -21,7 +21,7 @@ function doGet(e) {
 function api(action, payload) {
   var started = Date.now();
   try {
-    Db.reset(); Auth.reset(); Settings.reset();
+    Db.reset(); Auth.reset(); Settings.reset(); Models.reset();
     payload = payload || {};
     if (action === 'register.request') return ok_(Master.requestAccess(payload));
     if (action === 'register.facilities') return ok_(Page.publicFacilities());
@@ -113,7 +113,8 @@ function Handlers_() {
     'settings.get': AppSettings.get,
     'settings.save': AppSettings.save,
     'settings.key': AppSettings.setKey,
-    'settings.test': AppSettings.test
+    'settings.test': AppSettings.test,
+    'settings.models': AppSettings.refreshModels
   };
 }
 
@@ -167,7 +168,8 @@ var Page = (function () {
       papers: PAPERS,
       settings: {
         aiReady: Ai.hasKey(), useAudioAI: Settings.bool('useAudioAI'), maskNames: Settings.bool('maskNames'),
-        consultNotice: s.consultNotice || ''
+        consultNotice: s.consultNotice || '',
+        modelIssues: ctx.can.settings ? safe(function () { return Models.currentIssues().length; }, 0) : 0
       },
       counts: Records.counts(ctx),
       setup: ctx.role === 'admin' ? AppSettings.checklist() : null,
@@ -250,9 +252,9 @@ var Print = {
 var AppSettings = (function () {
   function get(p, ctx) {
     Auth.assert(ctx.can.settings, '設定を変えられるのは管理者です。');
+    try { Models.migrate(ctx); } catch (e) { console.warn('AIの設定の移行: ' + e); }
     var s = Settings.all();
-    var key = Props.get('OPENAI_API_KEY') || '';
-    var out = { values: {}, defs: SETTING_DEFS, apiKey: key ? '設定済み（…' + key.slice(-4) + '）' : '', dbUrl: '', folderUrl: '', appUrl: Page.url() };
+    var out = { values: {}, defs: SETTING_DEFS, ai: Models.catalog(), dbUrl: '', folderUrl: '', appUrl: Page.url() };
     SETTING_DEFS.forEach(function (d) { out.values[d[0]] = s[d[0]]; });
     try { out.dbUrl = Db.ss().getUrl(); } catch (e) { /* なし */ }
     try { out.folderUrl = Folders.root().getUrl(); } catch (e2) { /* なし */ }
@@ -260,39 +262,130 @@ var AppSettings = (function () {
     return out;
   }
 
+  /** モデルの指定（'会社:モデル'）が正しいか */
+  function checkModelValue(fk, v) {
+    var sel = Models.parse(v);
+    if (!sel) throw new AppError('モデルの指定が正しくありません（' + U.truncate(v, 60) + '）。');
+    var f = Models.feature(fk);
+    var m = Models.info(sel.provider, sel.model);
+    if (!Models.capable(f, m)) throw new AppError('「' + f.label + '」には、' + (m.label || sel.model) + ' は使えません（' + (fk === 'transcribe' ? '音声を読めるモデル' : f.needs.length ? '写真・PDFを読めるモデル' : '文章のモデル') + 'を選んでください）。');
+    return Models.format(sel.provider, sel.model);
+  }
+
   function save(p, ctx) {
     Auth.assert(ctx.can.settings, '設定を変えられるのは管理者です。');
     var before = {}, after = {};
+    var values = p.values || {};
     SETTING_DEFS.forEach(function (d) {
-      if (p.values && p.values[d[0]] !== undefined && U.str(p.values[d[0]]) !== U.str(Settings.get(d[0]))) {
-        before[d[0]] = Settings.get(d[0]);
-        after[d[0]] = U.str(p.values[d[0]]);
-        Settings.set(d[0], p.values[d[0]]);
+      var k = d[0];
+      if (values[k] === undefined) return;
+      var v = U.str(values[k]);
+      if (/^model\./.test(k)) v = checkModelValue(k.slice(6), v.trim());
+      else if (k === 'aiDepth') v = ['fast', 'auto', 'deep'].indexOf(v.trim()) >= 0 ? v.trim() : 'auto';
+      if (U.str(v) !== U.str(Settings.get(k)) || (/^model\./.test(k) && Settings.stored(k) === undefined)) {
+        before[k] = Settings.get(k);
+        after[k] = v;
+        Settings.set(k, v);
+        if (/^model\./.test(k)) Models.clearIssue(k.slice(6));
       }
     });
     if (Object.keys(after).length) Logs.op(ctx, '設定を変更', '設定', JSON.stringify({ before: before, after: after }));
     return get(p, ctx);
   }
 
+  /** APIキーの登録・差し替え・削除（スクリプトのプロパティに保存。記録には末尾4文字だけ） */
   function setKey(p, ctx) {
     Auth.assert(ctx.can.settings, 'APIキーを設定できるのは管理者です。');
-    var key = U.str(p.key).trim();
+    var prov = AI_PROVIDERS[p.provider || 'openai'];
+    if (!prov) throw new AppError('AIの会社の指定が正しくありません。');
+    var key = U.str(p.key).replace(/^\s+|\s+$/g, '');
     if (!key) {
-      Props.del('OPENAI_API_KEY');
-      Logs.op(ctx, 'APIキーを削除', '設定', '');
+      Props.del(prov.prop);
+      Logs.op(ctx, prov.label + 'のAPIキーを削除', '設定', 'スクリプトのプロパティ ' + prov.prop);
       return get(p, ctx);
     }
-    if (!/^sk-[A-Za-z0-9_\-]{10,}$/.test(key)) throw new AppError('APIキーの形が正しくないようです（sk- で始まる文字列です）。');
-    Props.set('OPENAI_API_KEY', key);
-    Logs.op(ctx, 'APIキーを設定', '設定', '末尾 ' + key.slice(-4));
+    if (/\s/.test(key) || !prov.keyRe.test(key)) {
+      throw new AppError(prov.label + 'のAPIキーの形が正しくないようです（' + prov.keyHint + 'です）。形がちがうキーを使う場合は、Apps Script の「プロジェクトの設定」→「スクリプト プロパティ」に ' + prov.prop + ' という名前で直接入れてください。');
+    }
+    var had = !!Props.get(prov.prop);
+    Props.set(prov.prop, key);
+    Logs.op(ctx, prov.label + 'のAPIキーを' + (had ? '差し替え' : '登録'), '設定', 'スクリプトのプロパティ ' + prov.prop + '・末尾 ' + key.slice(-4));
     return get(p, ctx);
   }
 
+  /**
+   * 接続を試す：キーのある会社ごとに、いま選ばれているモデルで短い返事をもらう（安く・速く）。
+   * 文字起こしのモデルは、音声を送らずに「使えるか」だけ確かめる。
+   */
   function test(p, ctx) {
     Auth.assert(ctx.can.settings);
-    var res = Ai.chat([{ role: 'user', content: '「接続できました」とだけ返してください。' }], { maxTokens: 400 });
-    Logs.ai(ctx, { feature: '接続テスト', instruction: '接続テスト', input: '', output: res.text, model: res.model, tokens: res.tokens });
-    return { text: res.text, model: res.model };
+    var groups = {};
+    AI_FEATURES.forEach(function (f) {
+      var rt = Models.route(f.key);
+      if (!Ai.hasKey(rt.provider)) return;
+      var k = rt.provider + ':' + rt.model + (f.key === 'transcribe' ? ':tr' : '');
+      if (!groups[k]) groups[k] = { provider: rt.provider, model: rt.model, transcribe: f.key === 'transcribe', features: [] };
+      groups[k].features.push(f.label + (rt.switched ? '（キーがないため' + AI_PROVIDERS[rt.provider].short + 'のおすすめ）' : ''));
+    });
+    Object.keys(AI_PROVIDERS).forEach(function (pv) {
+      var used = Object.keys(groups).some(function (k) { return groups[k].provider === pv; });
+      if (Ai.hasKey(pv) && !used) {
+        var id = Models.recommended('refine', pv);
+        groups[pv + ':' + id] = { provider: pv, model: id, features: ['（キーの確認）'] };
+      }
+    });
+    var results = Object.keys(groups).map(function (k) {
+      var g = groups[k];
+      var t0 = Date.now();
+      var row = { provider: g.provider, providerLabel: AI_PROVIDERS[g.provider].label, model: g.model, features: g.features, transcribe: !!g.transcribe };
+      try {
+        if (g.transcribe) {
+          Ai.checkModel(g.provider, g.model);
+          row.text = '使えます（音声は送っていません）';
+        } else {
+          var res = Ai.chat([{ role: 'user', content: '「接続できました」とだけ返してください。' }], { feature: 'test', model: g.provider + ':' + g.model, level: 0, maxTokens: 2000 });
+          row.text = U.truncate(res.text.trim(), 60);
+          row.servedBy = res.model;
+          Logs.ai(ctx, { feature: '接続テスト', instruction: '接続テスト（' + g.features.join('・') + '）', input: '', output: res.text, res: res });
+        }
+        row.ok = true;
+      } catch (e) {
+        row.ok = false;
+        row.error = e.message;
+        row.code = e.code;
+        if (!g.transcribe) Logs.ai(ctx, { feature: '接続テスト', instruction: '接続テスト（' + g.features.join('・') + '）', input: '', err: e, provider: g.provider, model: g.model });
+      }
+      row.ms = Date.now() - t0;
+      return row;
+    });
+    if (!results.length) throw new AppError('APIキーがまだ登録されていません。先にキーを登録してください。', 'NO_KEY');
+    return { results: results };
+  }
+
+  /** 最新のモデル一覧を取得（キーのある会社ごと）。取得した一覧はスクリプトのプロパティに保存（秘密ではない） */
+  function refreshModels(p, ctx) {
+    Auth.assert(ctx.can.settings);
+    var out = {};
+    var any = false;
+    Object.keys(AI_PROVIDERS).forEach(function (pv) {
+      if (!Ai.hasKey(pv)) return;
+      any = true;
+      try {
+        var r = Ai.listModels(pv);
+        Models.saveFetched(pv, { at: U.now(), ids: r.ids, extra: r.extra });
+        out[pv] = { ok: true, count: r.ids.length, extra: r.extra };
+      } catch (e) {
+        var prev = Models.fetched(pv) || {};
+        prev.error = e.message;
+        try { Models.saveFetched(pv, prev); } catch (e2) { /* なし */ }
+        out[pv] = { ok: false, error: e.message };
+      }
+    });
+    if (!any) throw new AppError('APIキーがまだ登録されていません。先にキーを登録してください。', 'NO_KEY');
+    Logs.op(ctx, 'AIのモデル一覧を取得', '設定', JSON.stringify(out));
+    var res = get(p, ctx);
+    res.refreshed = out;
+    return res;
   }
 
   /** 導入の進み具合 */
@@ -300,7 +393,7 @@ var AppSettings = (function () {
     var facs = Db.all('facilities').filter(function (f) { return !f.deleted; });
     var users = Db.all('users').filter(function (u) { return !u.deleted; });
     return [
-      { key: 'key', label: 'AIのAPIキーを登録する', done: Ai.hasKey(), route: '/settings' },
+      { key: 'key', label: 'AIのAPIキーを登録する（GPT か Gemini）', done: Ai.hasKey(), route: '/settings' },
       { key: 'facility', label: '園を登録する', done: facs.length > 0, route: '/master/facilities' },
       { key: 'class', label: 'クラスを登録する', done: Db.all('classes').filter(function (c) { return !c.deleted; }).length > 0, route: '/master/classes' },
       { key: 'users', label: '職員を登録する（園長・主任・保育者）', done: users.length > 1, route: '/master/users' },
@@ -309,5 +402,5 @@ var AppSettings = (function () {
     ];
   }
 
-  return { get: get, save: save, setKey: setKey, test: test, checklist: checklist };
+  return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist };
 })();

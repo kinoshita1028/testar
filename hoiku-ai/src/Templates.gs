@@ -304,13 +304,12 @@ var Templates = (function () {
     ].join('\n');
     var files = (p.files || []).filter(function (f) { return f && f.dataUrl; });
     var messages = [{ role: 'user', content: files.length ? Ai.contentWithFiles(prompt, files) : prompt }];
-    var model = files.length ? (Settings.get('visionModel') || Settings.get('model')) : Settings.get('model');
     var res, data;
     try {
-      res = Ai.chat(messages, { json: true, model: model, maxTokens: 8000 });
+      res = Ai.chat(messages, { feature: 'template', json: true });
       data = U.extractJson(res.text);
     } catch (e) {
-      Logs.ai(ctx, { feature: '書式の読み取り', instruction: '用紙から書式を作る（' + dt.label + '）', input: p.text || '（画像・PDF ' + files.length + '件）', output: String(e.message || e), ok: false });
+      Logs.ai(ctx, { feature: '書式の読み取り', instruction: '用紙から書式を作る（' + dt.label + '）', input: p.text || '（画像・PDF ' + files.length + '件）', output: res ? res.text : undefined, res: res, err: e });
       throw e;
     }
     var fields = normalizeFields(data.fields || []);
@@ -327,7 +326,7 @@ var Templates = (function () {
     Logs.ai(ctx, {
       feature: '書式の読み取り', instruction: '用紙から書式を作る（' + dt.label + '・' + paper + '）',
       input: (p.text || '') + (files.length ? '\n（画像・PDF ' + files.length + '件）' : ''),
-      output: res.text, model: res.model, tokens: res.tokens
+      output: res.text, res: res
     });
     return {
       template: {

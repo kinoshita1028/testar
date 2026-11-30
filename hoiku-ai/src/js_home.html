@@ -85,6 +85,9 @@ route('/', 'ホーム', async (el) => {
     const left = S.boot.setup.filter(x => !x.done).length;
     html += `<div class="card" style="margin-bottom:14px"><h2>${icon('check')}導入の準備（あと${left}つ）</h2><ol class="checklist small" style="padding-left:1.3em;margin:0">${S.boot.setup.map(x => `<li>${x.done ? '<span class="ck done" aria-hidden="true"></span><span class="sr-only">済み：</span><s class="muted">' + esc(x.label) + '</s>' : `<span class="ck" aria-hidden="true"></span><span class="sr-only">まだ：</span><button class="btn btn-sm btn-ghost" data-path="${esc(x.route)}" style="padding:0 4px;min-height:30px">${esc(x.label)} ${icon('next')}</button>`}</li>`).join('')}</ol></div>`;
   }
+  if (S.boot.settings.modelIssues && can('settings')) {
+    html += `<div class="notice danger" role="alert" style="margin-bottom:14px">${icon('alert')}<div><b>選んだモデルが使えなくなっています</b><div class="small">AIの会社がモデルの提供を終えたか、キーで使えないモデルです。いまは同じ会社のおすすめのモデルで動いています。</div><button class="btn btn-sm" data-path="/settings" style="margin-top:8px">${icon('settings')}モデルを選び直す</button></div></div>`;
+  }
   if (!S.boot.settings.aiReady) {
     html += `<div class="notice warn" style="margin-bottom:14px">${icon('alert')}<div>AIの設定がまだ終わっていません。書類の保存や印刷はできますが、AIで作る・相談するには管理者の設定が必要です。</div></div>`;
   }

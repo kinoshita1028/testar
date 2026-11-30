@@ -80,9 +80,9 @@ var Consult = (function () {
     Db.insert('messages', userMsg);
     var res;
     try {
-      res = Ai.chat(messages, { maxTokens: 6000 });
+      res = Ai.chat(messages, { feature: 'consult' });
     } catch (e) {
-      Logs.ai(ctx, { feature: 'AIに相談', facilityId: t.facilityId, instruction: text, input: userContent, output: String(e.message || e), refId: t.id, ok: false });
+      Logs.ai(ctx, { feature: 'AIに相談', facilityId: t.facilityId, instruction: text, input: userContent, err: e, refId: t.id });
       Db.update('threads', t.id, { count: (Number(t.count) || 0) + 1, updatedAt: U.now() });
       throw e;
     }
@@ -92,7 +92,7 @@ var Consult = (function () {
     Db.update('threads', t.id, { count: (Number(t.count) || 0) + 2, updatedAt: aiMsg.at });
     Logs.ai(ctx, {
       feature: 'AIに相談', facilityId: t.facilityId, instruction: text, input: userContent, output: answer,
-      model: res.model, tokens: res.tokens, masked: mask.count, refId: t.id
+      res: res, masked: mask.count, refId: t.id
     });
     return {
       threadId: t.id, title: t.title,

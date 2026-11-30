@@ -23,7 +23,9 @@ function seed(opts) {
   const g = createGas({ owner: USERS.admin, urlBase: (opts && opts.urlBase) || 'http://localhost:8787/exec' });
   g.as(USERS.admin);
   g.call('setup');
+  // テスト用のキー（偽物の OpenAI・Gemini はこのキーだけを受け付けます）
   g.state.props.OPENAI_API_KEY = 'sk-test-0000000000000000';
+  g.state.props.GEMINI_API_KEY = 'AIzaSyTest000000000000000000000000001234';
   g.api('settings.save', { values: { corpName: '社会福祉法人 みらいの森（架空）' } });
   const f1 = g.api('master.facility', { item: { name: 'さくら保育園', kind: '保育園', address: '東京都架空区1-2-3', tel: '03-0000-1111', director: '園長 花子', policy: '一人ひとりの「やってみたい」を大切にし、遊びの中で育ちを支える。', order: 1 } });
   const f2 = g.api('master.facility', { item: { name: 'ひまわりこども園', kind: '認定こども園', tel: '03-0000-2222', director: '園長 太郎', policy: '自然とふれあい、友だちと育ち合う。', order: 2 } });

@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const crypto = require('crypto');
+const { createFakeAi } = require('./fake-ai');
 
 const SRC = path.join(__dirname, '..', 'src');
 
@@ -146,90 +147,21 @@ function createGas(opts) {
     base64Decode: s => Array.from(Buffer.from(s, 'base64')),
     base64Encode: b => Buffer.from(b).toString('base64'),
     newBlob: (data, type, name) => new Blob(typeof data === 'string' ? Buffer.from(data, 'utf8') : data, type, name),
-    sleep: () => {}
+    sleep: (ms) => { state.slept = (state.slept || 0) + (ms || 0); }
   };
 
-  /* ---------- OpenAI のふりをする ---------- */
-  function fakeChat(body) {
-    state.aiCalls.push(body);
-    const msgs = body.messages || [];
-    const last = msgs[msgs.length - 1];
-    const text = typeof last.content === 'string' ? last.content : last.content.map(p => p.text || '').join('\n');
-    let content;
-    if (body.response_format && /# 項目（この key で返す）/.test(text)) content = JSON.stringify(fakeDraft(text));
-    else if (body.response_format && /入力アプリの「項目」と「印刷する枠」/.test(text)) content = JSON.stringify(fakeTemplate(text));
-    else if (body.response_format && /一覧を取り出して/.test(text)) content = JSON.stringify(fakeRows(text));
-    else if (/接続できました/.test(text)) content = '接続できました';
-    else if (/要約してください/.test(text)) content = '（テスト要約）' + text.split('---').pop().trim().slice(0, 60);
-    else if (/書き起こし/.test(text)) content = '（テスト）写真から読み取った文字：12月の行事予定　3日 避難訓練／10日 発表会／24日 クリスマス会';
-    else if (/ヒヤリハット・事故報告/.test(text)) content = '## 全体の傾向\n・園庭と午睡中の報告が多い\n・10〜11時台に集中\n\n## 対策\n・園庭の遊具点検を朝の当番に組み込む\n・午睡チェック表を5分ごとに\n\n## 研修テーマ\n・「見守りの立ち位置」ロールプレイ';
-    else if (msgs[0] && msgs[0].role === 'system' && /相談にのる/.test(msgs[0].content)) {
-      content = '**まずはこう声をかけてみてください**\n・「たたきたくなるくらい、いやだったんだね」と気持ちを受け止める\n・「でも、たたくと○○ちゃんが痛いよ。『かして』って言ってみよう」と代わりの言葉を伝える\n\n**理由**\n2歳ごろは気持ちを言葉にするのがまだ難しく、手が先に出やすい時期です。\n\n（テスト応答・やり取り' + msgs.filter(m => m.role === 'user').length + '回目）\n相談内容：' + text.slice(0, 40);
-    } else {
-      const src = text.split('---').pop().trim();
-      if (/翻訳/.test(text)) content = '[English (test)] ' + src.slice(0, 200);
-      else if (/やさしい日本語/.test(text)) content = 'みなさま\n' + src.slice(0, 120) + '\n（やさしい にほんご：テスト）';
-      else if (/字以内/.test(text)) content = src.slice(0, 40) + '（短くしました）';
-      else content = src.replace(/。/g, '。\n').trim() + '（整えました）';
-    }
-    return { model: body.model, choices: [{ message: { content }, finish_reason: 'stop' }], usage: { total_tokens: 1234 } };
-  }
-  function fakeDraft(text) {
-    const input = ((/# 保育者が話した・書いた内容\n([\s\S]*?)(\n# |$)/.exec(text) || [])[1] || '').trim();
-    const sentences = input.split(/[。\n]/).map(s => s.trim()).filter(Boolean);
-    const dateIso = (/（(\d{4}-\d{2}-\d{2})）/.exec(text) || [])[1] || '';
-    const fields = {};
-    let n = 0;
-    const lines = text.split('\n').filter(l => /^- key: "/.test(l));
-    lines.forEach(l => {
-      const key = /key: "([^"]+)"/.exec(l)[1];
-      const label = (/名前: ([^／]+)/.exec(l) || [])[1].trim();
-      if (/形式: 日付/.test(l)) { fields[key] = dateIso; return; }
-      if (/形式: 日時/.test(l)) { fields[key] = dateIso + 'T10:30'; return; }
-      if (/形式: 年月/.test(l)) { fields[key] = dateIso.slice(0, 7); return; }
-      if (/形式: 次のどれか/.test(l)) { fields[key] = (/（([^）]+)）/.exec(l.split('形式:')[1]) || [])[1].split('、')[0]; return; }
-      if (/形式: 表/.test(l)) {
-        const rows = (/行は「([^」]+)」/.exec(l) || [])[1];
-        const cols = (/\{([^}]+)\}/.exec(l) || [])[1].split(',').map(s => /"([^"]+)"/.exec(s)[1]).filter(k => k !== 'row');
-        const list = rows ? rows.split('・') : ['', ''];
-        fields[key] = list.map((r, i) => { const o = {}; if (r) o.row = r; cols.forEach((c, j) => { o[c] = (sentences[(n + i + j) % Math.max(sentences.length, 1)] || label) + (j ? '' : ''); }); return o; });
-        n++;
-        return;
-      }
-      if (/形式: 1行/.test(l)) { fields[key] = sentences[n % Math.max(sentences.length, 1)] ? sentences[n++ % sentences.length].slice(0, 20) : ''; return; }
-      const s = sentences.length ? sentences[n++ % sentences.length] : '';
-      fields[key] = s ? `${s}。（${label}についてのAIの下書き）` : '';
-    });
-    return { fields, title: '', missing: ['欠席の理由（要確認）'], note: 'テスト用のAIが作った下書きです。' };
-  }
-  function fakeTemplate(text) {
-    const keys = text.split('\n').filter(l => /^- key: /.test(l)).map(l => ({ key: /key: (\w+)/.exec(l)[1], label: /名前: ([^/]+)/.exec(l)[1].trim(), type: /形式: (\w+)/.exec(l)[1] }));
-    const fields = keys.map(k => ({ key: k.key, label: k.label + '（読み取り）', type: k.type }));
-    fields.push({ key: 'song', label: '今週の歌', type: 'text' });
-    const boxes = fields.map((f, i) => ({ field: f.key, row: null, col: null, x: 5 + (i % 2) * 48, y: 6 + Math.floor(i / 2) * 11, w: 45, h: 9 }));
-    return { name: '読み取った書式（テスト）', fields, boxes, notes: 'テスト用の読み取り結果です。' };
-  }
-  function fakeRows(text) {
-    const src = text.split('---').pop().trim().split('\n').filter(Boolean);
-    if (/「園児」/.test(text)) return { rows: src.map(l => { const p = l.split(/\s+/); return { name: (p[0] || '') + ' ' + (p[1] || ''), kana: '', nickname: p[2] || '', className: p[3] || '' }; }), notes: '' };
-    if (/「職員」/.test(text)) return { rows: src.map(l => { const p = l.split(/\s+/); return { name: p[0], email: p[1], role: p[2] || '保育者', className: p[3] || '' }; }), notes: '' };
-    return { rows: src.map(l => { const p = l.split(/\s+/); return { name: p[0], age: p[1] || '', count: (p[2] || '').replace(/\D/g, ''), teachers: p[3] || '' }; }), notes: '' };
-  }
+  /* ---------- AI（OpenAI・Gemini）のふりをする：dev/fake-ai.js ---------- */
+  const fakeAi = createFakeAi(state, Blob);
   const UrlFetchApp = {
     fetch(url, o) {
-      let code = 200, body;
-      if (/chat\/completions/.test(url)) {
-        const req = JSON.parse(o.payload);
-        if (req.reasoning_effort && /gpt-4/.test(req.model)) { code = 400; body = { error: { message: "Unsupported parameter: 'reasoning_effort'" } }; }
-        else body = fakeChat(req);
-      } else if (/audio\/transcriptions/.test(url)) {
-        body = { text: '今日は園庭で砂遊びをしました。はなちゃんが初めてスコップで山を作れて、とても嬉しそうでした。' };
-      } else if (/drive\/v3\/files\/.*\/export/.test(url)) {
-        body = '（テスト）ドライブで変換した文字です。年間行事予定：4月 入園式、7月 夏祭り、10月 運動会';
-        return { getResponseCode: () => 200, getContentText: () => body };
-      } else { code = 404; body = { error: { message: 'not mocked' } }; }
-      const t = typeof body === 'string' ? body : JSON.stringify(body);
-      return { getResponseCode: () => code, getContentText: () => t };
+      const ai = fakeAi.fetch(url, o || {});
+      if (ai) return ai;
+      if (/drive\/v3\/files\/.*\/export/.test(url)) {
+        const body = '（テスト）ドライブで変換した文字です。年間行事予定：4月 入園式、7月 夏祭り、10月 運動会';
+        return { getResponseCode: () => 200, getContentText: () => body, getHeaders: () => ({}), getAllHeaders: () => ({}) };
+      }
+      const t = JSON.stringify({ error: { message: 'not mocked' } });
+      return { getResponseCode: () => 404, getContentText: () => t, getHeaders: () => ({}), getAllHeaders: () => ({}) };
     }
   };
 
@@ -335,7 +267,15 @@ function createGas(opts) {
       if (!r.ok) { const e = new Error(r.error); e.code = r.code; throw e; }
       return r.data;
     },
-    db() { return spreadsheets[state.props.DB_ID]; }
+    db() { return spreadsheets[state.props.DB_ID]; },
+    /** 保存されたものすべて（スプレッドシート・ドライブのファイル・メール）を文字にする（キーが漏れていないかの確認用） */
+    storedText() {
+      const parts = [];
+      Object.keys(spreadsheets).forEach(id => spreadsheets[id].sheets.forEach(sh => parts.push(sh.name + JSON.stringify(sh.data))));
+      Object.keys(state.files).forEach(id => { const f = state.files[id]; parts.push(f.name); if (f.blob && f.blob.bytes) parts.push(f.blob.bytes.toString('utf8')); });
+      parts.push(JSON.stringify(state.mails));
+      return parts.join('\n');
+    }
   };
 }
 
