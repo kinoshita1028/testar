@@ -277,10 +277,11 @@ var Records = (function () {
     Logs.op(ctx, '記録の' + label, r.id, r.title + (p.comment ? '／' + p.comment : ''), r.facilityId);
     if (p.action === 'submit') Notify.submitted(r, ctx);
     if (p.action === 'return') Notify.returned(r, ctx, p.comment);
-    if (status === 'approved' && Settings.bool('autoPdf')) {
-      try { Exporter.toPdf({ id: r.id, silent: true }, ctx); } catch (e) { console.error(e); }
-    }
-    return get({ id: r.id }, ctx);
+    // 確認済みになったら PDF で保管（設定）。うまくいかなくても確認は止めず、結果を画面と管理者に知らせる
+    var autoPdf = status === 'approved' && Settings.bool('autoPdf') ? Exporter.autoArchive(r.id, ctx) : null;
+    var out = get({ id: r.id }, ctx);
+    if (autoPdf) out.autoPdf = autoPdf;
+    return out;
   }
 
   function remove(p, ctx) {

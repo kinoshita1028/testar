@@ -88,6 +88,7 @@ route('/', 'ホーム', async (el) => {
   if (!S.boot.settings.aiReady) {
     html += `<div class="notice warn" style="margin-bottom:14px">${icon('alert')}<div>AIの設定がまだ終わっていません。書類の保存や印刷はできますが、AIで作る・相談するには管理者の設定が必要です。</div></div>`;
   }
+  html += Out.issueNotice();
   const alerts = [];
   if (c.review) alerts.push(`<button class="today-item" data-path="/review">${icon('stamp')}<div><b>確認待ち ${c.review}件</b><div class="tiny">提出された書類があります</div></div></button>`);
   if (c.returned) alerts.push(`<button class="today-item" data-path="/records?status=returned&mine=1">${icon('undo')}<div><b>差し戻し ${c.returned}件</b><div class="tiny">直して再提出してください</div></div></button>`);
@@ -107,6 +108,8 @@ route('/', 'ホーム', async (el) => {
     ${byebyeHtml()}`;
   el.innerHTML = html;
   $$('[data-path]', el).forEach(b => b.onclick = () => openPath(b.dataset.path));
+  const oi = $('#out-issues', el);
+  if (oi) oi.onclick = () => Out.issues(() => render('/'));
   let li = 0;
   const bud = $('.hello-buddy', el);
   if (bud) bud.onclick = () => {
@@ -178,11 +181,21 @@ function recordItem(r) {
     <div class="s">${esc(r.summary || '')}</div>
     <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}${approverStamps(r)}</div></div></button>`;
 }
+/** えらぶときの1行（チェックボックスつき） */
+function recordPick(r, on) {
+  const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
+  return `<label class="item rec-pick"><input type="checkbox" data-pick="${esc(r.id)}" ${on ? 'checked' : ''} aria-label="${esc(r.title)}をえらぶ"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
+    <div class="body"><div class="t">${esc(r.title)} ${statusChip(r.status)}</div>
+    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}</div></div></label>`;
+}
 route('/records', '記録をさがす', async (el) => {
   const q = Object.assign({}, S.query || {});
   S.query = {};
   const f = { docType: q.docType || '', classId: q.classId || '', status: q.status || '', mine: !!q.mine, q: q.q || '', period: q.period || '3m', facilityId: '' };
   const periods = { '1m': ['1か月', 31], '3m': ['3か月', 92], '1y': ['1年', 366], all: ['すべて', 0] };
+  let picking = false;
+  const picked = [];
+  let last = { items: [], total: 0 };
   el.innerHTML = `
     <div class="filters">
       <input class="input" id="rf-q" type="search" placeholder="ことばで探す（例：水遊び、かみつき）" value="${esc(f.q)}" style="flex:2 1 220px">
@@ -193,24 +206,74 @@ route('/records', '記録をさがす', async (el) => {
       <select class="input" id="rf-period">${Object.keys(periods).map(k => `<option value="${k}" ${f.period === k ? 'selected' : ''}>${periods[k][0]}</option>`).join('')}</select>
       <label class="check small"><input type="checkbox" id="rf-mine" ${f.mine ? 'checked' : ''}>自分の記録だけ</label>
     </div>
-    <div id="rf-list" class="list"></div>`;
-  const load = async () => {
+    <div class="btn-row out-tools">
+      <button class="btn btn-sm" id="rf-pick" aria-pressed="false">${icon('check')}えらんでまとめる</button>
+      <button class="btn btn-sm" id="rf-bundle">${icon('print')}まとめて印刷・保存</button>
+      <button class="btn btn-sm" id="rf-table">${icon('sheet')}一覧を Excel・CSV に</button>
+    </div>
+    <div id="rf-list" class="list"></div>
+    <div class="actionbar out-pickbar" id="rf-pickbar" hidden><span class="grow" id="rf-picked" aria-live="polite">0件</span><button class="btn" id="rf-all" aria-label="表示している記録をぜんぶえらぶ">ぜんぶ</button><button class="btn btn-primary" id="rf-go">${icon('download')}まとめる</button></div>`;
+  const params = () => {
     const days = periods[$('#rf-period').value][1];
-    const p = {
+    return {
       q: $('#rf-q').value.trim(), docType: $('#rf-type').value, classId: $('#rf-class').value, status: $('#rf-status').value,
       mine: $('#rf-mine').checked, from: days ? addDays(todayIso(), -days) : '', facilityId: $('#rf-fac') ? $('#rf-fac').value : ''
     };
+  };
+  const pickCount = () => {
+    $('#rf-picked').textContent = picked.length + '件えらび中';
+    $('#rf-go').disabled = !picked.length;
+  };
+  const draw = () => {
+    const box = $('#rf-list');
+    const res = last;
+    box.innerHTML = res.items.length ? `<div class="tiny">${res.total}件${res.total > res.items.length ? '（新しい' + res.items.length + '件を表示）' : ''}${picking ? '・まとめたい記録にチェックを入れてください' : ''}</div>` + res.items.map(r => picking ? recordPick(r, picked.indexOf(r.id) >= 0) : recordItem(r)).join('')
+      : `<div class="empty">${icon('search')}<p>見つかりませんでした。条件を変えてみてください。</p></div>`;
+    $$('button[data-id]', box).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
+    $$('[data-pick]', box).forEach(c => c.onchange = () => {
+      const i = picked.indexOf(c.dataset.pick);
+      if (c.checked && i < 0) picked.push(c.dataset.pick);
+      if (!c.checked && i >= 0) picked.splice(i, 1);
+      pickCount();
+    });
+    pickCount();
+  };
+  const load = async () => {
     const box = $('#rf-list');
     box.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
     try {
-      const res = await call('records.list', p);
-      box.innerHTML = res.items.length ? `<div class="tiny">${res.total}件${res.total > res.items.length ? '（新しい' + res.items.length + '件を表示）' : ''}</div>` + res.items.map(recordItem).join('')
-        : `<div class="empty">${icon('search')}<p>見つかりませんでした。条件を変えてみてください。</p></div>`;
-      $$('[data-id]', box).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
+      last = await call('records.list', params());
+      draw();
     } catch (e) { box.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`; }
   };
-  $$('select, input[type=checkbox]', el).forEach(x => x.onchange = load);
+  $$('.filters select, .filters input[type=checkbox]', el).forEach(x => x.onchange = load);
   $('#rf-q').oninput = debounce(load, 500);
+  $('#rf-pick').onclick = () => {
+    picking = !picking;
+    $('#rf-pick').setAttribute('aria-pressed', picking);
+    $('#rf-pick').classList.toggle('btn-primary', picking);
+    $('#rf-pick').innerHTML = picking ? `${icon('x')}えらぶのをやめる` : `${icon('check')}えらんでまとめる`;
+    $('#rf-pickbar').hidden = !picking;
+    if (!picking) picked.length = 0;
+    draw();
+  };
+  $('#rf-all').onclick = () => {
+    last.items.forEach(r => { if (picked.indexOf(r.id) < 0) picked.push(r.id); });
+    draw();
+  };
+  $('#rf-go').onclick = () => {
+    if (!picked.length) { UI.toast('まとめたい記録にチェックを入れてください。', true); return; }
+    Out.bulkPicked(picked.slice());
+  };
+  $('#rf-bundle').onclick = () => {
+    const p = params();
+    const cls = (S.boot.classes || []).find(c => c.id === p.classId);
+    Out.presets({ facilityId: p.facilityId || (cls ? cls.facilityId : ''), classId: p.classId });
+  };
+  $('#rf-table').onclick = () => {
+    if (!last.total) { UI.toast('書き出す記録がありません。条件を変えてみてください。', true); return; }
+    Out.listFile(params(), last.total);
+  };
   load();
 });
 
@@ -247,6 +310,7 @@ route('/help', '使い方', async (el) => {
     ['話して書類を作る', 'mic', `<ol><li>ホームで作りたい書類（保育日誌など）を押します。</li><li>「話して入力」を押して、今日あったことを普段の言葉で話します。メモを打ったり、写真やファイルから読み込んだりもできます。</li><li>「AIで下書きを作る」を押すと、項目ごとに下書きが入ります。黄色の欄がAIが書いたところです。必ず読んで直してください。</li><li>「下書き保存」または「提出する」を押します。</li></ol>`],
     ['音声入力がうまくいかないとき', 'keyboard', `<ul><li>スマホのキーボードにある<b>マイクボタン</b>でも話して入力できます。</li><li>Googleサイトに埋め込んだ画面ではマイクが使えないことがあります。右上の「？」から開ける使い方の画面か、アプリを別のタブで開いてください。</li><li>会議などの長い話は、スマホの録音アプリで録って「録音ファイル」から読み込めます。</li></ul>`],
     ['週案簿・日誌の用紙に印刷する', 'print', `<ul><li>記録を開いて「印刷」を押し、<b>書類として</b>（A4にきれいに）／<b>用紙の枠に合わせて</b>（今使っている週案簿などに直接）／<b>貼り付け用</b>（枠の大きさで切り取って貼る）から選びます。</li><li>枠に入りきらないときは、文字が自動で小さくなります。それでも入らないときは画面に表示されるので「枠に収まるように短く」を使ってください。</li><li>印刷するときは、印刷の設定で倍率を<b>100%（実際のサイズ）</b>にしてください。</li><li>用紙とずれるときは、印刷画面の「位置の調整」で mm 単位で直せます。</li></ul>`],
+    ['PDF・Word で保存する・まとめる', 'download', `<ul><li>記録を開いて「印刷」を押すと、<b>PDFをダウンロード</b>／<b>Word（.docx）をダウンロード</b>／<b>Googleドキュメントで開く</b>（編集できるコピー）／<b>PDFをドライブに保管</b>（園・年度・書類ごとのフォルダ）が選べます。</li><li>「記録をさがす」の<b>えらんでまとめる</b>で、いくつかの記録を1つのPDF・Wordに、または1件ずつのPDF（ZIP）にできます。<b>まとめて印刷・保存</b>では「この週の日誌」「この月の日誌」「この月のヒヤリハット」をすぐに作れます。</li><li><b>一覧を Excel・CSV に</b>で、表示している記録の一覧を表のファイルにできます（本部・監査の集計に）。</li><li>iPhone・iPad では「ファイルを開く」から開いて、共有ボタン →「ファイルに保存」で残せます。ダウンロードが始まらないときは「ドライブのリンクで受け取る」を使ってください。</li></ul>`],
     ['保護者への連絡を配る', 'mail', `<ul><li>「連絡アプリ用にコピー」で、園で使っている連絡アプリやメールにそのまま貼り付けられます。</li><li>プリントで配るときは「印刷」から。日本語が得意でない保護者には「やさしい日本語」や「翻訳」も使えます。</li><li>園長の確認が必要な場合は「提出する」を押すと、確認待ちに入ります。</li></ul>`],
     ['AIに相談する', 'chat', `<ul><li>「こんなとき、どう声をかけたらいい？」のように、普段の言葉で相談できます。続けて質問すると、前の話をふまえて答えます。</li><li>答えの下の「書類にする」で、そのまま連絡文や記録づくりに進めます。</li><li>${esc(S.boot.settings.consultNotice || '')}</li></ul>`],
     ['まちがえて消した・変えたとき', 'undo', `<ul><li>削除した記録は「削除したもの」から元に戻せます。</li><li>内容を書き換えてしまったときは、記録を開いて「変更の記録」を押し、戻したい項目だけを選んで「元に戻す」を押します。</li></ul>`],

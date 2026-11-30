@@ -46,7 +46,8 @@ async function nav(page, label) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  // 日本語のファイル名でダウンロードできるように（UTF-8 のロケールで起動）
+  const browser = await chromium.launch({ env: Object.assign({}, process.env, { LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' }) });
   const phone = devices['iPhone 13'];
   try {
     /* 1. 先生（スマホ）：ホーム → 日誌を話して作る → 提出 */
@@ -135,6 +136,23 @@ async function nav(page, label) {
     await page.waitForSelector('.chip.submitted');
     await shot(page, 'phone_incident_submitted');
 
+    /* 1e2. 印刷・保存（iPhone）：PDF はドライブのリンクで開けて、「ファイルに保存」の案内が出る */
+    await page.click('#ac-print');
+    await page.waitForSelector('.modal [data-fmt="pdf"]');
+    await shot(page, 'phone_print_menu');
+    await page.click('.modal [data-fmt="pdf"]');
+    await waitIdle(page);
+    await page.waitForSelector('.modal [data-out="open"]', { timeout: 15000 });
+    const phoneOut = await page.evaluate(() => {
+      const m = document.querySelector('.modal');
+      const open = m.querySelector('[data-out="open"]');
+      return { href: open.getAttribute('href'), target: open.getAttribute('target'), hint: m.textContent, primary: open.classList.contains('btn-primary') };
+    });
+    if (!/drive\.google\.com/.test(phoneOut.href || '') || phoneOut.target !== '_blank' || !phoneOut.primary) errors.push('iPhone でドライブのリンクが出ていない: ' + JSON.stringify(phoneOut).slice(0, 200));
+    if (!/ファイルに保存/.test(phoneOut.hint)) errors.push('iPhone の保存のしかたの案内がない');
+    await shot(page, 'phone_pdf_fallback');
+    await page.click('.modal [data-close]');
+
     /* 1f. 印刷画面（書類として・枠に合わせて・貼り付け） */
     const pr = await ctx.newPage();
     pr.on('pageerror', e => errors.push('[print] ' + e.message));
@@ -208,6 +226,38 @@ async function nav(page, label) {
     await page.waitForSelector('.stat-grid');
     await page.waitForSelector('#db-ai, #db-incidents .empty');
     await shot(page, 'pc_dashboard');
+    await nav(page, '/records');
+    await page.waitForSelector('#rf-list button.item');
+    await page.click('#rf-pick');
+    await page.locator('#rf-list [data-pick]').nth(0).check();
+    await page.locator('#rf-list [data-pick]').nth(1).check();
+    await shot(page, 'pc_records_pick');
+    await page.click('#rf-go');
+    await page.waitForSelector('.modal #ob-go');
+    const dlPdf = page.waitForEvent('download', { timeout: 15000 });
+    await page.click('#ob-go');
+    const pdfFile = await dlPdf.catch(e => null);
+    if (!pdfFile || !/_2件\.pdf$/.test(pdfFile.suggestedFilename())) errors.push('まとめたPDFがダウンロードされない: ' + (pdfFile && pdfFile.suggestedFilename()));
+    else {
+      const head = fs.readFileSync(await pdfFile.path()).toString('utf8', 0, 8);
+      if (!/^%PDF/.test(head)) errors.push('ダウンロードしたファイルがPDFではない: ' + head);
+    }
+    await page.waitForSelector('.modal [data-out="save"]');
+    await shot(page, 'pc_bulk_done');
+    await page.click('.modal [data-close]');
+    await page.click('#rf-pick');
+    await page.click('#rf-table');
+    await page.waitForSelector('.modal #ol-go');
+    await page.click('.modal .out-fmt [data-f="csv"]');
+    const dlCsv = page.waitForEvent('download', { timeout: 15000 });
+    await page.click('#ol-go');
+    const csvFile = await dlCsv.catch(e => null);
+    if (!csvFile || !/^\d{4}-\d{2}-\d{2}_記録の一覧_.*\.csv$/.test(csvFile.suggestedFilename())) errors.push('一覧のCSVがダウンロードされない: ' + (csvFile && csvFile.suggestedFilename()));
+    await page.click('.modal [data-close]');
+    await page.click('#rf-bundle');
+    await page.waitForSelector('.modal #op-go');
+    await shot(page, 'pc_bundle_presets');
+    await page.click('.modal [data-close]');
     await nav(page, '/audit');
     await page.waitForSelector('#au-list table');
     await shot(page, 'pc_audit_ai');

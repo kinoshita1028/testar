@@ -581,6 +581,7 @@ const Editor = {
       if (action !== 'approve') UI.toast({ return: '差し戻しました。', withdraw: '提出を取り消しました。', submit: '提出しました。' }[action]);
       Editor.render($('#view'));
       if (action === 'approve') Editor.stampIn();
+      if (res.autoPdf && !res.autoPdf.ok) UI.toast('確認しました。' + res.autoPdf.message, true);
       Shell.refreshCounts();
     } catch (e) { showError(e); }
   },
@@ -609,25 +610,32 @@ const Editor = {
 
   printMenu() {
     const boxes = ((E.template.print || {}).boxes || []).length;
-    const m = UI.modal('印刷・書き出し', `
+    const news = (S.boot.docTypes[E.docType] || {}).printStyle === 'newsletter';
+    const m = UI.modal('印刷・保存', `
+      <h3 class="section-title out-sec">${icon('print')}印刷する</h3>
       <div class="list">
-        <button class="item" data-mode="sheet"><span class="ti" style="background:var(--c-teal)">${icon('doc')}</span><div class="body"><div class="t">書類として印刷（A4）</div><div class="m">見やすく整えて1枚に。提出・保管・掲示に。</div></div></button>
+        <button class="item" data-mode="sheet"><span class="ti" style="background:var(--c-teal)">${icon('doc')}</span><div class="body"><div class="t">書類として印刷（A4）</div><div class="m">${news ? '旗かざりとクレヨンの町で飾った、おたよりの形で。' : '見やすく整えて1枚に。提出・保管・掲示に。'}</div></div></button>
         <button class="item" data-mode="form" ${boxes ? '' : 'disabled style="opacity:.55"'}><span class="ti" style="background:var(--c-blue)">${icon('layout')}</span><div class="body"><div class="t">今の用紙の枠に合わせて印刷</div><div class="m">${boxes ? '週案簿・日誌の用紙に直接印刷します。文字は枠に合わせて自動で小さくなります。' : 'この書式にはまだ印刷の枠がありません。' + (can('manageTemplates') ? '「書式の登録」で設定できます。' : '主任・園長に設定を頼んでください。')}</div></div></button>
         <button class="item" data-mode="paste"><span class="ti" style="background:var(--c-orange)">${icon('copy')}</span><div class="body"><div class="t">枠ごとに切り取って貼る</div><div class="m">項目ごとに、週案簿の枠の大きさ（mm）で印刷。切って貼り付けます。</div></div></button>
       </div>
-      <h3 class="section-title" style="margin-top:16px">保管・共有</h3>
-      <div class="btn-row"><button class="btn" id="pm-doc">${icon('doc')}Googleドキュメントに書き出す</button><button class="btn" id="pm-pdf">${icon('archive')}PDFでドライブに保管</button></div>
-      ${E.rec && E.rec.docUrl ? `<p class="small"><a href="${esc(E.rec.docUrl)}" target="_blank" rel="noopener">前に書き出したドキュメントを開く</a></p>` : ''}
-      ${E.rec && E.rec.pdfUrl ? `<p class="small"><a href="${esc(E.rec.pdfUrl)}" target="_blank" rel="noopener">保管したPDFを開く</a></p>` : ''}
-      <p class="tiny" style="margin-top:10px">印刷するときは、印刷の設定で倍率を「100%（実際のサイズ）」にしてください。</p>`);
+      <p class="tiny" style="margin-top:8px">印刷画面が開きます。印刷の設定で倍率を「100%（実際のサイズ）」にしてください。</p>
+      <h3 class="section-title out-sec">${icon('download')}ファイルにする・保管する</h3>
+      <div class="list">${Out.fileItems()}</div>
+      ${E.rec && (E.rec.docUrl || E.rec.pdfUrl) ? `<p class="small" style="margin-top:10px">${E.rec.docUrl ? `<a href="${esc(E.rec.docUrl)}" target="_blank" rel="noopener">前に作ったドキュメントを開く</a>` : ''}${E.rec.docUrl && E.rec.pdfUrl ? '　' : ''}${E.rec.pdfUrl ? `<a href="${esc(E.rec.pdfUrl)}" target="_blank" rel="noopener">保管したPDFを開く</a>` : ''}</p>` : ''}
+      <p class="tiny" style="margin-top:10px">いくつかの記録をまとめたいときは「記録をさがす」から。</p>`);
     $$('[data-mode]', m.el).forEach(b => b.onclick = async () => {
       if (b.disabled) return;
       m.close();
       if (!(await Editor.ensureSaved())) return;
       UI.openTab(`${S.boot.app.url}?page=print&id=${encodeURIComponent(E.rec.id)}&mode=${b.dataset.mode}`, '印刷画面を開く');
     });
-    $('#pm-doc', m.el).onclick = async () => { m.close(); if (!(await Editor.ensureSaved())) return; try { const r = await run('records.doc', { id: E.rec.id }, 'Googleドキュメントを作っています…'); E.rec.docUrl = r.url; UI.openTab(r.url, 'ドキュメントを開く'); } catch (e) { showError(e); } };
-    $('#pm-pdf', m.el).onclick = async () => { m.close(); if (!(await Editor.ensureSaved())) return; try { const r = await run('records.pdf', { id: E.rec.id }, 'PDFを作ってドライブに保管しています…'); E.rec.pdfUrl = r.url; UI.toast('PDFで保管しました。'); UI.openTab(r.url, 'PDFを開く'); } catch (e) { showError(e); } };
+    $$('[data-fmt]', m.el).forEach(b => b.onclick = async () => {
+      m.close();
+      if (!(await Editor.ensureSaved())) return;
+      const res = await Out.record(E.rec.id, b.dataset.fmt);
+      if (res && b.dataset.fmt === 'gdoc') E.rec.docUrl = res.url;
+      if (res && b.dataset.fmt === 'drive') E.rec.pdfUrl = res.url;
+    });
   },
   moreMenu() {
     const r = E.rec;

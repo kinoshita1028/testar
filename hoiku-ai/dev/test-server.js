@@ -234,7 +234,7 @@ test('APIキーの未設定・形式チェック', () => {
 test('書き出し：Googleドキュメント・PDF・利用記録のスプレッドシート', () => {
   g.as(USERS.staff);
   const r = g.api('records.list', { docType: 'diary' }).items[0];
-  assert(/docs\.google\.com\/document/.test(g.api('records.doc', { id: r.id }).url));
+  assert(/docs\.google\.com\/(document|open)/.test(g.api('records.doc', { id: r.id }).url));
   assert(/drive\.google\.com/.test(g.api('records.pdf', { id: r.id }).url));
   g.as(USERS.hq);
   const x = g.api('audit.export', { kind: 'ai', from: '2020-01-01', to: '2099-12-31' });
@@ -247,6 +247,234 @@ test('印刷画面：記録・書式テストのページが作れ、ほかの�
   ['sheet', 'form', 'paste'].forEach(mode => assert(/window\.DATA = \{/.test(g.call('doGet', { parameter: { page: 'print', id: r.id, mode } }).getContent())));
   g.as(USERS.staff2);
   assert(/開けませんでした/.test(g.call('doGet', { parameter: { page: 'print', id: r.id } }).getContent()));
+});
+
+/* ---------- 印刷・保存（本物にあるメソッドだけのモックで確かめる） ---------- */
+const DOC_TYPE_KEYS = ['diary', 'weekly', 'monthly', 'notice', 'newsletter', 'event', 'incident', 'minutes', 'custom'];
+const b64 = s => Buffer.from(s, 'base64').toString('utf8');
+const sharedWith = (url, email) => {
+  const id = (/\/d\/([^/?]+)|[?&]id=([^&]+)/.exec(url) || []).slice(1).find(Boolean);
+  const f = g.drive.peek(id);
+  return f ? f.shares.filter(s => s.email === email).map(s => s.role) : [];
+};
+const folderPath = (id) => {
+  const out = [];
+  let f = g.drive.peek(id);
+  while (f && f.parents && f.parents.length) { f = g.drive.peek(f.parents[0]); if (f && f.id !== 'root_folder') out.unshift(f.name); }
+  return out;
+};
+const tempDocsLeft = () => g.drive.find(f => /^一時_/.test(f.name) && !f.trashed).length;
+/** 書類の種類ごとに、全部の項目に値を入れた記録を作る */
+function fullRecord(docType, date) {
+  const fields = g.context.DOC_TYPES[docType].fields;
+  const content = {};
+  fields.forEach((f, i) => {
+    if (f.type === 'date') content[f.key] = date;
+    else if (f.type === 'datetime') content[f.key] = date + 'T10:15';
+    else if (f.type === 'month') content[f.key] = date.slice(0, 7);
+    else if (f.type === 'select') content[f.key] = f.options[0];
+    else if (f.type === 'table') content[f.key] = (f.rows || ['1', '2']).map((r, j) => { const o = { row: r }; f.columns.forEach(c => { o[c.key] = c.label + j + '＝テスト'; }); return o; });
+    else content[f.key] = f.label + 'の内容' + (f.type === 'textarea' ? '\n2行目は=SUM(A1)で始まらない' : '');
+  });
+  return g.api('records.save', { docType, facilityId: f1, classId: g.context.DOC_TYPES[docType].perClass ? usagi : '', content });
+}
+
+test('きびしいモック：本物の Apps Script にないメソッドはエラーになる（前のバグ：Paragraph.setForegroundColor）', () => {
+  const doc = g.context.DocumentApp.create('テスト');
+  const p = doc.getBody().appendParagraph('文字');
+  assert.throws(() => p.setForegroundColor('#555555'), /本物の Apps Script にありません/);
+  p.editAsText().setForegroundColor('#555555'); // 本物にある書き方
+  assert.throws(() => g.context.DriveApp.getFileById(doc.getId()).getAs(g.context.MimeType.MICROSOFT_WORD), /not supported/);
+  assert.throws(() => g.context.Utilities.newBlob('x').getAs('application/vnd.ms-excel'), /not supported/);
+  doc.saveAndClose();
+  assert.throws(() => doc.getBody().appendParagraph('閉じたあと'), /closed/);
+});
+
+test('書き出し：9種類すべての書類 × PDF・Word・Googleドキュメント・ドライブ保管', () => {
+  g.as(USERS.staff);
+  const date = '2026-12-01';
+  DOC_TYPE_KEYS.forEach(docType => {
+    const r = fullRecord(docType, date);
+    const label = g.context.DOC_TYPES[docType].label;
+    const expect = '2026-12-01_' + label + (g.context.DOC_TYPES[docType].perClass ? '_うさぎ組' : '');
+    const pdf = g.api('export.record', { id: r.id, format: 'pdf' });
+    assert(pdf.name.indexOf(expect) === 0 && /\.pdf$/.test(pdf.name), docType + ' のPDFの名前: ' + pdf.name);
+    const pdfText = b64(pdf.data);
+    assert(/^%PDF/.test(pdfText), docType + ' がPDFになっていない');
+    const firstText = g.context.DOC_TYPES[docType].fields.find(f => f.type === 'text' || f.type === 'textarea');
+    assert(pdfText.indexOf(firstText.label + 'の内容') >= 0, docType + ' のPDFに内容がない');
+    const table = g.context.DOC_TYPES[docType].fields.find(f => f.type === 'table');
+    if (table) assert(pdfText.indexOf(table.columns[0].label + '0＝テスト') >= 0, docType + ' のPDFに表がない');
+    const docx = g.api('export.record', { id: r.id, format: 'docx' });
+    assert(/\.docx$/.test(docx.name) && /^PK/.test(b64(docx.data)) && b64(docx.data).indexOf(firstText.label + 'の内容') >= 0, docType + ' のWord');
+    assert.strictEqual(docx.mime, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    const gd = g.api('export.record', { id: r.id, format: 'gdoc' });
+    assert.deepStrictEqual(sharedWith(gd.url, USERS.staff), ['writer'], docType + ' のドキュメントが編集で共有されていない');
+    const dr = g.api('export.record', { id: r.id, format: 'drive' });
+    assert.deepStrictEqual(sharedWith(dr.url, USERS.staff), ['reader'], docType + ' のPDFが閲覧で共有されていない');
+    const id = /\/d\/([^/]+)/.exec(dr.url)[1];
+    assert.deepStrictEqual(folderPath(id), ['ほいくAIのファイル', '書類', 'さくら保育園', '2026年度', label], docType + ' の保管場所: ' + folderPath(id).join('/'));
+    assert(dr.name.indexOf(expect) === 0 && /^[^\\/:*?"<>|]+\.pdf$/.test(dr.name), docType + ' の保管の名前: ' + dr.name);
+    const now = g.api('records.get', { id: r.id });
+    assert(now.pdfUrl === dr.url && now.docUrl === gd.url, '記録にリンクが残っていない');
+  });
+  assert.strictEqual(tempDocsLeft(), 0, '一時ドキュメントが残っている');
+});
+
+test('書き出し：同じ名前は上書きせず (2) (3)、名前に使えない文字は除く', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'notice', facilityId: f1, content: { date: '2026-12-02', subject: '持ち物:お願い/12月', body: '本文', audience: '皆さま' } });
+  const a = g.api('export.record', { id: r.id, format: 'drive' });
+  const b = g.api('export.record', { id: r.id, format: 'drive' });
+  const c = g.api('export.record', { id: r.id, format: 'drive' });
+  assert.strictEqual(a.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月.pdf');
+  assert.strictEqual(b.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月(2).pdf');
+  assert.strictEqual(c.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月(3).pdf');
+  assert(a.url !== b.url && b.url !== c.url, '上書きされている');
+});
+
+test('書き出し：変換に失敗しても一時ドキュメントはゴミ箱へ（Word の変換エラー）', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.list', { docType: 'diary' }).items[0];
+  const orig = g.context.UrlFetchApp.fetch;
+  g.context.UrlFetchApp.fetch = () => ({ getResponseCode: () => 500, getContentText: () => 'error', getBlob: () => null });
+  try {
+    throwsCode(() => g.api('export.record', { id: r.id, format: 'docx' }), 'EXPORT');
+  } finally { g.context.UrlFetchApp.fetch = orig; }
+  assert.strictEqual(tempDocsLeft(), 0, '失敗したときの一時ドキュメントが残っている');
+});
+
+test('書き出し：見られない記録は書き出せない（1件・まとめて・ほかの園の指定）', () => {
+  g.as(USERS.staff);
+  const mine = g.api('records.list', { docType: 'diary' }).items;
+  g.as(USERS.staff2);
+  ['pdf', 'docx', 'gdoc', 'drive'].forEach(format => throwsCode(() => g.api('export.record', { id: mine[0].id, format }), 'FORBIDDEN'));
+  const own = g.api('records.list', {}).items;
+  throwsCode(() => g.api('export.bulk', { ids: [own[0].id, mine[0].id], format: 'pdf' }), 'FORBIDDEN');
+  throwsCode(() => g.api('export.bulk', { preset: 'monthDiary', facilityId: f1, format: 'pdf' }), 'FORBIDDEN');
+  // 本部でも担当外の園は入らない
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'hq2@example-hoiku.jp', name: '本部 二', role: 'hq', facilityId: '', scope: f2 } });
+  g.as('hq2@example-hoiku.jp');
+  const res = g.api('export.bulk', { preset: 'monthIncident', date: own[0].date, format: 'pdf' });
+  assert(res.count >= 1 && b64(res.data).indexOf('さくら保育園') < 0, '担当外の園の記録が入っている');
+  const csv = b64(g.api('export.list', { format: 'csv', from: '2020-01-01' }).data);
+  assert(csv.indexOf('さくら保育園') < 0 && csv.indexOf('ひまわりこども園') > 0, '一覧に担当外の園が入っている');
+});
+
+test('まとめて：この月の日誌を1つのPDF・Word、1件ずつのPDF（ZIP）に', () => {
+  g.as(USERS.staff);
+  const diaries = g.api('records.list', { docType: 'diary', classId: usagi, from: '2026-11-01', to: '2026-11-30' }).items;
+  assert(diaries.length >= 3);
+  const pdf = g.api('export.bulk', { preset: 'monthDiary', date: '2026-11-15', classId: usagi, format: 'pdf' });
+  assert.strictEqual(pdf.count, diaries.length);
+  assert.strictEqual(pdf.name, '2026-11_保育日誌_うさぎ組_' + diaries.length + '件.pdf');
+  const text = b64(pdf.data);
+  diaries.forEach(d => assert(text.indexOf(d.title) >= 0, d.title + ' が入っていない'));
+  assert.strictEqual((text.match(/\f/g) || []).length, diaries.length - 1, '1件ごとに改ページしていない');
+  const sorted = diaries.map(d => d.title).sort((a, b) => text.indexOf(a) - text.indexOf(b));
+  assert.deepStrictEqual(sorted, diaries.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).map(d => d.title), '日付の順に並んでいない');
+  const docx = g.api('export.bulk', { preset: 'monthDiary', date: '2026-11-15', classId: usagi, format: 'docx' });
+  assert(/\.docx$/.test(docx.name) && /^PK/.test(b64(docx.data)));
+  const zip = g.api('export.bulk', { ids: diaries.slice(0, 3).map(d => d.id), format: 'zip' });
+  const files = g.context.Utilities.unzip(g.context.Utilities.newBlob(Buffer.from(zip.data, 'base64')));
+  assert.strictEqual(files.length, 3);
+  assert(files.every(f => /^\d{4}-\d{2}-\d{2}_保育日誌_うさぎ組(\(\d\))?\.pdf$/.test(f.getName()) && /^%PDF/.test(f.getDataAsString())), files.map(f => f.getName()).join(','));
+  const week = g.api('export.bulk', { preset: 'weekDiary', date: diaries[0].date, format: 'pdf' });
+  assert(/^\d{4}-\d{2}-\d{2}〜/.test(week.name), week.name);
+  const inc = g.api('export.bulk', { preset: 'monthIncident', date: '2026-11-28', format: 'pdf' });
+  assert(/ヒヤリハット報告/.test(inc.name) && inc.count >= 1);
+  throwsCode(() => g.api('export.bulk', { preset: 'monthIncident', date: '2019-01-10', format: 'pdf' }), 'EMPTY');
+  assert.strictEqual(tempDocsLeft(), 0);
+});
+
+test('まとめて：件数の上限（ZIP は30件まで）', () => {
+  g.as(USERS.staff);
+  const lim = g.context.Exporter.LIMITS;
+  const ids = g.api('records.list', {}).items.map(r => r.id);
+  assert(ids.length > 3);
+  const keep = lim.zip;
+  lim.zip = 2;
+  try { throwsCode(() => g.api('export.bulk', { ids, format: 'zip' }), 'TOO_MANY'); } finally { lim.zip = keep; }
+});
+
+test('受け取り方：リンク（閲覧で共有）・両方・大きいファイルはドライブ', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.list', { docType: 'diary' }).items[0];
+  const link = g.api('export.record', { id: r.id, format: 'pdf', delivery: 'link' });
+  assert(!link.data && link.url && link.temp, 'リンクで渡していない');
+  assert.deepStrictEqual(sharedWith(link.url, USERS.staff), ['reader']);
+  const id = /\/d\/([^/]+)/.exec(link.url)[1];
+  assert.deepStrictEqual(folderPath(id), ['ほいくAIのファイル', 'ダウンロード用（一時）']);
+  const both = g.api('export.record', { id: r.id, format: 'pdf', delivery: 'both' });
+  assert(both.data && both.url, '両方そろっていない');
+  const lim = g.context.Exporter.LIMITS;
+  const keep = lim.inline;
+  lim.inline = 10;
+  try {
+    const big = g.api('export.record', { id: r.id, format: 'pdf' });
+    assert(!big.data && big.url && big.big, '大きいファイルをそのまま渡している');
+  } finally { lim.inline = keep; }
+  // 古い一時ファイルは片づける
+  g.drive.peek(id).created = new Date(Date.now() - 20 * 86400000);
+  g.api('export.record', { id: r.id, format: 'pdf', delivery: 'link' });
+  assert.strictEqual(g.drive.peek(id).trashed, true, '古い一時ファイルが残っている');
+});
+
+test('一覧：Excel（.xlsx）・CSV（文字化けしない・式にならない）', () => {
+  g.as(USERS.staff);
+  const all = g.api('records.list', { from: '2020-01-01' });
+  const csv = g.api('export.list', { format: 'csv', from: '2020-01-01' });
+  const text = b64(csv.data);
+  assert.strictEqual(text.charCodeAt(0), 0xFEFF, 'BOM がない');
+  const lines = text.slice(1).trim().split('\r\n');
+  assert(/^日付,書類の種類,タイトル,園,クラス,状態,作成者/.test(lines[0]));
+  assert.strictEqual(csv.count, all.total);
+  const diary = b64(g.api('export.list', { format: 'csv', docType: 'diary', from: '2020-01-01' }).data);
+  assert(/,子どもの姿,/.test(diary.split('\r\n')[0]), '書類の項目が列に入っていない');
+  g.api('records.save', { docType: 'notice', facilityId: f1, content: { date: '2026-12-03', subject: '=HYPERLINK("http://x")', body: '+1', audience: '皆さま' } });
+  const inj = b64(g.api('export.list', { format: 'csv', docType: 'notice', from: '2020-01-01' }).data);
+  assert(inj.indexOf(',"\'=HYPERLINK(""http://x"")"') > 0 || inj.indexOf("'=HYPERLINK") > 0, '式がそのまま入っている');
+  assert(!/(^|,)=HYPERLINK/.test(inj), '式がそのまま入っている');
+  const x = g.api('export.list', { format: 'xlsx', from: '2020-01-01' });
+  assert(/\.xlsx$/.test(x.name) && /^PK/.test(b64(x.data)) && b64(x.data).indexOf('記録ID') > 0);
+  assert.strictEqual(g.drive.find(f => /^一時_/.test(f.name) && !f.trashed && /spreadsheet/.test(f.mime)).length, 0, '一時のスプレッドシートが残っている');
+  throwsCode(() => g.api('export.list', { format: 'csv', q: 'ぜったいに見つからないことば' }), 'EMPTY');
+});
+
+test('自動保管：確認済みでPDFを保管、失敗したら記録して管理者に見せる（確認は止めない）', () => {
+  g.as(USERS.admin);
+  g.api('settings.save', { values: { autoPdf: 'TRUE' } });
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-12-04', children: 'a' } });
+  g.as(USERS.director);
+  const ok = g.api('records.status', { id: r.id, action: 'approve' });
+  assert(ok.autoPdf && ok.autoPdf.ok && ok.pdfUrl, '自動保管されていない');
+  assert.strictEqual(sharedWith(ok.pdfUrl, USERS.director).length, 0, '自動保管は共有しない');
+  // 失敗させる
+  g.as(USERS.staff);
+  const r2 = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-12-05', children: 'b' } });
+  const DA = g.context.DocumentApp;
+  const orig = DA.create;
+  DA.create = () => { throw new Error('ドライブの容量がいっぱいです'); };
+  let ng;
+  g.as(USERS.director);
+  try { ng = g.api('records.status', { id: r2.id, action: 'approve' }); } finally { DA.create = orig; }
+  assert.strictEqual(ng.status, 'approved', '確認が止まった');
+  assert(ng.autoPdf && ng.autoPdf.ok === false && !ng.pdfUrl);
+  g.as(USERS.admin);
+  assert.strictEqual(g.api('boot', {}).exportIssues, 1);
+  const issues = g.api('export.issues', {});
+  assert(issues[0].id === r2.id && /容量/.test(issues[0].message));
+  const ops = g.api('audit.search', { kind: 'op', from: '2020-01-01', to: '2099-12-31', q: 'PDFの自動保管に失敗' });
+  assert(ops.items.length >= 1, '操作記録に残っていない');
+  g.as(USERS.director);
+  throwsCode(() => g.api('export.issues', {}), 'FORBIDDEN');
+  assert.strictEqual(g.api('boot', {}).exportIssues, 0);
+  g.as(USERS.admin);
+  g.api('export.issues.clear', {});
+  assert.strictEqual(g.api('boot', {}).exportIssues, 0);
+  g.api('settings.save', { values: { autoPdf: 'FALSE' } });
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
