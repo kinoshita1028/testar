@@ -864,6 +864,18 @@ table.tbl tr.click:hover td { background: var(--surface-2); }
 @media (min-width: 720px) { .diff { grid-template-columns: 1fr 1fr; } }
 .diff > div { background: var(--surface-2); border-radius: 10px; padding: 8px 10px; font-size: 14px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
 .diff .b { border-left: 4px solid var(--danger); }
+/* 個人情報の小さな注意書き（AIに入力するところ） */
+.pii-note { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0 0; font-size: 14px; line-height: 1.7; color: var(--text-2); }
+.pii-note > .icon { width: 18px; height: 18px; flex: none; margin-top: 3px; }
+.pii-link { display: inline-flex; align-items: center; min-height: 44px; margin: -12px 0 -12px 2px; padding: 0 4px; border: 0; background: none; color: var(--primary); font: inherit; font-weight: 800; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; cursor: pointer; border-radius: 8px; }
+.pii-link:hover { background: var(--hover); }
+.policy-text { font-size: 15px; line-height: 1.9; white-space: normal; }
+/* 「別保存」の小さな札（色鉛筆のつけ札） */
+.chip.copy { background: var(--t-purple, var(--surface-2)); color: var(--text); border: 2px dashed var(--line-strong); font-size: 14px; padding: 0 9px; min-height: 26px; transform: rotate(-2deg); }
+.cmp-row { margin-bottom: 14px; }
+.cmp-row > b { display: block; margin-bottom: 4px; }
+.cmp-head { display: none; }
+@media (min-width: 720px) { .cmp-head { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; } }
 .diff .a { border-left: 4px solid var(--ok); }
 .checklist li { margin: 4px 0; }
 .kbd-hint { font-size: 14px; color: var(--text-2); }

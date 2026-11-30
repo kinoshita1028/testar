@@ -27,7 +27,8 @@ var Templates = (function () {
   function slim(t) {
     return {
       id: t.id, facilityId: t.facilityId, docType: t.docType, name: t.name, isDefault: !!t.isDefault,
-      fields: t.fields, print: t.print, note: t.note || '', updatedAt: t.updatedAt, updatedBy: t.updatedBy, version: t.version
+      fields: t.fields, print: t.print, note: t.note || '', updatedAt: t.updatedAt, updatedBy: t.updatedBy, version: t.version,
+      conflictOf: t.conflictOf || ''
     };
   }
 
@@ -173,16 +174,46 @@ var Templates = (function () {
       var before = Db.get('templates', id);
       if (!before) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
       Auth.assert(canManage(ctx, before.facilityId));
-      rec.version = (Number(before.version) || 1) + 1;
+      var cur = Number(before.version) || 1;
       var changed = History.diff(flat(before), flat(rec)).filter(function (k) { return ['name', 'fields', 'print', 'note', 'facilityId'].indexOf(k) >= 0; });
-      Db.update('templates', id, rec);
-      if (changed.length) History.add(ctx, 'templates', id, before.facilityId, '更新', flat(before), flat(rec), changed);
-      Logs.op(ctx, '書式を更新', id, rec.name, before.facilityId === 'ALL' ? '' : before.facilityId);
+      var base = t.version;
+      if (changed.length && base !== undefined && base !== null && base !== '' && Number(base) !== cur) {
+        // 開いたあとに、ほかの人がこの書式を保存していた → 上書きせずに「（別保存）」として同じ園に作る
+        rec.id = U.id('T');
+        rec.facilityId = before.facilityId;
+        rec.name = rec.name + '（別保存）';
+        rec.version = 1;
+        rec.deleted = false;
+        rec.isDefault = false;
+        rec.conflictOf = id;
+        Db.insert('templates', rec);
+        History.add(ctx, 'templates', rec.id, rec.facilityId, '作成（別保存）', {}, flat(rec), ['name', 'fields', 'print']);
+        Logs.op(ctx, '同時に直されたため書式を別に保存', rec.id, rec.name + '（元の書式：' + id + '）', rec.facilityId === 'ALL' ? '' : rec.facilityId);
+        var copy = get({ id: rec.id }, ctx);
+        copy.addedLocked = fixed.added;
+        copy.conflict = {
+          originalId: id, originalName: before.name, copyId: rec.id,
+          savedBy: userName(before.updatedBy), savedAt: before.updatedAt, savedByMe: before.updatedBy === ctx.email
+        };
+        return copy;
+      }
+      if (changed.length) {
+        rec.version = cur + 1;
+        Db.update('templates', id, rec);
+        History.add(ctx, 'templates', id, before.facilityId, '更新', flat(before), flat(rec), changed);
+        Logs.op(ctx, '書式を更新', id, rec.name, before.facilityId === 'ALL' ? '' : before.facilityId);
+      }
     }
     if (t.isDefault) setDefault({ id: id }, ctx);
     var out = get({ id: id }, ctx);
     out.addedLocked = fixed.added;
     return out;
+  }
+
+  function userName(email) {
+    if (!email) return '';
+    var u = Db.get('users', email);
+    return u && u.name ? u.name : email;
   }
 
   function flat(t) {
@@ -272,6 +303,8 @@ var Templates = (function () {
    */
   function aiPropose(p, ctx) {
     var docType = DOC_TYPES[p.docType] ? p.docType : 'custom';
+    var fid = p.facilityId || ctx.facilityId;
+    Auth.assert(canManage(ctx, fid), fid === 'ALL' ? '法人共通の書式を作れるのは本部・管理者です。' : '書式を作れるのは主任・園長・本部です。');
     var dt = DOC_TYPES[docType];
     var paper = PAPERS[p.paper] ? p.paper : 'A4';
     var orientation = p.orientation === 'landscape' ? 'landscape' : 'portrait';

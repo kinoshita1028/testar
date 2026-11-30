@@ -249,5 +249,322 @@ test('印刷画面：記録・書式テストのページが作れ、ほかの�
   assert(/開けませんでした/.test(g.call('doGet', { parameter: { page: 'print', id: r.id } }).getContent()));
 });
 
+/* ---------- 同時に直したとき（別保存） ---------- */
+
+test('同時に保存：後から保存した人の内容は上書きせず、同じ場所に「別保存」として残る', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-20', children: 'はじめの姿', activities: '砂遊び' } });
+  assert.strictEqual(r.version, 1);
+  // 先生と主任が同じ記録（版1）を開いている
+  const opened = g.api('records.get', { id: r.id });
+  g.as(USERS.leader);
+  const leaderSaved = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, content: Object.assign({}, opened.content, { children: '主任が直した姿' }) });
+  assert.strictEqual(leaderSaved.version, 2);
+  assert(!leaderSaved.conflict);
+  g.as(USERS.staff);
+  const mine = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: opened.version, content: Object.assign({}, opened.content, { children: '先生が直した姿' }) });
+  assert(mine.conflict, '別保存になっていない');
+  assert.notStrictEqual(mine.id, r.id);
+  assert.strictEqual(mine.conflict.originalId, r.id);
+  assert.strictEqual(mine.conflict.savedBy, '主任 美香');
+  assert(mine.conflict.canEditOriginal);
+  assert.strictEqual(mine.conflictOf, r.id);
+  assert.strictEqual(mine.status, 'draft');
+  assert(/^.+（先生 一郎の別保存 \d{2}\/\d{2} \d{2}:\d{2}）$/.test(mine.title), mine.title);
+  assert(mine.title.indexOf(opened.title) === 0);
+  ['facilityId', 'classId', 'docType', 'date'].forEach(k => assert.strictEqual(mine[k], opened[k], k + ' がちがう'));
+  assert.strictEqual(mine.content.children, '先生が直した姿');
+  // 元の記録は主任の内容のまま
+  assert.strictEqual(g.api('records.get', { id: r.id }).content.children, '主任が直した姿');
+  // 一覧に「別保存」の印が出せる
+  assert(g.api('records.list', {}).items.some(x => x.id === mine.id && x.conflictOf === r.id));
+  // 変更の記録・操作の記録に残る
+  const h = g.api('history.list', { entity: 'records', id: r.id });
+  assert(h.some(x => x.action === '別保存'));
+  assert(g.api('history.list', { entity: 'records', id: mine.id }).some(x => x.action === '作成（別保存）'));
+  g.as(USERS.hq);
+  const ops = g.api('audit.search', { kind: 'op', from: '2020-01-01', to: '2099-12-31', q: '別に保存' });
+  assert(ops.items.some(x => x.target === mine.id));
+});
+
+test('同時に保存：確認・提出など状態の変更は「内容の版」を進めないので、別保存にならない', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-21', children: 'a', activities: 'b' } });
+  const v = r.version;
+  g.as(USERS.director);
+  const ap = g.api('records.status', { id: r.id, action: 'approve' });
+  assert.strictEqual(ap.version, v);
+  g.as(USERS.staff);
+  const ed = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: v, content: Object.assign({}, r.content, { children: '直した' }) });
+  assert(!ed.conflict);
+  assert.strictEqual(ed.id, r.id);
+  assert.strictEqual(ed.version, v + 1);
+  // 何も変えずに保存しても版は進まない
+  const same = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: ed.version, content: ed.content });
+  assert.strictEqual(same.version, ed.version);
+});
+
+test('同時に保存：何も変えていない人が提出だけしても、別保存は作らない', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-22', children: 'a', activities: 'b' } });
+  g.as(USERS.leader);
+  g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, content: Object.assign({}, r.content, { children: '主任が足した' }) });
+  g.as(USERS.staff);
+  const before = g.api('records.list', { limit: 999 }).total;
+  const sub = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, untouched: true, submit: true, content: r.content });
+  assert(!sub.conflict);
+  assert.strictEqual(sub.status, 'submitted');
+  assert.strictEqual(sub.content.children, '主任が足した');
+  assert.strictEqual(g.api('records.list', { limit: 999 }).total, before);
+});
+
+test('別保存を元の記録に反映：編集できる人だけ・見くらべた版のときだけ・変更の記録に残る', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-23', children: 'もと', activities: 'もと' } });
+  g.as(USERS.leader);
+  const l = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, content: Object.assign({}, r.content, { activities: '主任版' }) });
+  g.as(USERS.staff);
+  const c = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, content: Object.assign({}, r.content, { children: '先生版' }) });
+  assert(c.conflict);
+  // 見くらべたあとに元の記録がまた変わっていたら、反映しない
+  throwsCode(() => g.api('records.applyCopy', { id: c.id, originalVersion: l.version - 1 }), 'CONFLICT');
+  // 元の記録を編集できない人は反映できない
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'sensei3@example-hoiku.jp', name: '先生 三子', role: 'staff', facilityId: f1, classIds: '' } });
+  g.as('sensei3@example-hoiku.jp');
+  throwsCode(() => g.api('records.applyCopy', { id: c.id, originalVersion: l.version }), 'FORBIDDEN');
+  g.as(USERS.staff);
+  const done = g.api('records.applyCopy', { id: c.id, originalVersion: l.version });
+  assert.strictEqual(done.id, r.id);
+  assert.strictEqual(done.content.children, '先生版');
+  assert.strictEqual(done.version, l.version + 1);
+  assert.strictEqual(done.title, r.title);
+  assert(g.api('history.list', { entity: 'records', id: r.id }).some(x => x.action === '別保存から反映'));
+  // 反映した別保存は「削除したもの」へ
+  assert(g.api('trash.list', {}).some(x => x.id === c.id));
+});
+
+test('書式を同時に保存：後から保存した方は「（別保存）」の書式として同じ園に残る', () => {
+  g.as(USERS.leader);
+  const t = g.api('templates.save', { template: { docType: 'minutes', facilityId: f1, name: '園の会議録', fields: [] } });
+  assert.strictEqual(t.version, 1);
+  const same = g.api('templates.save', { template: t });
+  assert.strictEqual(same.version, 1, '変えていないのに版が進んだ');
+  g.as(USERS.director);
+  const d = g.api('templates.save', { template: Object.assign({}, t, { note: '園長のメモ' }) });
+  assert.strictEqual(d.version, 2);
+  g.as(USERS.leader);
+  const c = g.api('templates.save', { template: Object.assign({}, t, { name: '園の会議録（主任案）' }) });
+  assert(c.conflict, '別保存になっていない');
+  assert.notStrictEqual(c.id, t.id);
+  assert.strictEqual(c.name, '園の会議録（主任案）（別保存）');
+  assert.strictEqual(c.facilityId, f1);
+  assert.strictEqual(c.isDefault, false);
+  assert.strictEqual(c.conflictOf, t.id);
+  assert.strictEqual(c.conflict.savedBy, '園長 花子');
+  assert.strictEqual(g.api('templates.get', { id: t.id }).name, '園の会議録');
+});
+
+/* ---------- 権限の表（役割 × 元に戻す・AI・申請） ---------- */
+
+const ROLES = ['staff', 'leader', 'director', 'hq', 'admin'];
+function tryCode(fn) { try { fn(); return 'OK'; } catch (e) { return e.code || 'ERROR'; } }
+
+test('権限：本部の担当範囲が空欄なら、どの園も見られない（* のときだけ全園）', () => {
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'hq0@example-hoiku.jp', name: '本部 空', role: 'hq', facilityId: '', scope: '' } });
+  g.api('master.user', { item: { email: 'hq2@example-hoiku.jp', name: '本部 ひまわり', role: 'hq', facilityId: '', scope: f2 } });
+  g.as('hq0@example-hoiku.jp');
+  const b = g.api('boot', {});
+  assert.deepStrictEqual(b.user.facilities, []);
+  assert.strictEqual(g.api('records.list', {}).total, 0);
+  g.as('hq2@example-hoiku.jp');
+  assert.deepStrictEqual(g.api('boot', {}).user.facilities, [f2]);
+  g.as(USERS.hq);
+  assert.deepStrictEqual(g.api('boot', {}).user.facilities.slice().sort(), [f1, f2].sort());
+});
+
+test('権限の表：職員の役割・所属・担当範囲などを「元に戻す」で戻せるのは管理者だけ（元本部の職員を本部に戻せない）', () => {
+  const email = 'motohonbu@example-hoiku.jp';
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email, name: '元本部 花', role: 'hq', facilityId: '', scope: '*', auditor: true, auditScope: '*', status: 'active' } });
+  const asStaff = () => g.api('master.user', { item: { email, name: '元本部 はな', role: 'staff', facilityId: f1, scope: '', auditor: false, auditScope: '', status: 'stopped' } });
+  asStaff();
+  const entry = g.api('history.list', { entity: 'users', id: email })[0];
+  const keys = ['role', 'facilityId', 'scope', 'auditor', 'auditScope', 'status'];
+  keys.forEach(k => assert(entry.items.some(i => i.key === k), k + ' が変更の記録にない'));
+  // 画面でも、管理者以外にはチェックを出さない
+  g.as(USERS.director);
+  const seen = g.api('history.list', { entity: 'users', id: email })[0];
+  keys.forEach(k => assert.strictEqual(seen.items.find(i => i.key === k).restorable, false, k));
+  assert.strictEqual(seen.items.find(i => i.key === 'name').restorable, true);
+  const table = {};
+  ROLES.forEach(role => {
+    table[role] = {};
+    keys.forEach(k => {
+      g.as(USERS[role]);
+      table[role][k] = tryCode(() => g.api('history.restore', { historyId: entry.id, part: entry.part, keys: [k] }));
+      g.as(USERS.admin);
+      asStaff();
+    });
+  });
+  ROLES.forEach(role => keys.forEach(k => assert.strictEqual(table[role][k], role === 'admin' ? 'OK' : 'FORBIDDEN', role + ' × ' + k + ' = ' + table[role][k])));
+  // 園長が「元に戻す」をしても、本部の権限にはならない
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email, name: '元本部 はな', role: 'staff', facilityId: f1, status: 'active' } });
+  g.as(email);
+  assert.deepStrictEqual(g.api('boot', {}).user.facilities, [f1]);
+  // 名前のように権限にかかわらない項目は、園長も戻せる
+  g.as(USERS.director);
+  g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['name'] });
+  g.as(USERS.admin);
+  assert.strictEqual(g.api('master.load', {}).users.find(u => u.email === email).name, '元本部 花');
+  // 管理者が戻すと、本部に戻る
+  g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['role', 'facilityId', 'scope'] });
+  g.as(email);
+  assert.strictEqual(g.api('boot', {}).user.role, 'hq');
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email, name: '元本部 はな', role: 'staff', facilityId: f1, scope: '', status: 'stopped' } });
+});
+
+test('権限の表：クラス・園児・書式・資料の「所属する園」は、担当していない園へは戻せない', () => {
+  g.as(USERS.admin);
+  const cid = g.api('master.class', { item: { facilityId: f2, name: '移動するクラス' } });
+  g.api('master.class', { item: { id: cid, facilityId: f1, name: '移動するクラス' } });
+  const pid = g.api('master.child', { item: { facilityId: f2, name: '移動 する子' } });
+  g.api('master.child', { item: { id: pid, facilityId: f1, name: '移動 する子' } });
+  const t = g.api('templates.save', { template: { docType: 'custom', facilityId: f2, name: '移動する書式' } });
+  g.api('templates.save', { template: Object.assign({}, t, { facilityId: f1 }) });
+  const m = g.api('materials.save', { item: { facilityId: f2, title: '移動する資料', text: '本文', summary: 'x' } });
+  g.api('materials.save', { item: { id: m.id, facilityId: f1, title: '移動する資料', text: '本文', summary: 'x' } });
+  const cases = [['classes', cid], ['children', pid], ['templates', t.id], ['materials', m.id]];
+  cases.forEach(([entity, id]) => {
+    const entry = g.api('history.list', { entity, id }).find(h => h.items.some(i => i.key === 'facilityId'));
+    assert(entry, entity + ' の変更の記録がない');
+    ['staff', 'leader', 'director'].forEach(role => {
+      g.as(USERS[role]);
+      const code = tryCode(() => g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['facilityId'] }));
+      assert.strictEqual(code, 'FORBIDDEN', role + ' × ' + entity + ' = ' + code);
+    });
+    g.as('hq0@example-hoiku.jp');
+    assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['facilityId'] })), 'FORBIDDEN', '担当なしの本部 × ' + entity);
+    g.as(USERS.admin);
+    assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['facilityId'] })), 'OK', 'admin × ' + entity);
+  });
+  // 園の情報：担当範囲の外の園は戻せない
+  g.as(USERS.admin);
+  g.api('master.facility', { item: { id: f1, name: 'さくら保育園', tel: '03-0000-9999', order: 1 } });
+  g.api('master.facility', { item: { id: f1, name: 'さくら保育園', tel: '03-0000-1111', order: 1 } });
+  const fe = g.api('history.list', { entity: 'facilities', id: f1 }).find(h => h.items.some(i => i.key === 'tel'));
+  g.as('hq2@example-hoiku.jp');
+  assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: fe.id, part: fe.part, keys: ['tel'] })), 'FORBIDDEN');
+  assert.strictEqual(tryCode(() => g.api('master.facility', { item: { id: f1, name: 'のっとり保育園' } })), 'FORBIDDEN');
+  g.as(USERS.staff2);
+  assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: fe.id, part: fe.part, keys: ['tel'] })), 'FORBIDDEN');
+  g.as(USERS.hq);
+  assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: fe.id, part: fe.part, keys: ['tel'] })), 'OK');
+});
+
+test('権限の表：削除した本部の職員を、園長は「削除したもの」から戻せない', () => {
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'delhq@example-hoiku.jp', name: '削除 本部', role: 'hq', facilityId: f1, scope: '*' } });
+  g.api('master.delete', { kind: 'users', id: 'delhq@example-hoiku.jp' });
+  g.as(USERS.director);
+  const item = g.api('trash.list', {}).find(x => x.id === 'delhq@example-hoiku.jp');
+  assert(item && item.canRestore === false);
+  throwsCode(() => g.api('trash.restore', { entity: 'users', id: 'delhq@example-hoiku.jp' }), 'FORBIDDEN');
+  g.as(USERS.admin);
+  g.api('trash.restore', { entity: 'users', id: 'delhq@example-hoiku.jp' });
+});
+
+test('権限の表：AIで書式・名簿を読み取る機能は、その登録ができる人だけ', () => {
+  const tplAi = (fid) => () => g.api('templates.ai', { docType: 'diary', facilityId: fid, text: '上にねらい、下に反省の欄' });
+  const expect = {
+    staff: { tplF1: 'FORBIDDEN', tplAll: 'FORBIDDEN', users: 'FORBIDDEN', children: 'FORBIDDEN', classes: 'FORBIDDEN', facilities: 'FORBIDDEN', childrenOut: 'FORBIDDEN' },
+    leader: { tplF1: 'OK', tplAll: 'FORBIDDEN', users: 'FORBIDDEN', children: 'OK', classes: 'OK', facilities: 'FORBIDDEN', childrenOut: 'FORBIDDEN' },
+    director: { tplF1: 'OK', tplAll: 'FORBIDDEN', users: 'OK', children: 'OK', classes: 'OK', facilities: 'FORBIDDEN', childrenOut: 'FORBIDDEN' },
+    hq: { tplF1: 'OK', tplAll: 'OK', users: 'OK', children: 'FORBIDDEN', classes: 'OK', facilities: 'OK', childrenOut: 'FORBIDDEN' },
+    admin: { tplF1: 'OK', tplAll: 'OK', users: 'OK', children: 'OK', classes: 'OK', facilities: 'OK', childrenOut: 'OK' }
+  };
+  ROLES.forEach(role => {
+    g.as(USERS[role]);
+    const got = {
+      tplF1: tryCode(tplAi(f1)), tplAll: tryCode(tplAi('ALL')),
+      users: tryCode(() => g.api('master.ai', { kind: 'users', text: '山田 花子 yamada@example.jp 保育者', facilityId: f1 })),
+      children: tryCode(() => g.api('master.ai', { kind: 'children', text: '山田 花子', facilityId: f1 })),
+      classes: tryCode(() => g.api('master.ai', { kind: 'classes', text: 'ひよこ組 0歳', facilityId: f1 })),
+      facilities: tryCode(() => g.api('master.ai', { kind: 'facilities', text: 'たんぽぽ保育園' })),
+      childrenOut: tryCode(() => g.api('master.ai', { kind: 'children', text: '山田 花子', facilityId: role === 'admin' ? f2 : 'F-nowhere' }))
+    };
+    Object.keys(expect[role]).forEach(k => {
+      const want = expect[role][k];
+      // OK のはずのものは「権限で断られない」ことだけを確かめる（お試しのAIの返事の形は問わない）
+      if (want === 'OK') assert.notStrictEqual(got[k], 'FORBIDDEN', role + ' × ' + k);
+      else assert.strictEqual(got[k], want, role + ' × ' + k + ' = ' + got[k]);
+    });
+  });
+});
+
+test('権限の表：利用の申請で選べるのは保育者・主任・園長だけ。止められた人は申請し直せない', () => {
+  ['hq', 'admin', '本部・経営', '管理者'].forEach((role, i) => {
+    g.as('want' + i + '@example-hoiku.jp');
+    throwsCode(() => g.api('register.request', { name: '申請 する', facilityId: f1, role }), 'FORBIDDEN');
+  });
+  g.as('plain@example-hoiku.jp');
+  g.api('register.request', { name: '申請 ふつう', facilityId: f1 });
+  g.as(USERS.admin);
+  const plain = g.api('master.load', {}).users.find(u => u.email === 'plain@example-hoiku.jp');
+  assert.strictEqual(plain.role, 'staff');
+  assert.strictEqual(plain.status, 'pending');
+  ['leader', 'director'].forEach(role => {
+    g.as(role + '-req@example-hoiku.jp');
+    assert.strictEqual(g.api('register.request', { name: '申請 ' + role, facilityId: f1, role }).status, 'pending');
+  });
+  // 止められた人は申請で「申請中」に戻せない
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'stopped@example-hoiku.jp', name: '停止 中', role: 'staff', facilityId: f1, status: 'stopped' } });
+  g.as('stopped@example-hoiku.jp');
+  throwsCode(() => g.api('register.request', { name: '停止 中', facilityId: f1 }), 'STOPPED');
+  // 削除された元本部の人が申請し直しても、前の担当範囲や利用記録の権限は残らない
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'exhq@example-hoiku.jp', name: '元 本部', role: 'hq', facilityId: f1, scope: '*', auditor: true, auditScope: '*' } });
+  g.api('master.delete', { kind: 'users', id: 'exhq@example-hoiku.jp' });
+  g.as('exhq@example-hoiku.jp');
+  g.api('register.request', { name: '元 本部', facilityId: f1, role: 'staff' });
+  g.as(USERS.director);
+  g.api('master.user', { item: { email: 'exhq@example-hoiku.jp', name: '元 本部', role: 'staff', facilityId: f1, status: 'active' } });
+  g.as('exhq@example-hoiku.jp');
+  const b = g.api('boot', {});
+  assert.strictEqual(b.user.auditor, false);
+  assert.deepStrictEqual(b.user.facilities, [f1]);
+});
+
+test('個人情報：AIの利用ルールは初期の文章があり、管理者が変えられて「使い方」に出る', () => {
+  g.as(USERS.staff);
+  const p0 = g.api('boot', {}).settings.aiPolicy;
+  assert(/個人を特定できる情報/.test(p0) && /OpenAI/.test(p0) && /Google/.test(p0));
+  throwsCode(() => g.api('settings.save', { values: { aiPolicy: 'x' } }), 'FORBIDDEN');
+  g.as(USERS.admin);
+  const s = g.api('settings.get', {});
+  assert(s.aiPolicyDefault && s.defs.some(d => d[0] === 'aiPolicy'));
+  g.api('settings.save', { values: { aiPolicy: '法人のルール：氏名は入れない' } });
+  g.as(USERS.staff);
+  assert.strictEqual(g.api('boot', {}).settings.aiPolicy, '法人のルール：氏名は入れない');
+  g.as(USERS.admin);
+  g.api('settings.save', { values: { aiPolicy: '' } });
+  g.as(USERS.staff);
+  assert.strictEqual(g.api('boot', {}).settings.aiPolicy, p0);
+});
+
+test('個人情報：「名前はAIに送られません」のような、事実とちがう説明が画面に残っていない', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const dir = path.join(__dirname, '..', 'src');
+  fs.readdirSync(dir).forEach(f => {
+    const t = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert(!/名前が送られません|名前は送られません|名前を送りません|名前は送りません/.test(t), f + ' に不正確な説明が残っている');
+  });
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
 void log;

@@ -28,7 +28,7 @@ var Restore = (function () {
           return {
             key: k, label: p.entity === 'records' ? Records.labelOf(k, tpl) : k,
             before: (h.before || {})[k], after: (h.after || {})[k],
-            restorable: canRestoreKey(p.entity, k)
+            restorable: canRestoreKey(p.entity, k) && (p.entity !== 'users' || ctx.role === 'admin' || USER_ADMIN_KEYS.indexOf(k) < 0)
           };
         })
       };
@@ -52,6 +52,44 @@ var Restore = (function () {
     return row;
   }
 
+  /** 職員の項目のうち、権限にかかわるもの（管理者だけが戻せる） */
+  var USER_ADMIN_KEYS = ['role', 'facilityId', 'scope', 'auditor', 'auditScope', 'status'];
+
+  /** 戻す操作そのものができるか（保存するときと同じ決まり） */
+  function assertRestorer(entity, row, ctx) {
+    if (entity === 'templates') Auth.assert(row.facilityId === 'ALL' ? ctx.can.manageCorp : ctx.can.manageTemplates, '書式を元に戻せるのは主任・園長・本部です。');
+    else if (entity === 'materials') Auth.assert(Materials.canEdit(ctx, row), 'この資料を元に戻す権限がありません。');
+    else if (entity === 'classes') Auth.assert(ctx.can.manageClasses, 'クラスを元に戻せるのは主任・園長です。');
+    else if (entity === 'children') Auth.assert(ctx.can.manageChildren, '園児を元に戻せるのは主任・園長です。');
+    else if (entity === 'facilities') Auth.assert((ctx.can.manageFacilities || ctx.role === 'director') && (ctx.role === 'admin' || ctx.facilities.indexOf(row.id) >= 0), '園の情報を元に戻す権限がありません。');
+    else if (entity === 'users') {
+      Auth.assert(ctx.can.manageUsers, '職員の情報を元に戻せるのは園長・本部・管理者です。');
+      if (ctx.role !== 'admin') {
+        Auth.assert(['admin', 'hq'].indexOf(Auth.roleKey(row.role)) < 0, 'この職員の情報を元に戻せるのは管理者です。');
+        Auth.assertFacility(ctx, row.facilityId);
+      }
+    } else if (entity !== 'threads') throw new AppError('元に戻せない種類です。');
+  }
+
+  /** その値に戻してよいか（範囲の外の園へ移す・権限を広げる、は不可） */
+  function canRestoreValue(entity, row, k, v, ctx) {
+    var isAdmin = ctx.role === 'admin';
+    if (entity === 'users') {
+      if (USER_ADMIN_KEYS.indexOf(k) >= 0 && !isAdmin) return false;
+      return true;
+    }
+    if (k === 'facilityId') {
+      v = U.str(v);
+      if (v === 'ALL') return (entity === 'templates' || entity === 'materials') && ctx.can.manageCorp;
+      return !!v && (isAdmin || ctx.facilities.indexOf(v) >= 0);
+    }
+    if (entity === 'children' && k === 'classId' && v) {
+      var cls = Db.get('classes', U.str(v));
+      return !!cls && cls.facilityId === row.facilityId && ctx.facilities.indexOf(cls.facilityId) >= 0;
+    }
+    return true;
+  }
+
   /** 選んだ項目を「変更前」の内容に戻す */
   function apply(p, ctx) {
     var entry = History.getEntry(p.historyId, p.part);
@@ -61,24 +99,28 @@ var Restore = (function () {
     var row = assertEntity(entry.entity, entry.entityId, ctx);
     if (entry.entity === 'records') return { record: Records.restoreFields(entry, keys, ctx) };
 
-    if (entry.entity === 'templates') Auth.assert(row.facilityId === 'ALL' ? ctx.can.manageCorp : ctx.can.manageTemplates);
-    if (entry.entity === 'materials') Auth.assert(Materials.canEdit(ctx, row));
-    if (['classes', 'children'].indexOf(entry.entity) >= 0) Auth.assert(ctx.can.manageClasses || ctx.can.manageChildren);
-    if (entry.entity === 'facilities') Auth.assert(ctx.can.manageFacilities || ctx.role === 'director');
+    assertRestorer(entry.entity, row, ctx);
     var patch = {};
     var before = {};
+    var refused = [];
     keys.forEach(function (k) {
       var v = (entry.before || {})[k];
       if (v === undefined) v = '';
       if (entry.entity === 'templates' && (k === 'fields' || k === 'print')) v = U.parseJson(v, k === 'fields' ? [] : {});
-      if (entry.entity === 'users' && k === 'auditor' && ctx.role !== 'admin') return;
-      if (entry.entity === 'users' && (k === 'scope' || k === 'auditScope') && ctx.role !== 'admin') return;
+      if (!canRestoreValue(entry.entity, row, k, v, ctx)) { refused.push(k); return; }
       patch[k] = v;
       before[k] = row[k];
     });
+    if (refused.length) {
+      Logs.op(ctx, '元に戻す操作を断った（権限なし）', entry.entityId, refused.join(','), row.facilityId || row.id);
+      throw new AppError(entry.entity === 'users'
+        ? '役割・所属する園・担当範囲・利用記録の確認・状態を元に戻せるのは管理者です。ほかの項目だけを選んでください。'
+        : '担当していない園へは元に戻せません。その項目を外して、もう一度お試しください。', 'FORBIDDEN');
+    }
     if (!Object.keys(patch).length) throw new AppError('元に戻せる項目がありません。');
     patch.updatedAt = U.now();
     patch.updatedBy = ctx.email;
+    if (entry.entity === 'templates') patch.version = (Number(row.version) || 1) + 1;
     Db.update(entry.entity, entry.entityId, patch);
     var flatBefore = {}, flatAfter = {};
     Object.keys(before).forEach(function (k) { flatBefore[k] = before[k]; flatAfter[k] = patch[k]; });
@@ -117,10 +159,10 @@ var Restore = (function () {
     }
     if (ctx.can.manageUsers) {
       Db.all('users').filter(function (u) { return u.deleted && (ctx.role === 'admin' || ctx.facilities.indexOf(u.facilityId) >= 0); }).forEach(function (u) {
-        out.push({ entity: 'users', id: u.email, title: u.name + '（' + u.email + '）', kind: '職員', facilityId: u.facilityId, at: u.updatedAt, by: u.updatedBy, canRestore: true });
+        out.push({ entity: 'users', id: u.email, title: u.name + '（' + u.email + '）', kind: '職員', facilityId: u.facilityId, at: u.updatedAt, by: u.updatedBy, canRestore: ctx.role === 'admin' || ['admin', 'hq'].indexOf(Auth.roleKey(u.role)) < 0 });
       });
     }
-    if (ctx.can.manageFacilities) {
+    if (ctx.can.manageFacilities && ctx.scopeAll) {
       Db.all('facilities').filter(function (f) { return f.deleted; }).forEach(function (f) {
         out.push({ entity: 'facilities', id: f.id, title: f.name, kind: '園', facilityId: f.id, at: f.updatedAt, by: f.updatedBy, canRestore: true });
       });
@@ -139,8 +181,11 @@ var Restore = (function () {
     if (!row) throw new AppError('見つかりません。', 'NOT_FOUND');
     if (p.entity === 'materials') Auth.assert(Materials.canEdit(ctx, row));
     else if (p.entity === 'templates') Auth.assert(row.facilityId === 'ALL' ? ctx.can.manageCorp : ctx.can.manageTemplates && ctx.facilities.indexOf(row.facilityId) >= 0);
-    else if (p.entity === 'facilities') Auth.assert(ctx.can.manageFacilities);
-    else if (p.entity === 'users') Auth.assert(ctx.can.manageUsers && (ctx.role === 'admin' || ctx.facilities.indexOf(row.facilityId) >= 0));
+    else if (p.entity === 'facilities') Auth.assert(ctx.can.manageFacilities && ctx.scopeAll, '削除した園を戻せるのは、すべての園を担当する本部・管理者です。');
+    else if (p.entity === 'users') {
+      Auth.assert(ctx.can.manageUsers && (ctx.role === 'admin' || ctx.facilities.indexOf(row.facilityId) >= 0));
+      if (ctx.role !== 'admin') Auth.assert(['admin', 'hq'].indexOf(Auth.roleKey(row.role)) < 0, '本部・管理者の職員を戻せるのは管理者です。');
+    }
     else if (p.entity === 'classes') Auth.assert(ctx.can.manageClasses && ctx.facilities.indexOf(row.facilityId) >= 0);
     else if (p.entity === 'children') Auth.assert(ctx.can.manageChildren && ctx.facilities.indexOf(row.facilityId) >= 0);
     else throw new AppError('元に戻せない種類です。');
@@ -150,7 +195,7 @@ var Restore = (function () {
     return true;
   }
 
-  return { list: list, apply: apply, trash: trash, undelete: undelete };
+  return { list: list, apply: apply, trash: trash, undelete: undelete, canRestoreValue: canRestoreValue };
 })();
 
 /** 利用記録の確認（法人が指名した人だけ・担当範囲の園だけ） */

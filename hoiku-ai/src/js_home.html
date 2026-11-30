@@ -174,7 +174,7 @@ function approverStamps(r) {
 function recordItem(r) {
   const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
   return `<button class="item" data-id="${esc(r.id)}"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
-    <div class="body"><div class="t">${esc(r.title)} ${statusChip(r.status)}</div>
+    <div class="body"><div class="t">${esc(r.title)} ${statusChip(r.status)}${r.conflictOf ? ' <span class="chip copy">別保存</span>' : ''}</div>
     <div class="s">${esc(r.summary || '')}</div>
     <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}${approverStamps(r)}</div></div></button>`;
 }
@@ -250,7 +250,8 @@ route('/help', '使い方', async (el) => {
     ['保護者への連絡を配る', 'mail', `<ul><li>「連絡アプリ用にコピー」で、園で使っている連絡アプリやメールにそのまま貼り付けられます。</li><li>プリントで配るときは「印刷」から。日本語が得意でない保護者には「やさしい日本語」や「翻訳」も使えます。</li><li>園長の確認が必要な場合は「提出する」を押すと、確認待ちに入ります。</li></ul>`],
     ['AIに相談する', 'chat', `<ul><li>「こんなとき、どう声をかけたらいい？」のように、普段の言葉で相談できます。続けて質問すると、前の話をふまえて答えます。</li><li>答えの下の「書類にする」で、そのまま連絡文や記録づくりに進めます。</li><li>${esc(S.boot.settings.consultNotice || '')}</li></ul>`],
     ['まちがえて消した・変えたとき', 'undo', `<ul><li>削除した記録は「削除したもの」から元に戻せます。</li><li>内容を書き換えてしまったときは、記録を開いて「変更の記録」を押し、戻したい項目だけを選んで「元に戻す」を押します。</li></ul>`],
-    ['個人情報について', 'shield', `<ul><li>${S.boot.settings.maskNames ? 'AIに送る前に、登録された子どもと職員の名前は [子ども1] のような記号に置き換えられ、返ってきた文章で元の名前に戻ります。' : '名前の置き換えは現在オフになっています。'}</li><li>AIが書いた文章は、必ず人が確かめてから使ってください。</li><li>だれがAIにどんな指示を出したかは、法人が指名した管理者が確認できます。</li></ul>`]
+    ['個人情報について', 'shield', `<ul><li><b>個人を特定できる情報（氏名・住所・電話番号・顔写真など）は入力しないでください。</b></li><li>${S.boot.settings.maskNames ? '入力した文章の中の、アプリに登録された子どもと職員の名前は、AIに送る前に [子ども1] のような記号に置き換えられ、返ってきた文章で元の名前に戻ります。登録していない名前や、写真・PDF・録音の中の名前は置き換えられず、そのまま送られます。' : '名前の置き換えは現在オフになっています。入力した文章・写真・ファイル・録音は、そのままAIに送られます。'}</li><li>AIが書いた文章は、必ず人が確かめてから使ってください。</li><li>だれがAIにどんな指示を出したかは、法人が指名した管理者が確認できます。</li></ul>`],
+    ['AIの利用ルール', 'check', policyHtml()]
   ];
   if (['leader', 'director', 'hq', 'admin'].includes(role)) {
     sections.push(['園の書式に合わせる（主任・園長）', 'layout', `<ul><li>「書式の登録」で、今使っている用紙の写真を撮ると、AIが項目と枠の位置を読み取ります。</li><li>項目の名前は園の言い方に変えられます。法人の標準項目（「必須」マーク）は消せないので、必要な記録が漏れません。</li><li>「印刷の枠」で枠をドラッグして位置を合わせ、「位置合わせのテスト印刷」で用紙と重ねて確かめます。</li></ul>`]);

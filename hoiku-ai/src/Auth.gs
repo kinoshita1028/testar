@@ -35,9 +35,15 @@ var Auth = (function () {
       .map(function (f) { return f.id; });
   }
 
+  function isAllScope(v) {
+    var s = U.str(v).trim();
+    return s === '*' || s === 'ALL' || s === 'すべて';
+  }
+
+  /** 担当範囲（園IDのカンマ区切り / * はすべて）。空欄は「担当する園なし」 */
   function parseScope(v, allIds) {
     var s = U.str(v).trim();
-    if (s === '*' || s === 'ALL' || s === 'すべて') return allIds.slice();
+    if (isAllScope(s)) return allIds.slice();
     return U.list(s).filter(function (id) { return allIds.indexOf(id) >= 0; });
   }
 
@@ -47,7 +53,8 @@ var Auth = (function () {
     var facilities;
     if (role === 'admin') facilities = allIds.slice();
     else if (role === 'hq') {
-      facilities = parseScope(u.scope || '*', allIds);
+      // 担当範囲が空欄のときは、すべての園ではなく「なし」（所属する園があればその園だけ）
+      facilities = parseScope(u.scope, allIds);
       if (u.facilityId && facilities.indexOf(u.facilityId) < 0 && allIds.indexOf(u.facilityId) >= 0) facilities.unshift(u.facilityId);
     } else facilities = u.facilityId && allIds.indexOf(u.facilityId) >= 0 ? [u.facilityId] : [];
     var auditor = role === 'admin' ? true : !!u.auditor;
@@ -65,6 +72,7 @@ var Auth = (function () {
       auditor: auditor,
       auditFacilities: auditFacilities,
       auditAll: auditAll,
+      scopeAll: role === 'admin' || (role === 'hq' && isAllScope(u.scope)),
       prefs: u.prefs || {},
       can: {
         approve: is(['leader', 'director', 'admin']),

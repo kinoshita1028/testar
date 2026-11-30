@@ -55,6 +55,7 @@ function Handlers_() {
     'records.get': Records.get,
     'records.save': Records.save,
     'records.status': Records.setStatus,
+    'records.applyCopy': Records.applyCopy,
     'records.delete': Records.remove,
     'records.review': Records.review,
     'records.refs': Records.suggestRefs,
@@ -167,7 +168,8 @@ var Page = (function () {
       papers: PAPERS,
       settings: {
         aiReady: Ai.hasKey(), useAudioAI: Settings.bool('useAudioAI'), maskNames: Settings.bool('maskNames'),
-        consultNotice: s.consultNotice || ''
+        consultNotice: s.consultNotice || '',
+        aiPolicy: U.str(s.aiPolicy).trim() || AI_POLICY_DEFAULT
       },
       counts: Records.counts(ctx),
       setup: ctx.role === 'admin' ? AppSettings.checklist() : null,
@@ -257,6 +259,7 @@ var AppSettings = (function () {
     try { out.dbUrl = Db.ss().getUrl(); } catch (e) { /* なし */ }
     try { out.folderUrl = Folders.root().getUrl(); } catch (e2) { /* なし */ }
     out.checklist = checklist();
+    out.aiPolicyDefault = AI_POLICY_DEFAULT;
     return out;
   }
 

@@ -65,7 +65,8 @@ var Master = (function () {
     var f = p.item || {};
     var before = f.id ? Db.get('facilities', f.id) : null;
     if (before) {
-      Auth.assert(ctx.can.manageFacilities || (ctx.role === 'director' && ctx.facilities.indexOf(f.id) >= 0), '園の情報を変えられるのは園長・本部・管理者です。');
+      Auth.assert(ctx.can.manageFacilities || ctx.role === 'director', '園の情報を変えられるのは園長・本部・管理者です。');
+      if (ctx.role !== 'admin') Auth.assertFacility(ctx, f.id);
     } else {
       Auth.assert(ctx.can.manageFacilities, '園を追加できるのは本部・管理者です。');
     }
@@ -185,7 +186,7 @@ var Master = (function () {
     var id = p.id;
     var row = Db.get(kind, id);
     if (!row) throw new AppError('見つかりません。', 'NOT_FOUND');
-    if (kind === 'facilities') Auth.assert(ctx.can.manageFacilities);
+    if (kind === 'facilities') { Auth.assert(ctx.can.manageFacilities); if (ctx.role !== 'admin') Auth.assertFacility(ctx, id); }
     else if (kind === 'users') {
       Auth.assert(ctx.can.manageUsers);
       if (id === ctx.email) throw new AppError('自分自身は削除できません。');
@@ -200,16 +201,29 @@ var Master = (function () {
     return true;
   }
 
+  /** 自分で申請できる役割（本部・経営と管理者は、管理者が登録する） */
+  var REQUESTABLE_ROLES = ['staff', 'leader', 'director'];
+
   /** 利用の申請（まだ登録されていない人が自分で送る） */
   function requestAccess(p) {
     var email = Auth.email();
     if (!email) throw new AppError('ログインしているアカウントを確認できませんでした。', 'NO_LOGIN');
     var before = Db.get('users', email);
-    if (before && !before.deleted && Auth.statusKey(before.status) === 'active') return { status: 'active' };
+    if (before && !before.deleted) {
+      var st = Auth.statusKey(before.status);
+      if (st === 'active') return { status: 'active' };
+      if (st === 'stopped') throw new AppError('このアカウントは利用が止められているため、申請できません。管理者にお問い合わせください。', 'STOPPED');
+    }
     var name = U.str(p.name).trim();
     if (!name) throw new AppError('お名前を入れてください。');
+    var role = U.str(p.role).trim() || 'staff';
+    if (REQUESTABLE_ROLES.indexOf(role) < 0) throw new AppError('申請できる役割は、保育者・主任・園長です。本部・経営の方は管理者に登録を頼んでください。', 'FORBIDDEN');
+    var facilityId = U.str(p.facilityId);
+    if (facilityId && Auth.activeFacilityIds().indexOf(facilityId) < 0) throw new AppError('所属している園を選び直してください。');
+    // 権限にかかわる項目は、申請では必ず空にする（前に登録されていたときの値も残さない）
     var item = {
-      email: email, name: name, facilityId: U.str(p.facilityId), role: ROLE_DEFS[Auth.roleKey(p.role || 'staff')].label,
+      email: email, name: name, facilityId: facilityId, role: ROLE_DEFS[role].label,
+      classIds: '', scope: '', auditor: false, auditScope: '',
       status: USER_STATUS.pending, note: U.truncate(p.note, 200), deleted: false, updatedAt: now(), updatedBy: email
     };
     if (before) Db.update('users', email, item);
@@ -220,9 +234,14 @@ var Master = (function () {
   }
 
   /** AIでまとめて登録：貼り付けた文章・写真から行を取り出す（登録はまだしない） */
+  /** その種類を登録できる権限 */
+  var KIND_PERM = { facilities: 'manageFacilities', classes: 'manageClasses', users: 'manageUsers', children: 'manageChildren' };
+
   function aiImport(p, ctx) {
     var def = KIND_DEFS[p.kind];
     if (!def) throw new AppError('登録する種類を選んでください。');
+    Auth.assert(ctx.can[KIND_PERM[p.kind]], def.label + 'をまとめて登録する権限がありません。');
+    if (p.kind !== 'facilities' && p.facilityId) Auth.assertFacility(ctx, p.facilityId);
     var text = U.str(p.text);
     var files = (p.files || []).filter(function (f) { return f && f.dataUrl; });
     if (!text.trim() && !files.length) throw new AppError('名簿や一覧の文章を貼り付けるか、写真を選んでください。');

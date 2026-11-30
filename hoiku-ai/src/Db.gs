@@ -153,10 +153,14 @@ var Db = (function () {
     }
   }
 
+  var lockDepth = 0;
+  /** ロックをかけて実行（すでにこの処理がロックを持っているときは、そのまま実行） */
   function withLock(fn) {
+    if (lockDepth > 0) return fn();
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(30000)) throw new AppError('ほかの人が保存中です。少し待ってからもう一度お試しください。', 'BUSY');
-    try { return fn(); } finally { lock.releaseLock(); }
+    lockDepth++;
+    try { return fn(); } finally { lockDepth--; lock.releaseLock(); }
   }
 
   /** シートの全行を読む（1回の処理の中では使い回す） */

@@ -6,7 +6,7 @@
  */
 var Records = (function () {
   var META_KEYS = ['title', 'classId', 'date', 'templateId'];
-  var META_LABELS = { title: 'タイトル', classId: 'クラス', date: '日付', templateId: '書式', status: '状態', deleted: '削除' };
+  var META_LABELS = { title: 'タイトル', classId: 'クラス', date: '日付', templateId: '書式', status: '状態', deleted: '削除', conflictCopy: '別保存' };
 
   function slim(r) {
     return {
@@ -14,7 +14,7 @@ var Records = (function () {
       date: r.date, title: r.title, summary: r.summary, status: r.status, approvals: r.approvals || [],
       createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt, submittedAt: r.submittedAt || '',
       updatedBy: r.updatedBy, updatedAt: r.updatedAt, deleted: !!r.deleted, docUrl: r.docUrl, pdfUrl: r.pdfUrl,
-      facets: r.facets || {}
+      facets: r.facets || {}, version: Number(r.version) || 1, conflictOf: r.conflictOf || ''
     };
   }
 
@@ -173,14 +173,11 @@ var Records = (function () {
     return out;
   }
 
-  function save(p, ctx) {
+  /** 画面から届いた内容を、保存する形に整える */
+  function prepare(p, ctx, existing) {
     var docType = p.docType;
-    if (!DOC_TYPES[docType]) throw new AppError('書類の種類が正しくありません。');
-    var existing = p.id ? Db.get('records', p.id) : null;
-    if (p.id && !existing) throw new AppError('記録が見つかりません。', 'NOT_FOUND');
     var facilityId = existing ? existing.facilityId : (p.facilityId || ctx.facilityId);
     Auth.assertFacility(ctx, facilityId);
-    if (existing) Auth.assert(Auth.canEdit(ctx, existing), 'この記録を書き換える権限がありません。');
     var tpl = Templates.resolve(docType, facilityId, p.templateId || (existing && existing.templateId), ctx);
     var content = cleanContent(tpl.fields, p.content);
     var classId = p.classId !== undefined ? U.str(p.classId) : (existing ? existing.classId : '');
@@ -196,46 +193,158 @@ var Records = (function () {
       date: date, title: title, summary: summaryOf(tpl.fields, content), facets: facetsOf(tpl.fields, content),
       updatedBy: ctx.email, updatedAt: now
     };
-    var id;
-    var reopened = false;
-    if (!existing) {
-      id = U.id('R');
-      meta.id = id;
-      meta.status = 'draft';
-      meta.approvals = [];
-      meta.createdBy = ctx.email;
-      meta.createdByName = ctx.name;
-      meta.createdAt = now;
-      meta.deleted = false;
-      meta.version = 1;
-      Db.insert('bodies', { id: id, content: content });
-      Db.insert('records', meta);
-      var flatAfter = flatten(meta, content);
-      History.add(ctx, 'records', id, facilityId, '作成', {}, flatAfter, Object.keys(flatAfter).filter(function (k) { return flatAfter[k] !== ''; }));
-      Logs.op(ctx, '記録を作成', id, DOC_TYPES[docType].label + '：' + title, facilityId);
+    return { tpl: tpl, content: content, meta: meta, now: now };
+  }
+
+  /** 新しい記録として保存（opts.conflictOf があれば「別保存」） */
+  function insertNew(d, ctx, opts) {
+    opts = opts || {};
+    var meta = d.meta;
+    var id = U.id('R');
+    meta.id = id;
+    meta.status = 'draft';
+    meta.approvals = [];
+    meta.createdBy = ctx.email;
+    meta.createdByName = ctx.name;
+    meta.createdAt = d.now;
+    meta.deleted = false;
+    meta.version = 1;
+    meta.contentBy = ctx.email;
+    meta.contentAt = d.now;
+    meta.conflictOf = opts.conflictOf || '';
+    Db.insert('bodies', { id: id, content: d.content });
+    Db.insert('records', meta);
+    var flatAfter = flatten(meta, d.content);
+    History.add(ctx, 'records', id, meta.facilityId, opts.conflictOf ? '作成（別保存）' : '作成', {}, flatAfter, Object.keys(flatAfter).filter(function (k) { return flatAfter[k] !== ''; }));
+    Logs.op(ctx, opts.conflictOf ? '同時に直されたため別に保存' : '記録を作成', id,
+      DOC_TYPES[meta.docType].label + '：' + meta.title + (opts.conflictOf ? '（元の記録：' + opts.conflictOf + '）' : ''), meta.facilityId);
+    return id;
+  }
+
+  function userName(email) {
+    if (!email) return '';
+    var u = Db.get('users', email);
+    return u && u.name ? u.name : email;
+  }
+
+  /** 「12/05 14:30」の形 */
+  function mdhm(at) {
+    var s = U.str(at);
+    return s.length >= 16 ? s.slice(5, 7) + '/' + s.slice(8, 10) + ' ' + s.slice(11, 16) : s;
+  }
+
+  /**
+   * 保存する
+   * baseVersion：画面で開いたときの「内容の版」。開いたあとにほかの人が内容を変えていたら、
+   * 上書きせずに、同じ場所（園・クラス・書類の種類・日付）へ「別保存」として新しい記録を作る。
+   * untouched：画面で何も変えていない（提出だけなど）。内容は書き込まない。
+   */
+  function save(p, ctx) {
+    if (!DOC_TYPES[p.docType]) throw new AppError('書類の種類が正しくありません。');
+    var res;
+    if (p.id) {
+      res = Db.withLock(function () { return writeExisting(p, ctx); });
     } else {
-      id = existing.id;
-      var oldBody = Db.get('bodies', id);
-      var oldContent = oldBody ? oldBody.content || {} : {};
-      var before = flatten(existing, oldContent);
-      var after = flatten(meta, content);
-      var changed = History.diff(before, after);
-      if (!changed.length && !p.submit) return get({ id: id }, ctx);
-      meta.version = (Number(existing.version) || 1) + 1;
-      if (changed.length && (existing.status === 'approved' || existing.status === 'submitted') && !ctx.can.approve) {
-        meta.status = 'draft';
-        reopened = true;
-      }
-      if (oldBody) Db.update('bodies', id, { content: content });
-      else Db.insert('bodies', { id: id, content: content });
-      Db.update('records', id, meta);
-      if (changed.length) History.add(ctx, 'records', id, facilityId, '更新', before, after, changed);
-      Logs.op(ctx, '記録を更新', id, title + '（' + changed.length + '項目）', facilityId);
+      res = { id: insertNew(prepare(p, ctx, null), ctx) };
     }
-    if (p.submit) setStatus({ id: id, action: 'submit' }, ctx);
-    var out = get({ id: id }, ctx);
-    out.reopened = reopened;
+    if (p.submit && !res.conflict) setStatus({ id: res.id, action: 'submit' }, ctx);
+    var out = get({ id: res.id }, ctx);
+    out.reopened = !!res.reopened;
+    if (res.conflict) out.conflict = res.conflict;
     return out;
+  }
+
+  function writeExisting(p, ctx) {
+    var existing = Db.get('records', p.id);
+    if (!existing) throw new AppError('記録が見つかりません。', 'NOT_FOUND');
+    Auth.assertFacility(ctx, existing.facilityId);
+    Auth.assert(Auth.canEdit(ctx, existing), 'この記録を書き換える権限がありません。');
+    if (p.untouched) return { id: existing.id, unchanged: true };
+    var d = prepare(p, ctx, existing);
+    var id = existing.id;
+    var oldBody = Db.get('bodies', id);
+    var oldContent = oldBody ? oldBody.content || {} : {};
+    var before = flatten(existing, oldContent);
+    var after = flatten(d.meta, d.content);
+    var changed = History.diff(before, after);
+    if (!changed.length) return { id: id, unchanged: true };
+    var cur = Number(existing.version) || 1;
+    var base = p.baseVersion;
+    if (base !== undefined && base !== null && base !== '' && Number(base) !== cur) {
+      // 開いたあとに、ほかの人が内容を保存していた → 上書きせずに別保存
+      var savedBy = existing.contentBy || existing.updatedBy;
+      var savedAt = existing.contentAt || existing.updatedAt;
+      d.meta.title = U.str(existing.title) + '（' + ctx.name + 'の別保存 ' + mdhm(d.now) + '）';
+      var copyId = insertNew(d, ctx, { conflictOf: id });
+      History.add(ctx, 'records', id, existing.facilityId, '別保存', {}, { conflictCopy: copyId }, ['conflictCopy']);
+      return {
+        id: copyId,
+        conflict: {
+          originalId: id, originalTitle: existing.title, copyId: copyId,
+          savedBy: userName(savedBy), savedAt: savedAt, savedByMe: savedBy === ctx.email,
+          canEditOriginal: Auth.canEdit(ctx, existing) && !existing.deleted
+        }
+      };
+    }
+    var meta = d.meta;
+    var reopened = false;
+    meta.version = cur + 1;
+    meta.contentBy = ctx.email;
+    meta.contentAt = d.now;
+    if ((existing.status === 'approved' || existing.status === 'submitted') && !ctx.can.approve) {
+      meta.status = 'draft';
+      reopened = true;
+    }
+    if (oldBody) Db.update('bodies', id, { content: d.content });
+    else Db.insert('bodies', { id: id, content: d.content });
+    Db.update('records', id, meta);
+    History.add(ctx, 'records', id, existing.facilityId, '更新', before, after, changed);
+    Logs.op(ctx, '記録を更新', id, meta.title + '（' + changed.length + '項目）', existing.facilityId);
+    return { id: id, reopened: reopened };
+  }
+
+  /**
+   * 「別保存」の内容を元の記録に反映する（はっきり選んだときだけの上書き。変更の記録に残る）
+   * p.id：別保存の記録 p.originalVersion：見くらべたときの元の記録の版
+   */
+  function applyCopy(p, ctx) {
+    return Db.withLock(function () {
+      var copy = Db.get('records', p.id);
+      if (!copy || copy.deleted || !copy.conflictOf) throw new AppError('別保存の記録が見つかりません。', 'NOT_FOUND');
+      Auth.assert(Auth.canView(ctx, copy), 'この記録を見る権限がありません。');
+      var orig = Db.get('records', copy.conflictOf);
+      if (!orig || orig.deleted) throw new AppError('元の記録が見つかりません（削除されたかもしれません）。', 'NOT_FOUND');
+      Auth.assert(Auth.canEdit(ctx, orig), '元の記録を書き換える権限がありません。');
+      var cur = Number(orig.version) || 1;
+      if (p.originalVersion !== undefined && p.originalVersion !== '' && Number(p.originalVersion) !== cur) {
+        throw new AppError('見くらべているあいだに、元の記録がまた保存されました。もう一度「見くらべる」を開いてください。', 'CONFLICT');
+      }
+      var copyBody = Db.get('bodies', copy.id);
+      var content = copyBody ? copyBody.content || {} : {};
+      var origBody = Db.get('bodies', orig.id);
+      var oldContent = origBody ? origBody.content || {} : {};
+      var tpl = Templates.resolve(orig.docType, orig.facilityId, copy.templateId || orig.templateId, ctx);
+      var now = U.now();
+      var meta = {
+        templateId: copy.templateId, classId: copy.classId, date: dateOf(orig.docType, content, orig.date),
+        summary: summaryOf(tpl.fields, content), facets: facetsOf(tpl.fields, content),
+        updatedBy: ctx.email, updatedAt: now, contentBy: ctx.email, contentAt: now, version: cur + 1
+      };
+      if ((orig.status === 'approved' || orig.status === 'submitted') && !ctx.can.approve) meta.status = 'draft';
+      var before = flatten(orig, oldContent);
+      var after = flatten(Object.assign({}, orig, meta), content);
+      var changed = History.diff(before, after);
+      if (origBody) Db.update('bodies', orig.id, { content: content }); else Db.insert('bodies', { id: orig.id, content: content });
+      Db.update('records', orig.id, meta);
+      History.add(ctx, 'records', orig.id, orig.facilityId, '別保存から反映', before, after, changed);
+      Logs.op(ctx, '別保存の内容を元の記録に反映', orig.id, orig.title + '（' + changed.length + '項目・別保存 ' + copy.id + '）', orig.facilityId);
+      // 反映した別保存は「削除したもの」へ（あとから戻せる）
+      if (copy.createdBy === ctx.email || ctx.can.editOthers) {
+        Db.update('records', copy.id, { deleted: true, updatedAt: now, updatedBy: ctx.email });
+        History.add(ctx, 'records', copy.id, copy.facilityId, '削除（反映済み）', { deleted: false }, { deleted: true }, ['deleted']);
+      }
+      return get({ id: orig.id }, ctx);
+    });
   }
 
   function setStatus(p, ctx) {
@@ -326,8 +435,15 @@ var Records = (function () {
       }
     });
     if (patch.date === undefined) patch.date = dateOf(r.docType, content, r.date);
+    if (patch.classId) {
+      // 別の園のクラスには戻さない
+      var cls = Db.all('classes').filter(function (c) { return c.id === patch.classId; })[0];
+      if (!cls || cls.facilityId !== r.facilityId) delete patch.classId;
+    }
     patch.updatedAt = U.now();
     patch.updatedBy = ctx.email;
+    patch.contentAt = patch.updatedAt;
+    patch.contentBy = ctx.email;
     patch.version = (Number(r.version) || 1) + 1;
     var tpl = Templates.resolve(r.docType, r.facilityId, r.templateId, ctx);
     patch.summary = summaryOf(tpl.fields, content);
@@ -466,7 +582,7 @@ var Records = (function () {
 
   return {
     list: list, get: get, save: save, setStatus: setStatus, remove: remove, undelete: undelete,
-    restoreFields: restoreFields, review: review, suggestRefs: suggestRefs, counts: counts, asText: asText,
+    restoreFields: restoreFields, applyCopy: applyCopy, review: review, suggestRefs: suggestRefs, counts: counts, asText: asText,
     slim: slim, labelOf: labelOf, className: className, missingRequired: missingRequired, META_LABELS: META_LABELS
   };
 })();

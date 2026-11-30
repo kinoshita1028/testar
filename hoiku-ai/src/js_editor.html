@@ -102,13 +102,14 @@ const Editor = {
         <div class="field" style="margin-top:12px">
           <label for="mk-input">話した内容・メモ <span class="hint">そのままの言葉で大丈夫です</span></label>
           <textarea class="input" id="mk-input" rows="5" placeholder="${esc(INPUT_HINTS[E.docType] || INPUT_HINTS.custom)}">${esc(E.input)}</textarea>
+          ${piiNote()}
         </div>
         <div class="field"><div class="label">参考にするもの</div><div id="mk-refs" class="refs"><span class="tiny">さがしています…</span></div></div>
         <details ${E.instruction ? 'open' : ''}><summary class="small muted" style="cursor:pointer;margin-bottom:8px">AIへの追加のお願い（任意）</summary>
           <input class="input" id="mk-inst" placeholder="例：もっと短く／保護者向けにやわらかく／箇条書きで" value="${esc(E.instruction)}"></details>
         <div id="mk-fillmode" style="margin-top:10px"></div>
         <button class="btn btn-primary btn-lg btn-block" id="mk-draft" style="margin-top:12px">${icon('sparkle')}AIで下書きを作る</button>
-        <p class="tiny" style="margin:8px 0 0">${S.boot.settings.maskNames ? '名前は記号に置き換えてAIに送ります。' : ''}AIの下書きは、必ず読んで直してから使ってください。</p>
+        <p class="tiny" style="margin:8px 0 0">${S.boot.settings.maskNames ? '文章の中の、登録された子どもと職員の名前は記号に置き換えてAIに送ります（写真・ファイル・録音はそのまま送られます）。' : ''}AIの下書きは、必ず読んで直してから使ってください。</p>
       </section>` : '';
 
     const panel = !inputPanel ? '' : isNew ? inputPanel
@@ -306,6 +307,8 @@ const Editor = {
           <div class="btn-row">${statusChip(r.status)}<span class="small muted">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}・作成 ${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</span></div>
           ${stamps.length || mine ? `<div class="stamp-row">${mine}${stamps.map(a => `<span class="stamp">${esc(a.roleLabel)} ${esc(a.name)} <small>${esc(String(a.at).slice(5, 10).replace('-', '/'))}</small></span>`).join('')}</div>` : ''}
         </div>
+        ${r.conflictOf && !r.deleted ? `<div class="notice" style="margin-top:10px">${icon('copy')}<div><b>この記録は「別保存」です</b><br><span class="small">同じ記録をほかの人が先に保存していたため、上書きせずに別に保存しました。</span>
+          <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" id="cf-open">${icon('file')}元の記録を開く</button><button class="btn btn-sm btn-primary" id="cf-cmp">${icon('copy')}見くらべる</button></div></div></div>` : ''}
         ${r.status === 'returned' && lastReturn ? `<div class="notice danger" style="margin-top:10px">${icon('undo')}<div><b>${esc(lastReturn.name)}さんから差し戻されました</b><br>${nl2br(lastReturn.comment)}</div></div>` : ''}
         ${stamps.filter(a => a.comment).map(a => `<div class="notice ok" style="margin-top:10px">${icon('chat')}<div><b>${esc(a.name)}さんのコメント</b><br>${nl2br(a.comment)}</div></div>`).join('')}
         ${r.canApprove ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="field"><label for="ap-comment">コメント（差し戻すときは理由を）</label><textarea class="input" id="ap-comment" rows="2" placeholder="例：よく書けています／健康面の記録を足してください"></textarea></div>
@@ -322,6 +325,9 @@ const Editor = {
     }
     box.innerHTML = h;
     const ok = $('#ap-ok'), ret = $('#ap-ret');
+    const cfo = $('#cf-open'), cfc = $('#cf-cmp');
+    if (cfo) cfo.onclick = () => go('/record/' + r.conflictOf);
+    if (cfc) cfc.onclick = () => Conflict.compare(r.id);
     if (ok) ok.onclick = () => Editor.approve('approve');
     if (ret) ret.onclick = () => Editor.approve('return');
     App.observe($('#view'));
@@ -555,11 +561,24 @@ const Editor = {
     try {
       const res = await run('records.save', {
         id: E.rec ? E.rec.id : '', docType: E.docType, facilityId: E.facilityId, classId: E.classId, templateId: E.templateId,
-        content, submit: !!submit
+        content, submit: !!submit,
+        // 開いたときの「内容の版」。ほかの人が先に保存していたら、上書きせずに別保存になる
+        baseVersion: E.rec ? E.rec.version : '', untouched: !!(E.rec && !S.dirty)
       }, submit ? '提出しています…' : '保存しています…');
       const wasNew = !E.rec;
       E.rec = res; E.content = res.content; E.template = res.template; E.aiFilled = {}; E.aiMissing = [];
       S.dirty = false;
+      if (res.conflict) {
+        const path = '/record/' + res.id;
+        S.stack[S.stack.length - 1] = path;
+        S.route = path;
+        try { google.script.history.replace({ path }, {}, path); } catch (e) { /* 履歴なし */ }
+        setTitle(res.title);
+        Editor.render($('#view'));
+        Conflict.show(res.conflict, { submitted: !!submit });
+        Shell.refreshCounts();
+        return quiet ? null : res;
+      }
       if (wasNew) {
         const path = '/record/' + res.id;
         S.stack[S.stack.length - 1] = path;
@@ -664,6 +683,71 @@ const Editor = {
       else lines.push('【' + f.label + '】\n' + v);
     });
     return lines.join('\n\n');
+  }
+};
+
+/* ---------- 同じ記録を2人が直したとき（別保存） ---------- */
+const Conflict = {
+  /** 保存したら「別保存」になったことを知らせる */
+  show(c, opts) {
+    opts = opts || {};
+    const who = c.savedByMe ? 'あなた（別の画面やタブ）' : (c.savedBy || 'ほかの人') + 'さん';
+    const m = UI.modal('ほかの人が先に保存していました', `
+      <div class="conflict-msg">
+        <p>${esc(who)}が <b>${esc(fmtAt(c.savedAt))}</b> に、この記録を先に保存していました。</p>
+        <p>あなたの内容は消さずに、同じ場所へ<b>「別保存」</b>として保存しました。元の記録はそのままです。${opts.submitted ? '<br><b>提出はまだしていません。</b>見くらべてから、あらためて提出してください。' : ''}</p>
+      </div>
+      <div class="list" style="margin-top:12px">
+        <button class="item" data-cf="cmp"><span class="ti" style="background:var(--c-purple)">${icon('copy')}</span><div class="body"><div class="t">見くらべる</div><div class="m">ちがうところを左右に並べて見られます</div></div></button>
+        <button class="item" data-cf="orig"><span class="ti" style="background:var(--c-teal)">${icon('file')}</span><div class="body"><div class="t">元の記録を開く</div><div class="m">${esc(c.originalTitle || '')}</div></div></button>
+        <button class="item" data-cf="copy"><span class="ti" style="background:var(--c-orange)">${icon('edit')}</span><div class="body"><div class="t">別保存を開く</div><div class="m">いま開いている記録です</div></div></button>
+      </div>`);
+    $$('[data-cf]', m.el).forEach(b => b.onclick = () => {
+      m.close();
+      if (b.dataset.cf === 'cmp') Conflict.compare(c.copyId);
+      if (b.dataset.cf === 'orig') go('/record/' + c.originalId);
+      if (b.dataset.cf === 'copy' && S.route !== '/record/' + c.copyId) go('/record/' + c.copyId);
+    });
+  },
+  /** 表に出すための文字にする */
+  text(f, v) {
+    if (Array.isArray(v)) return v.map(r => (r.row ? r.row + '：' : '') + ((f && f.columns) || []).map(col => r[col.key]).filter(Boolean).join(' ／ ')).filter(x => x.replace(/^.*：$/, '')).join('\n');
+    return String(v === undefined || v === null ? '' : v);
+  },
+  /** 元の記録と別保存を見くらべる */
+  async compare(copyId) {
+    let copy, orig;
+    UI.loading('見くらべる準備をしています…');
+    try {
+      copy = await call('records.get', { id: copyId });
+      orig = await call('records.get', { id: copy.conflictOf });
+    } catch (e) { showError(e); return; } finally { UI.loading(false); }
+    const fields = copy.template.fields.slice();
+    orig.template.fields.forEach(f => { if (!fields.some(x => x.key === f.key)) fields.push(f); });
+    const rows = fields.map(f => ({ f, a: Conflict.text(f, orig.content[f.key]), b: Conflict.text(f, copy.content[f.key]) })).filter(x => x.a.trim() !== x.b.trim());
+    const mine = copy.createdBy === user().email;
+    const copyName = mine ? 'あなたの別保存' : (copy.createdByName || '') + 'さんの別保存';
+    const canApply = orig.canEdit && copy.canEdit;
+    const m = UI.modal('見くらべる', `
+      <p class="small muted">「${esc(orig.title)}」と別保存の、ちがうところだけを並べています（${rows.length}か所）。</p>
+      ${rows.length ? `<div class="cmp-head"><div class="tiny"><b>元の記録</b>（今の内容）</div><div class="tiny"><b>${esc(copyName)}</b></div></div>
+        ${rows.map(x => `<div class="cmp-row"><b>${esc(x.f.label)}</b><div class="diff"><div class="b"><div class="tiny">元の記録</div>${esc(x.a) || '（空）'}</div><div class="a"><div class="tiny">${esc(copyName)}</div>${esc(x.b) || '（空）'}</div></div></div>`).join('')}`
+        : '<div class="empty small">内容のちがいはありません。</div>'}
+      ${canApply ? '<p class="tiny">「反映する」と、元の記録が別保存の内容に書き換わります。書き換えたことは変更の記録に残り、あとから元に戻せます。</p>' : '<p class="tiny">元の記録を書き換える権限がないため、反映はできません。必要なときは、作成した人か主任・園長に伝えてください。</p>'}
+      <div class="btn-row end" style="margin-top:12px"><button class="btn" data-cf="keep">${icon('check')}別保存のままにする</button>${canApply ? `<button class="btn btn-primary" data-cf="apply">${icon('undo')}この内容を元の記録に反映する</button>` : ''}</div>`, { wide: true });
+    $('[data-cf="keep"]', m.el).onclick = () => { m.close(); UI.toast('別保存のまま残しました。'); };
+    const ap = $('[data-cf="apply"]', m.el);
+    if (ap) ap.onclick = async () => {
+      if (!(await UI.confirm('元の記録に反映しますか？', `「${esc(orig.title)}」を、別保存の内容に書き換えます。変更の記録に残るので、あとから元に戻せます。`, '反映する'))) return;
+      try {
+        const res = await run('records.applyCopy', { id: copy.id, originalVersion: orig.version }, '元の記録に反映しています…');
+        m.close();
+        S.dirty = false;
+        UI.toast('元の記録に反映しました。別保存は「削除したもの」に移しました。');
+        go('/record/' + res.id, { force: true });
+        Shell.refreshCounts();
+      } catch (e) { showError(e); }
+    };
   }
 };
 

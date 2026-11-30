@@ -61,6 +61,7 @@ route('/consult/:id', 'AIに相談', async (el, p) => {
     ${notice ? `<div class="notice small" style="margin-bottom:12px">${icon('shield')}<div>${esc(notice)}</div></div>` : ''}
     <div class="chat" id="cs-chat"></div>
     <div id="cs-attach"></div>
+    ${piiNote('写真・ファイルは、そのままAIに送られます。')}
     <div class="composer">
       <button class="btn btn-icon" id="cs-mic" aria-label="話して入力" data-mic>${icon('mic')}</button>
       <button class="btn btn-icon" id="cs-file" aria-label="資料をつける">${icon('camera')}</button>
