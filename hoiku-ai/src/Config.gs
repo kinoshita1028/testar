@@ -85,7 +85,8 @@ var TABLES = {
     ['date', '日付'], ['title', 'タイトル'], ['summary', '概要'], ['facets', '集計用', 'json'], ['status', '状態'],
     ['approvals', '確認・差し戻し', 'json'], ['docUrl', 'ドキュメント'], ['pdfUrl', 'PDF'],
     ['createdBy', '作成者'], ['createdByName', '作成者名'], ['createdAt', '作成日時'],
-    ['updatedBy', '更新者'], ['updatedAt', '更新日時'], ['deleted', '削除', 'bool'], ['version', '版', 'num']
+    ['updatedBy', '更新者'], ['updatedAt', '更新日時'], ['deleted', '削除', 'bool'], ['version', '版', 'num'],
+    ['submittedAt', '提出日時']
   ]},
   bodies: { sheet: '記録の内容', key: 'id', cols: [
     ['id', '記録ID'], ['content', '内容', 'json']

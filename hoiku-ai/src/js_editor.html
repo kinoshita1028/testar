@@ -299,14 +299,18 @@ const Editor = {
     if (r) {
       const stamps = (r.approvals || []).filter(a => a.type === 'approve');
       const lastReturn = (r.approvals || []).filter(a => a.type === 'return').slice(-1)[0];
-      h += `<div class="card" style="margin-bottom:12px"><div class="btn-row" style="justify-content:space-between">
+      // 提出した人のはんこ（提出・確認済みのとき）
+      const subAt = r.submittedAt ? String(r.submittedAt).slice(5, 10).replace('-', '/') : '';
+      const mine = (r.status === 'submitted' || r.status === 'approved') && r.createdByName ? `<span class="stamp mine">${r.classId ? '担任' : '作成'} ${esc(r.createdByName)}${subAt ? ` <small>${esc(subAt)}</small>` : ''}</span>` : '';
+      h += `<div class="card doc-head" style="margin-bottom:12px"><div class="btn-row" style="justify-content:space-between">
           <div class="btn-row">${statusChip(r.status)}<span class="small muted">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}・作成 ${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</span></div>
-          ${stamps.length ? `<div class="stamp-row">${stamps.map(a => `<span class="stamp">${esc(a.roleLabel)} ${esc(a.name)} <small>${esc(String(a.at).slice(5, 10).replace('-', '/'))}</small></span>`).join('')}</div>` : ''}
+          ${stamps.length || mine ? `<div class="stamp-row">${mine}${stamps.map(a => `<span class="stamp">${esc(a.roleLabel)} ${esc(a.name)} <small>${esc(String(a.at).slice(5, 10).replace('-', '/'))}</small></span>`).join('')}</div>` : ''}
         </div>
         ${r.status === 'returned' && lastReturn ? `<div class="notice danger" style="margin-top:10px">${icon('undo')}<div><b>${esc(lastReturn.name)}さんから差し戻されました</b><br>${nl2br(lastReturn.comment)}</div></div>` : ''}
         ${stamps.filter(a => a.comment).map(a => `<div class="notice ok" style="margin-top:10px">${icon('chat')}<div><b>${esc(a.name)}さんのコメント</b><br>${nl2br(a.comment)}</div></div>`).join('')}
         ${r.canApprove ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="field"><label for="ap-comment">コメント（差し戻すときは理由を）</label><textarea class="input" id="ap-comment" rows="2" placeholder="例：よく書けています／健康面の記録を足してください"></textarea></div>
           <div class="btn-row"><button class="btn btn-primary" id="ap-ok">${icon('stamp')}確認しました</button><button class="btn btn-danger" id="ap-ret">${icon('undo')}差し戻す</button></div></div>` : ''}
+        ${sticker('snail', 'snail')}
       </div>`;
     }
     const miss = Editor.missing();
@@ -320,6 +324,7 @@ const Editor = {
     const ok = $('#ap-ok'), ret = $('#ap-ret');
     if (ok) ok.onclick = () => Editor.approve('approve');
     if (ret) ret.onclick = () => Editor.approve('return');
+    App.observe($('#view'));
   },
   missing() {
     const c = Editor.read();
@@ -339,6 +344,8 @@ const Editor = {
       x.addEventListener('change', () => { S.dirty = true; });
     });
     $$('.fbox [data-key]', box).forEach(x => Editor.count(x));
+    if (!box.dataset.prog) { box.dataset.prog = '1'; box.addEventListener('input', () => Editor.progress()); box.addEventListener('change', () => Editor.progress()); }
+    Editor.progress();
     $$('[data-fmic]', box).forEach(b => b.onclick = () => {
       const t = $(`[data-key="${b.dataset.fmic}"]`, box);
       if (!Voice.cur) b.classList.add('rec');
@@ -351,6 +358,7 @@ const Editor = {
     const dk = S.boot.docTypes[E.docType].dateKey;
     const dateInput = $(`[data-key="${dk}"]`, box);
     if (dateInput) dateInput.addEventListener('change', debounce(() => Editor.loadRefs(), 300));
+    App.observe($('#view'));
   },
   fieldHtml(f, v, editable, cap) {
     const id = 'f-' + f.key;
@@ -392,10 +400,21 @@ const Editor = {
     if (!c) return;
     const n = el.value.length;
     const cap = +c.dataset.cap;
-    c.className = 'fcount' + (cap && n > cap ? ' over' : '');
+    c.className = 'fcount' + (cap && n > cap ? ' over' : '') + (cap && n >= cap * .8 && n <= cap ? ' good' : '');
+    if (cap) c.style.setProperty('--fill', Math.min(1, n / cap).toFixed(2));
     c.innerHTML = cap ? `${n}字 ／ 印刷枠の目安 ${cap}字${n > cap ? ` <button class="btn btn-sm" data-fit="${esc(key)}">枠に収まるよう短く</button>` : ''}` : (n ? n + '字' : '');
     const fit = $('[data-fit]', c);
     if (fit) fit.onclick = () => Editor.refine(key, 'fit');
+  },
+  /** 必須の項目がうまるほど、下のボタンの上の虹がぬられていく */
+  progress() {
+    const bar = $('#mk-actions');
+    if (!bar || !E.template) return;
+    const req = E.template.fields.filter(f => f.required);
+    if (!req.length) { bar.style.setProperty('--prog', 1); return; }
+    const c = Editor.read();
+    const done = req.filter(f => Editor.hasValue(c[f.key])).length;
+    bar.style.setProperty('--prog', (done / req.length).toFixed(2));
   },
   /** 画面の入力を読む */
   read() {
@@ -516,6 +535,7 @@ const Editor = {
     on('ac-withdraw', () => Editor.status('withdraw'));
     on('ac-print', () => Editor.printMenu());
     on('ac-more', () => Editor.moreMenu());
+    Editor.progress();
   },
 
   async save(submit, quiet) {
@@ -547,8 +567,9 @@ const Editor = {
         try { google.script.history.replace({ path }, {}, path); } catch (e) { /* 履歴なし */ }
       }
       setTitle(res.title);
-      if (!quiet) UI.toast(submit ? '提出しました。' : res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。');
+      if (!quiet && !submit) UI.toast(res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。');
       Editor.render($('#view'));
+      if (submit && !quiet) UI.celebrate({ role: user().role });
       Shell.refreshCounts();
       return res;
     } catch (e) { showError(e); return null; }
@@ -557,10 +578,21 @@ const Editor = {
     try {
       const res = await run('records.status', { id: E.rec.id, action, comment }, '更新しています…');
       E.rec = res; E.content = res.content;
-      UI.toast({ approve: '確認しました。', return: '差し戻しました。', withdraw: '提出を取り消しました。', submit: '提出しました。' }[action]);
+      if (action !== 'approve') UI.toast({ return: '差し戻しました。', withdraw: '提出を取り消しました。', submit: '提出しました。' }[action]);
       Editor.render($('#view'));
+      if (action === 'approve') Editor.stampIn();
       Shell.refreshCounts();
     } catch (e) { showError(e); }
+  },
+  /** 確認印がぽんと押される（動きを減らす設定のときは動かない） */
+  stampIn() {
+    const head = $('#mk-head .doc-head');
+    const chip = $('#mk-head .chip.approved');
+    const st = $$('#mk-head .stamp').pop();
+    [chip, st].forEach(x => { if (x) { x.classList.toggle('stamping', false); void x.offsetWidth; x.classList.add('stamping'); } });
+    if (head) { head.classList.toggle('stamped', false); void head.offsetWidth; head.classList.add('stamped'); }
+    const live = $('#live');
+    if (live) { live.textContent = ''; setTimeout(() => { live.textContent = '確認印をおしました'; }, 30); }
   },
   approve(kind) {
     const c = $('#ap-comment').value;
@@ -603,7 +635,7 @@ const Editor = {
     if (r) items.push(['history', 'history', '変更の記録・元に戻す']);
     if (r) items.push(['dup', 'plus', 'この内容をもとに新しく作る']);
     if (r && r.canDelete) items.push(['del', 'trash', 'この記録を削除する']);
-    const m = UI.modal('ほかの操作', `<div class="list">${items.map(i => `<button class="item" data-a="${i[0]}"><span class="ti" style="background:${i[0] === 'del' ? 'var(--danger)' : 'var(--c-gray)'}">${icon(i[1])}</span><div class="body"><div class="t">${esc(i[2])}</div></div></button>`).join('')}</div>`);
+    const m = UI.modal('ほかの操作', `<div class="list">${items.map(i => `<button class="item" data-a="${i[0]}"><span class="ti" style="background:${({ copy: 'var(--c-blue)', history: 'var(--c-purple)', dup: 'var(--c-green)', del: 'var(--c-red)' })[i[0]] || 'var(--c-gray)'}">${icon(i[1])}</span><div class="body"><div class="t">${esc(i[2])}</div></div></button>`).join('')}</div>`);
     $$('[data-a]', m.el).forEach(b => b.onclick = async () => {
       m.close();
       const a = b.dataset.a;
@@ -640,12 +672,12 @@ const HistoryView = {
   async open(entity, id, title, after) {
     let list;
     try { list = await run('history.list', { entity, id }, '変更の記録を読んでいます…'); } catch (e) { showError(e); return; }
-    const show = v => { v = v === undefined || v === null ? '' : v; if (typeof v === 'object') v = JSON.stringify(v, null, 1); v = String(v); if (/^[\[{]/.test(v)) { try { const o = JSON.parse(v); if (Array.isArray(o)) v = o.map(r => typeof r === 'object' ? Object.keys(r).map(k => r[k]).filter(Boolean).join(' ／ ') : r).join('\n'); } catch (e) { /* そのまま */ } } return v || '（空）'; };
+    const show = (v, k) => { if (k === 'status' && typeof v === 'string' && (S.boot.statuses || {})[v]) return S.boot.statuses[v].label; v = v === undefined || v === null ? '' : v; if (typeof v === 'object') v = JSON.stringify(v, null, 1); v = String(v); if (/^[\[{]/.test(v)) { try { const o = JSON.parse(v); if (Array.isArray(o)) v = o.map(r => typeof r === 'object' ? Object.keys(r).map(k => r[k]).filter(Boolean).join(' ／ ') : r).join('\n'); } catch (e) { /* そのまま */ } } return v || '（空）'; };
     const m = UI.modal('変更の記録：' + title, `
       <p class="small muted">いつ・だれが・どの項目を変えたかの記録です。戻したい項目にチェックを入れて「元に戻す」を押すと、その項目だけが<b>変更前</b>の内容に戻ります。</p>
-      <div class="list">${list.length ? list.map((h, i) => `<details class="card" style="padding:10px 12px" ${i === 0 ? 'open' : ''}><summary style="cursor:pointer"><b>${esc(fmtAt(h.at))}</b>　${esc(h.name || h.email)}　<span class="chip">${esc(h.action)}</span> <span class="tiny">${h.items.length}項目</span></summary>
+      <div class="list">${list.length ? list.map((h, i) => `<details class="card" style="padding:10px 12px" ${i === 0 ? 'open' : ''}><summary style="cursor:pointer"><b>${esc(fmtAt(h.at))}</b>　${esc(h.name || h.email)}　<span class="chip">${esc(h.action)}</span> <span class="tiny nw">${h.items.length}項目</span></summary>
         <div style="margin-top:10px">${h.items.map((it, j) => `<div style="margin-bottom:10px"><label class="check" style="min-height:30px">${it.restorable && h.action !== '作成' ? `<input type="checkbox" data-h="${i}" data-k="${esc(it.key)}">` : ''}<b>${esc(it.label)}</b></label>
-          <div class="diff"><div class="b"><div class="tiny">変更前</div>${esc(show(it.before))}</div><div class="a"><div class="tiny">変更後</div>${esc(show(it.after))}</div></div></div>`).join('')}
+          <div class="diff"><div class="b"><div class="tiny">変更前</div>${esc(show(it.before, it.key))}</div><div class="a"><div class="tiny">変更後</div>${esc(show(it.after, it.key))}</div></div></div>`).join('')}
         ${h.items.some(it => it.restorable) && h.action !== '作成' ? `<button class="btn btn-primary btn-sm" data-restore="${i}">${icon('undo')}選んだ項目を変更前に戻す</button>` : ''}</div></details>`).join('') : '<div class="empty">変更の記録はまだありません。</div>'}</div>`, { wide: true });
     $$('[data-restore]', m.el).forEach(b => b.onclick = async () => {
       const i = +b.dataset.restore;

@@ -39,7 +39,38 @@ function tilesFor() {
 }
 function tileHtml(t) {
   const b = t.badge ? t.badge() : 0;
-  return `<button class="tile" data-path="${esc(t.path)}"><span class="ti" style="background:${t.color}">${icon(t.icon)}</span><b>${esc(t.label)}</b><small>${esc(t.sub)}</small>${b ? `<span class="badge">${b}</span>` : ''}</button>`;
+  return `<button class="tile" data-path="${esc(t.path)}"><span class="stk" aria-hidden="true"></span><span class="tp" aria-hidden="true"></span><span class="ti" style="background:${t.color}">${icon(t.icon)}</span><b>${esc(t.label)}</b><small>${esc(t.sub)}</small>${b ? `<span class="badge">${b}</span>` : ''}</button>`;
+}
+
+/** ホームの絵本の一場面：クラスの動物のひとこと（時間帯で変わる・タップで次のことば） */
+const HELLO_SAY = { morning: 'きょうも いっしょに がんばろ〜！', day: 'おひるからも ファイト〜！', nap: 'しーっ… みんな おひるね中', evening: 'きょうも おつかれさま！' };
+const HELLO_LINES = ['きょうも えらい！', 'おやつ なにかな〜', 'おひるね ちゅう？', 'いっしょに がんばろ！', 'きょうも ありがとう'];
+const SHIRU_STICKERS = ['star', 'heart', 'sakura', 'apple', 'momiji', 'car', 'sun', 'tulip', 'balloon', 'clover', 'flower', 'onigiri', 'rainbow', 'acorn', 'ladybug', 'cloud', 'snow', 'note', 'pencil', 'envelope'];
+function helloArt() {
+  const R = document.documentElement.dataset;
+  const buddy = R.buddy || 'mojapo';
+  const hat = R.event ? prop(R.event, 'm-hat') : '';
+  return `<div class="hello-art" aria-hidden="true"><svg class="scene" viewBox="0 0 760 168" preserveAspectRatio="xMaxYMax slice" focusable="false"><use href="#scene-hello"/></svg>
+    <span class="hello-fall"></span><span class="hello-fall"></span><span class="hello-fall"></span><span class="hello-fall"></span>
+    <span class="hello-say">${esc(HELLO_SAY[R.daypart] || HELLO_SAY.day)}</span>
+    <span class="hello-buddy"><span class="m-wrap" data-m="${esc(buddy)}">${mascot(buddy, 'wave')}${hat}</span></span></div>`;
+}
+/** 今月のがんばりシール（自分が提出した数だけ。ほかの人とは比べない） */
+function shiruHtml(n) {
+  const slots = Math.max(10, Math.min(20, Math.ceil((n + 1) / 10) * 10));
+  const got = Math.min(n, slots);
+  const goal = n < 10 ? 10 : n < 20 ? 20 : 0;
+  const note = !n ? '書類を提出すると、シールが1まい もらえます' : goal ? `あと${goal - n}まいで 金のはなまる` : '金のはなまる、おめでとう！';
+  let row = '';
+  for (let i = 0; i < slots; i++) {
+    row += i < got ? `<span class="got${i === got - 1 ? ' shiny' : ''}">${sticker(SHIRU_STICKERS[i % SHIRU_STICKERS.length])}</span>` : '<span class="next"></span>';
+  }
+  return `<div class="shiru" role="group" aria-label="今月のシール ${n}まい"><div class="shiru-h">がんばりシール<small>今月 ${n}まい・${note}</small></div><div class="shiru-row" aria-hidden="true">${row}</div></div>`;
+}
+function byebyeHtml() {
+  return `<div class="byebye" aria-hidden="true"><span class="byebye-say">またあした〜！</span>
+    <div class="byebye-cast">${['ho', 'moko', 'mojapo', 'piyo', 'mimi'].map(m => mascot(m, 'wave')).join('')}</div>
+    <svg class="town" viewBox="0 0 400 96" preserveAspectRatio="xMidYMax slice" focusable="false"><use href="#scene-town"/></svg>${sticker('car', 'car')}</div>`;
 }
 
 route('/', 'ホーム', async (el) => {
@@ -48,11 +79,11 @@ route('/', 'ホーム', async (el) => {
   const hour = new Date().getHours();
   const greet = hour < 11 ? 'おはようございます' : hour < 17 ? 'こんにちは' : 'おつかれさまです';
   const myClasses = (u.classIds || []).map(id => (S.boot.classes || []).find(x => x.id === id)).filter(Boolean);
-  let html = `<div class="hello"><div><h2>${esc(greet)}、${esc(u.name)}さん</h2><div class="muted small">${esc(fmtDate(todayIso()))}・${esc(u.roleLabel)}${u.facilityId ? '・' + esc(facName(u.facilityId)) : ''}</div></div></div>`;
+  let html = `<div class="hello"><div><h2>${esc(greet)}、<br>${esc(u.name)}さん</h2><div class="muted small hello-meta"><span class="nw">${esc(fmtDate(todayIso()))}</span>・<wbr><span class="nw">${esc(u.roleLabel)}</span>${u.facilityId ? '・<wbr><span class="nw">' + esc(facName(u.facilityId)) + '</span>' : ''}</div></div>${helloArt()}</div>`;
 
   if (S.boot.setup && S.boot.setup.some(x => !x.done)) {
     const left = S.boot.setup.filter(x => !x.done).length;
-    html += `<div class="card" style="margin-bottom:14px"><h2>${icon('check')}導入の準備（あと${left}つ）</h2><ol class="checklist small" style="padding-left:1.3em;margin:0">${S.boot.setup.map(x => `<li>${x.done ? '✅ <s class="muted">' + esc(x.label) + '</s>' : `<button class="btn btn-sm btn-ghost" data-path="${esc(x.route)}" style="padding:0 4px;min-height:30px">${esc(x.label)} ${icon('next')}</button>`}</li>`).join('')}</ol></div>`;
+    html += `<div class="card" style="margin-bottom:14px"><h2>${icon('check')}導入の準備（あと${left}つ）</h2><ol class="checklist small" style="padding-left:1.3em;margin:0">${S.boot.setup.map(x => `<li>${x.done ? '<span class="ck done" aria-hidden="true"></span><span class="sr-only">済み：</span><s class="muted">' + esc(x.label) + '</s>' : `<span class="ck" aria-hidden="true"></span><span class="sr-only">まだ：</span><button class="btn btn-sm btn-ghost" data-path="${esc(x.route)}" style="padding:0 4px;min-height:30px">${esc(x.label)} ${icon('next')}</button>`}</li>`).join('')}</ol></div>`;
   }
   if (!S.boot.settings.aiReady) {
     html += `<div class="notice warn" style="margin-bottom:14px">${icon('alert')}<div>AIの設定がまだ終わっていません。書類の保存や印刷はできますが、AIで作る・相談するには管理者の設定が必要です。</div></div>`;
@@ -67,11 +98,22 @@ route('/', 'ホーム', async (el) => {
   });
   if (c.drafts) alerts.push(`<button class="today-item" data-path="/records?status=draft&mine=1">${icon('edit')}<div><b>下書き ${c.drafts}件</b><div class="tiny">続きを書く</div></div></button>`);
   if (alerts.length) html += `<div class="today-strip" style="margin-bottom:16px">${alerts.join('')}</div>`;
+  const n = c.mySubmittedThisMonth;
+  if (typeof n === 'number' && (['staff', 'leader'].includes(u.role) || n > 0)) html += shiruHtml(n);
 
-  html += `<div class="tiles">${tilesFor().map(tileHtml).join('')}</div>
-    <div class="btn-row" style="margin-top:14px;justify-content:center"><button class="btn btn-ghost btn-sm" data-path="/prefs">${icon('grip')}ホームの並びを変える</button></div>`;
+  html += `<h2 class="section-title">なにを つくる？</h2><span class="coach left" aria-hidden="true">タップしてね</span>
+    <div class="tiles">${tilesFor().map(tileHtml).join('')}</div>
+    <div class="btn-row" style="margin-top:20px;justify-content:center"><button class="btn btn-ghost btn-sm" data-path="/prefs">${icon('grip')}ホームの並びを変える</button></div>
+    ${byebyeHtml()}`;
   el.innerHTML = html;
   $$('[data-path]', el).forEach(b => b.onclick = () => openPath(b.dataset.path));
+  let li = 0;
+  const bud = $('.hello-buddy', el);
+  if (bud) bud.onclick = () => {
+    const m = $('.mascot', bud);
+    m.classList.toggle('hopping', false); void m.getBoundingClientRect(); m.classList.add('hopping');
+    $('.hello-say', el).textContent = HELLO_LINES[li++ % HELLO_LINES.length];
+  };
   Shell.refreshCounts();
 });
 
@@ -87,9 +129,9 @@ function openPath(p) {
 route('/menu', 'メニュー', async (el) => {
   el.innerHTML = NAV.map(g => {
     const items = g.items.filter(i => !i.show || i.show());
-    return `<div class="section"><div class="tiny" style="margin:0 4px 6px">${esc(g.group)}</div><div class="list">${items.map(i => {
+    return `<div class="section menu-group"><h2 class="section-title">${esc(g.group)}</h2><div class="list">${items.map(i => {
       const b = i.badge ? i.badge() : 0;
-      return `<button class="item" data-path="${esc(i.path)}"><span class="ti" style="background:var(--primary)">${icon(i.icon)}</span><div class="body"><div class="t">${esc(i.label)} ${b ? `<span class="badge">${b}</span>` : ''}</div></div>${icon('next')}</button>`;
+      return `<button class="item" data-path="${esc(i.path)}"><span class="ti" style="background:var(--c-${NAV_COLOR[i.id] === 'sky' ? 'blue' : NAV_COLOR[i.id] || 'orange'})">${icon(i.icon)}</span><div class="body"><div class="t">${esc(i.label)} ${b ? `<span class="badge">${b}</span>` : ''}</div></div>${icon('next')}</button>`;
     }).join('')}</div></div>`;
   }).join('') + `<p class="tiny" style="text-align:center;margin-top:18px">${esc(user().name)}（${esc(user().email)}）・${esc(S.boot.app.name)} ${esc(S.boot.app.version)}</p>`;
   $$('[data-path]', el).forEach(b => b.onclick = () => go(b.dataset.path));
@@ -124,12 +166,17 @@ route('/prefs', 'ホームの並びを変える', async (el) => {
 });
 
 /* ---------- 記録をさがす ---------- */
+/** 確認した人のはんこ（一覧の小さな行に） */
+function approverStamps(r) {
+  if (r.status !== 'approved') return '';
+  return (r.approvals || []).filter(a => a.type === 'approve').slice(-2).map(a => ` <span class="stamp">${esc(a.roleLabel || '')} ${esc(a.name || '')} <small>${esc(String(a.at || '').slice(5, 10).replace('-', '/'))}</small></span>`).join('');
+}
 function recordItem(r) {
   const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
   return `<button class="item" data-id="${esc(r.id)}"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
     <div class="body"><div class="t">${esc(r.title)} ${statusChip(r.status)}</div>
     <div class="s">${esc(r.summary || '')}</div>
-    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}</div></div></button>`;
+    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}${approverStamps(r)}</div></div></button>`;
 }
 route('/records', '記録をさがす', async (el) => {
   const q = Object.assign({}, S.query || {});
@@ -170,7 +217,7 @@ route('/records', '記録をさがす', async (el) => {
 /* ---------- 確認・承認 ---------- */
 route('/review', '確認・承認', async (el) => {
   const res = await call('records.review');
-  el.innerHTML = `<p class="muted small">提出された書類です。開いて内容を確かめ、「確認しました」または「差し戻す」を押してください。</p>
+  el.innerHTML = `<p class="muted small review-intro">提出された書類です。開いて内容を確かめ、「確認しました」または「差し戻す」を押してください。</p>
     <div class="list">${res.items.length ? res.items.map(recordItem).join('') : `<div class="empty">${icon('check')}<p>確認待ちの書類はありません。</p></div>`}</div>`;
   $$('[data-id]', el).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
   Shell.refreshCounts();
@@ -211,7 +258,7 @@ route('/help', '使い方', async (el) => {
   if (['hq', 'admin'].includes(role) || user().auditor) {
     sections.push(['利用記録の確認（指名された管理者）', 'shield', `<ul><li>「利用記録の確認」で、担当する園の職員がAIにどんな指示を出し、何を入力・相談したかを確認できます。</li><li>確認したこと自体も記録に残ります。必要に応じてスプレッドシートに書き出せます。</li></ul>`]);
   }
-  el.innerHTML = sections.map(s => `<div class="card"><h2>${icon(s[1])}${esc(s[0])}</h2><div class="small" style="line-height:1.9">${s[2]}</div></div>`).join('') +
+  el.innerHTML = sections.map(s => `<div class="card help-card"><h2>${icon(s[1])}${esc(s[0])}</h2><div class="small" style="line-height:1.9">${s[2]}</div></div>`).join('') +
     `<p class="tiny" style="text-align:center;margin-top:16px">${esc(S.boot.app.name)} ${esc(S.boot.app.version)}</p>`;
 });
 </script>

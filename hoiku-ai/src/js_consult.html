@@ -114,7 +114,7 @@ route('/consult/:id', 'AIに相談', async (el, p) => {
     ta.value = ''; autosize(ta);
     thread.messages.push({ role: 'user', content: text + (attach ? '\n\n📎 ' + attach.name : '') });
     draw();
-    chat.insertAdjacentHTML('beforeend', '<div class="msg assistant" id="cs-typing"><span class="typing"><span></span><span></span><span></span></span> <span class="small muted">考えています…</span></div>');
+    chat.insertAdjacentHTML('beforeend', '<div class="msg assistant" id="cs-typing"><span class="typing"><span></span><span></span><span></span></span> <span class="small muted">モコが考えています…</span></div>');
     window.scrollTo(0, document.body.scrollHeight);
     $('#cs-send').disabled = true;
     try {

@@ -12,7 +12,7 @@ var Records = (function () {
     return {
       id: r.id, facilityId: r.facilityId, classId: r.classId, docType: r.docType, templateId: r.templateId,
       date: r.date, title: r.title, summary: r.summary, status: r.status, approvals: r.approvals || [],
-      createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt,
+      createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt, submittedAt: r.submittedAt || '',
       updatedBy: r.updatedBy, updatedAt: r.updatedAt, deleted: !!r.deleted, docUrl: r.docUrl, pdfUrl: r.pdfUrl,
       facets: r.facets || {}
     };
@@ -270,7 +270,9 @@ var Records = (function () {
     } else {
       throw new AppError('操作が正しくありません。');
     }
-    Db.update('records', r.id, { status: status, approvals: approvals, updatedAt: now, updatedBy: ctx.email });
+    var upd = { status: status, approvals: approvals, updatedAt: now, updatedBy: ctx.email };
+    if (p.action === 'submit') upd.submittedAt = now;
+    Db.update('records', r.id, upd);
     History.add(ctx, 'records', r.id, r.facilityId, label, { status: r.status }, { status: status }, ['status']);
     Logs.op(ctx, '記録の' + label, r.id, r.title + (p.comment ? '／' + p.comment : ''), r.facilityId);
     if (p.action === 'submit') Notify.submitted(r, ctx);
@@ -424,8 +426,12 @@ var Records = (function () {
   function counts(ctx) {
     var rows = Db.all('records').filter(function (r) { return !r.deleted && ctx.facilities.indexOf(r.facilityId) >= 0; });
     var today = U.today();
-    var res = { review: 0, drafts: 0, returned: 0, todayDiary: {} };
+    var month = U.month();
+    // 今月、自分が提出した記録の数（ホームの「がんばりシール」用。自分の分だけで、ほかの人とは比べない）
+    var res = { review: 0, drafts: 0, returned: 0, todayDiary: {}, mySubmittedThisMonth: 0 };
     rows.forEach(function (r) {
+      if (r.createdBy === ctx.email && (r.status === 'submitted' || r.status === 'approved') &&
+        String(r.submittedAt || (r.status === 'submitted' ? r.updatedAt : '') || '').slice(0, 7) === month) res.mySubmittedThisMonth++;
       if (r.status === 'submitted' && ctx.can.approve && !(r.approvals || []).some(function (a) { return a.type === 'approve' && a.email === ctx.email; })) res.review++;
       if (r.createdBy === ctx.email && r.status === 'draft') res.drafts++;
       if (r.createdBy === ctx.email && r.status === 'returned') res.returned++;

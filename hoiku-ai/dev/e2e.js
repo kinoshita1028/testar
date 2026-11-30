@@ -68,6 +68,14 @@ async function nav(page, label) {
     const confirmBtn = page.locator('.modal button:has-text("このまま提出する")');
     if (await confirmBtn.count()) await confirmBtn.click();
     await waitIdle(page);
+    /* 提出のお祝い：ダイアログが出て、「とじる」で記録に戻れる */
+    await page.waitForSelector('.celebrate[role="dialog"][aria-modal="true"]', { timeout: 5000 });
+    const cel = await page.evaluate(() => ({ title: (document.getElementById('cel-t') || {}).textContent, focus: document.activeElement && document.activeElement.textContent, live: document.getElementById('live').textContent }));
+    if (cel.title !== '提出しました！' || !/ホームへもどる/.test(cel.focus || '')) errors.push('提出のお祝いの表示・フォーカスがおかしい: ' + JSON.stringify(cel));
+    await page.waitForTimeout(900);
+    await shot(page, 'phone_diary_celebrate');
+    await page.click('.celebrate button:has-text("とじる")');
+    await page.waitForSelector('.celebrate', { state: 'detached', timeout: 3000 });
     await page.waitForSelector('.chip.submitted');
     await shot(page, 'phone_diary_submitted');
     const diaryUrl = page.url();
@@ -121,6 +129,10 @@ async function nav(page, label) {
     await page.waitForTimeout(300);
     if (await confirmBtn.count()) await confirmBtn.click();
     await waitIdle(page);
+    await page.waitForSelector('.celebrate', { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.celebrate', { state: 'detached', timeout: 3000 });
+    await page.waitForSelector('.chip.submitted');
     await shot(page, 'phone_incident_submitted');
 
     /* 1f. 印刷画面（書類として・枠に合わせて・貼り付け） */

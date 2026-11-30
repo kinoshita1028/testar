@@ -156,6 +156,23 @@ test('提出 → 確認 → 編集すると下書きに戻る（再提出が必�
   assert.strictEqual(ed.reopened, true);
 });
 
+test('がんばりシール：今月自分が提出した数だけを数える（ほかの人の提出は入らない）', () => {
+  g.as(USERS.staff);
+  const before = g.api('home.counts', {}).mySubmittedThisMonth;
+  assert.strictEqual(typeof before, 'number');
+  g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-04', children: 'a', activities: 'b' } });
+  g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-05', children: 'a' } });
+  assert.strictEqual(g.api('home.counts', {}).mySubmittedThisMonth, before + 1);
+  g.as(USERS.leader);
+  const leaderBefore = g.api('home.counts', {}).mySubmittedThisMonth;
+  g.as(USERS.staff2);
+  g.api('records.save', { docType: 'diary', facilityId: f2, submit: true, content: { date: '2026-11-04', children: 'a' } });
+  g.as(USERS.staff);
+  assert.strictEqual(g.api('home.counts', {}).mySubmittedThisMonth, before + 1);
+  g.as(USERS.leader);
+  assert.strictEqual(g.api('home.counts', {}).mySubmittedThisMonth, leaderBefore);
+});
+
 test('差し戻しには理由が必要', () => {
   g.as(USERS.staff);
   const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-04', children: 'a' } });

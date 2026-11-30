@@ -13,7 +13,7 @@ route('/templates', '書式の登録', async (el) => {
     ${types.map(t => {
       const items = list.filter(x => x.docType === t);
       return `<div class="section"><h2 class="section-title"><span class="ti" style="background:${DOC_LOOK[t].color};width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:#fff">${icon(DOC_LOOK[t].icon)}</span>${esc(docLabel(t))}</h2>
-        <div class="list">${items.length ? items.map(x => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(x.name)} <span class="chip">${esc(facName(x.facilityId))}</span>${x.isDefault ? '<span class="chip approved">いつも使う</span>' : ''}${(x.print && x.print.boxes && x.print.boxes.length) ? '<span class="chip std">印刷枠あり</span>' : ''}</div>
+        <div class="list">${items.length ? items.map(x => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(x.name)} <span class="chip">${esc(facName(x.facilityId))}</span>${x.isDefault ? '<span class="chip fav">いつも使う</span>' : ''}${(x.print && x.print.boxes && x.print.boxes.length) ? '<span class="chip std">印刷枠あり</span>' : ''}</div>
           <div class="m">項目 ${x.fields.length}・更新 ${esc(fmtAt(x.updatedAt))}</div></div>
           <div class="btn-row">${x.facilityId === 'ALL' && !can('manageCorp') ? '' : `<button class="btn btn-sm" data-edit="${esc(x.id)}">${icon('edit')}編集</button>`}
           ${x.facilityId === 'ALL' ? `<button class="btn btn-sm" data-dup="${esc(x.id)}">${icon('copy')}園用に作る</button>` : ''}
@@ -103,6 +103,7 @@ const TplEditor = {
   },
   renderTab() {
     $$('.tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === T.tab));
+    tabsToOn();
     const body = $('#te-body');
     if (T.tab === 'fields') TplEditor.renderFields(body);
     else if (T.tab === 'print') TplEditor.renderPrint(body);

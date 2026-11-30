@@ -5,12 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="format-detection" content="telephone=no">
 <title>ほいくAI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hachi+Maru+Pop&family=Yomogi&family=Zen+Maru+Gothic:wght@500;700;900&display=swap">
 <?!= include_('styles') ?>
 </head>
 <body>
+<?!= include_('sprite') ?>
 <div id="app"></div>
-<div id="overlay" class="overlay" hidden><div class="loading-box" role="status" aria-live="polite"><div class="spinner"></div><div id="overlay-msg"></div></div></div>
+<div id="overlay" class="overlay" role="dialog" aria-modal="true" aria-label="AIが作業中" hidden><div class="loading-box" role="status" aria-live="polite" tabindex="-1">
+  <div class="think-art" aria-hidden="true">
+    <svg class="mascot write" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><use href="#m-mojapo"/></svg>
+    <div class="think-bubble"><svg viewBox="0 0 120 90" focusable="false"><use href="#p-think"/></svg><svg class="sticker doodle" viewBox="0 0 64 64" focusable="false"><use href="#s-apple"/></svg><svg class="sticker doodle" viewBox="0 0 64 64" focusable="false"><use href="#s-car"/></svg><svg class="sticker doodle" viewBox="0 0 64 64" focusable="false"><use href="#s-flower"/></svg><svg class="sticker doodle" viewBox="0 0 64 64" focusable="false"><use href="#s-star"/></svg></div>
+    <div class="think-page"><i></i><i></i><i></i></div>
+  </div>
+  <div class="spinner"></div><div id="overlay-msg"></div>
+  <div class="think-tips" aria-hidden="true"><span>えんぴつ けずり中…</span><span>ことばを えらんでいます…</span><span>モコが 読みなおしています…</span></div>
+</div></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<div id="live" class="sr-only" aria-live="assertive"></div>
 <script>window.BOOT = <?!= bootJson ?>;</script>
 <?!= include_('js_core') ?>
 <?!= include_('js_home') ?>
