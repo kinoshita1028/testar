@@ -9,6 +9,8 @@ const vm = require('vm');
 const crypto = require('crypto');
 const { createFakeAi } = require('./fake-ai');
 
+const { createDriveDocs } = require('./gas-mock-drive');
+
 const SRC = path.join(__dirname, '..', 'src');
 
 function createGas(opts) {
@@ -93,7 +95,7 @@ function createGas(opts) {
     appendRow(row) { const r = this.getLastRow() + 1; this.data[r - 1] = row.slice(); return this; }
   }
   class Spreadsheet {
-    constructor(name) { this.id = 'ss_' + crypto.randomUUID().slice(0, 8); this.name = name; this.sheets = [new Sheet('シート1')]; spreadsheets[this.id] = this; }
+    constructor(name) { this.id = 'ss_' + crypto.randomUUID().slice(0, 8); this.name = name; this.sheets = [new Sheet('シート1')]; spreadsheets[this.id] = this; dd.registerSpreadsheet(this); }
     getId() { return this.id; }
     getUrl() { return 'https://docs.google.com/spreadsheets/d/' + this.id; }
     getName() { return this.name; }
@@ -107,6 +109,7 @@ function createGas(opts) {
     openById(id) { const s = spreadsheets[id]; if (!s) throw new Error('no spreadsheet ' + id); return s; },
     getActiveSpreadsheet() { return null; },
     create(name) { return new Spreadsheet(name); },
+    flush() {},
     getUi() { throw new Error('no ui'); }
   };
 
@@ -126,82 +129,30 @@ function createGas(opts) {
     getScriptTimeZone: () => 'Asia/Tokyo'
   };
 
-  /* ---------- Utilities ---------- */
-  class Blob {
-    constructor(bytes, type, name) { this.bytes = Buffer.from(bytes); this.type = type || 'application/octet-stream'; this.name = name || 'blob'; }
-    getBytes() { return Array.from(this.bytes); }
-    getDataAsString() { return this.bytes.toString('utf8'); }
-    getContentType() { return this.type; }
-    getName() { return this.name; }
-    setName(n) { this.name = n; return this; }
-    getAs(t) { return new Blob(this.bytes, t, this.name); }
-  }
-  const pad = n => String(n).padStart(2, '0');
-  const Utilities = {
-    formatDate(d, tz, fmt) {
-      const t = new Date(d.getTime() + 9 * 3600 * 1000);
-      const map = { yyyy: t.getUTCFullYear(), yy: String(t.getUTCFullYear()).slice(2), MM: pad(t.getUTCMonth() + 1), dd: pad(t.getUTCDate()), HH: pad(t.getUTCHours()), mm: pad(t.getUTCMinutes()), ss: pad(t.getUTCSeconds()) };
-      return fmt.replace(/'([^']*)'|yyyy|yy|MM|dd|HH|mm|ss/g, (m, lit) => lit !== undefined ? lit : map[m]);
-    },
-    getUuid: () => crypto.randomUUID(),
-    base64Decode: s => Array.from(Buffer.from(s, 'base64')),
-    base64Encode: b => Buffer.from(b).toString('base64'),
-    newBlob: (data, type, name) => new Blob(typeof data === 'string' ? Buffer.from(data, 'utf8') : data, type, name),
-    sleep: (ms) => { state.slept = (state.slept || 0) + (ms || 0); }
-  };
+  /* ---------- ドライブ・ドキュメント・Blob・Utilities（本物にあるメソッドだけ。dev/gas-mock-drive.js） ---------- */
+  const dd = createDriveDocs(state);
+  const { Utilities, DriveApp, DocumentApp, Drive, MimeType } = dd;
 
   /* ---------- AI（OpenAI・Gemini）のふりをする：dev/fake-ai.js ---------- */
-  const fakeAi = createFakeAi(state, Blob);
+  const fakeAi = createFakeAi(state, dd.newBlob);
+  /** HTTPResponse（本物と同じ名前のメソッド） */
+  function response(code, buf, type) {
+    return {
+      getResponseCode: () => code, getContentText: () => buf.toString('utf8'), getContent: () => Array.from(buf).map(x => (x > 127 ? x - 256 : x)),
+      getBlob: () => dd.newBlob(buf, type, null), getHeaders: () => ({ 'Content-Type': type }), getAllHeaders: () => ({ 'Content-Type': type })
+    };
+  }
   const UrlFetchApp = {
     fetch(url, o) {
       const ai = fakeAi.fetch(url, o || {});
       if (ai) return ai;
-      if (/drive\/v3\/files\/.*\/export/.test(url)) {
-        const body = '（テスト）ドライブで変換した文字です。年間行事予定：4月 入園式、7月 夏祭り、10月 運動会';
-        return { getResponseCode: () => 200, getContentText: () => body, getHeaders: () => ({}), getAllHeaders: () => ({}) };
-      }
-      const t = JSON.stringify({ error: { message: 'not mocked' } });
-      return { getResponseCode: () => 404, getContentText: () => t, getHeaders: () => ({}), getAllHeaders: () => ({}) };
+      const ex = /drive\/v3\/files\/.*\/export/.test(url) ? dd.driveExport(url, o) : null;
+      if (ex) return response(ex.code, ex.body, ex.type || 'application/json');
+      return response(404, Buffer.from(JSON.stringify({ error: { message: 'not mocked' } }), 'utf8'), 'application/json');
     }
   };
 
-  /* ---------- Drive / Docs / Mail / Script ---------- */
-  let fileSeq = 0;
-  function mkFile(name, blob) {
-    const id = 'file_' + (++fileSeq);
-    const f = { id, name, blob, trashed: false,
-      getId: () => id, getUrl: () => 'https://drive.google.com/file/d/' + id, getName: () => name, getBlob: () => blob || new Blob(Buffer.from(''), 'text/plain', name),
-      setTrashed: (b) => { f.trashed = b; }, addEditor: () => {}, addViewer: () => {}, moveTo: () => f,
-      getAs: (t) => new Blob(Buffer.from('%PDF-mock'), t, name) };
-    state.files[id] = f;
-    return f;
-  }
-  function mkFolder(name) {
-    const children = {};
-    const f = mkFile(name);
-    Object.assign(f, {
-      getFoldersByName: (n) => { const c = children[n]; let used = false; return { hasNext: () => !!c && !used, next: () => { used = true; return c; } }; },
-      createFolder: (n) => (children[n] = mkFolder(n)),
-      createFile: (blob) => mkFile(blob.getName(), blob),
-      addFile: () => f
-    });
-    return f;
-  }
-  const DriveApp = {
-    createFolder: n => mkFolder(n),
-    getFolderById: id => { const f = state.files[id]; if (!f) throw new Error('no folder'); return f; },
-    getFileById: id => state.files[id] || mkFile('unknown'),
-    getRootFolder: () => ({ removeFile: () => {} })
-  };
-  const chain = () => new Proxy(function () {}, { get: (t, k) => (k === 'then' ? undefined : chain()), apply: () => chain() });
-  const DocumentApp = {
-    create: (name) => { const f = mkFile(name); return { getId: () => f.id, getUrl: () => 'https://docs.google.com/document/d/' + f.id, getBody: () => chain(), saveAndClose: () => {} }; },
-    HorizontalAlignment: {}, ParagraphHeading: {}
-  };
-  const Drive = {
-    Files: { create: (res, blob) => { const f = mkFile(res.name, blob); return { id: f.id }; } },
-    Permissions: { create: () => ({}) }
-  };
+  /* ---------- Mail / Script ---------- */
   const MailApp = { sendEmail: (o) => { state.mails.push(o); } };
   const ScriptApp = { getService: () => ({ getUrl: () => state.urlBase }), getOAuthToken: () => 'mock-token' };
 
@@ -251,7 +202,7 @@ function createGas(opts) {
 
   const sandbox = {
     console, SpreadsheetApp, PropertiesService, LockService, Session, Utilities, UrlFetchApp, DriveApp, DocumentApp, Drive,
-    MailApp, ScriptApp, HtmlService, MimeType: {},
+    MailApp, ScriptApp, HtmlService, MimeType,
     __esc: s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
   };
   context = vm.createContext(sandbox);
@@ -272,10 +223,17 @@ function createGas(opts) {
     storedText() {
       const parts = [];
       Object.keys(spreadsheets).forEach(id => spreadsheets[id].sheets.forEach(sh => parts.push(sh.name + JSON.stringify(sh.data))));
-      Object.keys(state.files).forEach(id => { const f = state.files[id]; parts.push(f.name); if (f.blob && f.blob.bytes) parts.push(f.blob.bytes.toString('utf8')); });
+      Object.keys(state.files).forEach(id => {
+        const f = state.files[id];
+        parts.push(f.name);
+        if (f.blob && f.blob.__bytes) parts.push(f.blob.__bytes.toString('utf8'));
+        if (f.doc) parts.push(dd.docText(f.doc));
+        if (f.ocrText) parts.push(f.ocrText);
+      });
       parts.push(JSON.stringify(state.mails));
       return parts.join('\n');
-    }
+    },
+    drive: dd
   };
 }
 

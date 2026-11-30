@@ -60,6 +60,11 @@ function Handlers_() {
     'records.refs': Records.suggestRefs,
     'records.doc': Exporter.toDoc,
     'records.pdf': Exporter.toPdf,
+    'export.record': Exporter.record,
+    'export.bulk': Exporter.bulk,
+    'export.list': Exporter.list,
+    'export.issues': Exporter.issues,
+    'export.issues.clear': Exporter.clearIssues,
 
     'ai.draft': Generate.draft,
     'ai.refine': Generate.refine,
@@ -172,6 +177,7 @@ var Page = (function () {
         modelIssues: ctx.can.settings ? safe(function () { return Models.currentIssues().length; }, 0) : 0
       },
       counts: Records.counts(ctx),
+      exportIssues: Exporter.issueCount(ctx),
       setup: ctx.role === 'admin' ? AppSettings.checklist() : null,
       today: U.today()
     };
