@@ -211,7 +211,20 @@ var Page = (function () {
     t.bootJson = U.safeJsonForHtml(data);
     t.partsJson = U.safeJsonForHtml(typeof Parts !== 'undefined' ? Parts.scriptNames() : []);
     t.partsWarnJson = U.safeJsonForHtml(parts.warn);
-    return output(t);
+    if (typeof Parts === 'undefined') return output(t);
+    // index.html 自体が途中で切れていないかも、組み立てたページで確かめる
+    var out;
+    try { out = output(t); } catch (e) {
+      throw Parts.error([{ name: 'index', problem: 'ページを組み立てられませんでした（' + (e && e.message || e) + '）。最後まで入っていないかもしれません' }]);
+    }
+    var pg = Parts.pageProblem(out.getContent());
+    if (pg.fatal) throw Parts.error([pg.fatal]);
+    if (pg.warn) { // 知らせるだけのもの：注意を足して組み立て直す
+      parts.warn.push(pg.warn);
+      t.partsWarnJson = U.safeJsonForHtml(parts.warn);
+      out = output(t);
+    }
+    return out;
   }
 
   function safe(fn, fallback) {

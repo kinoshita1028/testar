@@ -148,14 +148,15 @@ var Props = {
  */
 var APP_PARTS = [
   { name: 'styles', tags: ['style'] },
-  { name: 'sprite', tags: ['svg'], soft: true }, // 絵だけなので、欠けても止めずに知らせる（あとの HTML はふつうに読める）
   { name: 'js_core', tags: ['script'], mark: true },
   { name: 'js_export', tags: ['style', 'script'], mark: true },
   { name: 'js_home', tags: ['script'], mark: true },
   { name: 'js_editor', tags: ['script'], mark: true },
   { name: 'js_consult', tags: ['script'], mark: true },
   { name: 'js_manage', tags: ['script'], mark: true },
-  { name: 'js_admin', tags: ['script'], mark: true }
+  { name: 'js_admin', tags: ['script'], mark: true },
+  // 絵は、ページのいちばん最後に置く。途中で切れても、あとに巻きこむものがない（絵が欠けるだけ）ので、止めずに知らせる
+  { name: 'sprite', tags: ['svg'], soft: true }
 ];
 
 /**
@@ -173,49 +174,112 @@ var Parts = (function () {
     return cache[name];
   }
   function countRe(text, re) { var m = text.match(re); return m ? m.length : 0; }
-  function lastRe(text, re) {
-    var last = -1, m;
-    re.lastIndex = 0;
-    while ((m = re.exec(text))) last = m.index;
-    return last;
-  }
   /** 最後の行の目印（空白や引用符・セミコロンのちがいは気にしない） */
   function markRe(name) {
     return new RegExp('HOIKU_PARTS\\s*\\|\\|\\s*\\[\\s*\\]\\s*\\)\\s*\\.push\\(\\s*([\'"])' + name + '\\1\\s*\\)', 'g');
   }
-  /** 1つのファイルの問題（{ level: 'fatal' | 'warn', text } か null） */
+  /**
+   * ブラウザと同じ読み方で、タグの開き・閉じをたどる。<script>・<style> の中身は（コメントの中の文字も）タグとして読まない。
+   * → { seen: {タグ: 数}, unclosed: 'タグ名' | '<!--', tail: 最後に閉じたあとの文字 }
+   */
+  function scan(text, tags) {
+    var low = text.toLowerCase(), pos = 0, lastEnd = 0, seen = {};
+    var openRe = new RegExp('<(' + tags.join('|') + ')(?=[\\s>/])', 'g');
+    for (;;) {
+      openRe.lastIndex = pos;
+      var m = openRe.exec(low);
+      var cm = low.indexOf('<!--', pos);
+      if (cm >= 0 && (!m || cm < m.index)) { // HTML のコメントは飛ばす
+        var ce = low.indexOf('-->', cm + 4);
+        if (ce < 0) return { seen: seen, unclosed: '<!--' };
+        pos = ce + 3;
+        continue;
+      }
+      if (!m) break;
+      var t = m[1];
+      seen[t] = (seen[t] || 0) + 1;
+      var gt = low.indexOf('>', m.index);
+      if (gt < 0) return { seen: seen, unclosed: t };
+      var end = -1;
+      if (t === 'svg') { // svg の中はタグが続く。入れ子を数えて、対になる </svg> を探す
+        var depth = 1, re = /<(\/?)svg(?=[\s>\/])/g;
+        re.lastIndex = gt + 1;
+        var x;
+        while (depth && (x = re.exec(low))) { depth += x[1] ? -1 : 1; if (!depth) end = x.index; }
+      } else { // script・style は、最初の </script>・</style> で終わる（ブラウザと同じ）
+        var cr = new RegExp('</' + t + '(?=[\\s/>])', 'g');
+        cr.lastIndex = gt + 1;
+        var c = cr.exec(low);
+        end = c ? c.index : -1;
+      }
+      var endGt = end >= 0 ? low.indexOf('>', end) : -1;
+      if (endGt < 0) return { seen: seen, unclosed: t };
+      pos = lastEnd = endGt + 1;
+    }
+    return { seen: seen, tail: text.slice(lastEnd) };
+  }
+  /** 1つのファイルの問題（{ level: 'fatal' | 'warn', code, text } か null） */
   function problemOf(part) {
     var text;
     try { text = String(read(part.name) || ''); } catch (e) {
       var m = String(e && e.message || e);
       if (/No HTML file named|not found|見つかりません/i.test(m)) {
-        return { level: 'fatal', text: 'ファイルがありません（Apps Script に「' + part.name + '」という名前の HTML ファイルを作ってください。名前に .html は付けません）' };
+        return { level: 'fatal', code: 'nofile', text: 'ファイルがありません（Apps Script に「' + part.name + '」という名前の HTML ファイルを作ってください。名前に .html は付けません）' };
       }
-      return { level: 'fatal', text: 'ファイルを読み込めませんでした（' + m + '）。配布されたファイルの中身を、最初の行から最後の行まで貼り付け直してください' };
+      return { level: 'fatal', code: 'read', text: 'ファイルを読み込めませんでした（' + m + '）。配布されたファイルの中身を、最初の行から最後の行まで貼り付け直してください' };
     }
     var lv = part.soft ? 'warn' : 'fatal';
+    var r = scan(text, part.tags);
+    if (r.unclosed === '<!--') return { level: lv, code: 'cut', text: '最後まで入っていません（<!-- のコメントが閉じていません）' };
+    if (r.unclosed) return { level: lv, code: 'cut', text: '最後まで入っていません（最後の </' + r.unclosed + '> がありません）' };
     for (var i = 0; i < part.tags.length; i++) {
-      var t = part.tags[i];
-      var openRe = new RegExp('<' + t + '(?=[\\s>/])', 'gi'), closeRe = new RegExp('</' + t + '\\s*>', 'gi');
-      var open = countRe(text, openRe), close = countRe(text, closeRe);
-      if (!open) return { level: lv, text: '中身が入っていないか、ちがうファイルの中身になっています（<' + t + '> がありません）' };
-      if (close < open || lastRe(text, closeRe) < lastRe(text, openRe)) {
-        return { level: lv, text: '最後まで入っていません（最後の </' + t + '> がありません）' };
-      }
+      if (!r.seen[part.tags[i]]) return { level: lv, code: 'empty', text: '中身が入っていないか、ちがうファイルの中身になっています（<' + part.tags[i] + '> がありません）' };
     }
+    // 閉じたあとに残った文字（Apps Script のひな形の </body></html> と空白・コメントはかまわない）
+    var rest = String(r.tail || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<\/(body|html)\s*>/gi, '').replace(/[\s﻿]+/g, '');
+    if (rest) return { level: 'warn', code: 'tail', text: '最後の </' + part.tags[part.tags.length - 1] + '> のあとに、よけいな文字が入っています（「' + rest.slice(0, 30) + '」）。そのままでは画面に文字として出ることがあります' };
     if (part.mark) {
       var marks = countRe(text, markRe(part.name));
-      if (marks > 1) return { level: 'warn', text: '中身が2回以上貼り付けられています（1回分にしてください）' };
-      if (!marks) return { level: 'warn', text: '最後の行の近くにある目印「HOIKU_PARTS…push(\'' + part.name + '\')」が見つかりません。前の版の中身か、ちがうファイルの中身かもしれません' };
+      if (marks > 1) return { level: 'warn', code: 'dup', text: '中身が2回以上貼り付けられています（1回分にしてください）' };
+      if (!marks) return { level: 'warn', code: 'mark', text: '最後の行の近くにある目印「HOIKU_PARTS…push(\'' + part.name + '\')」が見つかりません。前の版の中身か、ちがうファイルの中身かもしれません' };
     }
     return null;
+  }
+  /**
+   * 組み立てたページ（index.html に部品を入れたもの）を確かめる。index.html 自体が途中で切れると、
+   * そこから先の部品が入らず、起動の処理もなくなって真っ白になるため
+   */
+  function pageProblem(html) {
+    html = String(html || '');
+    var lost = [];
+    if (html.indexOf('window.hoikuBoot = function') < 0) lost.push('起動の処理');
+    APP_PARTS.forEach(function (p) {
+      if (!p.mark) return;
+      if (countRe(html, markRe(p.name))) return;
+      // 部品のファイルに目印がない（前の版など）ときは、index.html のせいではない
+      var own = '';
+      try { own = String(read(p.name) || ''); } catch (e) { return; }
+      if (countRe(own, markRe(p.name))) lost.push(p.name);
+    });
+    var out = { fatal: null, warn: null };
+    if (lost.length) {
+      out.fatal = { name: 'index', problem: '最後まで入っていないか、前の版の中身です（' + lost.join('・') + ' を読み込むところがありません）' };
+      return out;
+    }
+    // 最後の方（絵の読み込み）だけが欠けたときは、絵が出ないだけなので知らせるにとどめる
+    var sprite = '';
+    try { sprite = String(read('sprite') || ''); } catch (e) { sprite = ''; }
+    if (sprite.indexOf('hoiku-sprite') >= 0 && html.indexOf('hoiku-sprite') < 0) {
+      out.warn = { name: 'index', code: 'cut', problem: '最後の方が欠けています（絵を読み込むところがありません）。最後の行（</html>）まで貼り付け直してください' };
+    }
+    return out;
   }
   /** すべての部品を確かめる → { fatal: [{name, problem}], warn: [{name, problem}] } */
   function check() {
     var out = { fatal: [], warn: [] };
     APP_PARTS.forEach(function (p) {
       var r = problemOf(p);
-      if (r) out[r.level].push({ name: p.name, problem: r.text });
+      if (r) out[r.level].push({ name: p.name, problem: r.text, code: r.code });
     });
     return out;
   }
@@ -233,7 +297,7 @@ var Parts = (function () {
   }
   /** ブラウザ側で確かめる部品（スクリプトの入ったもの） */
   function scriptNames() { return APP_PARTS.filter(function (p) { return p.mark; }).map(function (p) { return p.name; }); }
-  return { reset: reset, read: read, check: check, error: error, scriptNames: scriptNames, problemOf: problemOf };
+  return { reset: reset, read: read, check: check, error: error, scriptNames: scriptNames, problemOf: problemOf, pageProblem: pageProblem };
 })();
 
 function include_(name) {

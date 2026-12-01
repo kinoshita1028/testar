@@ -709,9 +709,11 @@ async function render(path) {
   try {
     await m.r.view(main, m.params);
   } catch (e) {
-    // 部品が欠けているせいで動かない画面は、英語のエラーではなく理由を伝える
+    // 部品が欠けているせいで動かない画面（「〜 is not defined」など）は、英語のエラーではなく理由を伝える。
+    // 通信のエラーなど、部品と関係のないものは、そのまま伝える
     const miss = App.missingParts();
-    main.innerHTML = miss.length ? App.partsCard(miss)
+    const byParts = miss.length && (e instanceof ReferenceError || /is not defined|before initialization|is not a function/.test(String(e && e.message)));
+    main.innerHTML = byParts ? App.partsCard(miss)
       : `<div class="card"><h2>${icon('alert')}開けませんでした</h2><p>${esc(e.message || e)}</p><button class="btn" onclick="go('/')">ホームに戻る</button></div>`;
     console.error(e);
   }

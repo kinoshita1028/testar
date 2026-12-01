@@ -1389,6 +1389,7 @@ test('画面の部品：配布するファイルはそのまま通り、どの�
   assert(/window\.BOOT = /.test(html) && !/アプリのファイルが正しく入っていません/.test(html), '配布するファイルなのにエラーになった');
   assert(/window\.HOIKU_NEED = \["js_core","js_export","js_home","js_editor","js_consult","js_manage","js_admin"\]/.test(html), '確かめる部品の一覧が入っていない');
   assert(/window\.HOIKU_WARN = \[\]/.test(html), '配布するファイルなのに注意が出る');
+  assert(html.indexOf('<script>window.hoikuBoot();</script>') > 0 && html.indexOf('<script>window.hoikuBoot();</script>') < html.indexOf('<svg id="hoiku-sprite"'), '絵が起動の呼び出しより前にある（切れたときに画面を巻きこむ）');
   g.context.APP_PARTS.forEach(p => {
     const text = fs.readFileSync(path.join(__dirname, '..', 'src', p.name + '.html'), 'utf8');
     assert.strictEqual(g.context.Parts.problemOf(p), null, p.name + ' が確かめで引っかかる');
@@ -1401,7 +1402,7 @@ test('画面の部品：配布するファイルはそのまま通り、どの�
   const idx = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8');
   const inc = [...idx.matchAll(/include_\('([^']+)'\)/g)].map(m => m[1]);
   assert.deepStrictEqual(inc, JSON.parse(JSON.stringify(g.context.APP_PARTS.map(p => p.name))), 'index.html の読み込みと APP_PARTS がずれている');
-  assert(idx.indexOf('DOMContentLoaded') < idx.indexOf("include_('js_core')") && /include_\('js_admin'\) \?>\n<script>window\.hoikuBoot\(\);<\/script>\n<\/body>/.test(idx), '起動の処理が、あとのファイルの閉じ忘れに巻きこまれる位置にある');
+  assert(idx.indexOf('DOMContentLoaded') < idx.indexOf("include_('js_core')") && /include_\('js_admin'\) \?>\n<script>window\.hoikuBoot\(\);<\/script>\n<\?!= include_\('sprite'\) \?>\n<\/body>/.test(idx), '起動の処理が、あとのファイルの閉じ忘れに巻きこまれる位置にある');
 });
 
 test('画面の部品：ページがこわれる欠け（閉じ忘れ・途中まで・ない・読めない）は、開く前にファイル名と直し方を出す', () => {
@@ -1480,6 +1481,70 @@ test('画面の部品：動くもの（2回貼った・前の版・書き方の�
       assert.deepStrictEqual(warnOf(h), [], k + ' で注意が出た');
     });
   } finally { g.state.htmlOverride = {}; }
+});
+
+test('画面の部品：ブラウザと同じ読み方で確かめる（コメントの中のタグは数えない・閉じたあとの文字・重ね貼り・index.html の欠け）', () => {
+  const fs = require('fs'), path = require('path');
+  const src = n => fs.readFileSync(path.join(__dirname, '..', 'src', n + '.html'), 'utf8');
+  const open = (who) => { g.as(who || USERS.staff); return g.call('doGet', { parameter: {} }).getContent(); };
+  const text = h => h.replace(/<\/b><br>/g, ' … ').replace(/<(?!\/?script)[^>]+>/g, '');
+  const warnOf = html => JSON.parse((/window\.HOIKU_WARN = (\[.*?\]);\n/.exec(html) || [])[1] || 'null');
+  const consult = src('js_consult'), styles = src('styles'), index = src('index');
+  const quiet = console.error; console.error = () => {};
+  try {
+    // スクリプトの中のコメントや文字列に <script> と書いてあっても、ブラウザは気にしない → 止めない
+    g.state.htmlOverride = { js_consult: consult.replace('/* ===== AIに相談', "/* <script> タグは書かない */\nconst PRINT_TAIL_X = '<script>window.print()<\\/script>';\n/* ===== AIに相談") };
+    let html = open();
+    assert(/window\.BOOT = /.test(html), text(html).slice(-400));
+    assert.deepStrictEqual(warnOf(html), []);
+    // CSS のコメントに </style> と書くと、ブラウザはそこで終わってしまう → 気になるところとして知らせる
+    g.state.htmlOverride = { styles: styles.replace(':root {', '/* 最後の行は </style> です */\n:root {') };
+    html = open();
+    let w = warnOf(html);
+    assert(/window\.BOOT = /.test(html) && w.length === 1 && w[0].name === 'styles' && w[0].code === 'tail', JSON.stringify(w));
+    // 途中まで貼ってから全部を貼った → ブラウザでは1つのスクリプトになって閉じている（次のファイルは巻きこまない）→ 止めない
+    g.state.htmlOverride = { js_consult: consult.slice(0, Math.floor(consult.length / 2)) + consult };
+    assert(/window\.BOOT = /.test(open()), '重ね貼りで止めた');
+    // 全部を貼ってから途中までを貼った → あとの方が閉じていない（次のファイルを巻きこむ）→ 止める
+    g.state.htmlOverride = { js_consult: consult + consult.slice(0, Math.floor(consult.length / 2)) };
+    assert(/js_consult\.html … 最後まで入っていません/.test(text(open())));
+    // 前の版の js_core（目印なし）→ 開いて、管理者に知らせる。目印がないことを「mark」として渡す
+    g.state.htmlOverride = { js_core: src('js_core').replace(/\/\* この行までが js_core[^\n]*\n[^\n]*push\('js_core'\);\n/, '') };
+    html = open();
+    w = warnOf(html);
+    assert(/window\.BOOT = /.test(html) && w.length === 1 && w[0].name === 'js_core' && w[0].code === 'mark', JSON.stringify(w));
+    // 絵（sprite）がどこで切れても止めない（ページの最後にあるので、あとを巻きこまない）
+    [0.05, 0.5, 0.95].forEach(r => {
+      const sp = src('sprite');
+      g.state.htmlOverride = { sprite: sp.slice(0, Math.floor(sp.length * r)) };
+      const h = open();
+      assert(/window\.BOOT = /.test(h), '絵が切れただけで止めた ' + r);
+      const ww = warnOf(h);
+      assert(ww.length === 1 && ww[0].name === 'sprite', JSON.stringify(ww));
+    });
+    // index.html が途中で切れた（部品や起動の処理が入らない）→ 止めて index.html を名指しする
+    const lines = index.split('\n');
+    [0.3, 0.5, 0.7, 0.85, 0.9].forEach(r => {
+      g.state.htmlOverride = { index: lines.slice(0, Math.floor(lines.length * r)).join('\n') };
+      const t = text(open());
+      assert(/index\.html … /.test(t) && !/window\.BOOT = /.test(t.replace(/index\.html[\s\S]*/, '')), r + ': ' + t.slice(-500));
+    });
+    // 最後の </body></html> がないだけなら、そのまま開く
+    g.state.htmlOverride = { index: lines.slice(0, lines.length - 3).join('\n') };
+    html = open();
+    assert(/window\.BOOT = /.test(html) && /hoiku-sprite/.test(html), '最後の </body></html> がないだけで止めた');
+    assert.deepStrictEqual(warnOf(html), []);
+    // 絵の読み込み（と最後の起動の呼び出し）まで欠けた → 開いて（起動はページを読み終えたときに動く）、絵が出ないことを管理者に知らせる
+    g.state.htmlOverride = { index: lines.slice(0, lines.indexOf("<?!= include_('js_admin') ?>") + 1).join('\n') };
+    html = open();
+    w = warnOf(html);
+    assert(/window\.BOOT = /.test(html) && w.length === 1 && w[0].name === 'index' && /絵/.test(w[0].problem), JSON.stringify(w));
+    // 前の版の部品（目印なし）は、index.html のせいにしない
+    g.state.htmlOverride = { js_consult: consult.replace(/\/\* この行までが js_consult[^\n]*\n[^\n]*push\('js_consult'\);\n/, '') };
+    html = open();
+    assert(/window\.BOOT = /.test(html) && !/index\.html/.test(text(html).slice(0, 3000)), '目印のない部品を index.html のせいにした');
+  } finally { g.state.htmlOverride = {}; console.error = quiet; }
+  assert(/window\.BOOT = /.test(open()));
 });
 
 test('画面の部品：ファイルの版がまざって「〜 is not defined」になったときは、版をそろえるよう案内する', () => {

@@ -501,6 +501,17 @@ async function nav(page, label) {
       if (await pg.locator('#view .card button', { hasText: 'ホームに戻る' }).count()) errors.push('部品E: ホームで「ホームに戻る」が出ている');
       await c.close();
     }
+    // G. 絵（sprite）がどこで切れても、画面は真っ白にならない（ページの最後にあるため）
+    for (const r of [0.15, 0.5, 0.55]) {
+      const { c, pg } = await broken('staff', b => {
+        const i = b.indexOf('<svg id="hoiku-sprite"'), j = b.indexOf('</svg>', b.lastIndexOf('</symbol>'));
+        return i < 0 || j < 0 ? b : b.slice(0, i + Math.floor((j - i) * r)) + '\n</body></html>';
+      }, phone);
+      const tiles = await pg.locator('#view .tile').count();
+      if (!tiles) errors.push('部品G: 絵が ' + r + ' で切れたら、ホームが出ない');
+      if (r === 0.5) await shot(pg, 'phone_sprite_cut_home');
+      await c.close();
+    }
     // F. サーバーが見つけた「気になるところ」（2回貼ったなど）は、管理者にだけ知らせる
     for (const who of ['admin', 'staff']) {
       const { c, pg } = await broken(who, b => b.replace('window.HOIKU_WARN = [];', 'window.HOIKU_WARN = [{"name":"js_consult","problem":"中身が2回以上貼り付けられています（1回分にしてください）"}];'));
