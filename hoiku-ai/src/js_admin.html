@@ -156,18 +156,22 @@ async function auditDetail(kind, row) {
   } catch (e) { showError(e); }
 }
 
-/* ---------- アプリの設定（管理者） ---------- */
-route('/settings', 'アプリの設定', async (el) => {
-  if (!can('settings')) { el.innerHTML = '<div class="notice warn">設定を変えられるのは管理者です。</div>'; return; }
-  const s = await call('settings.get');
-  const v = s.values;
+/* ---------- アプリの設定（管理者） ----------
+   設定の画面は、カードの一覧（SettingsCards）から組み立てます。流れ（WS）ごとに1つの関数がカードを返し、
+   各流れは自分の関数の中だけを書きかえます。カードは order の小さい順に並びます
+   （今までのカード：10 導入の準備・20 AI・40 個人情報とお知らせ・60 配布と埋め込み・90 AIの利用ルール。新しいカードはこの間に）。
+   カード：{ id, order, html(s, v) → HTML, bind(el, s, v)（任意） }。s は settings.get の返事、v は s.values */
+const SettingsCards = [settingsCardsBase, settingsCardsA, settingsCardsB, settingsCardsC, settingsCardsE];
+
+/** 今までのカード */
+function settingsCardsBase(s, v) {
   const bool = k => String(v[k]).toUpperCase() === 'TRUE';
-  el.innerHTML = `
-    <div class="card"><h2>${icon('check')}導入の準備</h2><ol class="checklist small" style="padding-left:1.3em;margin:0">${s.checklist.map(x => `<li>${x.done ? '<span class="ck done" aria-hidden="true"></span><span class="sr-only">済み：</span>' : '<span class="ck" aria-hidden="true"></span><span class="sr-only">まだ：</span>'}${x.done ? esc(x.label) : `<button class="btn btn-sm btn-ghost" data-path="${esc(x.route)}" style="padding:0 4px;min-height:30px">${esc(x.label)} ${icon('next')}</button>`}</li>`).join('')}</ol></div>
-
-    ${aiSettingsHtml(s.ai, v)}
-
-    <div class="card"><h2>${icon('shield')}個人情報とお知らせ</h2>
+  return [
+    { id: 'setup', order: 10, html: () => `
+    <div class="card"><h2>${icon('check')}導入の準備</h2><ol class="checklist small" style="padding-left:1.3em;margin:0">${s.checklist.map(x => `<li>${x.done ? '<span class="ck done" aria-hidden="true"></span><span class="sr-only">済み：</span>' : '<span class="ck" aria-hidden="true"></span><span class="sr-only">まだ：</span>'}${x.done ? esc(x.label) : `<button class="btn btn-sm btn-ghost" data-path="${esc(x.route)}" style="padding:0 4px;min-height:30px">${esc(x.label)} ${icon('next')}</button>`}</li>`).join('')}</ol></div>` },
+    { id: 'ai', order: 20, html: () => aiSettingsHtml(s.ai, v), bind: el => aiSettingsBind(el, s) },
+    { id: 'privacy', order: 40, html: () => `
+    <div class="card" id="st-privacy"><h2>${icon('shield')}個人情報とお知らせ</h2>
       <label class="check"><input type="checkbox" data-b="maskNames" ${bool('maskNames') ? 'checked' : ''}>AIに送る前に、子どもと職員の名前を記号に置き換える（おすすめ）</label>
       <label class="check"><input type="checkbox" data-b="useAudioAI" ${bool('useAudioAI') ? 'checked' : ''}>録音した音声をAIで文字にする（オフにすると、端末の音声入力とキーボードのマイクだけ使えます）</label>
       <label class="check"><input type="checkbox" data-b="notifyIncident" ${bool('notifyIncident') ? 'checked' : ''}>ヒヤリハットが提出されたら、その園の園長・主任にメールで知らせる</label>
@@ -176,8 +180,22 @@ route('/settings', 'アプリの設定', async (el) => {
       <div class="field" style="margin-top:8px"><label for="st-flow">確認の完了</label><select class="input" id="st-flow"><option value="any" ${v.approveFlow !== 'director' ? 'selected' : ''}>主任か園長が確認したら完了</option><option value="director" ${v.approveFlow === 'director' ? 'selected' : ''}>園長が確認したら完了（主任の確認は途中の確認）</option></select></div>
       <div class="field"><label for="st-notice">相談画面に出す注意書き</label><textarea class="input" id="st-notice" rows="2">${esc(v.consultNotice)}</textarea></div>
       <div class="field"><label for="st-corp">法人名</label><input class="input" id="st-corp" value="${esc(v.corpName)}"></div>
-      <button class="btn btn-primary" id="st-save">${icon('check')}設定を保存</button></div>
-
+      <button class="btn btn-primary" id="st-save">${icon('check')}設定を保存</button></div>`,
+      bind: el => {
+        $('#st-save').onclick = async () => {
+          const values = { approveFlow: $('#st-flow').value, consultNotice: $('#st-notice').value, corpName: $('#st-corp').value };
+          $$('[data-b]', $('#st-privacy', el)).forEach(c => { values[c.dataset.b] = c.checked ? 'TRUE' : 'FALSE'; });
+          try {
+            await run('settings.save', { values }, '保存しています…');
+            S.boot.settings.maskNames = values.maskNames === 'TRUE';
+            S.boot.settings.useAudioAI = values.useAudioAI === 'TRUE';
+            S.boot.settings.consultNotice = values.consultNotice;
+            S.boot.app.corpName = values.corpName;
+            UI.toast('設定を保存しました。');
+          } catch (e) { showError(e); }
+        };
+      } },
+    { id: 'embed', order: 60, html: () => `
     <div class="card"><h2>${icon('link')}配布・埋め込み</h2>
       <div class="field"><label for="st-appurl">アプリのURL（Googleサイトの「埋め込む」→「URL」に貼り付け）</label><div class="row"><input class="input" id="st-appurl" readonly value="${esc(s.appUrl)}" style="flex:3 1 260px"><button class="btn" id="st-copyurl">${icon('copy')}コピー</button></div></div>
       <ul class="small" style="line-height:1.9;padding-left:1.2em">
@@ -185,45 +203,48 @@ route('/settings', 'アプリの設定', async (el) => {
         <li>スマホでは、このURLを開いて「ホーム画面に追加」するとアプリのように使えます。</li>
       </ul>
       <div class="btn-row">${s.dbUrl ? `<a class="btn" href="${esc(s.dbUrl)}" target="_blank" rel="noopener">${icon('external')}データのスプレッドシート</a>` : ''}${s.folderUrl ? `<a class="btn" href="${esc(s.folderUrl)}" target="_blank" rel="noopener">${icon('folder')}ドライブのフォルダ</a>` : ''}</div>
-      <p class="tiny">データのスプレッドシートは職員に共有しないでください。閲覧の範囲はアプリが役割に応じて管理しています。</p></div>
-
+      <p class="tiny">データのスプレッドシートは職員に共有しないでください。閲覧の範囲はアプリが役割に応じて管理しています。</p></div>`,
+      bind: () => { $('#st-copyurl').onclick = () => UI.copy(s.appUrl); } },
+    { id: 'policy', order: 90, html: () => `
     <div class="card" id="st-policy-card"><h2>${icon('check')}AIの利用ルール</h2>
       <p class="small muted" style="margin-top:0">職員が「使い方」の画面や、AIに入力するところの「AIの利用ルール」から読めます。法人の個人情報保護の決まりに合わせて書きかえてください。空にすると初期の文章になります。</p>
       <div class="field"><label for="st-policy">ルールの文章</label><textarea class="input" id="st-policy" rows="10">${esc(String(v.aiPolicy || '').trim() || s.aiPolicyDefault || '')}</textarea></div>
-      <div class="btn-row"><button class="btn btn-primary" id="st-policy-save">${icon('check')}ルールを保存</button><button class="btn" id="st-policy-reset">${icon('undo')}初期の文章に戻す</button></div></div>`;
+      <div class="btn-row"><button class="btn btn-primary" id="st-policy-save">${icon('check')}ルールを保存</button><button class="btn" id="st-policy-reset">${icon('undo')}初期の文章に戻す</button></div></div>`,
+      bind: () => {
+        const savePolicy = async (text) => {
+          const def = String(s.aiPolicyDefault || '').trim();
+          const t = String(text || '').trim();
+          const value = t === def ? '' : t;
+          try {
+            await run('settings.save', { values: { aiPolicy: value } }, '保存しています…');
+            v.aiPolicy = value;
+            S.boot.settings.aiPolicy = value || def;
+            $('#st-policy').value = value || def;
+            autosize($('#st-policy'));
+            UI.toast(value ? 'AIの利用ルールを保存しました。' : '初期の文章にしました。');
+          } catch (e) { showError(e); }
+        };
+        $('#st-policy-save').onclick = () => savePolicy($('#st-policy').value);
+        $('#st-policy-reset').onclick = async () => {
+          if (!(await UI.confirm('初期の文章に戻しますか？', '書きかえたルールの文章は消えます。', '戻す'))) return;
+          savePolicy('');
+        };
+      } }
+  ];
+}
+function settingsCardsA(s, v) { return []; } // WS-A fills this in（「確認の流れ」「メール」のカード）
+function settingsCardsB(s, v) { return []; } // WS-B fills this in（見える範囲・ドライブの共有・休園日・動作の点検）
+function settingsCardsC(s, v) { return []; } // WS-C fills this in（「AIに送るもの」のカード）
+function settingsCardsE(s, v) { return []; } // WS-E fills this in
+
+route('/settings', 'アプリの設定', async (el) => {
+  if (!can('settings')) { el.innerHTML = '<div class="notice warn">設定を変えられるのは管理者です。</div>'; return; }
+  const s = await call('settings.get');
+  const v = s.values;
+  const cards = [].concat(...SettingsCards.map(f => f(s, v) || [])).sort((a, b) => a.order - b.order);
+  el.innerHTML = cards.map(c => c.html(s, v)).join('\n');
   $$('[data-path]', el).forEach(b => b.onclick = () => go(b.dataset.path));
-  aiSettingsBind(el, s);
-  $('#st-copyurl').onclick = () => UI.copy(s.appUrl);
-  const savePolicy = async (text) => {
-    const def = String(s.aiPolicyDefault || '').trim();
-    const t = String(text || '').trim();
-    const value = t === def ? '' : t;
-    try {
-      await run('settings.save', { values: { aiPolicy: value } }, '保存しています…');
-      v.aiPolicy = value;
-      S.boot.settings.aiPolicy = value || def;
-      $('#st-policy').value = value || def;
-      autosize($('#st-policy'));
-      UI.toast(value ? 'AIの利用ルールを保存しました。' : '初期の文章にしました。');
-    } catch (e) { showError(e); }
-  };
-  $('#st-policy-save').onclick = () => savePolicy($('#st-policy').value);
-  $('#st-policy-reset').onclick = async () => {
-    if (!(await UI.confirm('初期の文章に戻しますか？', '書きかえたルールの文章は消えます。', '戻す'))) return;
-    savePolicy('');
-  };
-  $('#st-save').onclick = async () => {
-    const values = { approveFlow: $('#st-flow').value, consultNotice: $('#st-notice').value, corpName: $('#st-corp').value };
-    $$('[data-b]', el).forEach(c => { values[c.dataset.b] = c.checked ? 'TRUE' : 'FALSE'; });
-    try {
-      await run('settings.save', { values }, '保存しています…');
-      S.boot.settings.maskNames = values.maskNames === 'TRUE';
-      S.boot.settings.useAudioAI = values.useAudioAI === 'TRUE';
-      S.boot.settings.consultNotice = values.consultNotice;
-      S.boot.app.corpName = values.corpName;
-      UI.toast('設定を保存しました。');
-    } catch (e) { showError(e); }
-  };
+  cards.forEach(c => { if (c.bind) c.bind(el, s, v); });
 });
 
 /* ---------- アプリの設定：AIのつなぎ先・機能ごとのモデル ---------- */
@@ -410,6 +431,6 @@ function aiSettingsBind(el, s) {
     } catch (e) { showError(e); }
   };
 }
-/* この行までが js_admin。この行が読み込まれたら「部品がそろった」と数えます */
-(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_admin');
+/* この行までが js_admin。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_admin'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_admin = '6.0.0';
 </script>

@@ -1226,6 +1226,31 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
   #view:has(> .hello) > .coach { align-self: flex-start; }
 }
 @media (max-width: 479px) { .today-item > .icon { height: 46px; padding: 9px; } }
+/* ===== v6 の共通の部品（F0）：どの流れからも使う。色はテーマの色（ノート・黒板・よぞら）に合わせて変わる ===== */
+/* 下のメニューを5つにしたとき（WS-D）の5本目のクレヨン */
+.bottomnav button:nth-child(5)::before { background-image: var(--crayon-5); }
+/* 再確認待ち：確認待ちと同じ荷札で、色は青（直したので、もう一度見てほしい） */
+.chip.recheck {
+  background: var(--info-soft); color: var(--info); border: 2px solid var(--info); padding-left: 27px;
+  clip-path: polygon(10px 0, 100% 0, 100% 100%, 10px 100%, 0 50%); border-radius: 0 8px 8px 0;
+}
+.chip.recheck::before { content: ""; position: absolute; left: 10px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; border: 2px solid var(--info); background: var(--surface); }
+/* 文章の中の「（要確認：○○）」（確かめないと確認できない）と「（確認中：○○）」（あとで確かめる）の印 */
+.mark-check, .mark-pending { color: var(--text); border-radius: 3px; padding: 0 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.mark-check { background: var(--warn-soft); border-bottom: 2px solid var(--danger); }
+.mark-pending { background: var(--info-soft); border-bottom: 2px dashed var(--info); }
+/* 確認がすむ前の書類のすかし（「下書き」「確認前」）。<div class="watermark"><span>確認前</span></div> を、position: relative の箱の中に置く */
+.watermark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; overflow: hidden; z-index: 1; }
+.watermark > span { transform: rotate(-24deg); font: 400 clamp(40px, 12vw, 96px)/1 var(--f-pop); color: var(--text-2); opacity: .14; letter-spacing: .2em; white-space: nowrap; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@media print { .watermark > span { color: #888; opacity: .22; } }
+
+/* ===== 流れ（WS）ごとの場所。各流れは自分の場所の中だけに書く ===== */
+/* ==== WS-A ==== */
+/* ==== WS-B ==== */
+/* ==== WS-C ==== */
+/* ==== WS-D ==== */
+/* ==== WS-E ==== */
+
 /* シートが開いているときのお知らせは、いつも上に（ほかの位置の指定より後に書く） */
 body:has(.modal) .toast { top: calc(var(--top-h) + 30px); bottom: auto; }
 /* お知らせはボタンを持たないので、下の画面の操作をじゃましない。長い文も「ことば」の切れ目で折り返す */

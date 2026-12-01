@@ -1,0 +1,16 @@
+<script>
+/* ===== 書類の保存の送り方（WS-D のファイル） =====
+   書類の画面（js_editor）の Editor.save から Editor.hooks.send として、使うときに呼ばれます。
+   WS-D がここに足すもの：saveId・clientKey・時間切れとやり直し・書きかけの一時保存（Draft）・日付が変わったときの確かめ */
+
+const SavePath = {
+  /** 保存を送る。うまくいけば保存した記録を返し、だめなら AppErr を投げる（受けた側が showError で伝える） */
+  send(payload, message) {
+    return run('records.save', payload, message);
+  },
+  /** 書類の画面を描いたあとの準備 */
+  init(el) {} // WS-D fills this in（書きかけの読み戻し など）
+};
+/* この行までが js_savepath。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_savepath'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_savepath = '6.0.0';
+</script>

@@ -23,10 +23,10 @@
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <div id="live" class="sr-only" aria-live="assertive"></div>
 <script>window.BOOT = <?!= bootJson ?>;
-/* 画面の部品がそろったかを確かめる（各ファイルの最後の行で HOIKU_PARTS に名前が入る） */
+/* 画面の部品がそろったかを確かめる（各ファイルの最後の行で HOIKU_PARTS に名前が、HOIKU_PV に版が入る） */
 window.HOIKU_NEED = <?!= typeof partsJson !== 'undefined' ? partsJson : '[]' ?>;
 window.HOIKU_WARN = <?!= typeof partsWarnJson !== 'undefined' ? partsWarnJson : '[]' ?>;
-window.HOIKU_PARTS = window.HOIKU_PARTS || []; window.HOIKU_ERRORS = [];
+window.HOIKU_PARTS = window.HOIKU_PARTS || []; window.HOIKU_PV = window.HOIKU_PV || {}; window.HOIKU_ERRORS = [];
 window.hoikuErr = function (m) { if (m && window.HOIKU_ERRORS.length < 5) window.HOIKU_ERRORS.push(String(m)); };
 window.addEventListener('error', function (e) { if (e && e.message) window.hoikuErr(e.message); });
 window.addEventListener('unhandledrejection', function (e) { var r = e && e.reason; window.hoikuErr(r && r.message || r); });
@@ -34,6 +34,12 @@ window.addEventListener('unhandledrejection', function (e) { var r = e && e.reas
 window.HOIKU_NOMARK = window.HOIKU_WARN.filter(function (w) { return w.code === 'mark'; }).map(function (w) { return w.name; });
 window.hoikuMissingParts = function () {
   return window.HOIKU_NEED.filter(function (p) { return window.HOIKU_PARTS.indexOf(p) < 0 && window.HOIKU_NOMARK.indexOf(p) < 0; });
+};
+/* 動いた部品のうち、版がアプリの版（BOOT.app.version）とちがうもの（版がまざると、ファイルどうしの呼び出しが合わなくなる） */
+window.hoikuOddVersions = function () {
+  var want = window.BOOT && window.BOOT.app && window.BOOT.app.version;
+  if (!want) return [];
+  return window.HOIKU_PARTS.filter(function (p, i, a) { return a.indexOf(p) === i && window.HOIKU_PV[p] !== want; });
 };
 /* 土台（js_core）が動かないときは、飾りなしで伝える */
 window.hoikuCoreFallback = function () {
@@ -82,9 +88,12 @@ window.hoikuBoot = function () {
 document.addEventListener('DOMContentLoaded', window.hoikuBoot);
 window.addEventListener('load', window.hoikuBoot);</script>
 <?!= include_('js_core') ?>
+<?!= include_('js_input') ?>
 <?!= include_('js_export') ?>
 <?!= include_('js_home') ?>
 <?!= include_('js_editor') ?>
+<?!= include_('js_review') ?>
+<?!= include_('js_savepath') ?>
 <?!= include_('js_consult') ?>
 <?!= include_('js_manage') ?>
 <?!= include_('js_admin') ?>

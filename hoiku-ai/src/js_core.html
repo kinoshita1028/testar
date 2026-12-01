@@ -1,5 +1,5 @@
 <script>
-/* ===== ほいくAI 画面の土台（共通の道具・通信・音声入力・画面の切り替え） ===== */
+/* ===== ほいくAI 画面の土台（共通の道具・通信・画面の切り替え・骨組み）。WS-D のファイル（音声入力・ファイル選びは js_input） ===== */
 'use strict';
 const S = { boot: window.BOOT || {}, route: '/', params: {}, cache: {}, pending: null, dirty: false };
 
@@ -245,17 +245,29 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- サーバーとの通信 ---------- */
-class AppErr extends Error { constructor(m, code) { super(m); this.code = code; } }
+/** サーバーからのエラー。code は種類（NOT_FOUND など）、detail は続きの案内に使う情報（サーバーの AppError の detail） */
+class AppErr extends Error { constructor(m, code, detail) { super(m); this.code = code; this.detail = detail === undefined ? null : detail; } }
+/**
+ * 操作ごとに待つ時間の上限（ミリ秒）。google.script.run には時間切れがないので、画面の側で区切る。
+ * ここにない操作は、今までどおり返事が来るまで待つ。WS-D fills this in（spec 5.6：読む 30秒・保存 45秒・AI 150秒 など）
+ */
+const CALL_TIMEOUTS = {};
+function callTimeout(action) { return CALL_TIMEOUTS[action] || 0; }
 function call(action, payload) {
   return new Promise((resolve, reject) => {
     if (!window.google || !google.script || !google.script.run) { reject(new AppErr('この画面はGoogleのWebアプリとして開いてください。')); return; }
+    const limit = callTimeout(action);
+    // 時間切れのあとに返事が来ても、もう決まった結果は変わらない（Promise は1回しか決まらない）
+    const timer = limit ? setTimeout(() => reject(new AppErr('時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。', 'TIMEOUT', { action, limit })), limit) : 0;
     google.script.run
       .withSuccessHandler(r => {
+        clearTimeout(timer);
         let res;
         try { res = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { reject(new AppErr('返事を読み取れませんでした。')); return; }
-        if (res && res.ok) resolve(res.data); else reject(new AppErr((res && res.error) || 'エラーが起きました。', res && res.code));
+        if (res && res.ok) resolve(res.data); else reject(new AppErr((res && res.error) || 'エラーが起きました。', res && res.code, res && res.detail));
       })
       .withFailureHandler(e => {
+        clearTimeout(timer);
         const m = String((e && e.message) || e || '');
         if (/Exceeded maximum execution time|最大実行時間|timed out|Timeout/i.test(m)) {
           const aiish = /^(ai\.|consult\.send|dash\.analyze|templates\.ai|master\.ai|materials\.save|settings\.test)/.test(action);
@@ -278,6 +290,12 @@ async function run(action, payload, message) {
 }
 function showError(e) {
   console.error(e);
+  // 部品のファイルが欠けているために動かない操作（「〜 is not defined」）は、英語のエラーではなく理由を伝える
+  const miss = App.missingParts();
+  if (miss.length && (e instanceof ReferenceError || /is not defined|is not a function/.test(String(e && e.message)))) {
+    UI.alert('この操作ができませんでした', App.partsHelp(miss, can('settings')));
+    return;
+  }
   if (e && e.code === 'NO_KEY' && can('settings')) {
     UI.alert('AIの設定がまだです', esc(e.message) + '<br><br>「アプリの設定」でAPIキーを登録してください。', [{ label: '設定を開く', primary: true, fn: () => go('/settings') }]);
     return;
@@ -337,7 +355,7 @@ const UI = {
     opts = opts || {};
     const back = document.activeElement;
     const t = $('#toast'); if (t) t.hidden = true;
-    Voice.hideBar();
+    if (typeof Voice !== 'undefined') Voice.hideBar(); // 音声入力は js_input（欠けていてもお祝いは出す）
     const old = $('.celebrate'); if (old) old.remove();
     const role = opts.role || 'staff';
     const COPY = { staff: ['よくでき<br>ました', 'おつかれ<br>さま', 'はなまる'], other: ['おつかれ<br>さまでした', 'とどき<br>ました'] };
@@ -473,193 +491,7 @@ const UI = {
   }
 };
 
-/* ---------- ファイル・写真を選ぶ ---------- */
-function pickFile(accept, opts) {
-  opts = opts || {};
-  return new Promise((resolve) => {
-    const inp = document.createElement('input');
-    inp.type = 'file';
-    inp.accept = accept || '*/*';
-    if (opts.capture) inp.setAttribute('capture', opts.capture);
-    inp.style.display = 'none';
-    document.body.appendChild(inp);
-    inp.onchange = async () => {
-      const f = inp.files && inp.files[0];
-      inp.remove();
-      if (!f) { resolve(null); return; }
-      const max = opts.maxMb || 20;
-      if (f.size > max * 1024 * 1024) { UI.toast(`ファイルが大きすぎます（${max}MBまで）。`, true); resolve(null); return; }
-      try {
-        let dataUrl = await readAsDataUrl(f);
-        if (/^image\//.test(f.type) && opts.shrink !== false) dataUrl = await shrinkImage(dataUrl, opts.maxPx || 2000);
-        resolve({ name: f.name, type: f.type || 'application/octet-stream', size: f.size, dataUrl });
-      } catch (e) { UI.toast('ファイルを読み込めませんでした。', true); resolve(null); }
-    };
-    inp.click();
-  });
-}
-function readAsDataUrl(blob) {
-  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
-}
-function shrinkImage(dataUrl, maxPx) {
-  return new Promise(res => {
-    const img = new Image();
-    img.onload = () => {
-      const k = Math.min(1, maxPx / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-      res(c.toDataURL('image/jpeg', 0.86));
-    };
-    img.onerror = () => res(dataUrl);
-    img.src = dataUrl;
-  });
-}
-
-/* ---------- 音声入力 ----------
-   1) 端末の音声認識（話しながら文字になる）
-   2) 使えないときは録音 → AIで文字起こし
-   3) どちらも使えないときは、キーボードのマイクや録音ファイルの案内 */
-const Voice = {
-  cur: null,
-  canLive() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
-  canRecord() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); },
-  toggle(target, onChange) {
-    if (Voice.cur) { Voice.stop(); return; }
-    Voice.start(target, onChange);
-  },
-  start(target, onChange) {
-    if (Voice.canLive() && !Voice._liveBroken) Voice.startLive(target, onChange);
-    else Voice.startRecord(target, onChange);
-  },
-  insert(target, text, onChange) {
-    if (!text) return;
-    const v = target.value;
-    const sep = v && !/\s$/.test(v) ? '\n' : '';
-    target.value = v + sep + text;
-    autosize(target);
-    target.dispatchEvent(new Event('input', { bubbles: true }));
-    onChange && onChange();
-  },
-  bar(label, onStop) {
-    Voice.hideBar();
-    const el = document.createElement('div');
-    el.className = 'recbar';
-    el.id = 'recbar';
-    el.innerHTML = `<span class="dot"></span><div class="live"><b>${esc(label)}</b><div id="rec-live" class="small"></div></div><span id="rec-time" class="small muted">0:00</span><button class="btn btn-danger" id="rec-stop">${icon('stop')}止める</button>`;
-    document.body.appendChild(el);
-    const t0 = Date.now();
-    Voice._timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); const tEl = $('#rec-time'); if (tEl) tEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 500);
-    $('#rec-stop', el).onclick = onStop;
-  },
-  hideBar() { clearInterval(Voice._timer); const b = $('#recbar'); if (b) b.remove(); $$('.voice-big.rec, [data-mic].rec').forEach(x => x.classList.remove('rec')); },
-  startLive(target, onChange) {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const rec = new SR();
-    rec.lang = 'ja-JP'; rec.continuous = true; rec.interimResults = true;
-    const base = target.value;
-    let finals = '';
-    const state = { rec, stopping: false, mode: 'live', target, started: false };
-    Voice.cur = state;
-    const render = (interim) => {
-      const sep = base && !/\s$/.test(base) ? '\n' : '';
-      target.value = base + sep + finals + interim;
-      autosize(target);
-      const live = $('#rec-live'); if (live) live.textContent = (finals + interim).slice(-60);
-    };
-    rec.onresult = e => {
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const r = e.results[i];
-        if (r.isFinal) { let t = r[0].transcript.trim(); if (t && !/[。！？!?、.]$/.test(t)) t += '。'; finals += t; }
-        else interim += r[0].transcript;
-      }
-      render(interim);
-    };
-    rec.onstart = () => { state.started = true; };
-    rec.onerror = e => {
-      if (e.error === 'no-speech' || e.error === 'aborted') return;
-      state.stopping = true;
-      Voice.cur = null;
-      Voice.hideBar();
-      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(e.error)) {
-        Voice._liveBroken = true;
-        if (Voice.canRecord() && S.boot.settings.useAudioAI && e.error !== 'not-allowed') Voice.startRecord(target, onChange);
-        else Voice.help(e.error);
-      }
-    };
-    rec.onend = () => {
-      if (Voice.cur === state && !state.stopping) { try { rec.start(); return; } catch (x) { /* 続けられない */ } }
-      if (Voice.cur === state) Voice.cur = null;
-      Voice.hideBar();
-      target.dispatchEvent(new Event('input', { bubbles: true }));
-      onChange && onChange();
-    };
-    try { rec.start(); } catch (e) { Voice.cur = null; Voice._liveBroken = true; Voice.startRecord(target, onChange); return; }
-    Voice.bar('聞き取っています。話し終わったら「止める」', () => Voice.stop());
-  },
-  async startRecord(target, onChange) {
-    if (!Voice.canRecord() || !S.boot.settings.useAudioAI) { Voice.help(); return; }
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch (e) { Voice.help('not-allowed'); return; }
-    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(m => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
-    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-    const chunks = [];
-    const t0 = Date.now();
-    const state = { mr, mode: 'record', target };
-    Voice.cur = state;
-    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-    mr.onstop = async () => {
-      stream.getTracks().forEach(t => t.stop());
-      Voice.cur = null;
-      Voice.hideBar();
-      // 'audio/webm;codecs=opus' のような付け足しは外して送る（サーバー・AIの会社が読みやすい形に）
-      const blob = new Blob(chunks, { type: String(mr.mimeType || mime || 'audio/webm').split(';')[0] });
-      if (blob.size < 2000) { UI.toast('音声が短すぎました。もう一度お試しください。', true); return; }
-      await Voice.transcribeBlob(blob, (Date.now() - t0) / 1000, target, onChange);
-    };
-    mr.start(1000);
-    Voice.bar('録音しています。止めると文字にします', () => Voice.stop());
-    setTimeout(() => { if (Voice.cur === state) Voice.stop(); }, 10 * 60 * 1000);
-  },
-  async transcribeBlob(blob, seconds, target, onChange) {
-    try {
-      const dataUrl = await readAsDataUrl(blob);
-      const res = await run('ai.transcribe', { dataUrl, seconds, facilityId: user().facilityId }, '音声を文字にしています…');
-      Voice.insert(target, res.text, onChange);
-      UI.toast('文字にしました。内容を確かめてください。');
-    } catch (e) { showError(e); }
-  },
-  stop() {
-    const c = Voice.cur;
-    if (!c) return;
-    if (c.mode === 'live') { c.stopping = true; try { c.rec.stop(); } catch (e) { /* 止まっている */ } }
-    else if (c.mode === 'record') { try { c.mr.stop(); } catch (e) { /* 止まっている */ } }
-  },
-  /** 録音ファイル（スマホの録音アプリなど）から */
-  async fromFile(target, onChange) {
-    if (!S.boot.settings.useAudioAI) { UI.toast('録音ファイルの文字起こしは、法人の設定で使えません。', true); return; }
-    const f = await pickFile('audio/*,video/mp4,.m4a,.mp3,.wav,.webm', { maxMb: 24 });
-    if (!f) return;
-    try {
-      const res = await run('ai.transcribe', { dataUrl: f.dataUrl, facilityId: user().facilityId }, '録音を文字にしています…\n長い録音は1〜2分かかります');
-      Voice.insert(target, res.text, onChange);
-      UI.toast('文字にしました。内容を確かめてください。');
-    } catch (e) { showError(e); }
-  },
-  help(err) {
-    Voice.hideBar();
-    const appUrl = (S.boot.app || {}).url;
-    UI.alert('この画面ではマイクが使えないようです', `
-      <ol class="small" style="padding-left:1.2em;line-height:1.9">
-        <li><b>キーボードのマイクボタン</b>で話して入力できます（iPhone・Androidのキーボード右下や左下にあります）。</li>
-        ${appUrl ? `<li><b>アプリを別のタブで開く</b>と、マイクが使えることがあります。<br><a class="btn btn-sm" href="${esc(appUrl)}" target="_blank" rel="noopener">${icon('external')}別のタブで開く</a></li>` : ''}
-        <li>スマホの<b>録音アプリ</b>で録音して、「録音ファイル」から読み込むこともできます。</li>
-        ${err === 'not-allowed' ? '<li>ブラウザで「マイクの使用」を許可しているか確かめてください。</li>' : ''}
-      </ol>`, [{ label: 'わかりました', primary: true }]);
-  }
-};
+/* ---------- ファイル・写真を選ぶ（pickFile・FileChoice・Img）と音声入力（Voice）は js_input にあります ---------- */
 
 /* ---------- 画面の切り替え ---------- */
 const ROUTES = [];
@@ -680,7 +512,7 @@ async function go(path, opts) {
     if (!ok) return;
   }
   S.dirty = false;
-  Voice.stop();
+  if (typeof Voice !== 'undefined') Voice.stop(); // 音声入力は js_input（欠けていても画面は切りかえる）
   const t = $('#toast'); if (t && !t.classList.contains('err')) t.hidden = true;
   render(path);
   if (!opts.replace && window.google && google.script && google.script.history) {
@@ -882,6 +714,15 @@ const App = {
   missingParts() {
     try { return typeof window.hoikuMissingParts === 'function' ? window.hoikuMissingParts() : []; } catch (e) { return []; }
   },
+  /** 動いた部品のうち、版（最後の行の HOIKU_PV）がアプリの版とちがうもの。サーバーがすでに知らせているものは除く */
+  oddVersions() {
+    let odd = [];
+    try { odd = typeof window.hoikuOddVersions === 'function' ? window.hoikuOddVersions() : []; } catch (e) { odd = []; }
+    const told = (window.HOIKU_WARN || []).map(w => w.name);
+    const want = (S.boot.app || {}).version;
+    return odd.filter(p => told.indexOf(p) < 0).map(p => ({ name: p, code: 'ver',
+      problem: '版が ' + ((window.HOIKU_PV || {})[p] || '（目印なし）') + ' で、アプリの版（' + want + '）とちがいます。配布されたファイルをすべて同じ版にそろえて貼り付け直してください' }));
+  },
   /** 部品が欠けているときの説明（管理者には直し方まで） */
   partsHelp(miss, admin) {
     const files = miss.map(p => `<b>${esc(p)}.html</b>`).join('・');
@@ -895,7 +736,9 @@ const App = {
   /** 部品ごとの、使えなくなる画面の名前（ほかのファイルから使われる部品は、その画面も） */
   partsPages(miss) {
     const pages = {
-      js_export: 'ホーム・印刷・保存', js_home: 'ホーム・記録をさがす・確認・園の状況・利用記録', js_editor: '書類をつくる・書類の履歴・書式の登録・クラスと職員',
+      js_input: '書類をつくる・AIに相談・書式の登録・園の資料（話す・写真・ファイル）', js_export: 'ホーム・印刷・保存',
+      js_home: 'ホーム・記録をさがす・確認・園の状況・利用記録', js_editor: '書類をつくる・書類の履歴・書式の登録・クラスと職員',
+      js_review: '書類をつくる・ひらく・確認・承認', js_savepath: '書類の保存・提出',
       js_consult: 'AIに相談', js_manage: '書式の登録・クラスと職員・園の資料', js_admin: '園の状況・利用記録・設定'
     };
     return miss.map(p => pages[p] || p).join('、');
@@ -912,7 +755,7 @@ const App = {
     if (st !== 'ok' && st !== 'setup') return; // 利用申請・ログインの画面は、これらの部品を使わない
     const admin = st === 'setup' || can('settings'); // 初期設定の前に開くのは、入れた管理者だけ
     const miss = App.missingParts();
-    const warn = admin ? (window.HOIKU_WARN || []) : [];
+    const warn = admin ? (window.HOIKU_WARN || []).concat(App.oddVersions()) : [];
     if (miss.length) console.error('ほいくAI: 読み込めなかった画面の部品: ' + miss.join(', '), window.HOIKU_ERRORS || []);
     if (!miss.length && !warn.length) return;
     let html = miss.length ? App.partsHelp(miss, admin) : '';
@@ -1004,6 +847,6 @@ const Register = {
     };
   }
 };
-/* この行までが js_core。この行が読み込まれたら「部品がそろった」と数えます */
-(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core');
+/* この行までが js_core。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_core = '6.0.0';
 </script>

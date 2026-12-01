@@ -195,15 +195,19 @@ var Props = {
 
 /**
  * 画面の部品（index.html がこの順に読み込むファイル）。
- * tags：ファイルの中で開いて閉じているはずのタグ。mark：最後の行の目印（HOIKU_PARTS.push('名前')）があるはずのもの。
+ * tags：ファイルの中で開いて閉じているはずのタグ。mark：最後の行の目印（HOIKU_PARTS.push('名前')）と、
+ * 同じ行のファイルの版（(window.HOIKU_PV = window.HOIKU_PV || {}).名前 = '6.0.0'）があるはずのもの。
  * soft：タグがこわれていても止めずに知らせるだけのもの
  */
 var APP_PARTS = [
   { name: 'styles', tags: ['style'] },
   { name: 'js_core', tags: ['script'], mark: true },
+  { name: 'js_input', tags: ['script'], mark: true },
   { name: 'js_export', tags: ['style', 'script'], mark: true },
   { name: 'js_home', tags: ['script'], mark: true },
   { name: 'js_editor', tags: ['script'], mark: true },
+  { name: 'js_review', tags: ['script'], mark: true },
+  { name: 'js_savepath', tags: ['script'], mark: true },
   { name: 'js_consult', tags: ['script'], mark: true },
   { name: 'js_manage', tags: ['script'], mark: true },
   { name: 'js_admin', tags: ['script'], mark: true },
@@ -216,7 +220,8 @@ var APP_PARTS = [
  * Apps Script エディタへの貼り付けで最後の行（</script> など）が欠けると、ブラウザは次のファイルまで
  * ひと続きに読んでしまい、関係のない画面まで動かなくなります。開く前に確かめて、どのファイルかを伝えます。
  *  - 止める（fatal）：ファイルがない・読み込めない・タグが閉じていない・中身がない（ページがこわれて、ほかの画面まで巻きこむもの）
- *  - 知らせるだけ（warn）：最後の行の目印がない・2回ある（ブラウザ側の確かめで、実際に動かない画面があれば伝えます）
+ *  - 知らせるだけ（warn）：最後の行の目印がない・2回ある・ファイルの版がアプリの版（APP_VERSION）とちがう
+ *    （ブラウザ側の確かめで、実際に動かない画面があれば伝えます）
  */
 var Parts = (function () {
   var cache = {};
@@ -229,6 +234,15 @@ var Parts = (function () {
   /** 最後の行の目印（空白や引用符・セミコロンのちがいは気にしない） */
   function markRe(name) {
     return new RegExp('HOIKU_PARTS\\s*\\|\\|\\s*\\[\\s*\\]\\s*\\)\\s*\\.push\\(\\s*([\'"])' + name + '\\1\\s*\\)', 'g');
+  }
+  /** 最後の行のファイルの版（(window.HOIKU_PV = window.HOIKU_PV || {}).名前 = '6.0.0'）。見つからなければ '' */
+  function versionOf(text, name) {
+    var m = new RegExp('HOIKU_PV\\s*\\|\\|\\s*\\{\\s*\\}\\s*\\)\\s*\\.' + name + '\\s*=\\s*([\'"])([^\'"\\n]*)\\1').exec(text);
+    return m ? m[2] : '';
+  }
+  /** アプリの版（Config.gs の APP_VERSION） */
+  function appVersion() {
+    return typeof APP_VERSION !== 'undefined' ? String(APP_VERSION) : '';
   }
   /**
    * ブラウザと同じ読み方で、タグの開き・閉じをたどる。<script>・<style> の中身は（コメントの中の文字も）タグとして読まない。
@@ -294,6 +308,12 @@ var Parts = (function () {
       var marks = countRe(text, markRe(part.name));
       if (marks > 1) return { level: 'warn', code: 'dup', text: '中身が2回以上貼り付けられています（1回分にしてください）' };
       if (!marks) return { level: 'warn', code: 'mark', text: '最後の行の近くにある目印「HOIKU_PARTS…push(\'' + part.name + '\')」が見つかりません。前の版の中身か、ちがうファイルの中身かもしれません' };
+      // 版がまざると、ファイルどうしの呼び出しが合わなくなる（動いていても、あとで思わぬところで止まる）
+      var ver = versionOf(text, part.name), want = appVersion();
+      if (want && ver !== want) {
+        return { level: 'warn', code: 'ver', text: (ver ? 'このファイルの版は ' + ver + ' です' : 'このファイルには版の目印がありません（' + want + ' より前の版です）') +
+          '。アプリの版（' + want + '）とちがうので、画面が正しく動かないことがあります。配布されたファイルをすべて同じ版にそろえて貼り付け直してください' };
+      }
     }
     return null;
   }
@@ -349,7 +369,7 @@ var Parts = (function () {
   }
   /** ブラウザ側で確かめる部品（スクリプトの入ったもの） */
   function scriptNames() { return APP_PARTS.filter(function (p) { return p.mark; }).map(function (p) { return p.name; }); }
-  return { reset: reset, read: read, check: check, error: error, scriptNames: scriptNames, problemOf: problemOf, pageProblem: pageProblem };
+  return { reset: reset, read: read, check: check, error: error, scriptNames: scriptNames, problemOf: problemOf, pageProblem: pageProblem, versionOf: versionOf };
 })();
 
 function include_(name) {

@@ -1389,7 +1389,7 @@ test('画面の部品：配布するファイルはそのまま通り、どの�
   g.as(USERS.admin);
   const html = g.call('doGet', { parameter: {} }).getContent();
   assert(/window\.BOOT = /.test(html) && !/アプリのファイルが正しく入っていません/.test(html), '配布するファイルなのにエラーになった');
-  assert(/window\.HOIKU_NEED = \["js_core","js_export","js_home","js_editor","js_consult","js_manage","js_admin"\]/.test(html), '確かめる部品の一覧が入っていない');
+  assert(/window\.HOIKU_NEED = \["js_core","js_input","js_export","js_home","js_editor","js_review","js_savepath","js_consult","js_manage","js_admin"\]/.test(html), '確かめる部品の一覧が入っていない');
   assert(/window\.HOIKU_WARN = \[\]/.test(html), '配布するファイルなのに注意が出る');
   assert(html.indexOf('<script>window.hoikuBoot();</script>') > 0 && html.indexOf('<script>window.hoikuBoot();</script>') < html.indexOf('<svg id="hoiku-sprite"'), '絵が起動の呼び出しより前にある（切れたときに画面を巻きこむ）');
   g.context.APP_PARTS.forEach(p => {
@@ -1397,6 +1397,9 @@ test('画面の部品：配布するファイルはそのまま通り、どの�
     assert.strictEqual(g.context.Parts.problemOf(p), null, p.name + ' が確かめで引っかかる');
     if (p.mark) {
       assert.strictEqual(text.split("(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('" + p.name + "');").length - 1, 1, p.name + ' の目印が1つでない');
+      // 最後の行は、目印とファイルの版（アプリの版と同じ）が同じ行にある
+      const last = text.replace(/\n<\/script>\n?$/, '').split('\n').pop();
+      assert.strictEqual(last, "(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('" + p.name + "'); (window.HOIKU_PV = window.HOIKU_PV || {})." + p.name + " = '" + g.context.APP_VERSION + "';", p.name + ' の最後の行に目印と版がない');
       assert(/\n<\/script>\n?$/.test(text), p.name + ' の最後の行が </script> でない');
     }
   });
@@ -1471,7 +1474,8 @@ test('画面の部品：動くもの（2回貼った・前の版・書き方の�
       crlf: consult.replace(/\n/g, '\r\n'),
       upper: consult.replace('<script>', '<SCRIPT>').replace(/<\/script>\s*$/, '</SCRIPT>\n'),
       spaced: consult.replace(/<\/script>\s*$/, '</script >\n'),
-      dq: consult.replace("push('js_consult');", 'push("js_consult")'),
+      dq: consult.replace("push('js_consult');", 'push("js_consult");'),
+      pvdq: consult.replace(".js_consult = '" + g.context.APP_VERSION + "';", '.js_consult="' + g.context.APP_VERSION + '"'),
       nospace: consult.replace('(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push', '(window.HOIKU_PARTS=window.HOIKU_PARTS||[]).push'),
       bom: '﻿' + consult + '\n\n  \n',
       tpl: '<!DOCTYPE html>\n<html>\n  <head>\n    <base target="_top">\n  </head>\n  <body>\n' + consult + '\n  </body>\n</html>\n'
@@ -1511,7 +1515,7 @@ test('画面の部品：ブラウザと同じ読み方で確かめる（コメ�
     g.state.htmlOverride = { js_consult: consult + consult.slice(0, Math.floor(consult.length / 2)) };
     assert(/js_consult\.html … 最後まで入っていません/.test(text(open())));
     // 前の版の js_core（目印なし）→ 開いて、管理者に知らせる。目印がないことを「mark」として渡す
-    g.state.htmlOverride = { js_core: src('js_core').replace(/\/\* この行までが js_core[^\n]*\n[^\n]*push\('js_core'\);\n/, '') };
+    g.state.htmlOverride = { js_core: src('js_core').replace(/\/\* この行までが js_core[^\n]*\n[^\n]*push\('js_core'\);[^\n]*\n/, '') };
     html = open();
     w = warnOf(html);
     assert(/window\.BOOT = /.test(html) && w.length === 1 && w[0].name === 'js_core' && w[0].code === 'mark', JSON.stringify(w));
@@ -1542,11 +1546,40 @@ test('画面の部品：ブラウザと同じ読み方で確かめる（コメ�
     w = warnOf(html);
     assert(/window\.BOOT = /.test(html) && w.length === 1 && w[0].name === 'index' && /絵/.test(w[0].problem), JSON.stringify(w));
     // 前の版の部品（目印なし）は、index.html のせいにしない
-    g.state.htmlOverride = { js_consult: consult.replace(/\/\* この行までが js_consult[^\n]*\n[^\n]*push\('js_consult'\);\n/, '') };
+    g.state.htmlOverride = { js_consult: consult.replace(/\/\* この行までが js_consult[^\n]*\n[^\n]*push\('js_consult'\);[^\n]*\n/, '') };
     html = open();
     assert(/window\.BOOT = /.test(html) && !/index\.html/.test(text(html).slice(0, 3000)), '目印のない部品を index.html のせいにした');
   } finally { g.state.htmlOverride = {}; console.error = quiet; }
   assert(/window\.BOOT = /.test(open()));
+});
+
+test('画面の部品：版がまざったら（前の版・版の目印なし）、止めずに開いて、版をそろえるよう管理者に知らせる', () => {
+  const fs = require('fs'), path = require('path');
+  const src = n => fs.readFileSync(path.join(__dirname, '..', 'src', n + '.html'), 'utf8');
+  const open = (who) => { g.as(who || USERS.admin); return g.call('doGet', { parameter: {} }).getContent(); };
+  const warnOf = html => JSON.parse((/window\.HOIKU_WARN = (\[.*?\]);\n/.exec(html) || [])[1] || 'null');
+  const v = g.context.APP_VERSION;
+  const review = src('js_review'), editor = src('js_editor');
+  try {
+    // 前の版のファイル（版がちがう）
+    g.state.htmlOverride = { js_review: review.replace(".js_review = '" + v + "';", ".js_review = '5.9.0';") };
+    let html = open();
+    let w = warnOf(html);
+    assert(/window\.BOOT = /.test(html), '版がちがうだけで止めた');
+    assert(w.length === 1 && w[0].name === 'js_review' && w[0].code === 'ver' && /5\.9\.0/.test(w[0].problem) && /同じ版にそろえて/.test(w[0].problem), JSON.stringify(w));
+    // 目印はあるが版がない（v6 より前のファイル）。2つまざっても、それぞれ知らせる
+    g.state.htmlOverride = {
+      js_review: review.replace(" (window.HOIKU_PV = window.HOIKU_PV || {}).js_review = '" + v + "';", ''),
+      js_editor: editor.replace(".js_editor = '" + v + "'", ".js_editor = '6.0.0-old'")
+    };
+    w = warnOf(open());
+    assert.deepStrictEqual(w.map(x => x.name + ':' + x.code), ['js_editor:ver', 'js_review:ver'], JSON.stringify(w));
+    assert(/版の目印がありません/.test(w[1].problem), w[1].problem);
+    // 版のちがうファイルを知らせても、目印がない（mark）扱いにはしない（ブラウザ側で欠けた部品と数えないように）
+    assert(!w.some(x => x.code === 'mark'));
+  } finally { g.state.htmlOverride = {}; }
+  assert.deepStrictEqual(warnOf(open()), []);
+  assert.strictEqual(g.context.Parts.versionOf("(window.HOIKU_PV=window.HOIKU_PV||{}).js_core=\"6.1.0\";", 'js_core'), '6.1.0');
 });
 
 test('画面の部品：ファイルの版がまざって「〜 is not defined」になったときは、版をそろえるよう案内する', () => {
@@ -1732,6 +1765,34 @@ test('書式：振り返りで書く項目・引き継ぎの印・見られる�
   assert(boot.docTypes.diary.fields.find(f => f.key === 'contact').handover);
   assert(boot.docTypes.incident.fields.some(f => f.key === 'reporter'));
   assert(boot.docTypes.custom.fields.find(f => f.key === 'subject').required);
+});
+
+test('職員の新しい項目：役職の呼び名・共有アカウント・退職する日を保存でき、代理で確認できる園は管理者だけが決める', () => {
+  const read = email => g.api('master.load', {}).users.find(u => u.email === email);
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'v6user@example-hoiku.jp', name: '新項目 はな', role: 'hq', facilityId: '', scope: '*',
+    title: ' 副本部長 ', shared: false, leftAt: '2027-03-31', approveScope: 'すべて, ALL' } });
+  let u = read('v6user@example-hoiku.jp');
+  assert.strictEqual(u.title, '副本部長');
+  assert.strictEqual(u.shared, false);
+  assert.strictEqual(String(u.leftAt).slice(0, 10), '2027-03-31');
+  assert.strictEqual(u.approveScope, '*', '確認できる園がそろっていない');
+  g.as('v6user@example-hoiku.jp');
+  assert(g.api('boot', {}).user.can.approve, '確認できる園を指名したのに確認できない');
+  // 送られていない項目は今の値のまま。日付でない退職日は空にする
+  g.as(USERS.admin);
+  g.api('master.user', { item: { email: 'v6user@example-hoiku.jp', name: '新項目 はな', role: 'hq', facilityId: '', leftAt: 'あした' } });
+  u = read('v6user@example-hoiku.jp');
+  assert.strictEqual(u.title, '副本部長');
+  assert.strictEqual(u.approveScope, '*');
+  assert.strictEqual(u.leftAt, '');
+  // 園長は役職の呼び名・共有アカウントを決められるが、代理で確認できる園は変えられない
+  g.as(USERS.director);
+  g.api('master.user', { item: { email: 'ipad@example-hoiku.jp', name: 'うさぎ組のiPad', role: 'staff', facilityId: f1, shared: true, title: '', approveScope: '*' } });
+  g.as(USERS.admin);
+  u = read('ipad@example-hoiku.jp');
+  assert.strictEqual(u.shared, true);
+  assert(!u.approveScope, '管理者でない人が、代理で確認できる園を決められた');
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

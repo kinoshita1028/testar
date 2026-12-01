@@ -1,5 +1,5 @@
 <script>
-/* ===== ホーム・メニュー・記録をさがす・確認・削除したもの・使い方 ===== */
+/* ===== ホーム・メニュー・記録をさがす・削除したもの・使い方（確認待ちの一覧と確認印は js_review） ===== */
 
 /** ホームに並べる機能（誰が・何のために使うかをひと言で） */
 const TILES = [
@@ -172,17 +172,13 @@ route('/prefs', 'ホームの並びを変える', async (el) => {
 });
 
 /* ---------- 記録をさがす ---------- */
-/** 確認した人のはんこ（一覧の小さな行に） */
-function approverStamps(r) {
-  if (r.status !== 'approved') return '';
-  return (r.approvals || []).filter(a => a.type === 'approve').slice(-2).map(a => ` <span class="stamp">${esc(a.roleLabel || '')} ${esc(a.name || '')} <small>${esc(String(a.at || '').slice(5, 10).replace('-', '/'))}</small></span>`).join('');
-}
+/** 一覧の1行。確認した人のはんこ（approverStamps）は js_review にある（欠けていても一覧は出す） */
 function recordItem(r) {
   const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
   return `<button class="item" data-id="${esc(r.id)}"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
     <div class="body"><div class="t">${esc(r.title)} ${statusChip(r.status)}${r.conflictOf ? ' <span class="chip copy">別保存</span>' : ''}</div>
     <div class="s">${esc(r.summary || '')}</div>
-    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}${approverStamps(r)}</div></div></button>`;
+    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}${typeof approverStamps === 'function' ? approverStamps(r) : ''}</div></div></button>`;
 }
 /** えらぶときの1行（チェックボックスつき） */
 function recordPick(r, on) {
@@ -280,15 +276,6 @@ route('/records', '記録をさがす', async (el) => {
   load();
 });
 
-/* ---------- 確認・承認 ---------- */
-route('/review', '確認・承認', async (el) => {
-  const res = await call('records.review');
-  el.innerHTML = `<p class="muted small review-intro">提出された書類です。開いて内容を確かめ、「確認しました」または「差し戻す」を押してください。</p>
-    <div class="list">${res.items.length ? res.items.map(recordItem).join('') : `<div class="empty">${icon('check')}<p>確認待ちの書類はありません。</p></div>`}</div>`;
-  $$('[data-id]', el).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
-  Shell.refreshCounts();
-});
-
 /* ---------- 削除したもの ---------- */
 route('/trash', '削除したもの', async (el) => {
   const items = await call('trash.list');
@@ -329,6 +316,6 @@ route('/help', '使い方', async (el) => {
   el.innerHTML = sections.map(s => `<div class="card help-card"><h2>${icon(s[1])}${esc(s[0])}</h2><div class="small" style="line-height:1.9">${s[2]}</div></div>`).join('') +
     `<p class="tiny" style="text-align:center;margin-top:16px">${esc(S.boot.app.name)} ${esc(S.boot.app.version)}</p>`;
 });
-/* この行までが js_home。この行が読み込まれたら「部品がそろった」と数えます */
-(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_home');
+/* この行までが js_home。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_home'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_home = '6.0.0';
 </script>

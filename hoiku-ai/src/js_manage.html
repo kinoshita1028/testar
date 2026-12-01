@@ -415,6 +415,64 @@ function scopePickValue(p) {
   return ids.length ? ids.join(',') : null;
 }
 
+/* ---------- 職員の登録・変更の画面の項目 ----------
+   職員の画面（Master.editUser）は、項目の一覧（UserFormFields）から組み立てます。流れ（WS）ごとに1つの関数が項目を返し、
+   各流れは自分の関数の中だけを書きかえます。項目は order の小さい順に並び、group: 'admin' の項目は「管理者だけが設定できること」の中に入ります。
+   項目：{ id, order, group?, show?（false なら出さない）, html(it, f) → HTML, read(m, payload, f)（送る値を payload に足す。false で保存しない）, bind(m, it, f)? }
+   it は開いた職員（新しいときは初めの値）、f は { item, fid, approving, isAdmin, roles, cls, myCls } */
+const UserFormFields = [userFieldsBase, userFieldsA, userFieldsB, userFieldsC, userFieldsE];
+
+/** 今までの項目 */
+function userFieldsBase(it, f) {
+  const scopeToast = () => { UI.toast('「選んだ園だけ」のときは、園を1つ以上選んでください。', true); return false; };
+  return [
+    { id: 'email', order: 10, html: () => `<div class="field"><label>メールアドレス（Googleアカウント）</label><input class="input" id="mu-email" value="${esc(it.email || '')}" ${f.item ? 'readonly' : ''} placeholder="example@your-corp.jp"></div>`,
+      read: (m, p) => { p.email = $('#mu-email', m.el).value; } },
+    { id: 'name', order: 20, html: () => `<div class="field"><label>氏名</label><input class="input" id="mu-name" value="${esc(it.name || '')}"></div>`,
+      read: (m, p) => { p.name = $('#mu-name', m.el).value; } },
+    { id: 'roleFac', order: 30, html: () => `<div class="row"><div class="field"><label>役割</label><select class="input" id="mu-role">${f.roles.map(r => `<option value="${r}" ${r === it.role ? 'selected' : ''}>${esc(S.boot.roles[r].label)}</option>`).join('')}</select></div>
+      <div class="field"><label>所属する園</label><select class="input" id="mu-fac">${S.master.facilities.map(x => `<option value="${esc(x.id)}" ${x.id === it.facilityId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}${f.isAdmin ? `<option value="" ${!it.facilityId ? 'selected' : ''}>（本部・どの園にも所属しない）</option>` : ''}</select></div></div>`,
+      read: (m, p) => { p.role = $('#mu-role', m.el).value; p.facilityId = $('#mu-fac', m.el).value; } },
+    { id: 'classes', order: 40, html: () => `<div class="field"><div class="label">担当クラス</div>${f.cls.map(c => `<label class="check" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-cls="${esc(c.id)}" ${f.myCls.includes(c.id) ? 'checked' : ''}>${esc(c.name)}</label>`).join('') || '<span class="tiny">この園にクラスがありません</span>'}</div>`,
+      read: (m, p) => { p.classIds = $$('[data-cls]:checked', m.el).map(c => c.dataset.cls).join(','); } },
+    { id: 'status', order: 50, html: () => `<div class="field"><label>状態</label><select class="input" id="mu-status"><option value="active" ${it.status === 'active' ? 'selected' : ''}>利用中</option><option value="stopped" ${it.status === 'stopped' ? 'selected' : ''}>停止（使えなくする）</option></select></div>`,
+      read: (m, p) => { p.status = $('#mu-status', m.el).value; } },
+    { id: 'scope', group: 'admin', order: 10, show: f.isAdmin,
+      html: () => `<div class="field"><div class="label" id="mu-scope-l">担当する園（本部・経営の人）</div>${scopePickHtml('mu-scope', f.item ? it.scope : '*', '担当する園なし', 'mu-scope-l')}</div>`,
+      read: (m, p) => { const sc = scopePickValue($('#mu-scope', m.el)); if (sc === null) return scopeToast(); p.scope = sc; } },
+    { id: 'auditor', group: 'admin', order: 20, show: f.isAdmin,
+      html: () => `<label class="check"><input type="checkbox" id="mu-aud" ${it.auditor ? 'checked' : ''}>利用記録（AIへの指示・相談の内容）を確認できる人に指名する</label>
+        <div class="field"><div class="label" id="mu-audscope-l">確認できる範囲</div>${scopePickHtml('mu-audscope', it.auditScope || '*', '', 'mu-audscope-l')}</div>`,
+      read: (m, p) => {
+        const au = scopePickValue($('#mu-audscope', m.el));
+        if (au === null && $('#mu-aud', m.el).checked) return scopeToast();
+        p.auditor = $('#mu-aud', m.el).checked;
+        if (au !== null) p.auditScope = au;
+      } }
+  ];
+}
+function userFieldsA(it, f) { return []; } // WS-A fills this in
+/**
+ * v6 の職員の項目（spec 2.4）。F0 では、そのままの入力欄で今の保存（master.user）に送る。
+ * WS-B fills this in（異動・退職・不在のあいだ確認を任せる人・見える範囲の確かめ。確認できる園は Approval.coverage で注意を出す）
+ */
+function userFieldsB(it, f) {
+  const on = v => v === true || String(v).toUpperCase() === 'TRUE';
+  return [
+    { id: 'title', order: 60, html: () => `<div class="field"><label for="mu-title">役職の呼び名（印に出ます）</label><input class="input" id="mu-title" value="${esc(it.title || '')}" placeholder="例：主任／副園長"></div>`,
+      read: (m, p) => { p.title = $('#mu-title', m.el).value; } },
+    { id: 'shared', order: 62, html: () => `<label class="check"><input type="checkbox" id="mu-shared" ${on(it.shared) ? 'checked' : ''}>共有アカウント（クラスのiPadなど）</label>`,
+      read: (m, p) => { p.shared = $('#mu-shared', m.el).checked; } },
+    { id: 'leftAt', order: 64, html: () => `<div class="field"><label for="mu-left">退職する日（先の日付も入れられます）</label><input class="input" type="date" id="mu-left" value="${esc(String(it.leftAt || '').slice(0, 10))}"></div>`,
+      read: (m, p) => { p.leftAt = $('#mu-left', m.el).value; } },
+    { id: 'approveScope', group: 'admin', order: 30, show: f.isAdmin,
+      html: () => `<div class="field"><label for="mu-approve">確認できる園（本部・管理者が代理で確認するとき。園ID / ALL / *）</label><input class="input" id="mu-approve" value="${esc(it.approveScope || '')}" placeholder="例：F001,F002 ／ ALL ／ *"></div>`,
+      read: (m, p) => { p.approveScope = $('#mu-approve', m.el).value; } }
+  ];
+}
+function userFieldsC(it, f) { return []; } // WS-C fills this in
+function userFieldsE(it, f) { return []; } // WS-E fills this in
+
 const Master = {
   draw(tab, fid) {
     const d = S.master;
@@ -485,30 +543,21 @@ const Master = {
     const roles = Object.keys(S.boot.roles).filter(r => isAdmin || (user().role === 'hq' ? r !== 'admin' && r !== 'hq' : ['staff', 'leader'].includes(r)));
     const cls = S.master.classes.filter(c => c.facilityId === (it.facilityId || fid));
     const myCls = it.classIds ? String(it.classIds).split(',') : [];
+    const f = { item, fid, approving, isAdmin, roles, cls, myCls };
+    // 項目の一覧（UserFormFields）から組み立てる。group: 'admin' の項目は「管理者だけが設定できること」の中に並べる
+    const fields = [].concat(...UserFormFields.map(fn => fn(it, f) || [])).filter(x => x.show !== false).sort((a, b) => a.order - b.order);
+    const main = fields.filter(x => x.group !== 'admin'), adm = fields.filter(x => x.group === 'admin');
     const m = UI.modal(approving ? '利用の申請を承認' : item ? '職員の変更' : '職員を足す', `
-      <div class="field"><label>メールアドレス（Googleアカウント）</label><input class="input" id="mu-email" value="${esc(it.email || '')}" ${item ? 'readonly' : ''} placeholder="example@your-corp.jp"></div>
-      <div class="field"><label>氏名</label><input class="input" id="mu-name" value="${esc(it.name || '')}"></div>
-      <div class="row"><div class="field"><label>役割</label><select class="input" id="mu-role">${roles.map(r => `<option value="${r}" ${r === it.role ? 'selected' : ''}>${esc(S.boot.roles[r].label)}</option>`).join('')}</select></div>
-      <div class="field"><label>所属する園</label><select class="input" id="mu-fac">${S.master.facilities.map(f => `<option value="${esc(f.id)}" ${f.id === it.facilityId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}${isAdmin ? `<option value="" ${!it.facilityId ? 'selected' : ''}>（本部・どの園にも所属しない）</option>` : ''}</select></div></div>
-      <div class="field"><div class="label">担当クラス</div>${cls.map(c => `<label class="check" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-cls="${esc(c.id)}" ${myCls.includes(c.id) ? 'checked' : ''}>${esc(c.name)}</label>`).join('') || '<span class="tiny">この園にクラスがありません</span>'}</div>
-      <div class="field"><label>状態</label><select class="input" id="mu-status"><option value="active" ${it.status === 'active' ? 'selected' : ''}>利用中</option><option value="stopped" ${it.status === 'stopped' ? 'selected' : ''}>停止（使えなくする）</option></select></div>
-      ${isAdmin ? `<div class="card" style="background:var(--surface-2);box-shadow:none"><h3 style="margin-top:0">管理者だけが設定できること</h3>
-        <div class="field"><div class="label" id="mu-scope-l">担当する園（本部・経営の人）</div>${scopePickHtml('mu-scope', item ? it.scope : '*', '担当する園なし', 'mu-scope-l')}</div>
-        <label class="check"><input type="checkbox" id="mu-aud" ${it.auditor ? 'checked' : ''}>利用記録（AIへの指示・相談の内容）を確認できる人に指名する</label>
-        <div class="field"><div class="label" id="mu-audscope-l">確認できる範囲</div>${scopePickHtml('mu-audscope', it.auditScope || '*', '', 'mu-audscope-l')}</div></div>` : ''}
+      ${main.map(x => x.html(it, f)).join('\n      ')}
+      ${adm.length ? `<div class="card" style="background:var(--surface-2);box-shadow:none"><h3 style="margin-top:0">管理者だけが設定できること</h3>
+        ${adm.map(x => x.html(it, f)).join('\n        ')}</div>` : ''}
       <div class="btn-row end" style="margin-top:12px">${item && !approving ? `<button class="btn" id="mu-hist" style="margin-right:auto">${icon('history')}変更の記録</button><button class="btn btn-danger" id="mu-del">${icon('trash')}削除</button>` : ''}<button class="btn" data-close>やめる</button><button class="btn btn-primary" id="mu-ok">${approving ? '承認する' : '保存'}</button></div>`);
     scopePickBind(m.el);
+    fields.forEach(x => { if (x.bind) x.bind(m, it, f); });
     $('#mu-ok', m.el).onclick = async () => {
-      const payload = {
-        email: $('#mu-email', m.el).value, name: $('#mu-name', m.el).value, role: $('#mu-role', m.el).value, facilityId: $('#mu-fac', m.el).value,
-        classIds: $$('[data-cls]:checked', m.el).map(c => c.dataset.cls).join(','), status: $('#mu-status', m.el).value
-      };
-      if (isAdmin) {
-        const sc = scopePickValue($('#mu-scope', m.el)), au = scopePickValue($('#mu-audscope', m.el));
-        if (sc === null || (au === null && $('#mu-aud', m.el).checked)) { UI.toast('「選んだ園だけ」のときは、園を1つ以上選んでください。', true); return; }
-        payload.scope = sc; payload.auditor = $('#mu-aud', m.el).checked;
-        if (au !== null) payload.auditScope = au;
-      }
+      // 各項目が送る値を足す。false を返した項目があれば（入れ方の注意を出して）保存しない
+      const payload = {};
+      for (const x of fields) { if (x.read && x.read(m, payload, f) === false) return; }
       try { await run('master.user', { item: payload }, '保存しています…'); m.close(); UI.toast(approving ? '承認しました。' : '保存しました。'); render('/master/users'); } catch (e) { showError(e); }
     };
     const del = $('#mu-del', m.el);
@@ -622,6 +671,6 @@ const Materials = {
     };
   }
 };
-/* この行までが js_manage。この行が読み込まれたら「部品がそろった」と数えます */
-(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_manage');
+/* この行までが js_manage。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_manage'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_manage = '6.0.0';
 </script>

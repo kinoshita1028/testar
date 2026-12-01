@@ -180,6 +180,12 @@ var Master = (function () {
       else if (u.auditScope !== undefined && scopeValue(u.auditScope)) item.auditScope = scopeValue(u.auditScope);
       else if (!before || !U.str(before.auditScope).trim()) item.auditScope = facilityId || '*';
     }
+    // v6 の職員の項目（spec 2.4）。送られてきた項目だけを変える。WS-B fills this in（範囲の確かめ・異動・退職の処理）
+    if (u.title !== undefined) item.title = U.str(u.title).trim();
+    if (u.shared !== undefined) item.shared = U.bool(u.shared);
+    if (u.leftAt !== undefined) item.leftAt = /^\d{4}-\d{2}-\d{2}$/.test(U.str(u.leftAt).trim()) ? U.str(u.leftAt).trim() : '';
+    // 代理で確認できる園は、管理者だけが決める（ほかの人から送られても変えない）
+    if (ctx.role === 'admin' && u.approveScope !== undefined) item.approveScope = approveScopeValue(u.approveScope);
     if (before) {
       Db.update('users', email, item);
       var b = clean(before);
@@ -195,6 +201,16 @@ var Master = (function () {
       Logs.op(ctx, '利用記録を確認する人を指名', email, '範囲：' + item.auditScope, facilityId);
     }
     return email;
+  }
+
+  /** 代理で確認できる園の値をそろえる（* ＝すべての園と本部 / ALL ＝本部の書類 / 園IDのカンマ区切り / 空欄＝なし） */
+  function approveScopeValue(v) {
+    var seen = {}, out = [];
+    U.list(U.str(v).trim()).forEach(function (t) {
+      if (t === 'すべて') t = '*';
+      if (!seen[t]) { seen[t] = true; out.push(t); }
+    });
+    return out.indexOf('*') >= 0 ? '*' : out.join(',');
   }
 
   /** 担当範囲の値をそろえる（* ＝すべて / 園IDのカンマ区切り / 空欄＝なし） */

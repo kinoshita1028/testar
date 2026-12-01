@@ -262,6 +262,6 @@ const Out = {
     };
   }
 };
-/* この行までが js_export。この行が読み込まれたら「部品がそろった」と数えます */
-(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_export');
+/* この行までが js_export。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_export'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_export = '6.0.0';
 </script>

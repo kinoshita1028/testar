@@ -53,6 +53,9 @@ async function nav(page, label) {
     /* 1. 先生（スマホ）：ホーム → 日誌を話して作る → 提出 */
     let { ctx, page } = await open(browser, 'staff', phone);
     await shot(page, 'phone_staff_home');
+    /* 画面の部品がすべて動き、どれも同じ版（アプリの版）であること */
+    const parts = await page.evaluate(() => ({ miss: hoikuMissingParts(), odd: hoikuOddVersions(), n: Object.keys(window.HOIKU_PV || {}).length }));
+    if (parts.miss.length || parts.odd.length || parts.n < 10) errors.push('画面の部品がそろっていない・版がまざっている: ' + JSON.stringify(parts));
     await page.click('.tile[data-path="/make/diary"]');
     await page.waitForSelector('#mk-input');
     await page.waitForTimeout(400);
@@ -336,6 +339,16 @@ async function nav(page, label) {
     ({ ctx, page } = await open(browser, 'admin', { viewport: { width: 1280, height: 860 } }));
     await nav(page, '/master/users');
     await shot(page, 'pc_master_users');
+    /* 職員の変更：今までの項目と、v6 の新しい項目（そのままの入力欄） */
+    await page.locator('#ms-body [data-e]').first().click();
+    await page.waitForSelector('.modal #mu-ok');
+    const muIds = await page.$$eval('.modal [id^="mu-"]', xs => xs.map(x => x.id));
+    for (const id of ['mu-email', 'mu-name', 'mu-role', 'mu-fac', 'mu-status', 'mu-title', 'mu-shared', 'mu-left', 'mu-scope', 'mu-aud', 'mu-audscope', 'mu-approve']) {
+      if (muIds.indexOf(id) < 0) errors.push('職員の画面に項目がない: ' + id);
+    }
+    await page.locator('.modal #mu-approve').scrollIntoViewIfNeeded();
+    await shot(page, 'pc_user_editor');
+    await page.click('.modal [data-close]');
     await ctx.close();
 
     /* 4b. 同じ記録を2人が同時に直す：あとから保存した方は「別保存」になる */
@@ -463,7 +476,7 @@ async function nav(page, label) {
     }
     // B. js_consult の最後の </script> が欠けた → js_consult と js_manage の両方が止まる。保育者には「管理者に知らせて」
     {
-      const { c, pg } = await broken('staff', b => b.replace("push('js_consult');\n</script>", "push('js_consult');\n"));
+      const { c, pg } = await broken('staff', b => b.replace(/(push\('js_consult'\);[^\n]*\n)<\/script>/, '$1'));
       const t = await pg.locator('.modal').innerText().catch(() => '');
       if (!/js_consult\.html/.test(t) || !/js_manage\.html/.test(t) || !/管理者に/.test(t)) errors.push('部品B: 2つの部品が欠けたことが伝わらない: ' + t);
       if (/最初の行から最後の行まで/.test(t)) errors.push('部品B: 保育者に管理者向けの直し方が出た');
@@ -484,7 +497,7 @@ async function nav(page, label) {
     }
     // D. 最後のファイル（js_admin）の </script> が欠けても、起動と知らせは動く
     {
-      const { c, pg } = await broken('admin', b => b.replace("push('js_admin');\n</script>", "push('js_admin');\n"));
+      const { c, pg } = await broken('admin', b => b.replace(/(push\('js_admin'\);[^\n]*\n)<\/script>/, '$1'));
       const t = await pg.locator('.modal').innerText().catch(() => '');
       if (!/js_admin\.html/.test(t)) errors.push('部品D: 最後のファイルの閉じ忘れで、知らせが出ない: ' + t);
       if (!(await pg.locator('#page-title').count())) errors.push('部品D: 画面の骨組みが出ない');

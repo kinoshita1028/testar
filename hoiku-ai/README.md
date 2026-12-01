@@ -410,8 +410,20 @@ hoiku-ai/
 │  ├─ SelfTest.gs          … 動作の点検（指紋・封印の計算と、各ファイルの点検をまとめて動かす）
 │  ├─ Code.gs              … doGet・api（画面からの呼び出しの入口）・サーバーのファイルの点検・印刷画面・設定
 │  ├─ Setup.gs             … 初期設定・メニュー
-│  └─ *.html               … 画面（index + styles + sprite + js_*）と印刷画面（print）
-│                             styles＝クレヨンの見た目と3つのテーマ、sprite＝なかまたち・シール・はんこの SVG
+│  ├─ index.html           … 画面の入口（部品を読み込む順番・部品と版の確かめ・起動）
+│  ├─ styles.html          … クレヨンの見た目と3つのテーマ（v6 の共通の部品と、流れごとの場所つき）
+│  ├─ sprite.html          … なかまたち・シール・はんこの SVG
+│  ├─ js_core.html         … 画面の土台：共通の道具・通信（call）・画面の切り替え・メニュー
+│  ├─ js_input.html        … 写真・ファイルを選ぶ・音声入力・書類の入力パネルと AI の下書き
+│  ├─ js_export.html       … 印刷・保存（PDF・Word・まとめて・一覧）
+│  ├─ js_home.html         … ホーム・メニュー・記録をさがす・削除したもの・使い方
+│  ├─ js_editor.html       … 書類の画面の骨組み：項目・書類ごとの道具・印刷のメニュー・別保存・変更の記録
+│  ├─ js_review.html       … 書類の見出し（状態・確認印）・確認の操作・提出の前の確かめ・確認待ちの一覧
+│  ├─ js_savepath.html     … 書類の保存の送り方（Editor.send）
+│  ├─ js_consult.html      … AI に相談
+│  ├─ js_manage.html       … 書式の登録・クラスと職員・園の資料
+│  ├─ js_admin.html        … 園の状況・利用記録の確認・アプリの設定
+│  └─ print.html           … 印刷画面
 └─ dev/                    … 手元での確認用（本番には入れません）
    ├─ gas-mock.js          … SpreadsheetApp などのモック
    ├─ gas-mock-drive.js    … ドライブ・ドキュメント・Blob・Utilities の「きびしい」モック（本物にないメソッドはエラー）
@@ -441,3 +453,7 @@ npm run dev
 画面からサーバーへの呼び出しは、すべて `api(action, payload)` を通り、ここで利用者の確認・権限・エラーの形をそろえています。返事は `{ ok: true, data, v }` か `{ ok: false, error, code, detail, v }` です（`v` はサーバーの版 `APP_VERSION`、`detail` は画面が続きの案内に使う情報）。新しい機能は `Code.gs` の `Handlers_()` に、中身のファイルを呼ぶ短い関数として追加します。新しい `.gs` ファイルを作ったら、`Code.gs` の `GS_FILES`（ファイルが欠けていないかの点検）とこの一覧にも足します。
 
 Apps Script はファイルを並び順に読み込みます（貼り付け直すと順番が変わることもあります）。そのため、ほかのファイルの変数や関数は、ファイルの一番外側では使わず、関数の中（呼ばれたとき）でだけ参照します。
+
+画面の部品（`js_*.html`）も同じで、ほかのファイルの部品は使うときに探します。書類の画面は4つのファイルに分かれていて、骨組みの `js_editor.html` は `Editor.hooks`（`head`・`actions`・`gate` … js_review、`input` … js_input、`send` … js_savepath、`init` … 描いたあとの各ファイルの準備）を通して、ほかのファイルを呼びます。設定の画面（`SettingsCards`）と職員の画面（`UserFormFields`）は、流れごとの関数が返すカード・項目を並べて組み立てます。
+
+各部品の最後の行には、目印とファイルの版が1行で入っています（例：`(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_core = '6.0.0';`）。新しい部品を作ったら、`Util.gs` の `APP_PARTS`・`index.html` の読み込み（`js_core` のあと、起動の呼び出しの前）・この一覧に足します。版を上げるときは、`Config.gs` の `APP_VERSION` とすべての部品の最後の行をそろえます（ちがうと、開いたときに管理者へ「同じ版にそろえて」と知らせます）。

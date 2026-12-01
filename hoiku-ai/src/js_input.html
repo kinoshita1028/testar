@@ -1,0 +1,389 @@
+<script>
+/* ===== 入力：ファイル・写真を選ぶ・音声入力・書類の入力パネルと AI の下書き（WS-C のファイル） =====
+   js_core のあとに読み込みます。ほかのファイル（js_editor・js_consult・js_manage）からは、使うときに呼ばれます */
+
+/* ---------- ファイル・写真を選ぶ ---------- */
+function pickFile(accept, opts) {
+  opts = opts || {};
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = accept || '*/*';
+    if (opts.capture) inp.setAttribute('capture', opts.capture);
+    inp.style.display = 'none';
+    document.body.appendChild(inp);
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0];
+      inp.remove();
+      if (!f) { resolve(null); return; }
+      const max = opts.maxMb || 20;
+      if (f.size > max * 1024 * 1024) { UI.toast(`ファイルが大きすぎます（${max}MBまで）。`, true); resolve(null); return; }
+      try {
+        let dataUrl = await readAsDataUrl(f);
+        if (/^image\//.test(f.type) && opts.shrink !== false) dataUrl = await shrinkImage(dataUrl, opts.maxPx || 2000);
+        resolve({ name: f.name, type: f.type || 'application/octet-stream', size: f.size, dataUrl });
+      } catch (e) { UI.toast('ファイルを読み込めませんでした。', true); resolve(null); }
+    };
+    inp.click();
+  });
+}
+function readAsDataUrl(blob) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+}
+function shrinkImage(dataUrl, maxPx) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, maxPx / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL('image/jpeg', 0.86));
+    };
+    img.onerror = () => res(dataUrl);
+    img.src = dataUrl;
+  });
+}
+/** 写真・ファイルの選び方（FileChoice）と、写真の読み込み・縮小（Img）の入口。WS-C fills this in（選び方のシート・Img.normalize） */
+const FileChoice = { pick: pickFile };
+const Img = { read: readAsDataUrl, shrink: shrinkImage };
+
+/* ---------- 音声入力 ----------
+   1) 端末の音声認識（話しながら文字になる）
+   2) 使えないときは録音 → AIで文字起こし
+   3) どちらも使えないときは、キーボードのマイクや録音ファイルの案内 */
+const Voice = {
+  cur: null,
+  canLive() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
+  canRecord() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); },
+  toggle(target, onChange) {
+    if (Voice.cur) { Voice.stop(); return; }
+    Voice.start(target, onChange);
+  },
+  start(target, onChange) {
+    if (Voice.canLive() && !Voice._liveBroken) Voice.startLive(target, onChange);
+    else Voice.startRecord(target, onChange);
+  },
+  insert(target, text, onChange) {
+    if (!text) return;
+    const v = target.value;
+    const sep = v && !/\s$/.test(v) ? '\n' : '';
+    target.value = v + sep + text;
+    autosize(target);
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    onChange && onChange();
+  },
+  bar(label, onStop) {
+    Voice.hideBar();
+    const el = document.createElement('div');
+    el.className = 'recbar';
+    el.id = 'recbar';
+    el.innerHTML = `<span class="dot"></span><div class="live"><b>${esc(label)}</b><div id="rec-live" class="small"></div></div><span id="rec-time" class="small muted">0:00</span><button class="btn btn-danger" id="rec-stop">${icon('stop')}止める</button>`;
+    document.body.appendChild(el);
+    const t0 = Date.now();
+    Voice._timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); const tEl = $('#rec-time'); if (tEl) tEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 500);
+    $('#rec-stop', el).onclick = onStop;
+  },
+  hideBar() { clearInterval(Voice._timer); const b = $('#recbar'); if (b) b.remove(); $$('.voice-big.rec, [data-mic].rec').forEach(x => x.classList.remove('rec')); },
+  startLive(target, onChange) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const rec = new SR();
+    rec.lang = 'ja-JP'; rec.continuous = true; rec.interimResults = true;
+    const base = target.value;
+    let finals = '';
+    const state = { rec, stopping: false, mode: 'live', target, started: false };
+    Voice.cur = state;
+    const render = (interim) => {
+      const sep = base && !/\s$/.test(base) ? '\n' : '';
+      target.value = base + sep + finals + interim;
+      autosize(target);
+      const live = $('#rec-live'); if (live) live.textContent = (finals + interim).slice(-60);
+    };
+    rec.onresult = e => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) { let t = r[0].transcript.trim(); if (t && !/[。！？!?、.]$/.test(t)) t += '。'; finals += t; }
+        else interim += r[0].transcript;
+      }
+      render(interim);
+    };
+    rec.onstart = () => { state.started = true; };
+    rec.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      state.stopping = true;
+      Voice.cur = null;
+      Voice.hideBar();
+      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(e.error)) {
+        Voice._liveBroken = true;
+        if (Voice.canRecord() && S.boot.settings.useAudioAI && e.error !== 'not-allowed') Voice.startRecord(target, onChange);
+        else Voice.help(e.error);
+      }
+    };
+    rec.onend = () => {
+      if (Voice.cur === state && !state.stopping) { try { rec.start(); return; } catch (x) { /* 続けられない */ } }
+      if (Voice.cur === state) Voice.cur = null;
+      Voice.hideBar();
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      onChange && onChange();
+    };
+    try { rec.start(); } catch (e) { Voice.cur = null; Voice._liveBroken = true; Voice.startRecord(target, onChange); return; }
+    Voice.bar('聞き取っています。話し終わったら「止める」', () => Voice.stop());
+  },
+  async startRecord(target, onChange) {
+    if (!Voice.canRecord() || !S.boot.settings.useAudioAI) { Voice.help(); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { Voice.help('not-allowed'); return; }
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(m => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const chunks = [];
+    const t0 = Date.now();
+    const state = { mr, mode: 'record', target };
+    Voice.cur = state;
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      Voice.cur = null;
+      Voice.hideBar();
+      // 'audio/webm;codecs=opus' のような付け足しは外して送る（サーバー・AIの会社が読みやすい形に）
+      const blob = new Blob(chunks, { type: String(mr.mimeType || mime || 'audio/webm').split(';')[0] });
+      if (blob.size < 2000) { UI.toast('音声が短すぎました。もう一度お試しください。', true); return; }
+      await Voice.transcribeBlob(blob, (Date.now() - t0) / 1000, target, onChange);
+    };
+    mr.start(1000);
+    Voice.bar('録音しています。止めると文字にします', () => Voice.stop());
+    setTimeout(() => { if (Voice.cur === state) Voice.stop(); }, 10 * 60 * 1000);
+  },
+  async transcribeBlob(blob, seconds, target, onChange) {
+    try {
+      const dataUrl = await readAsDataUrl(blob);
+      const res = await run('ai.transcribe', { dataUrl, seconds, facilityId: user().facilityId }, '音声を文字にしています…');
+      Voice.insert(target, res.text, onChange);
+      UI.toast('文字にしました。内容を確かめてください。');
+    } catch (e) { showError(e); }
+  },
+  stop() {
+    const c = Voice.cur;
+    if (!c) return;
+    if (c.mode === 'live') { c.stopping = true; try { c.rec.stop(); } catch (e) { /* 止まっている */ } }
+    else if (c.mode === 'record') { try { c.mr.stop(); } catch (e) { /* 止まっている */ } }
+  },
+  /** 録音ファイル（スマホの録音アプリなど）から */
+  async fromFile(target, onChange) {
+    if (!S.boot.settings.useAudioAI) { UI.toast('録音ファイルの文字起こしは、法人の設定で使えません。', true); return; }
+    const f = await pickFile('audio/*,video/mp4,.m4a,.mp3,.wav,.webm', { maxMb: 24 });
+    if (!f) return;
+    try {
+      const res = await run('ai.transcribe', { dataUrl: f.dataUrl, facilityId: user().facilityId }, '録音を文字にしています…\n長い録音は1〜2分かかります');
+      Voice.insert(target, res.text, onChange);
+      UI.toast('文字にしました。内容を確かめてください。');
+    } catch (e) { showError(e); }
+  },
+  help(err) {
+    Voice.hideBar();
+    const appUrl = (S.boot.app || {}).url;
+    UI.alert('この画面ではマイクが使えないようです', `
+      <ol class="small" style="padding-left:1.2em;line-height:1.9">
+        <li><b>キーボードのマイクボタン</b>で話して入力できます（iPhone・Androidのキーボード右下や左下にあります）。</li>
+        ${appUrl ? `<li><b>アプリを別のタブで開く</b>と、マイクが使えることがあります。<br><a class="btn btn-sm" href="${esc(appUrl)}" target="_blank" rel="noopener">${icon('external')}別のタブで開く</a></li>` : ''}
+        <li>スマホの<b>録音アプリ</b>で録音して、「録音ファイル」から読み込むこともできます。</li>
+        ${err === 'not-allowed' ? '<li>ブラウザで「マイクの使用」を許可しているか確かめてください。</li>' : ''}
+      </ol>`, [{ label: 'わかりました', primary: true }]);
+  }
+};
+
+/* ---------- 書類の画面：話す・写真・資料から入れるパネルと、AIの下書き ----------
+   js_editor の Editor.hooks.input（パネルの HTML）・Editor.hooks.init（描いたあとの準備）から呼ばれます */
+/** 入力のヒント（話す内容の例） */
+const INPUT_HINTS = {
+  diary: '例：今日は天気がよくて園庭で砂遊び。はなちゃんが初めてスコップで山を作れて「みて！」と嬉しそう。欠席は1名、発熱で。午睡はみんなよく眠れた…',
+  weekly: '例：来週は運動会の練習が中心。先週は走るのを嫌がる子が何人かいたので、楽しめる工夫をしたい。水曜は避難訓練…',
+  monthly: '例：12月は寒くなってくるので、手洗い・うがいを丁寧に。クリスマス会と発表会がある。先月は友だちとのやり取りが増えた…',
+  notice: '例：来週の金曜日に芋ほり遠足があるので、汚れてもいい服と軍手、タオルを持ってきてほしい。雨なら翌週に延期…',
+  newsletter: '例：12月号。寒くなってきた。発表会の練習をがんばっている。インフルエンザが流行り始めているので体調管理のお願い…',
+  event: '例：10月の運動会。9時から園庭で。ねらいは体を動かす楽しさと友だちと協力する喜び。かけっこ、親子競技、リレー…',
+  incident: '例：10時半ごろ園庭で、2歳の子がすべり台の階段で足をすべらせそうになった。すぐ近くにいた保育士が支えてけがはなし。階段が朝露でぬれていた…',
+  minutes: '例：職員会議。議題は発表会の役割分担と、冬の感染症対策。決まったこと：手洗いの掲示を新しくする（担当：田中、来週まで）…',
+  custom: '書きたい内容を話すか書いてください。'
+};
+
+const EditorInput = {
+  /** 入力パネルの HTML（園・クラス・書式を選ぶ欄は js_editor の Editor.pickersHtml） */
+  panel(isNew) {
+    return `
+      <section class="input-panel card">
+        ${isNew ? `<h2>${icon('mic')}内容を話す・書く</h2>` : ''}
+        ${Editor.pickersHtml(isNew)}
+        <button class="voice-big" id="mk-mic" data-mic>${icon('mic')}<span>話して入力</span></button>
+        <div class="src-row">
+          <button class="btn" id="mk-file">${icon('camera')}写真・ファイル</button>
+          <button class="btn" id="mk-audio">${icon('upload')}録音ファイル</button>
+          <button class="btn" id="mk-pick">${icon('folder')}記録・資料</button>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label for="mk-input">話した内容・メモ <span class="hint">そのままの言葉で大丈夫です</span></label>
+          <textarea class="input" id="mk-input" rows="5" placeholder="${esc(INPUT_HINTS[E.docType] || INPUT_HINTS.custom)}">${esc(E.input)}</textarea>
+          ${piiNote()}
+        </div>
+        <div class="field"><div class="label">参考にするもの</div><div id="mk-refs" class="refs"><span class="tiny">さがしています…</span></div></div>
+        <details ${E.instruction ? 'open' : ''}><summary class="small muted" style="cursor:pointer;margin-bottom:8px">AIへの追加のお願い（任意）</summary>
+          <input class="input" id="mk-inst" placeholder="例：もっと短く／保護者向けにやわらかく／箇条書きで" value="${esc(E.instruction)}"></details>
+        <div id="mk-fillmode" style="margin-top:10px"></div>
+        <button class="btn btn-primary btn-lg btn-block" id="mk-draft" style="margin-top:12px">${icon('sparkle')}AIで下書きを作る</button>
+        <p class="tiny" style="margin:8px 0 0">${S.boot.settings.maskNames ? '文章の中の、登録された子どもと職員の名前は記号に置き換えてAIに送ります（写真・ファイル・録音はそのまま送られます）。' : ''}AIの下書きは、必ず読んで直してから使ってください。</p>
+      </section>`;
+  },
+  /** 書類の画面を描いたあとに、入力パネルの操作をつなぐ（パネルがない＝直せない書類のときは何もしない） */
+  init(el) {
+    const inp = $('#mk-input');
+    if (!inp) return;
+    inp.oninput = () => { E.input = inp.value; autosize(inp); EditorInput.updateFillMode(); };
+    $('#mk-mic').onclick = () => { const b = $('#mk-mic'); if (!Voice.cur) b.classList.add('rec'); Voice.toggle(inp, () => { E.input = inp.value; EditorInput.updateFillMode(); }); };
+    $('#mk-audio').onclick = () => Voice.fromFile(inp, () => { E.input = inp.value; });
+    $('#mk-file').onclick = () => EditorInput.addFile();
+    $('#mk-pick').onclick = () => EditorInput.pickRefs();
+    $('#mk-draft').onclick = () => EditorInput.draft();
+    $('#mk-inst').oninput = e => { E.instruction = e.target.value; };
+    EditorInput.loadRefs();
+    EditorInput.updateFillMode();
+  },
+
+  updateFillMode() {
+    const box = $('#mk-fillmode');
+    if (!box) return;
+    const has = EditorInput.hasContent();
+    if (!has) { box.innerHTML = ''; return; }
+    if (box.dataset.on) return;
+    box.dataset.on = '1';
+    box.innerHTML = `<div class="seg" role="radiogroup" aria-label="AIの書き方"><button class="on" data-fm="empty">空いている項目だけ書く</button><button data-fm="all">全体を書き直す</button></div>`;
+    $$('[data-fm]', box).forEach(b => b.onclick = () => { $$('[data-fm]', box).forEach(x => x.classList.toggle('on', x === b)); });
+  },
+  hasContent() {
+    const c = Editor.read();
+    const dk = S.boot.docTypes[E.docType].dateKey;
+    return Object.keys(c).some(k => {
+      if (k === dk || ['audience', 'reporter', 'child', 'contact', 'volume', 'kind'].includes(k)) return false;
+      const v = c[k];
+      if (Array.isArray(v)) return v.some(r => Object.keys(r).some(x => x !== 'row' && String(r[x] || '').trim()));
+      return String(v || '').trim() && !/^\d{4}-\d{2}/.test(v);
+    });
+  },
+
+  async loadRefs() {
+    const box = $('#mk-refs');
+    if (!box) return;
+    let sug = [];
+    try {
+      const c = Editor.read();
+      const dk = S.boot.docTypes[E.docType].dateKey;
+      let date = String(c[dk] || todayIso()).slice(0, 10);
+      if (/^\d{4}-\d{2}$/.test(date)) date += '-01';
+      sug = await call('records.refs', { docType: E.docType, facilityId: E.facilityId, classId: E.classId, date, excludeId: E.rec ? E.rec.id : '' });
+    } catch (e) { sug = []; }
+    E.refs = sug.concat(E.extraRefs.map(r => Object.assign({ checked: true }, r)));
+    EditorInput.drawRefs();
+  },
+  drawRefs() {
+    const box = $('#mk-refs');
+    if (!box) return;
+    if (!E.refs.length) { box.innerHTML = '<span class="tiny">参考にできる記録はまだありません。「記録・資料」や「写真・ファイル」から追加できます。</span>'; return; }
+    box.innerHTML = E.refs.map((r, i) => `<label class="ref-chip"><input type="checkbox" data-ref="${i}" ${r.checked ? 'checked' : ''}><span title="${esc(r.label)}">${esc(r.label)}</span>${r.kind === 'text' ? `<button class="btn btn-sm btn-ghost" data-view="${i}">見る</button>` : ''}</label>`).join('');
+    $$('[data-ref]', box).forEach(c => c.onchange = () => { E.refs[+c.dataset.ref].checked = c.checked; });
+    $$('[data-view]', box).forEach(b => b.onclick = (ev) => {
+      ev.preventDefault();
+      const r = E.refs[+b.dataset.view];
+      const m = UI.modal(r.label, `<textarea class="input" id="rv-text" rows="12">${esc(r.text)}</textarea><div class="btn-row end" style="margin-top:10px"><button class="btn btn-danger" id="rv-del">外す</button><button class="btn btn-primary" id="rv-ok">保存</button></div>`, { wide: true });
+      $('#rv-ok', m.el).onclick = () => { r.text = $('#rv-text', m.el).value; m.close(); };
+      $('#rv-del', m.el).onclick = () => { E.refs.splice(+b.dataset.view, 1); E.extraRefs = E.extraRefs.filter(x => x !== r && x.text !== r.text); m.close(); EditorInput.drawRefs(); };
+    });
+  },
+  async addFile() {
+    const f = await pickFile('image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,text/plain', { maxMb: 15 });
+    if (!f) return;
+    try {
+      const res = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, facilityId: E.facilityId, purpose: docLabel(E.docType) + 'の参考' }, 'ファイルを読み込んでいます…\n写真は文字を読み取るので少し時間がかかります');
+      if (!res.text) { UI.toast('文字を読み取れませんでした。', true); return; }
+      const r = { kind: 'text', title: f.name, text: res.text, label: '📎 ' + f.name, checked: true };
+      E.extraRefs.push(r); E.refs.push(r);
+      EditorInput.drawRefs();
+      UI.toast('読み込みました。「見る」で内容を確かめられます。');
+    } catch (e) { showError(e); }
+  },
+  async pickRefs() {
+    const m = UI.modal('参考にする記録・資料を選ぶ', `
+      <div class="tabs"><button class="on" data-tab="records">これまでの記録</button><button data-tab="materials">園の資料</button></div>
+      <input class="input" id="pk-q" type="search" placeholder="ことばで探す" style="margin-bottom:10px">
+      <div id="pk-list" class="list" style="max-height:50vh;overflow:auto"></div>
+      <div class="btn-row end" style="margin-top:12px"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="pk-ok">${icon('plus')}追加する</button></div>`, { wide: true });
+    let tab = 'records';
+    let items = [];
+    const sel = {};
+    const load = async () => {
+      const box = $('#pk-list', m.el);
+      box.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+      const q = $('#pk-q', m.el).value;
+      try {
+        if (tab === 'records') { const res = await call('records.list', { q, facilityId: E.facilityId, limit: 60 }); items = res.items.map(r => ({ kind: 'record', id: r.id, label: r.title, sub: docLabel(r.docType) + '・' + fmtMd(r.date) })); }
+        else { const res = await call('materials.list', { q }); items = res.map(x => ({ kind: 'material', id: x.id, label: x.title, sub: x.category + '・' + (x.summary || '') })); }
+      } catch (e) { box.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`; return; }
+      box.innerHTML = items.length ? items.map((x, i) => `<label class="item" style="cursor:pointer"><input type="checkbox" data-i="${i}" ${sel[x.kind + x.id] ? 'checked' : ''} style="width:20px;height:20px;margin-top:4px"><div class="body"><div class="t">${esc(x.label)}</div><div class="m">${esc(x.sub)}</div></div></label>`).join('') : '<div class="empty">見つかりませんでした。</div>';
+      $$('[data-i]', box).forEach(c => c.onchange = () => { const x = items[+c.dataset.i]; if (c.checked) sel[x.kind + x.id] = x; else delete sel[x.kind + x.id]; });
+    };
+    $$('[data-tab]', m.el).forEach(b => b.onclick = () => { tab = b.dataset.tab; $$('[data-tab]', m.el).forEach(x => x.classList.toggle('on', x === b)); load(); });
+    $('#pk-q', m.el).oninput = debounce(load, 400);
+    $('#pk-ok', m.el).onclick = () => {
+      Object.values(sel).forEach(x => { const r = { kind: x.kind, ids: [x.id], label: (x.kind === 'material' ? '資料：' : '') + x.label, checked: true }; E.extraRefs.push(r); E.refs.push(r); });
+      m.close(); EditorInput.drawRefs();
+    };
+    load();
+  },
+
+  async draft() {
+    if (!S.boot.settings.aiReady) { showError(new AppErr('AIの設定がまだ終わっていません。管理者に「アプリの設定」でAPIキーを登録してもらってください。', 'NO_KEY')); return; }
+    Voice.stop();
+    const inp = $('#mk-input');
+    if (inp) E.input = inp.value;
+    const refs = E.refs.filter(r => r.checked).map(r => ({ kind: r.kind, ids: r.ids, text: r.text, title: r.title, label: r.label }));
+    if (!E.input.trim() && !refs.length && !E.instruction.trim()) { UI.toast('話した内容やメモを入れてください。', true); if (inp) inp.focus(); return; }
+    const current = Editor.read();
+    const fmBtn = $('#mk-fillmode .on');
+    const fillMode = fmBtn ? fmBtn.dataset.fm : 'all';
+    const dk = S.boot.docTypes[E.docType].dateKey;
+    let date = String(current[dk] || todayIso()).slice(0, 10);
+    if (/^\d{4}-\d{2}$/.test(date)) date += '-01';
+    try {
+      const res = await run('ai.draft', {
+        docType: E.docType, templateId: E.templateId, facilityId: E.facilityId, classId: E.classId, date,
+        input: E.input, instruction: E.instruction, refs, current: EditorInput.hasContent() ? current : null, fillMode, recordId: E.rec ? E.rec.id : ''
+      }, 'AIが下書きを作っています…\n30秒ほどかかることがあります');
+      const next = Object.assign({}, current);
+      E.aiFilled = {};
+      Object.keys(res.fields).forEach(k => {
+        const v = res.fields[k];
+        const empty = Array.isArray(v) ? !v.some(r => Object.keys(r).some(x => x !== 'row' && String(r[x] || '').trim())) : !String(v || '').trim();
+        if (empty) return;
+        if (fillMode === 'empty' && Editor.hasValue(current[k]) && k !== dk) return;
+        next[k] = v;
+        E.aiFilled[k] = true;
+      });
+      E.content = next;
+      E.aiMissing = res.missing || [];
+      E.aiNote = res.note || '';
+      S.dirty = true;
+      Editor.renderFields();
+      Editor.renderHead();
+      const first = $('.filled-ai');
+      if (first && window.innerWidth < 1100) first.closest('.fbox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      UI.toast('下書きができました。黄色の欄を確かめてください。');
+    } catch (e) { showError(e); }
+  },
+  /** AIが「確かめてください」とした点（見出しの下に出す。js_review の見出しから呼ばれる） */
+  notice() {
+    if (!(E.aiMissing && E.aiMissing.length)) return '';
+    return `<div class="notice warn" style="margin-bottom:12px">${icon('alert')}<div><b>確かめてください</b><ul style="margin:4px 0 0;padding-left:1.2em">${E.aiMissing.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${E.aiNote ? `<div class="small" style="margin-top:4px">${esc(E.aiNote)}</div>` : ''}</div></div>`;
+  }
+};
+/* この行までが js_input。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_input'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_input = '6.0.0';
+</script>
