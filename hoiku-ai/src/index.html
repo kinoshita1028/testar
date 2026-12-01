@@ -46,15 +46,20 @@ window.hoikuCoreFallback = function () {
   if (window.HOIKU_ERRORS.length) line('ブラウザのエラー：' + window.HOIKU_ERRORS.slice(0, 3).join(' ／ '), true);
   box.appendChild(card);
 };
-/* 起動は、ページを最後まで読んだあとに行う（あとのファイルの閉じ忘れに巻きこまれないよう、ここで先に登録しておく） */
-document.addEventListener('DOMContentLoaded', function () {
+/* 起動（1回だけ）。ページの最後で呼ぶほか、あとのファイルの閉じ忘れで最後の呼び出しが飲みこまれても動くよう、
+   ページを読み終えたとき（DOMContentLoaded・load）にも呼ぶ */
+window.hoikuBoot = function () {
+  if (window.HOIKU_BOOTED) return;
+  window.HOIKU_BOOTED = true;
   var ok = window.HOIKU_PARTS.indexOf('js_core') >= 0; /* 土台の最後の行まで動いたときだけ App が使える */
   if (ok) {
     try { App.start(); } catch (e) { console.error(e); if (!document.getElementById('view') && !document.querySelector('#app *')) ok = false; }
     try { if (ok) App.checkParts(); } catch (e) { console.error(e); }
   }
   if (!ok) window.hoikuCoreFallback();
-});</script>
+};
+document.addEventListener('DOMContentLoaded', window.hoikuBoot);
+window.addEventListener('load', window.hoikuBoot);</script>
 <?!= include_('js_core') ?>
 <?!= include_('js_export') ?>
 <?!= include_('js_home') ?>
@@ -62,5 +67,6 @@ document.addEventListener('DOMContentLoaded', function () {
 <?!= include_('js_consult') ?>
 <?!= include_('js_manage') ?>
 <?!= include_('js_admin') ?>
+<script>window.hoikuBoot();</script>
 </body>
 </html>

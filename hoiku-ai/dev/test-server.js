@@ -1401,7 +1401,7 @@ test('画面の部品：配布するファイルはそのまま通り、どの�
   const idx = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8');
   const inc = [...idx.matchAll(/include_\('([^']+)'\)/g)].map(m => m[1]);
   assert.deepStrictEqual(inc, JSON.parse(JSON.stringify(g.context.APP_PARTS.map(p => p.name))), 'index.html の読み込みと APP_PARTS がずれている');
-  assert(idx.indexOf('DOMContentLoaded') < idx.indexOf("include_('js_core')") && !/include_\('js_admin'\)[\s\S]*<script/.test(idx), '起動の処理が、あとのファイルの閉じ忘れに巻きこまれる位置にある');
+  assert(idx.indexOf('DOMContentLoaded') < idx.indexOf("include_('js_core')") && /include_\('js_admin'\) \?>\n<script>window\.hoikuBoot\(\);<\/script>\n<\/body>/.test(idx), '起動の処理が、あとのファイルの閉じ忘れに巻きこまれる位置にある');
 });
 
 test('画面の部品：ページがこわれる欠け（閉じ忘れ・途中まで・ない・読めない）は、開く前にファイル名と直し方を出す', () => {
