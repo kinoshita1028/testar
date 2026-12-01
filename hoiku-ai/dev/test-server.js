@@ -1,22 +1,35 @@
 /**
  * サーバー側の確認（権限・名前の置き換え・復元・書式の標準項目・利用記録）
- *   node dev/test-server.js
+ *   node dev/test-server.js                 … このファイルのテストと、dev/tests/*.test.js をすべて
+ *   node dev/test-server.js --only approval … dev/tests/approval.test.js だけ（カンマ区切りで複数。main はこのファイルのテスト）
+ *
+ * 流れ（WS-A〜E）ごとのテストは dev/tests/<名前>.test.js に足します（spec 6.3）。
+ * どのファイルも、お試しデータを入れた直後の状態から始まります（ファイルの順番で結果が変わらないように）。
+ * 道具（fullDiary・asUser・snapshotState・sweepHandlers など）は dev/tests/helpers.js にあります。
  */
 'use strict';
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const { seed, USERS } = require('./seed');
+const { makeHelpers, throwsCode, tryCode } = require('./tests/helpers');
 
-let passed = 0;
+const argv = process.argv.slice(2);
+const onlyArg = argv.indexOf('--only') >= 0 ? argv[argv.indexOf('--only') + 1] || '' : '';
+const only = onlyArg ? onlyArg.split(',').map(x => x.trim()).filter(Boolean) : null;
+let passed = 0, failed = 0, skipMain = !!(only && only.indexOf('main') < 0);
 function test(name, fn) {
+  if (skipMain) return;
   try { fn(); passed++; console.log('✓', name); }
-  catch (e) { console.log('✗', name, '\n   ', e.message); process.exitCode = 1; }
-}
-function throwsCode(fn, code) {
-  try { fn(); } catch (e) { assert.strictEqual(e.code, code, `expected ${code}, got ${e.code}: ${e.message}`); return; }
-  assert.fail('expected error ' + code);
+  catch (e) { failed++; console.log('✗', name, '\n   ', e.message); process.exitCode = 1; }
 }
 
-const { g, f1, f2, usagi } = seed();
+const S = seed();
+const { g, f1, f2, f3, usagi } = S;
+// お試しデータを入れた直後の状態（流れごとのテストのファイルは、ここから始める）
+const SEEDED = g.snapshot();
+const H = makeHelpers(S);
+const { fullDiary, fullContent } = H;
 const log = { info: console.log };
 
 test('名前の置き換え：AIに送る文章に園児・職員の名前が含まれず、返答では元に戻る', () => {
@@ -144,30 +157,27 @@ test('書式：法人の標準項目は消しても自動で戻り、名前の�
   throwsCode(() => g.api('templates.get', { id: t.id }), 'FORBIDDEN');
 });
 
-test('提出 → 確認 → 編集すると下書きに戻る（再提出が必要）', () => {
+// 確認したあとに直したときの決まりは dev/tests/approval.test.js（WS-A）へ移しました（spec 6.2）
+test('提出 → 確認（全部の項目を書いた日誌）', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-03', children: 'a', activities: 'b' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-03', children: 'a', activities: 'b' }) });
   assert.strictEqual(r.status, 'submitted');
   g.as(USERS.director);
   const ap = g.api('records.status', { id: r.id, action: 'approve', comment: 'OK' });
   assert.strictEqual(ap.status, 'approved');
-  g.as(USERS.staff);
-  const ed = g.api('records.save', { id: r.id, docType: 'diary', content: Object.assign({}, ap.content, { children: '直した' }) });
-  assert.strictEqual(ed.status, 'draft');
-  assert.strictEqual(ed.reopened, true);
 });
 
 test('がんばりシール：今月自分が提出した数だけを数える（ほかの人の提出は入らない）', () => {
   g.as(USERS.staff);
   const before = g.api('home.counts', {}).mySubmittedThisMonth;
   assert.strictEqual(typeof before, 'number');
-  g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-04', children: 'a', activities: 'b' } });
+  g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-04', children: 'a', activities: 'b' }) });
   g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-05', children: 'a' } });
   assert.strictEqual(g.api('home.counts', {}).mySubmittedThisMonth, before + 1);
   g.as(USERS.leader);
   const leaderBefore = g.api('home.counts', {}).mySubmittedThisMonth;
   g.as(USERS.staff2);
-  g.api('records.save', { docType: 'diary', facilityId: f2, submit: true, content: { date: '2026-11-04', children: 'a' } });
+  g.api('records.save', { docType: 'diary', facilityId: f2, submit: true, content: fullDiary({ date: '2026-11-04', children: 'a' }) });
   g.as(USERS.staff);
   assert.strictEqual(g.api('home.counts', {}).mySubmittedThisMonth, before + 1);
   g.as(USERS.leader);
@@ -176,7 +186,7 @@ test('がんばりシール：今月自分が提出した数だけを数える�
 
 test('差し戻しには理由が必要', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-04', children: 'a' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-04', children: 'a' }) });
   g.as(USERS.leader);
   assert.throws(() => g.api('records.status', { id: r.id, action: 'return', comment: '' }));
   const rt = g.api('records.status', { id: r.id, action: 'return', comment: '健康の欄を書いてください' });
@@ -186,7 +196,7 @@ test('差し戻しには理由が必要', () => {
 test('ヒヤリハットの提出で園長・主任にメールが届く', () => {
   const before = g.state.mails.length;
   g.as(USERS.staff);
-  g.api('records.save', { docType: 'incident', facilityId: f1, submit: true, content: { occurredAt: '2026-11-30T09:00', place: '保育室', category: 'その他', situation: 'x' } });
+  g.api('records.save', { docType: 'incident', facilityId: f1, submit: true, content: fullContent('incident', { occurredAt: '2026-11-30T09:00', place: '保育室', category: 'その他', situation: 'x' }) });
   const m = g.state.mails.slice(before);
   assert(m.length === 1 && /encho|shunin/.test(m[0].to), 'メールが送られていない');
 });
@@ -194,7 +204,7 @@ test('ヒヤリハットの提出で園長・主任にメールが届く', () =>
 test('園の状況：本部は全園、ヒヤリハットの集計が出る', () => {
   g.as(USERS.hq);
   const o = g.api('dash.overview', {});
-  assert.strictEqual(o.facilities.length, 2);
+  assert.strictEqual(o.facilities.length, 3);
   const inc = g.api('dash.incidents', { from: '2020-01-01', to: '2099-12-31' });
   assert(inc.total >= 3 && inc.byPlace.length > 0 && inc.byHour.length > 0);
   g.as(USERS.staff);
@@ -869,7 +879,7 @@ test('自動保管：確認済みでPDFを保管、失敗したら記録して�
   g.as(USERS.admin);
   g.api('settings.save', { values: { autoPdf: 'TRUE' } });
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-12-04', children: 'a' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-12-04', children: 'a' }) });
   g.as(USERS.director);
   const ok = g.api('records.status', { id: r.id, action: 'approve' });
   assert(ok.autoPdf && ok.autoPdf.ok && ok.hasPdf, '自動保管されていない');
@@ -879,7 +889,7 @@ test('自動保管：確認済みでPDFを保管、失敗したら記録して�
   assert(/PDFを自動で保管/.test(JSON.stringify(g.api('audit.search', { kind: 'op', from: '2020-01-01', to: '2099-12-31', q: r.id }).items)));
   // 失敗させる
   g.as(USERS.staff);
-  const r2 = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-12-05', children: 'b' } });
+  const r2 = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-12-05', children: 'b' }) });
   const DA = g.context.DocumentApp;
   const orig = DA.create;
   DA.create = () => { throw new Error('ドライブの容量がいっぱいです'); };
@@ -988,7 +998,7 @@ test('同時に保存：後から保存した人の内容は上書きせず、�
 
 test('同時に保存：確認・提出など状態の変更は「内容の版」を進めないので、別保存にならない', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-21', children: 'a', activities: 'b' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-21', children: 'a', activities: 'b' }) });
   const v = r.version;
   g.as(USERS.director);
   const ap = g.api('records.status', { id: r.id, action: 'approve' });
@@ -1005,7 +1015,7 @@ test('同時に保存：確認・提出など状態の変更は「内容の版�
 
 test('同時に保存：何も変えていない人が提出だけしても、別保存は作らない', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-22', children: 'a', activities: 'b' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-11-22', children: 'a', activities: 'b' }) });
   g.as(USERS.leader);
   g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, content: Object.assign({}, r.content, { children: '主任が足した' }) });
   g.as(USERS.staff);
@@ -1067,7 +1077,6 @@ test('書式を同時に保存：後から保存した方は「（別保存）�
 /* ---------- 権限の表（役割 × 元に戻す・AI・申請） ---------- */
 
 const ROLES = ['staff', 'leader', 'director', 'hq', 'admin'];
-function tryCode(fn) { try { fn(); return 'OK'; } catch (e) { return e.code || 'ERROR'; } }
 
 test('権限：本部の担当範囲が空欄なら、どの園も見られない（* のときだけ全園）', () => {
   g.as(USERS.admin);
@@ -1080,7 +1089,7 @@ test('権限：本部の担当範囲が空欄なら、どの園も見られな�
   g.as('hq2@example-hoiku.jp');
   assert.deepStrictEqual(g.api('boot', {}).user.facilities, [f2]);
   g.as(USERS.hq);
-  assert.deepStrictEqual(g.api('boot', {}).user.facilities.slice().sort(), [f1, f2].sort());
+  assert.deepStrictEqual(g.api('boot', {}).user.facilities.slice().sort(), [f1, f2, f3].sort());
 });
 
 test('権限の表：職員の役割・所属・担当範囲などを「元に戻す」で戻せるのは管理者だけ（元本部の職員を本部に戻せない）', () => {
@@ -1617,11 +1626,13 @@ test('指紋・封印の道具：並べかえた JSON・SHA-256・HMAC が既知
 test('画面への返事：いつもサーバーの版（v）を付け、エラーには code と detail を付ける', () => {
   g.as(USERS.staff);
   const ok = JSON.parse(g.context.api('home.counts', {}));
-  assert.strictEqual(ok.v, '6.0.0');
-  assert.strictEqual(g.api('boot', {}).app.version, '6.0.0');
+  const V = g.context.APP_VERSION;
+  assert(/^6\.\d+\.\d+/.test(V), V);
+  assert.strictEqual(ok.v, V);
+  assert.strictEqual(g.api('boot', {}).app.version, V);
   assert.strictEqual(typeof g.api('boot', {}).nowMs, 'number');
   const ng = JSON.parse(g.context.api('records.get', { id: 'R-ない' }));
-  assert(!ng.ok && ng.code === 'NOT_FOUND' && ng.v === '6.0.0' && 'detail' in ng);
+  assert(!ng.ok && ng.code === 'NOT_FOUND' && ng.v === V && 'detail' in ng);
   const R = g.context.Records, orig = R.find;
   R.find = () => { throw new g.context.AppError('テストのエラー', 'TEST', { items: [{ key: 'a' }] }); };
   try {
@@ -1633,7 +1644,7 @@ test('画面への返事：いつもサーバーの版（v）を付け、エラ�
 
 test('確認：管理者は「確認できる園」の指名がなければ確認しない（主任・園長は今までどおり）', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-06', children: 'a', activities: 'b' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-06', children: 'a', activities: 'b' }) });
   g.as(USERS.admin);
   assert.strictEqual(g.api('boot', {}).user.can.approve, false);
   assert.strictEqual(g.api('records.get', { id: r.id }).canApprove, false);
@@ -1655,7 +1666,7 @@ test('確認：管理者は「確認できる園」の指名がなければ確�
 
 test('再確認待ち：確認待ちと同じに、確認の一覧・件数・園の状況に入る', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-07', children: 'a', activities: 'b' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-07', children: 'a', activities: 'b' }) });
   g.as(USERS.director);
   const waitBefore = g.api('dash.overview', {}).facilities.find(f => f.id === f1).waiting;
   g.as(USERS.leader);
@@ -1795,5 +1806,26 @@ test('職員の新しい項目：役職の呼び名・共有アカウント・�
   assert(!u.approveScope, '管理者でない人が、代理で確認できる園を決められた');
 });
 
-console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
+/* ===== 流れごとのテスト（dev/tests/*.test.js） ===== */
+skipMain = false;
+const dir = path.join(__dirname, 'tests');
+const testFiles = fs.readdirSync(dir).filter(f => /\.test\.js$/.test(f)).sort()
+  .filter(f => !only || only.indexOf(f.replace(/\.test\.js$/, '')) >= 0);
+testFiles.forEach(f => {
+  const name = f.replace(/\.test\.js$/, '');
+  console.log('\n— ' + f);
+  g.restore(SEEDED);
+  g.as(USERS.admin);
+  const t = Object.assign({}, S, H, {
+    file: name, assert, USERS,
+    test: (title, fn) => test('[' + name + '] ' + title, fn),
+    /** お試しデータを入れた直後の状態に戻す */
+    fresh: () => { g.restore(SEEDED); g.as(USERS.admin); }
+  });
+  try { require(path.join(dir, f))(t); }
+  catch (e) { failed++; console.log('✗', f + ' を読み込めませんでした', '\n   ', e.stack || e.message); process.exitCode = 1; }
+});
+if (only) only.filter(n => n !== 'main' && testFiles.indexOf(n + '.test.js') < 0).forEach(n => { failed++; console.log('✗ --only ' + n + '：dev/tests/' + n + '.test.js がありません'); process.exitCode = 1; });
+
+console.log(`\n${passed} passed, ${failed} failed`);
 void log;

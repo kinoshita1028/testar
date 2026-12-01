@@ -92,8 +92,16 @@ const api = {
   MimeType: parse(path.join(dir, 'google-apps-script.base.d.ts')).MimeType.props.sort(),
   Document: pick('google-apps-script.document.d.ts', ['DocumentApp', 'Document', 'Body', 'Paragraph', 'ListItem', 'Table', 'TableRow', 'TableCell', 'Text', 'HorizontalRule', 'PageBreak', 'HeaderSection', 'FooterSection']),
   Drive: pick('google-apps-script.drive.d.ts', ['DriveApp', 'File', 'Folder', 'FileIterator', 'FolderIterator']),
-  Base: pick('google-apps-script.base.d.ts', ['Blob']),
+  Base: pick('google-apps-script.base.d.ts', ['Blob', 'Session', 'User', 'Ui', 'Menu', 'PromptResponse']),
+  BaseEnums: enums('google-apps-script.base.d.ts', ['Button', 'ButtonSet']),
   Utilities: pick('google-apps-script.utilities.d.ts', ['Utilities']),
+  // v6 の土台（spec 6.1）：ロック・メール・トリガー・キャッシュ・プロパティもモックを「きびしく」する
+  Lock: pick('google-apps-script.lock.d.ts', ['LockService', 'Lock']),
+  Mail: pick('google-apps-script.mail.d.ts', ['MailApp']),
+  Cache: pick('google-apps-script.cache.d.ts', ['CacheService', 'Cache']),
+  Script: pick('google-apps-script.script.d.ts', ['ScriptApp', 'Trigger', 'TriggerBuilder', 'ClockTriggerBuilder', 'Service', 'AuthorizationInfo']),
+  ScriptEnums: enums('google-apps-script.script.d.ts', ['AuthMode', 'AuthorizationStatus', 'EventType', 'TriggerSource', 'InstallationSource']),
+  Properties: pick('google-apps-script.properties.d.ts', ['PropertiesService', 'Properties']),
   // computeDigest・computeHmacSha256Signature の引数（Utilities.DigestAlgorithm.SHA_256・Utilities.Charset.UTF_8 など）
   UtilitiesEnums: enums('google-apps-script.utilities.d.ts', ['Charset', 'DigestAlgorithm', 'MacAlgorithm']),
   DriveV3: pick('apis/drive_v3.d.ts', ['FilesCollection', 'PermissionsCollection'])

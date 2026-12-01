@@ -5,6 +5,17 @@
  * @types/google-apps-script から dev/tools/gas-whitelist.js で作ります）。
  * 本物にないメソッド（例：Paragraph.setForegroundColor）を呼ぶと、その場でエラーになります。
  * 中身も簡単に再現しているので、PDF・Word・ZIP の中身をテストで確かめられます。
+ *
+ * 共有（spec 6.1）
+ *  - Drive.Permissions.create / list / get / remove / update。同じ人の共有のIDは、どのファイルでも同じ（本物と同じ）。
+ *    list / get は fields で頼んだ項目だけを返す（頼まなければ kind・id・type・role だけ）。持ち主・フォルダから受けついだ共有も入る
+ *  - expirationTime（期限つき共有）は未来・1年以内。期限が来ると自動で外れる。g.state.driveRefuseExpiry で「このドライブでは使えない」
+ *  - File / Folder：addViewer・addEditor・removeViewer・removeEditor・getViewers・getEditors・getAccess・setSharing・getSharingAccess・
+ *    setShareableByEditors・setDescription など（閲覧を足しても編集の人は下がらない。removeViewer は閲覧の人だけを外す）
+ *  - Drive.Files.list（q：'ID' in parents・trashed・mimeType・name・'メール' in readers/writers・日時。fields・pageSize・pageToken）、
+ *    Drive.Files.update（名前・説明・ゴミ箱・親）、Drive.Files.remove（完全に消す）と setTrashed（ゴミ箱。共有は残る）のちがい
+ *  - 写真・PDF をドキュメントに変換すると OCR の文字（g.state.driveOcrText で変えられる。HEIC は変換できない）
+ *  - g.state.driveLog：ドライブを呼んだ記録（ロックの中で呼んだかは inLock）。g.state.driveCallMs：1回にかかる時間（モックの時計）
  */
 'use strict';
 const crypto = require('crypto');
@@ -53,7 +64,8 @@ const methodsOf = (ns, name) => {
   return new Set(d.methods.concat(d.props));
 };
 
-function createDriveDocs(state) {
+function createDriveDocs(state, opts) {
+  opts = opts || {};
   const files = state.files;
   let seq = 0;
   const newId = (p) => p + '_' + (++seq) + '_' + crypto.randomBytes(3).toString('hex');
@@ -285,8 +297,8 @@ function createDriveDocs(state) {
       saveAndClose() { doc.closed = true; },
       getAs(t) { return fileApi(f).getAs(t); },
       getBlob() { return fileApi(f).getBlob(); },
-      addEditor(e) { f.shares.push({ email: e, role: 'writer' }); return p; },
-      addViewer(e) { f.shares.push({ email: e, role: 'reader' }); return p; }
+      addEditor(e) { log('addEditor', f.id); shareAdd(f, emailOf(e), 'writer'); return p; },
+      addViewer(e) { log('addViewer', f.id); shareAdd(f, emailOf(e), 'reader'); return p; }
     };
     const p = strict('Document', methodsOf('Document', 'Document'), o);
     return p;
@@ -294,13 +306,31 @@ function createDriveDocs(state) {
 
   /* ---------- ドライブ ---------- */
   const ROOT = 'root_folder';
+  const now = () => (opts.now ? opts.now() : Date.now());
+  state.driveLog = state.driveLog || [];
+  /** ドライブを呼んだ記録（ロックの中で呼んだかも）。state.driveCallMs で1回にかかる時間（モックの時計）を決められる */
+  function log(op, id, extra) {
+    state.driveLog.push(Object.assign({ op, id: id || '', inLock: !!(opts.inLock && opts.inLock()), at: now() }, extra || {}));
+    if (state.driveCallMs) state.clock = (state.clock || 0) + state.driveCallMs;
+  }
+  /** Apps Script の高度なサービスが投げるエラーの形（GoogleJsonResponseException） */
+  function apiError(method, code, message) {
+    const e = new Error('API call to drive.' + method + ' failed with error: ' + message);
+    e.name = 'GoogleJsonResponseException';
+    e.details = { code, message };
+    return e;
+  }
   function mkRecord(name, mime, parentId, extra) {
     const id = newId(mime === FOLDER_MIME ? 'folder' : 'file');
-    const f = Object.assign({ id, name: String(name), mime, parents: [parentId || ROOT], trashed: false, created: new Date(), shares: [], blob: null }, extra || {});
+    const at = new Date(now());
+    const f = Object.assign({
+      id, name: String(name), mime, parents: [parentId || ROOT], trashed: false, created: at, updated: at, shares: [], blob: null,
+      owner: state.effectiveUser || state.owner || '', description: '', sharing: { access: 'PRIVATE', permission: 'NONE' }, shareableByEditors: true
+    }, extra || {});
     files[f.id] = f;
     return f;
   }
-  files[ROOT] = { id: ROOT, name: 'マイドライブ', mime: FOLDER_MIME, parents: [], trashed: false, created: new Date(), shares: [] };
+  files[ROOT] = { id: ROOT, name: 'マイドライブ', mime: FOLDER_MIME, parents: [], trashed: false, created: new Date(now()), shares: [], owner: state.owner || '', sharing: { access: 'PRIVATE', permission: 'NONE' } };
 
   function exportBytes(f, mime) {
     if (f.mime === DOC_MIME) {
@@ -330,28 +360,124 @@ function createDriveDocs(state) {
   }
   const childrenOf = (id) => Object.values(files).filter(x => x.parents.indexOf(id) >= 0);
 
+  /* ---------- 共有（直接の共有・フォルダから受けつぐ共有・リンクの共有） ---------- */
+  const RANK = { owner: 6, organizer: 5, fileOrganizer: 4, writer: 3, commenter: 2, reader: 1 };
+  const lower = (e) => String(e || '').trim().toLowerCase();
+  /** 同じ人の共有のIDは、どのファイルでも同じ（本物の Drive と同じ） */
+  const permId = (email) => 'perm_' + crypto.createHash('sha1').update(lower(email)).digest('hex').slice(0, 12);
+  const emailOf = (u) => (u && typeof u.getEmail === 'function' ? u.getEmail() : String(u || ''));
+  /** 期限の切れた共有は、本物と同じく自動で外れる */
+  function purgeExpired(f) {
+    if (!f || !f.shares) return;
+    const t = now();
+    f.shares = f.shares.filter(s => !s.expirationTime || Date.parse(s.expirationTime) > t);
+  }
+  /** 上のフォルダ（root まで。複数の親もたどる） */
+  function ancestors(f) {
+    const out = [], seen = {};
+    const q = (f.parents || []).slice();
+    while (q.length) {
+      const id = q.shift();
+      if (seen[id] || id === ROOT) continue;
+      seen[id] = true;
+      const p = files[id];
+      if (!p) continue;
+      out.push(p);
+      (p.parents || []).forEach(x => q.push(x));
+    }
+    return out;
+  }
+  /** その人ごとの実際の権限 [{ email, role, direct, inherited: [{ from, role }] }]（持ち主はのぞく） */
+  function effective(f) {
+    purgeExpired(f);
+    const map = {};
+    const add = (s, from) => {
+      if (!s.email) return;
+      const k = lower(s.email);
+      const e = map[k] = map[k] || { email: s.email, role: '', direct: null, inherited: [] };
+      if (from) e.inherited.push({ from, role: s.role }); else e.direct = s;
+      if (!e.role || RANK[s.role] > RANK[e.role]) e.role = s.role;
+    };
+    (f.shares || []).forEach(s => add(s, null));
+    ancestors(f).forEach(a => { purgeExpired(a); (a.shares || []).forEach(s => add(s, a.id)); });
+    return Object.keys(map).map(k => map[k]).filter(e => lower(e.email) !== lower(f.owner));
+  }
+  function shareAdd(f, email, role) {
+    email = String(email || '').trim();
+    if (!email || lower(email) === lower(f.owner)) return;
+    const had = f.shares.find(s => lower(s.email) === lower(email));
+    if (had) { if (RANK[role] > RANK[had.role]) had.role = role; return; }
+    f.shares.push({ id: permId(email), type: 'user', email, role, notified: true });
+  }
+  const ACCESS = API.DriveEnums.Access, PERMISSION = API.DriveEnums.Permission;
+  const roleToPermission = (r) => ({ owner: 'OWNER', writer: 'EDIT', fileOrganizer: 'FILE_ORGANIZER', organizer: 'ORGANIZER', commenter: 'COMMENT', reader: 'VIEW' }[r] || 'NONE');
+  const permissionToRole = (p) => ({ EDIT: 'writer', COMMENT: 'commenter', VIEW: 'reader', OWNER: 'owner', ORGANIZER: 'organizer', FILE_ORGANIZER: 'fileOrganizer' }[p] || '');
+  const driveUser = (email) => ({ getEmail: () => email, getName: () => String(email).split('@')[0], getDomain: () => String(email).split('@')[1] || '', getPhotoUrl: () => '' });
+  /** File と Folder に共通の、共有・説明のメソッド（self() は Proxy を返す） */
+  function sharingMethods(f, self) {
+    const viewers = () => effective(f).filter(e => e.role === 'reader' || e.role === 'commenter');
+    const editors = () => effective(f).filter(e => RANK[e.role] >= RANK.writer);
+    return {
+      addEditor(u) { log('addEditor', f.id); shareAdd(f, emailOf(u), 'writer'); return self(); },
+      addEditors(list) { log('addEditors', f.id); list.forEach(u => shareAdd(f, emailOf(u), 'writer')); return self(); },
+      addViewer(u) { log('addViewer', f.id); shareAdd(f, emailOf(u), 'reader'); return self(); },
+      addViewers(list) { log('addViewers', f.id); list.forEach(u => shareAdd(f, emailOf(u), 'reader')); return self(); },
+      addCommenter(u) { log('addCommenter', f.id); shareAdd(f, emailOf(u), 'commenter'); return self(); },
+      addCommenters(list) { log('addCommenters', f.id); list.forEach(u => shareAdd(f, emailOf(u), 'commenter')); return self(); },
+      /** 閲覧・コメントの人だけを外す（編集の人・フォルダから受けついだ人はそのまま。本物と同じ） */
+      removeViewer(u) { log('removeViewer', f.id); const e = lower(emailOf(u)); f.shares = f.shares.filter(s => !(lower(s.email) === e && (s.role === 'reader' || s.role === 'commenter'))); return self(); },
+      removeCommenter(u) { log('removeCommenter', f.id); const e = lower(emailOf(u)); f.shares = f.shares.filter(s => !(lower(s.email) === e && s.role === 'commenter')); return self(); },
+      /** 編集の人だけを外す */
+      removeEditor(u) { log('removeEditor', f.id); const e = lower(emailOf(u)); f.shares = f.shares.filter(s => !(lower(s.email) === e && RANK[s.role] >= RANK.writer)); return self(); },
+      revokePermissions(u) { log('revokePermissions', f.id); const e = lower(emailOf(u)); f.shares = f.shares.filter(s => lower(s.email) !== e); return self(); },
+      getViewers() { log('getViewers', f.id); return viewers().map(e => driveUser(e.email)); },
+      getEditors() { log('getEditors', f.id); return editors().map(e => driveUser(e.email)); },
+      getOwner() { return f.owner ? driveUser(f.owner) : null; },
+      getAccess(u) {
+        const e = lower(emailOf(u));
+        if (e && e === lower(f.owner)) return DriveApp.Permission.OWNER;
+        const hit = effective(f).find(x => lower(x.email) === e);
+        let r = hit ? hit.role : '';
+        if (f.sharing && f.sharing.access !== 'PRIVATE') { const lr = permissionToRole(f.sharing.permission); if (lr && (!r || RANK[lr] > RANK[r])) r = lr; }
+        return DriveApp.Permission[roleToPermission(r)];
+      },
+      getSharingAccess() { return DriveApp.Access[f.sharing.access]; },
+      getSharingPermission() { return DriveApp.Permission[f.sharing.permission]; },
+      setSharing(access, permission) {
+        log('setSharing', f.id);
+        if (!access || access.__enum !== 'Access') throw new Error('Invalid argument: accessType（DriveApp.Access.〜 を渡してください）');
+        if (!permission || permission.__enum !== 'Permission') throw new Error('Invalid argument: permissionType（DriveApp.Permission.〜 を渡してください）');
+        f.sharing = { access: access.name, permission: access.name === 'PRIVATE' ? 'NONE' : permission.name };
+        return self();
+      },
+      setShareableByEditors(b) { log('setShareableByEditors', f.id); f.shareableByEditors = !!b; return self(); },
+      isShareableByEditors() { return f.shareableByEditors !== false; },
+      setDescription(d) { log('setDescription', f.id); f.description = d === null || d === undefined ? '' : String(d); f.updated = new Date(now()); return self(); },
+      getDescription() { return f.description || null; },
+      isTrashed() { return f.trashed; },
+      setTrashed(b) { log(b ? 'trash' : 'untrash', f.id); f.trashed = !!b; f.updated = new Date(now()); return self(); },
+      getDateCreated() { return new Date(f.created.getTime()); },
+      getLastUpdated() { return new Date((f.updated || f.created).getTime()); }
+    };
+  }
+
   function fileApi(f) {
     const url = () => (f.mime === DOC_MIME ? 'https://docs.google.com/document/d/' + f.id + '/edit' :
       f.mime === SHEET_MIME ? 'https://docs.google.com/spreadsheets/d/' + f.id + '/edit' : 'https://drive.google.com/file/d/' + f.id + '/view');
-    const o = {
+    const o = Object.assign(sharingMethods(f, () => p), {
       getId() { return f.id; },
       getName() { return f.name; },
-      setName(n) { f.name = String(n); return p; },
+      setName(n) { f.name = String(n); f.updated = new Date(now()); return p; },
       getUrl: url,
       getMimeType() { return f.mime; },
       getSize() { return f.blob ? f.blob.__bytes.length : 0; },
-      getDateCreated() { return new Date(f.created.getTime()); },
-      getLastUpdated() { return new Date(f.created.getTime()); },
-      isTrashed() { return f.trashed; },
-      setTrashed(b) { f.trashed = !!b; return p; },
-      addEditor(e) { f.shares.push({ email: e, role: 'writer' }); return p; },
-      addViewer(e) { f.shares.push({ email: e, role: 'reader' }); return p; },
-      getEditors() { return f.shares.filter(x => x.role === 'writer').map(x => ({ getEmail() { return x.email; } })); },
       getParents() { return iterator('FolderIterator', f.parents.map(id => folderApi(files[id]))); },
-      moveTo(folder) { f.parents = [folder.getId()]; return p; },
-      makeCopy(name, folder) { const c = mkRecord(name || f.name, f.mime, folder ? folder.getId() : f.parents[0], { blob: f.blob, doc: f.doc }); return fileApi(c); },
-      setDescription() { return p; },
-      setSharing() { return p; },
+      moveTo(folder) { log('moveTo', f.id); f.parents = [folder.getId()]; return p; },
+      makeCopy(name, folder) {
+        log('makeCopy', f.id);
+        const c = mkRecord(name || f.name, f.mime, folder ? folder.getId() : f.parents[0], { blob: f.blob, doc: f.doc });
+        return fileApi(c);
+      },
       getBlob() {
         if (f.mime === DOC_MIME || f.mime === SHEET_MIME) return o.getAs('application/pdf');
         if (!f.blob) return newBlob('', 'application/octet-stream', f.name);
@@ -366,28 +492,26 @@ function createDriveDocs(state) {
         return o.getBlob().getAs(t);
       },
       getDownloadUrl() { return 'https://drive.google.com/uc?id=' + f.id + '&export=download'; }
-    };
+    });
     const p = strict('File', methodsOf('Drive', 'File'), o);
     return p;
   }
 
   function folderApi(f) {
     if (!f || f.mime !== FOLDER_MIME) throw new Error('No item with the given ID could be found, or you do not have permission to access it.');
-    const o = {
+    const o = Object.assign(sharingMethods(f, () => p), {
       getId() { return f.id; },
       getName() { return f.name; },
       getUrl() { return 'https://drive.google.com/drive/folders/' + f.id; },
       setName(n) { f.name = String(n); return p; },
-      isTrashed() { return f.trashed; },
-      setTrashed(b) { f.trashed = !!b; return p; },
-      getDateCreated() { return new Date(f.created.getTime()); },
-      createFolder(n) { return folderApi(mkRecord(n, FOLDER_MIME, f.id)); },
+      createFolder(n) { log('createFolder', f.id); return folderApi(mkRecord(n, FOLDER_MIME, f.id)); },
       getFoldersByName(n) { return iterator('FolderIterator', childrenOf(f.id).filter(x => x.mime === FOLDER_MIME && x.name === n).map(folderApi)); },
       getFolders() { return iterator('FolderIterator', childrenOf(f.id).filter(x => x.mime === FOLDER_MIME).map(folderApi)); },
       getFilesByName(n) { return iterator('FileIterator', childrenOf(f.id).filter(x => x.mime !== FOLDER_MIME && x.name === n).map(fileApi)); },
       getFiles() { return iterator('FileIterator', childrenOf(f.id).filter(x => x.mime !== FOLDER_MIME).map(fileApi)); },
       /** 検索（Drive API v2 の書き方。ここでは modifiedDate < "…" と trashed = false だけ読む） */
       searchFiles(q) {
+        log('searchFiles', f.id);
         const m = /modifiedDate\s*<\s*["']([^"']+)["']/.exec(q);
         const before = m ? Date.parse(/Z|[+-]\d\d:\d\d$/.test(m[1]) ? m[1] : m[1] + 'Z') : Infinity;
         if (m && isNaN(before)) throw new Error('Invalid argument: q');
@@ -395,19 +519,18 @@ function createDriveDocs(state) {
         return iterator('FileIterator', childrenOf(f.id).filter(x => x.mime !== FOLDER_MIME && x.created.getTime() < before && (!notTrashed || !x.trashed)).map(fileApi));
       },
       createFile(a, content, mime) {
+        log('createFile', f.id);
         if (isBlob(a)) {
           if (!a.getName()) throw new Error('Blob に名前がありません（本物では "Untitled" になります）');
           return fileApi(mkRecord(a.getName(), a.getContentType() || 'application/octet-stream', f.id, { blob: newBlob(a.getBytes(), a.getContentType(), a.getName()) }));
         }
         return fileApi(mkRecord(a, mime || 'text/plain', f.id, { blob: newBlob(String(content || ''), mime || 'text/plain', a) }));
       },
-      addFile(file) { const r = files[file.getId()]; if (r.parents.indexOf(f.id) < 0) r.parents.push(f.id); return p; },
-      removeFile(file) { const r = files[file.getId()]; r.parents = r.parents.filter(x => x !== f.id); return p; },
-      moveTo(folder) { f.parents = [folder.getId()]; return p; },
-      getParents() { return iterator('FolderIterator', f.parents.map(id => folderApi(files[id]))); },
-      addEditor(e) { f.shares.push({ email: e, role: 'writer' }); return p; },
-      addViewer(e) { f.shares.push({ email: e, role: 'reader' }); return p; }
-    };
+      addFile(file) { log('addFile', f.id); const r = files[file.getId()]; if (r.parents.indexOf(f.id) < 0) r.parents.push(f.id); return p; },
+      removeFile(file) { log('removeFile', f.id); const r = files[file.getId()]; r.parents = r.parents.filter(x => x !== f.id); return p; },
+      moveTo(folder) { log('moveTo', f.id); f.parents = [folder.getId()]; return p; },
+      getParents() { return iterator('FolderIterator', f.parents.map(id => folderApi(files[id]))); }
+    });
     const p = strict('Folder', methodsOf('Drive', 'Folder'), o);
     return p;
   }
@@ -415,14 +538,14 @@ function createDriveDocs(state) {
   const missing = () => new Error('No item with the given ID could be found. Possibly because you have not edited this item or you do not have permission to access it.');
   const DriveApp = strict('DriveApp', methodsOf('Drive', 'DriveApp'), {
     getRootFolder: () => folderApi(files[ROOT]),
-    createFolder: (n) => folderApi(mkRecord(n, FOLDER_MIME, ROOT)),
+    createFolder: (n) => { log('createFolder', ROOT); return folderApi(mkRecord(n, FOLDER_MIME, ROOT)); },
     createFile: (a, c, m) => folderApi(files[ROOT]).createFile(a, c, m),
-    getFileById: (id) => { const f = files[id]; if (!f || f.mime === FOLDER_MIME) throw missing(); return fileApi(f); },
-    getFolderById: (id) => { const f = files[id]; if (!f || f.mime !== FOLDER_MIME) throw missing(); return folderApi(f); },
+    getFileById: (id) => { log('getFileById', id); const f = files[id]; if (!f || f.mime === FOLDER_MIME) throw missing(); return fileApi(f); },
+    getFolderById: (id) => { log('getFolderById', id); const f = files[id]; if (!f || f.mime !== FOLDER_MIME) throw missing(); return folderApi(f); },
     getFilesByName: (n) => iterator('FileIterator', Object.values(files).filter(x => x.mime !== FOLDER_MIME && x.name === n).map(fileApi)),
     getFoldersByName: (n) => iterator('FolderIterator', Object.values(files).filter(x => x.mime === FOLDER_MIME && x.name === n && x.id !== ROOT).map(folderApi)),
-    Access: strictEnum('Access', API.DriveEnums.Access),
-    Permission: strictEnum('Permission', API.DriveEnums.Permission)
+    Access: strictEnum('Access', ACCESS),
+    Permission: strictEnum('Permission', PERMISSION)
   });
 
   const DocumentApp = strict('DocumentApp', methodsOf('Document', 'DocumentApp'), Object.assign({
@@ -438,29 +561,260 @@ function createDriveDocs(state) {
 
   /* ---------- 高度なサービス（Drive API v3） ---------- */
   const ROLES = ['owner', 'organizer', 'fileOrganizer', 'writer', 'commenter', 'reader'];
+  /** fields の指定（'nextPageToken, files(id,name,permissions(id,role))'）を木にする。'*' はすべて */
+  function parseFields(s) {
+    if (!s) return null;
+    let i = 0;
+    const src = String(s).replace(/\s+/g, '');
+    function list() {
+      const o = {};
+      while (i < src.length && src[i] !== ')') {
+        let name = '';
+        while (i < src.length && /[A-Za-z0-9_*/]/.test(src[i])) name += src[i++];
+        if (!name) throw apiError('files.list', 400, 'Invalid field selection ' + s);
+        let sub = true;
+        if (src[i] === '(') { i++; sub = list(); if (src[i] !== ')') throw apiError('files.list', 400, 'Invalid field selection ' + s); i++; }
+        // a/b の書き方は a(b) と同じ
+        const parts = name.split('/');
+        let cur = o;
+        parts.forEach((pt, j) => { if (j === parts.length - 1) cur[pt] = sub; else { cur[pt] = cur[pt] && cur[pt] !== true ? cur[pt] : {}; cur = cur[pt]; } });
+        if (src[i] === ',') i++;
+      }
+      return o;
+    }
+    return list();
+  }
+  /** 本物と同じく、fields で頼んだ項目だけを返す（頼まなければ決まった少しの項目だけ） */
+  function pick(obj, tree, defaults) {
+    if (tree === true || (tree && tree['*'])) return obj;
+    const keys = tree ? Object.keys(tree) : defaults;
+    const o = {};
+    keys.forEach(k => {
+      if (!(k in obj)) return;
+      const sub = tree ? tree[k] : true;
+      if (sub === true || !obj[k] || typeof obj[k] !== 'object') o[k] = obj[k];
+      else if (Array.isArray(obj[k])) o[k] = obj[k].map(x => pick(x, sub, []));
+      else o[k] = pick(obj[k], sub, []);
+    });
+    return o;
+  }
+  const PERM_DEFAULT = ['kind', 'id', 'type', 'role'];
+  const FILE_DEFAULT = ['kind', 'id', 'name', 'mimeType'];
+  /** Drive API の形の共有の一覧（持ち主・直接・受けつぎ・リンク） */
+  function permissionsOf(f) {
+    const out = [];
+    if (f.owner) out.push({ kind: 'drive#permission', id: permId(f.owner), type: 'user', role: 'owner', emailAddress: f.owner, displayName: f.owner.split('@')[0], deleted: false });
+    effective(f).forEach(e => {
+      const r = { kind: 'drive#permission', id: permId(e.email), type: (e.direct && e.direct.type) || 'user', role: e.role, emailAddress: e.email, displayName: e.email.split('@')[0], deleted: false };
+      if (e.direct && e.direct.expirationTime) r.expirationTime = e.direct.expirationTime;
+      r.permissionDetails = (e.direct ? [{ permissionType: 'file', role: e.direct.role, inherited: false }] : [])
+        .concat(e.inherited.map(x => ({ permissionType: 'file', role: x.role, inherited: true, inheritedFrom: x.from })));
+      out.push(r);
+    });
+    if (f.sharing && f.sharing.access !== 'PRIVATE') {
+      const anyone = /^ANYONE/.test(f.sharing.access);
+      out.push({ kind: 'drive#permission', id: anyone ? (f.sharing.access === 'ANYONE' ? 'anyone' : 'anyoneWithLink') : 'domain_' + (f.sharing.domain || 'example-hoiku.jp'),
+        type: anyone ? 'anyone' : 'domain', role: permissionToRole(f.sharing.permission) || 'reader', allowFileDiscovery: !/WITH_LINK/.test(f.sharing.access),
+        domain: anyone ? undefined : (f.sharing.domain || 'example-hoiku.jp'), deleted: false });
+    }
+    return out;
+  }
+  function fileResource(f) {
+    return {
+      kind: 'drive#file', id: f.id, name: f.name, mimeType: f.mime, parents: f.parents.slice(), trashed: f.trashed, description: f.description || '',
+      createdTime: f.created.toISOString(), modifiedTime: (f.updated || f.created).toISOString(), owners: f.owner ? [{ emailAddress: f.owner }] : [],
+      permissions: permissionsOf(f), size: f.blob ? String(f.blob.__bytes.length) : undefined,
+      webViewLink: fileApi(f).getUrl(), writersCanShare: f.shareableByEditors !== false
+    };
+  }
+  function checkExpiry(method, t) {
+    if (t === undefined || t === null || t === '') return;
+    if (state.driveRefuseExpiry) throw apiError(method, 403, 'Expiration dates cannot be set on this item.');
+    const ms = Date.parse(t);
+    if (isNaN(ms)) throw apiError(method, 400, 'Invalid value for expirationTime: ' + t);
+    if (ms <= now()) throw apiError(method, 400, 'The expiration time must be in the future.');
+    if (ms > now() + 366 * 86400000) throw apiError(method, 400, 'The expiration time cannot be more than a year in the future.');
+  }
+  function findPerm(f, id) {
+    purgeExpired(f);
+    return permissionsOf(f).find(x => x.id === id) || null;
+  }
+  /** files.list の q（よく使う書き方だけ。読めない書き方は本物と同じくエラー） */
+  function matcher(q) {
+    if (!q) return () => true;
+    const tests = String(q).split(/\s+and\s+/i).map(c => {
+      c = c.trim().replace(/^\((.*)\)$/, '$1');
+      let m;
+      if ((m = /^'([^']+)'\s+in\s+parents$/i.exec(c))) return f => f.parents.indexOf(m[1]) >= 0;
+      if ((m = /^trashed\s*=\s*(true|false)$/i.exec(c))) return f => f.trashed === (m[1].toLowerCase() === 'true');
+      if ((m = /^mimeType\s*(=|!=)\s*'([^']+)'$/i.exec(c))) return f => (m[1] === '=') === (f.mime === m[2]);
+      if ((m = /^name\s*=\s*'([^']*)'$/i.exec(c))) return f => f.name === m[1];
+      if ((m = /^name\s+contains\s+'([^']*)'$/i.exec(c))) return f => f.name.indexOf(m[1]) >= 0;
+      if ((m = /^'([^']+)'\s+in\s+owners$/i.exec(c))) return f => lower(f.owner) === lower(m[1] === 'me' ? (state.effectiveUser || state.owner) : m[1]);
+      if ((m = /^'([^']+)'\s+in\s+(readers|writers)$/i.exec(c))) {
+        return f => effective(f).some(e => lower(e.email) === lower(m[1]) && (m[2] === 'writers' ? RANK[e.role] >= RANK.writer : true));
+      }
+      if ((m = /^(modifiedTime|createdTime)\s*(<=|>=|<|>|=)\s*'([^']+)'$/i.exec(c))) {
+        const t = Date.parse(m[3]);
+        if (isNaN(t)) throw apiError('files.list', 400, 'Invalid Value');
+        return f => { const v = (m[1] === 'createdTime' ? f.created : (f.updated || f.created)).getTime(); return m[2] === '<' ? v < t : m[2] === '<=' ? v <= t : m[2] === '>' ? v > t : m[2] === '>=' ? v >= t : v === t; };
+      }
+      throw apiError('files.list', 400, 'Invalid Value（モックが読めない q：' + c + '）');
+    });
+    return f => tests.every(t => t(f));
+  }
+  /** ドライブの OCR（写真・PDF をドキュメントに変換したときの文字）。state.driveOcrText で変えられる（関数なら (名前, 種類) → 文字） */
+  const DEFAULT_OCR = '（テスト）ドライブで変換した文字です。年間行事予定：4月 入園式、7月 夏祭り、10月 運動会';
+  function ocrText(name, mime) {
+    const o = state.driveOcrText;
+    if (typeof o === 'function') return String(o(name, mime));
+    if (typeof o === 'string') return o;
+    return DEFAULT_OCR;
+  }
+  function removeFile(id) { delete files[id]; state.removedFiles = (state.removedFiles || 0) + 1; }
   const Drive = {
     Files: strict('Drive.Files', methodsOf('DriveV3', 'FilesCollection'), {
-      create(res, blob) {
+      create(res, blob, o) {
+        log('files.create', (res.parents || [])[0] || ROOT);
         const parent = (res.parents || [])[0] || ROOT;
         if (!files[parent]) throw missing();
-        const f = mkRecord(res.name || 'Untitled', res.mimeType || (blob ? blob.getContentType() : 'application/octet-stream'), parent, { blob: blob ? newBlob(blob.getBytes(), blob.getContentType(), res.name) : null });
-        if (/google-apps/.test(f.mime)) f.ocrText = '（テスト）ドライブで変換した文字です。年間行事予定：4月 入園式、7月 夏祭り、10月 運動会';
-        return { id: f.id, name: f.name, mimeType: f.mime };
+        const target = res.mimeType || (blob ? blob.getContentType() : 'application/octet-stream');
+        const src = blob ? String(blob.getContentType() || '') : '';
+        // 写真・PDF → ドキュメントは OCR。本物の OCR が読めるのは JPEG・PNG・GIF・PDF だけ（HEIC は変換できない）
+        if (blob && target === DOC_MIME && /^image\/(heic|heif)$/i.test(src)) throw apiError('files.create', 400, 'Conversion of the uploaded content to the requested output type is not supported.');
+        const f = mkRecord(res.name || 'Untitled', target, parent, { blob: blob ? newBlob(blob.getBytes(), blob.getContentType(), res.name) : null, description: res.description || '' });
+        if (/google-apps/.test(f.mime) && blob) {
+          f.ocr = target === DOC_MIME && /^(image\/|application\/pdf)/.test(src);
+          f.ocrLanguage = (o || {}).ocrLanguage || '';
+          f.ocrText = f.ocr ? ocrText(res.name, src) : DEFAULT_OCR;
+        }
+        return pick(fileResource(f), null, ['kind', 'id', 'name', 'mimeType']);
       },
-      get(id) { const f = files[id]; if (!f) throw missing(); return { id: f.id, name: f.name, mimeType: f.mime, trashed: f.trashed }; },
-      /** 完全に消す（ゴミ箱に入れない） */
-      remove(id) { const f = files[id]; if (!f) throw missing(); delete files[id]; state.removedFiles = (state.removedFiles || 0) + 1; }
+      get(id, o) {
+        log('files.get', id);
+        const f = files[id];
+        if (!f) throw apiError('files.get', 404, 'File not found: ' + id + '.');
+        const tree = parseFields((o || {}).fields);
+        return tree ? pick(fileResource(f), tree, FILE_DEFAULT) : { kind: 'drive#file', id: f.id, name: f.name, mimeType: f.mime, trashed: f.trashed };
+      },
+      /** 一覧：q（親のフォルダ・ゴミ箱・種類・名前・共有の相手・日時）、fields、pageSize、pageToken */
+      list(o) {
+        o = o || {};
+        log('files.list', '', { q: o.q || '' });
+        const tree = parseFields(o.fields);
+        const all = Object.values(files).filter(f => f.id !== ROOT).filter(matcher(o.q))
+          .sort((a, b) => (a.created.getTime() - b.created.getTime()) || (a.id < b.id ? -1 : 1));
+        const size = Math.min(Number(o.pageSize) || 100, 1000);
+        const start = o.pageToken ? Number(String(o.pageToken).replace(/^p/, '')) || 0 : 0;
+        const page = all.slice(start, start + size);
+        const out = { kind: 'drive#fileList', files: page.map(f => pick(fileResource(f), tree ? tree.files || {} : null, FILE_DEFAULT)) };
+        if (start + size < all.length) out.nextPageToken = 'p' + (start + size);
+        if (tree && !tree.nextPageToken && !tree['*']) delete out.nextPageToken;
+        return out;
+      },
+      /** 名前・説明・ゴミ箱・親のフォルダを変える（trashed: true はゴミ箱。消すのは remove） */
+      update(res, id, media, o) {
+        log('files.update', id);
+        const f = files[id];
+        if (!f) throw apiError('files.update', 404, 'File not found: ' + id + '.');
+        res = res || {};
+        if (res.name !== undefined) f.name = String(res.name);
+        if (res.description !== undefined) f.description = String(res.description);
+        if (res.trashed !== undefined) { log(res.trashed ? 'trash' : 'untrash', id); f.trashed = !!res.trashed; }
+        o = o || {};
+        if (o.addParents) String(o.addParents).split(',').forEach(x => { if (f.parents.indexOf(x) < 0) f.parents.push(x); });
+        if (o.removeParents) f.parents = f.parents.filter(x => String(o.removeParents).split(',').indexOf(x) < 0);
+        f.updated = new Date(now());
+        return pick(fileResource(f), parseFields(o.fields), FILE_DEFAULT);
+      },
+      /** 完全に消す（ゴミ箱に入れない。共有も消える） */
+      remove(id) { log('remove', id); const f = files[id]; if (!f) throw missing(); removeFile(id); },
+      /** ゴミ箱を空にする（持ち主のファイルだけ） */
+      emptyTrash() { log('emptyTrash', ''); Object.keys(files).forEach(id => { if (files[id].trashed) removeFile(id); }); }
     }),
     Permissions: strict('Drive.Permissions', methodsOf('DriveV3', 'PermissionsCollection'), {
-      create(res, fileId) {
+      /**
+       * 共有を作る。同じ人への2回目は役割を置きかえる（編集→閲覧に下がることもある。本物の Drive と同じ）。
+       * expirationTime は未来・1年以内。state.driveRefuseExpiry なら期限つき共有を断る（Workspace の設定で使えないドライブ）
+       */
+      create(res, fileId, o) {
+        log('permissions.create', fileId, { email: res && res.emailAddress, role: res && res.role });
         const f = files[fileId];
-        if (!f) throw missing();
+        if (!f) throw apiError('permissions.create', 404, 'File not found: ' + fileId + '.');
         if (ROLES.indexOf(res.role) < 0) throw new Error('Invalid permission role: ' + res.role);
         if (['user', 'group', 'domain', 'anyone'].indexOf(res.type) < 0) throw new Error('Invalid permission type: ' + res.type);
-        // 本物の Drive と同じく、同じ人への2回目の共有は役割を置きかえる（編集→閲覧に下がることもある）
-        const had = f.shares.filter(x => String(x.email).toLowerCase() === String(res.emailAddress).toLowerCase())[0];
-        if (had) had.role = res.role; else f.shares.push({ email: res.emailAddress, role: res.role });
-        return { id: 'perm_' + f.shares.length, role: res.role, type: res.type };
+        o = o || {};
+        if (res.type === 'anyone' || res.type === 'domain') {
+          if (res.expirationTime) throw apiError('permissions.create', 400, 'Expiration dates can only be set on user and group permissions.');
+          const access = (res.type === 'anyone' ? 'ANYONE' : 'DOMAIN') + (res.allowFileDiscovery ? '' : '_WITH_LINK');
+          f.sharing = { access, permission: roleToPermission(res.role), domain: res.domain || '' };
+          return pick(permissionsOf(f).slice(-1)[0], parseFields(o.fields), PERM_DEFAULT);
+        }
+        if (!res.emailAddress) throw apiError('permissions.create', 400, 'The permission emailAddress field is required.');
+        if (res.role === 'owner') {
+          if (!o.transferOwnership) throw apiError('permissions.create', 403, "The transferOwnership parameter must be enabled when the permission role is 'owner'.");
+          f.owner = res.emailAddress;
+          return pick(permissionsOf(f)[0], parseFields(o.fields), PERM_DEFAULT);
+        }
+        checkExpiry('permissions.create', res.expirationTime);
+        const had = f.shares.find(x => lower(x.email) === lower(res.emailAddress));
+        if (had) {
+          had.role = res.role;
+          if (res.expirationTime) had.expirationTime = res.expirationTime; else delete had.expirationTime;
+        } else {
+          const s = { id: permId(res.emailAddress), type: res.type, email: res.emailAddress, role: res.role, notified: o.sendNotificationEmail !== false };
+          if (res.expirationTime) s.expirationTime = res.expirationTime;
+          f.shares.push(s);
+        }
+        return pick(findPerm(f, permId(res.emailAddress)), parseFields(o.fields), PERM_DEFAULT);
+      },
+      list(fileId, o) {
+        log('permissions.list', fileId);
+        const f = files[fileId];
+        if (!f) throw apiError('permissions.list', 404, 'File not found: ' + fileId + '.');
+        o = o || {};
+        const tree = parseFields(o.fields);
+        const all = permissionsOf(f);
+        const size = Math.min(Number(o.pageSize) || 100, 100);
+        const start = o.pageToken ? Number(String(o.pageToken).replace(/^p/, '')) || 0 : 0;
+        const out = { kind: 'drive#permissionList', permissions: all.slice(start, start + size).map(x => pick(x, tree ? tree.permissions || {} : null, PERM_DEFAULT)) };
+        if (start + size < all.length) out.nextPageToken = 'p' + (start + size);
+        return out;
+      },
+      get(fileId, permissionId, o) {
+        log('permissions.get', fileId);
+        const f = files[fileId];
+        if (!f) throw apiError('permissions.get', 404, 'File not found: ' + fileId + '.');
+        const x = findPerm(f, permissionId);
+        if (!x) throw apiError('permissions.get', 404, 'Permission not found: ' + permissionId + '.');
+        return pick(x, parseFields((o || {}).fields), PERM_DEFAULT);
+      },
+      /** 共有を外す。持ち主は外せない。フォルダから受けついだだけの共有は、そのファイルでは外せない */
+      remove(fileId, permissionId) {
+        log('permissions.remove', fileId, { permissionId });
+        const f = files[fileId];
+        if (!f) throw apiError('permissions.delete', 404, 'File not found: ' + fileId + '.');
+        const x = findPerm(f, permissionId);
+        if (!x) throw apiError('permissions.delete', 404, 'Permission not found: ' + permissionId + '.');
+        if (x.role === 'owner' && lower(x.emailAddress) === lower(f.owner)) throw apiError('permissions.delete', 403, 'The owner of a file cannot be removed.');
+        if (x.type === 'anyone' || x.type === 'domain') { f.sharing = { access: 'PRIVATE', permission: 'NONE' }; return; }
+        const direct = f.shares.filter(s => permId(s.email) === permissionId);
+        if (!direct.length) throw apiError('permissions.delete', 403, 'The permission is inherited from a parent folder and cannot be removed from this item.');
+        f.shares = f.shares.filter(s => permId(s.email) !== permissionId);
+      },
+      /** 役割・期限を変える（removeExpiration: true で期限を外す） */
+      update(res, fileId, permissionId, o) {
+        log('permissions.update', fileId, { permissionId });
+        const f = files[fileId];
+        if (!f) throw apiError('permissions.update', 404, 'File not found: ' + fileId + '.');
+        o = o || {};
+        const s = f.shares.find(x => permId(x.email) === permissionId);
+        if (!s) throw apiError('permissions.update', 404, 'Permission not found: ' + permissionId + '.');
+        res = res || {};
+        if (res.role !== undefined) { if (ROLES.indexOf(res.role) < 0 || res.role === 'owner') throw new Error('Invalid permission role: ' + res.role); s.role = res.role; }
+        if (res.expirationTime) { checkExpiry('permissions.update', res.expirationTime); s.expirationTime = res.expirationTime; }
+        if (o.removeExpiration) delete s.expirationTime;
+        return pick(findPerm(f, permissionId), parseFields(o.fields), PERM_DEFAULT);
       }
     })
   };
@@ -548,10 +902,46 @@ function createDriveDocs(state) {
 
   return {
     DriveApp, DocumentApp, Drive, Utilities, MimeType, newBlob, driveExport, registerSpreadsheet, docText,
-    /** テスト用：ファイルの中身を見る */
-    peek(id) { return files[id]; },
-    find(pred) { return Object.values(files).filter(pred); }
+    /** テスト用：ファイルの中身を見る（期限の切れた共有は外れたあと） */
+    peek(id) { purgeExpired(files[id]); return files[id]; },
+    find(pred) { return Object.values(files).filter(pred); },
+    /**
+     * テスト用：そのファイルを見られる人の一覧 [{ id, email, role, expirationTime, inherited, direct, type }]。
+     * 持ち主・フォルダから受けついだ共有・リンクの共有（type: anyone / domain）も入る
+     */
+    shares(id) {
+      const f = files[id];
+      if (!f) return null;
+      return permissionsOf(f).map(x => ({
+        id: x.id, email: x.emailAddress || '', role: x.role, type: x.type, expirationTime: x.expirationTime || '',
+        direct: x.role === 'owner' || x.type !== 'user' || !x.permissionDetails || x.permissionDetails.some(d => !d.inherited),
+        inherited: !!(x.permissionDetails && x.permissionDetails.some(d => d.inherited))
+      }));
+    },
+    /** テスト用：ドライブの全部を写す・戻す（g.snapshot / g.restore から使う） */
+    snapshot() { const o = {}; Object.keys(files).forEach(id => { o[id] = cloneFile(files[id], newBlob); }); return o; },
+    restore(snap) {
+      Object.keys(files).forEach(id => { delete files[id]; });
+      Object.keys(snap).forEach(id => { files[id] = cloneFile(snap[id], newBlob); });
+    },
+    permId
   };
+}
+
+/** ファイルの記録を深くコピー（Blob は作り直し、ドキュメントの中身もコピー） */
+function cloneFile(f, newBlob) {
+  const c = Object.assign({}, f);
+  c.parents = (f.parents || []).slice();
+  c.shares = (f.shares || []).map(s => Object.assign({}, s));
+  if (f.sharing) c.sharing = Object.assign({}, f.sharing);
+  if (f.blob) c.blob = newBlob(Buffer.from(f.blob.__bytes), f.blob.__type, f.blob.__name);
+  if (f.doc) {
+    const rest = Object.assign({}, f.doc);
+    delete rest.file;
+    c.doc = JSON.parse(JSON.stringify(rest));
+    c.doc.file = c;
+  }
+  return c;
 }
 
 module.exports = { createDriveDocs, strict, MIME: { DOC_MIME, SHEET_MIME, DOCX_MIME, XLSX_MIME, FOLDER_MIME } };

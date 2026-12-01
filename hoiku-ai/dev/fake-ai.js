@@ -3,6 +3,13 @@
  * 本物の API と同じように、モデルのなかまごとに受け付けない指定は 400 で返し、
  * キーの違い・モデルが見つからない・混み合いなども再現できます（state.fake.faults）。
  * （本番では使いません。gas-mock.js の UrlFetchApp から呼ばれます）
+ *
+ * 書類の下書きの決まった答え（v6・spec 6.1）
+ *  - 日誌の出欠は「在籍12名／出席11名／欠席1名（要確認：欠席の理由）」（要確認の印つき）
+ *  - 週案の表（水曜の準備・配慮）と、行事の書類の表（1行目の担当）にも要確認の印を1つずつ入れる
+ *  - state.fake.draft：下書きの答えを差しかえる（オブジェクトなら fields などを上書き、関数なら (プロンプト, いつもの答え) → 答え）
+ *  - 文章を整える（ai.refine）：元の文の「（要確認：…）」は【要確認：…】にして返す。state.fake.refineMarker なら最後に【要確認】を足す
+ * AIの会社に送ったもの：state.aiCalls（送った形のまま）と state.aiSent（文章とファイルの部分 { provider, model, kind, text, files }）
  */
 'use strict';
 const crypto = require('crypto');
@@ -51,6 +58,7 @@ const G_MIMES = /^(image\/(png|jpeg|webp|heic|heif)|application\/pdf|audio\/(mp4
 function createFakeAi(state, BlobClass) {
   state.fake = state.fake || { faults: [], goneModels: [], geminiFreeTier: false };
   state.aiLog = state.aiLog || [];
+  state.aiSent = state.aiSent || [];
   const files = {};
 
   function resp(code, body, headers) {
@@ -89,10 +97,16 @@ function createFakeAi(state, BlobClass) {
       return '**まずはこう声をかけてみてください**\n・「たたきたくなるくらい、いやだったんだね」と気持ちを受け止める\n・「でも、たたくと○○ちゃんが痛いよ。『かして』って言ってみよう」と代わりの言葉を伝える\n\n**理由**\n2歳ごろは気持ちを言葉にするのがまだ難しく、手が先に出やすい時期です。\n\n（テスト応答・やり取り' + turns.filter(m => m.role === 'user').length + '回目）\n相談内容：' + text.slice(0, 40);
     }
     const src = text.split('---').pop().trim();
-    if (/翻訳/.test(text)) return '[English (test)] ' + src.slice(0, 200);
-    if (/やさしい日本語/.test(text)) return 'みなさま\n' + src.slice(0, 120) + '\n（やさしい にほんご：テスト）';
-    if (/字以内/.test(text)) return src.slice(0, 40) + '（短くしました）';
-    return src.replace(/。/g, '。\n').trim() + '（整えました）';
+    if (/翻訳/.test(text)) return refined('[English (test)] ' + src.slice(0, 200));
+    if (/やさしい日本語/.test(text)) return refined('みなさま\n' + src.slice(0, 120) + '\n（やさしい にほんご：テスト）');
+    if (/字以内/.test(text)) return refined(src.slice(0, 40) + '（短くしました）');
+    return refined(src.replace(/。/g, '。\n').trim() + '（整えました）');
+  }
+  /** 整えた文：AIが印の形を変えてしまう（「（要確認：…）」→【要確認：…】）のを再現する */
+  function refined(out) {
+    out = out.replace(/（要確認(：[^）]*)?）/g, '【要確認$1】');
+    if (state.fake.refineMarker) out += '【要確認】';
+    return out;
   }
   const TRANSCRIPT = '今日は園庭で砂遊びをしました。はなちゃんが初めてスコップで山を作れて、とても嬉しそうでした。';
 
@@ -115,14 +129,25 @@ function createFakeAi(state, BlobClass) {
         const cols = (/\{([^}]+)\}/.exec(l) || [])[1].split(',').map(s => /"([^"]+)"/.exec(s)[1]).filter(k => k !== 'row');
         const list = rows ? rows.split('・') : ['', ''];
         fields[key] = list.map((r, i) => { const o = {}; if (r) o.row = r; cols.forEach((c, j) => { o[c] = (sentences[(n + i + j) % Math.max(sentences.length, 1)] || label); }); return o; });
+        // 週案（水曜の準備・配慮）と行事の書類（1行目の担当）の表に、要確認の印を1つ
+        const mark = key === 'days' ? { row: 2, col: 'note', text: '（要確認：雨の日の代案）' } : key === 'program' ? { row: 0, col: 'staff', text: '（要確認：担当）' } : null;
+        if (mark && fields[key][mark.row]) {
+          const col = cols.indexOf(mark.col) >= 0 ? mark.col : cols[0];
+          fields[key][mark.row][col] = String(fields[key][mark.row][col] || '') + mark.text;
+        }
         n++;
         return;
       }
+      if (key === 'attendance') { fields[key] = '在籍12名／出席11名／欠席1名（要確認：欠席の理由）'; return; }
       if (/形式: 1行/.test(l)) { fields[key] = sentences[n % Math.max(sentences.length, 1)] ? sentences[n++ % sentences.length].slice(0, 20) : ''; return; }
       const s = sentences.length ? sentences[n++ % sentences.length] : '';
       fields[key] = s ? `${s}。（${label}についてのAIの下書き）` : '';
     });
-    return { fields, title: '', missing: ['欠席の理由（要確認）'], note: 'テスト用のAIが作った下書きです。' };
+    const base = { fields, title: '', missing: ['欠席の理由（要確認）'], note: 'テスト用のAIが作った下書きです。' };
+    const ov = state.fake.draft;
+    if (typeof ov === 'function') return ov(text, base);
+    if (ov && typeof ov === 'object') return Object.assign({}, base, ov, { fields: Object.assign({}, base.fields, ov.fields || {}) });
+    return base;
   }
   function fakeTemplate(text) {
     const keys = text.split('\n').filter(l => /^- key: /.test(l)).map(l => ({ key: /key: (\w+)/.exec(l)[1], label: /名前: ([^/]+)/.exec(l)[1].trim(), type: /形式: (\w+)/.exec(l)[1] }));
@@ -136,6 +161,41 @@ function createFakeAi(state, BlobClass) {
     if (/「園児」/.test(text)) return { rows: src.map(l => { const p = l.split(/\s+/); return { name: (p[0] || '') + ' ' + (p[1] || ''), kana: '', nickname: p[2] || '', className: p[3] || '' }; }), notes: '' };
     if (/「職員」/.test(text)) return { rows: src.map(l => { const p = l.split(/\s+/); return { name: p[0], email: p[1], role: p[2] || '保育者', className: p[3] || '' }; }), notes: '' };
     return { rows: src.map(l => { const p = l.split(/\s+/); return { name: p[0], age: p[1] || '', count: (p[2] || '').replace(/\D/g, ''), teachers: p[3] || '' }; }), notes: '' };
+  }
+
+  /* ---------- AIに送ったもの（文章とファイル）を残す ---------- */
+  function fileOf(mime, name, buf) {
+    return { mime: String(mime || ''), name: String(name || ''), size: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') };
+  }
+  function fromDataUrl(url, name) {
+    const m = /^data:([^;,]+)(?:;[^,]*)?;base64,(.*)$/.exec(String(url || ''));
+    return m ? fileOf(m[1], name, Buffer.from(m[2], 'base64')) : fileOf('', name, Buffer.alloc(0));
+  }
+  function sent(provider, model, kind, text, fileList) {
+    state.aiSent.push({ provider, model: model || '', kind, text: String(text || ''), files: fileList || [], at: Date.now() + (state.clock || 0) });
+  }
+  function recordOpenai(model, messages) {
+    const texts = [], fl = [];
+    (Array.isArray(messages) ? messages : []).forEach(m => {
+      if (typeof m.content === 'string') texts.push(m.content);
+      else if (Array.isArray(m.content)) m.content.forEach(p => {
+        if (p && p.type === 'text') texts.push(String(p.text));
+        else if (p && p.type === 'image_url') fl.push(fromDataUrl(p.image_url && p.image_url.url, ''));
+        else if (p && p.type === 'file') fl.push(fromDataUrl(p.file && p.file.file_data, p.file && p.file.filename));
+      });
+    });
+    sent('openai', model, 'chat', texts.join('\n'), fl);
+  }
+  function recordGemini(model, req) {
+    const texts = [], fl = [];
+    ((req.systemInstruction || {}).parts || []).forEach(p => { if (p && typeof p.text === 'string') texts.push(p.text); });
+    (Array.isArray(req.contents) ? req.contents : []).forEach(c => (c.parts || []).forEach(p => {
+      if (!p) return;
+      if (typeof p.text === 'string') texts.push(p.text);
+      else if (p.inlineData) fl.push(fileOf(p.inlineData.mimeType, '', Buffer.from(String(p.inlineData.data || ''), 'base64')));
+      else if (p.fileData) fl.push({ mime: String(p.fileData.mimeType || ''), name: '', size: 0, sha256: '', uri: p.fileData.fileUri });
+    }));
+    sent('gemini', model, 'chat', texts.join('\n'), fl);
   }
 
   /* ---------- OpenAI ---------- */
@@ -155,6 +215,7 @@ function createFakeAi(state, BlobClass) {
     const req = JSON.parse(o.payload);
     const model = req.model;
     state.aiCalls.push(Object.assign({ _provider: 'openai' }, req));
+    recordOpenai(model, req.messages);
     const f = fault('openai', url, model); if (f) return f;
     const a = openaiAuth(o); if (a) return a;
     if (O_TRANSCRIBE[model]) return oerr(404, 'This is not a chat model and thus not supported in the v1/chat/completions endpoint. Did you mean to use v1/completions?', 'invalid_request_error', null, 'model');
@@ -209,6 +270,7 @@ function createFakeAi(state, BlobClass) {
   function openaiTranscribe(url, o) {
     const p = o.payload || {};
     state.aiCalls.push({ _provider: 'openai', _transcribe: true, model: p.model, fields: Object.keys(p).filter(k => k !== 'file'), prompt: p.prompt });
+    sent('openai', p.model, 'transcribe', p.prompt || '', p.file && typeof p.file.getBytes === 'function' ? [fileOf(p.file.getContentType(), p.file.getName(), Buffer.from(p.file.getBytes().map(b => b & 255)))] : []);
     const f = fault('openai', url, p.model); if (f) return f;
     const a = openaiAuth(o); if (a) return a;
     if (o.contentType) return oerr(400, 'Could not parse multipart form');
@@ -254,6 +316,7 @@ function createFakeAi(state, BlobClass) {
     if (o.contentType !== 'application/json') return gerr(400, 'INVALID_ARGUMENT', 'Invalid JSON payload received.');
     const req = JSON.parse(o.payload);
     state.aiCalls.push(Object.assign({ _provider: 'gemini', _model: id }, req));
+    recordGemini(id, req);
     const f = fault('gemini', url, id); if (f) return f;
     const a = geminiAuth(o, url); if (a) return a;
     let def = G_MODELS[id];
@@ -366,6 +429,7 @@ function createFakeAi(state, BlobClass) {
       const fr = files[up[1]];
       if (!fr || header(o, 'X-Goog-Upload-Command') !== 'upload, finalize' || header(o, 'X-Goog-Upload-Offset') !== '0') return gerr(400, 'INVALID_ARGUMENT', 'bad upload');
       if (!o.payload || o.payload.length !== fr.size) return gerr(400, 'INVALID_ARGUMENT', 'size mismatch');
+      sent('gemini', '', 'upload', '', [fileOf(fr.mime, '', Buffer.from(Array.from(o.payload).map(b => b & 255)))]);
       fr.state = 'PROCESSING';
       fr.polls = 0;
       return resp(200, { file: { name: 'files/' + up[1], uri: 'https://generativelanguage.googleapis.com/v1beta/files/' + up[1], mimeType: fr.mime, sizeBytes: String(fr.size), state: 'PROCESSING' } });

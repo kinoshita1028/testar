@@ -425,15 +425,20 @@ hoiku-ai/
 │  ├─ js_admin.html        … 園の状況・利用記録の確認・アプリの設定
 │  └─ print.html           … 印刷画面
 └─ dev/                    … 手元での確認用（本番には入れません）
-   ├─ gas-mock.js          … SpreadsheetApp などのモック
-   ├─ gas-mock-drive.js    … ドライブ・ドキュメント・Blob・Utilities の「きびしい」モック（本物にないメソッドはエラー）
+   ├─ gas-mock.js          … SpreadsheetApp・ロック・メール・トリガー・キャッシュ・Session などのモック（時計・読み書きの数・途中で止まる保存も再現）
+   ├─ gas-mock-drive.js    … ドライブ・ドキュメント・Blob・Utilities の「きびしい」モック（本物にないメソッドはエラー。共有・OCR・ゴミ箱も再現）
    ├─ gas-api.json         … 本物の Apps Script にあるメソッドの一覧（@types/google-apps-script から作成）
    ├─ tools/gas-whitelist.js … gas-api.json を作り直す道具
-   ├─ fake-ai.js           … OpenAI・Gemini の「きびしい」偽物（モデルごとに受け付けない指定は 400、一覧・Files API・失敗の再現）
-   ├─ seed.js              … 架空の法人・園・職員・記録
-   ├─ server.js            … モックの上で実際の画面を動かすサーバー
-   ├─ test-server.js       … 権限・名前の置き換え・復元・標準項目・利用記録などのテスト
-   └─ e2e.js               … Playwright でスマホ・タブレット・PC の画面を操作して確認
+   ├─ tools/static-checks.js … 静的な確かめ（書き方・部品の目印と版・記録を読む場所など。npm test のはじめに動く）
+   ├─ tools/bump-version.js  … アプリの版（APP_VERSION と部品の最後の行）をそろえて上げる
+   ├─ fake-ai.js           … OpenAI・Gemini の「きびしい」偽物（モデルごとに受け付けない指定は 400、一覧・Files API・失敗の再現、要確認の印つきの下書き）
+   ├─ seed.js              … 架空の法人・園（3つ）・職員・記録（R1〜R8）
+   ├─ server.js            … モックの上で実際の画面を動かすサーバー（/__frame・/__clock・/__state はテスト用）
+   ├─ test-server.js       … サーバーのテスト（このファイルのテストと tests/*.test.js を動かす）
+   ├─ tests/               … 流れ（WS-A〜E）ごとのテスト（approval・access・shares・ai-send・nav・doctypes・ops）と道具（helpers.js）
+   ├─ e2e.js               … Playwright でスマホ・タブレット・PC の画面を操作して確認（e2e/*.js も動かす）
+   ├─ e2e/                 … 流れごとの画面の確認（approval・access・ai-send・nav・doctypes）
+   └─ fixtures/            … 書類ごとの値（doc-types.js）・前の版のデータ（v5-snapshot.json）・写真・録音・PDF・Excel（media.js）
 ```
 
 手元での確認：
@@ -446,7 +451,14 @@ npm test
 ```bash
 npm run dev
 ```
-`npm run dev` のあと http://localhost:8787/exec?as=sensei@example-hoiku.jp を開くと、先生として画面を操作できます（`as=` を encho@ / shunin@ / keiei@ / admin@ に変えると役割が変わります）。別のターミナルで `npm run e2e` を実行すると、画面の自動確認とスクリーンショットが `dev/shots/` に保存されます。
+`npm run dev` のあと http://localhost:8787/exec?as=sensei@example-hoiku.jp を開くと、先生として画面を操作できます（`as=` を encho@ / shunin@ / keiei@ / admin@ に変えると役割が変わります。ほかのテスト用の人は `dev/seed.js` の `USERS`）。別のターミナルで `npm run e2e` を実行すると、画面の自動確認とスクリーンショットが `dev/shots/` に保存されます。
+
+テストの動かし方：
+- `npm test` … 静的な確かめ（`dev/tools/static-checks.js`）のあと、サーバーのテスト（`dev/test-server.js`）。`node dev/test-server.js --only approval,ops` で流れごとのファイルだけ（`main` は test-server.js のテスト）
+- 流れごとのテストは `dev/tests/<名前>.test.js` に足します。どのファイルもお試しデータを入れた直後の状態から始まり、道具（`fullDiary`・`asUser`・`snapshotState`/`restoreState`・`sweepHandlers`・`peekShares`・`aiBodiesSince`・`seedBulk` など）は `dev/tests/helpers.js` にあります
+- 画面の確認は `node dev/e2e.js <出力フォルダ> --only main,nav`（`main` は e2e.js の今までの流れ、ほかは `dev/e2e/<名前>.js`）。どのスクリーンショットも、そのときの幅と 390px で横にはみ出していないかを確かめます。マイク・カメラは偽物の機器です（`--no-fake-media` で止める）
+- 静的な確かめの「決まった場所」（記録を読む場所など）を変えたときは、`node dev/tools/static-checks.js --list` で今の場所を見て、`GUARDS` の一覧を直します。まだ使っていない確かめ（send:・Mask.apply・approvals）は、その流れを取りこむときに `enabled: true` にします
+- 版を上げるときは `node dev/tools/bump-version.js 6.0.1`
 
 モックは、本物の Apps Script にないメソッド（例：`Paragraph.setForegroundColor`）を呼ぶとその場でエラーにします。Apps Script の型定義が新しくなったら、作業用のフォルダで `npm install @types/google-apps-script` してから `node dev/tools/gas-whitelist.js <そのフォルダ>/node_modules/@types/google-apps-script` で一覧を作り直します。
 

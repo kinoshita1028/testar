@@ -1,40 +1,129 @@
 /**
  * 画面の自動確認（Playwright）
- *   node dev/server.js を起動してから  node dev/e2e.js [出力フォルダ]
+ *   node dev/server.js を起動してから  node dev/e2e.js [出力フォルダ] [--only main,nav,…] [--no-fake-media] [--fake-audio <wav>]
+ *
+ *   main          … このファイルの今までの流れ（先生・主任・本部・管理者・同時に直す・部品の欠け）
+ *   dev/e2e/*.js  … 流れ（WS-A〜E）ごとの確認。どれも module.exports = async function (t) { … }。始める前にサーバーをお試しデータの直後に戻す
+ *   --only        … 動かすもの（main・approval・access・ai-send・nav・doctypes をカンマ区切りで）
+ *   マイク・カメラは偽物の機器（Chromium の fake device）。--fake-audio で声の WAV を流せる（なければ dev/fixtures/voice.wav）
+ *
+ * t（流れごとのファイルに渡すもの）
+ *   browser, devices, BASE, OUT, U（職員のメールアドレス）, errors（ここに足すと失敗になる）
+ *   open(who, device) / openFrame(who, device, { mode: 'strict'|'sites', hash, query }) → { ctx, page, frame }
+ *   shot(page, name, { widths }) … スクリーンショット。そのときの幅と 390px で横にはみ出していないかも確かめる（widths で 360 なども）
+ *   nav(page, path), waitIdle(page), noOverflow(page, name, widths), pdfMediaBox(buffer), delayApi(page, action, ms) → 元に戻す関数
+ *   server.state() / server.set({…}) / server.reset() / server.clock({ set|add|reset })（dev/server.js の /__state・/__clock）
+ *   media.grant(ctx) … マイク・カメラを許可する
  */
 'use strict';
 const { chromium, devices } = require('playwright');
 const path = require('path');
 const fs = require('fs');
+const { USERS } = require('./seed');
 
+const argv = process.argv.slice(2);
+const valueOf = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
+const positional = argv.filter((a, i) => !/^--/.test(a) && ['--only', '--fake-audio'].indexOf(argv[i - 1]) < 0);
 const BASE = 'http://localhost:' + (process.env.PORT || 8787);
-const OUT = process.argv[2] || path.join(__dirname, 'shots');
+const OUT = positional[0] || path.join(__dirname, 'shots');
+const ONLY = valueOf('--only') ? valueOf('--only').split(',').map(x => x.trim()).filter(Boolean) : null;
+const FAKE_MEDIA = argv.indexOf('--no-fake-media') < 0;
+const FAKE_AUDIO = valueOf('--fake-audio') || (fs.existsSync(path.join(__dirname, 'fixtures', 'voice.wav')) ? path.join(__dirname, 'fixtures', 'voice.wav') : '');
 fs.mkdirSync(OUT, { recursive: true });
-const U = {
-  admin: 'admin@example-hoiku.jp', hq: 'keiei@example-hoiku.jp', director: 'encho@example-hoiku.jp',
-  leader: 'shunin@example-hoiku.jp', staff: 'sensei@example-hoiku.jp', newbie: 'new@example-hoiku.jp'
-};
+const U = Object.assign({}, USERS, { newbie: 'new@example-hoiku.jp' });
 const errors = [];
 let step = 0;
 
-async function open(browser, who, ctxOpts) {
+async function newContext(browser, who, ctxOpts) {
   const ctx = await browser.newContext(Object.assign({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }, ctxOpts || {}));
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(`[${who}] pageerror: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error') errors.push(`[${who}] console: ${m.text()}`); });
   page.on('dialog', d => d.accept());
+  return { ctx, page };
+}
+async function open(browser, who, ctxOpts) {
+  const { ctx, page } = await newContext(browser, who, ctxOpts);
   await page.goto(`${BASE}/exec?as=${encodeURIComponent(U[who] || who)}`);
   await page.waitForSelector('#view .tile, #view .card, .content .card', { timeout: 15000 });
   return { ctx, page };
 }
-async function shot(page, name) {
+/** Apps Script（strict：2重の iframe）や Google サイト（sites：3重）の中でアプリを開く。frame はアプリの iframe */
+async function openFrame(browser, who, ctxOpts, o) {
+  o = o || {};
+  const { ctx, page } = await newContext(browser, who, ctxOpts);
+  await ctx.addCookies([{ name: 'as', value: encodeURIComponent(U[who] || who), url: BASE }]);
+  const q = new URLSearchParams(Object.assign({ mode: o.mode || 'strict' }, o.query || {}, o.hash ? { hash: o.hash } : {}));
+  await page.goto(`${BASE}/__frame?${q.toString()}`);
+  let frame = null;
+  for (let i = 0; i < 100 && !frame; i++) { frame = page.frame({ name: 'userHtmlFrame' }); if (!frame) await page.waitForTimeout(100); }
+  if (!frame) throw new Error('アプリの iframe が見つからない');
+  await frame.waitForSelector('#view .tile, #view .card, .content .card, #mk-input', { timeout: 15000 });
+  return { ctx, page, frame };
+}
+/** 横にはみ出していないか（幅を変えて確かめ、元の大きさに戻す）→ { 幅: はみ出した px } */
+async function noOverflow(page, name, widths) {
+  widths = widths || [390];
+  const vp = page.viewportSize();
+  const out = {};
+  for (const w of widths) {
+    if (!vp || vp.width !== w) await page.setViewportSize({ width: w, height: vp ? vp.height : 844 });
+    await page.waitForTimeout(150);
+    out[w] = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (out[w] > 1) errors.push(`横にはみ出している（${w}px で ${out[w]}px）: ${name}`);
+  }
+  if (vp && page.viewportSize().width !== vp.width) { await page.setViewportSize(vp); await page.waitForTimeout(150); }
+  return out;
+}
+/**
+ * スクリーンショット。そのときの幅ではみ出していないかと、o.widths（ふだんは 390）の幅でもはみ出していないかを確かめる。
+ * 印刷（print_〜）は紙の幅なので確かめない。o.widths = [] でそのときの幅だけ
+ */
+async function shot(page, name, o) {
+  o = o || {};
   step++;
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (over > 1 && !/^print/.test(name)) errors.push(`横にはみ出している（${over}px）: ${name}`);
   const file = path.join(OUT, String(step).padStart(2, '0') + '_' + name + '.png');
   await page.screenshot({ path: file, fullPage: true });
   console.log('📸', path.basename(file));
+  const widths = o.widths || [390];
+  if (!/^print/.test(name) && widths.length) await noOverflow(page, name, widths);
 }
+/** PDF の中のページ数と用紙の大きさ（MediaBox、pt）。A4 は 595.28 × 841.89 */
+function pdfMediaBox(buf) {
+  const s = Buffer.isBuffer(buf) ? buf.toString('latin1') : String(buf);
+  const pages = (s.match(/\/Type\s*\/Page(?![a-zA-Z])/g) || []).length;
+  const boxes = [];
+  const re = /\/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]/g;
+  let m;
+  while ((m = re.exec(s))) boxes.push([m[1], m[2], m[3], m[4]].map(Number));
+  const isA4 = b => Math.abs((b[2] - b[0]) - 595.28) < 2 && Math.abs((b[3] - b[1]) - 841.89) < 2;
+  return { pages, boxes, a4: boxes.length > 0 && boxes.every(isA4), singleA4: pages === 1 && boxes.length > 0 && boxes.every(isA4) };
+}
+/** その操作（api の action）のサーバーへの呼び出しを ms だけ遅らせる（時間切れの確かめ）。→ 元に戻す関数 */
+async function delayApi(page, action, ms) {
+  const handler = async (route) => {
+    let body = null;
+    try { body = route.request().postDataJSON(); } catch (e) { body = null; }
+    if (body && body.fn === 'api' && body.args && body.args[0] === action) await new Promise(r => setTimeout(r, ms));
+    await route.continue();
+  };
+  await page.route('**/__run', handler);
+  return () => page.unroute('**/__run', handler);
+}
+/** dev/server.js のテスト用の入口 */
+const server = {
+  state: async () => (await fetch(BASE + '/__state')).json(),
+  set: async (o) => {
+    const r = await (await fetch(BASE + '/__state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o || {}) })).json();
+    if (r.error) throw new Error('/__state: ' + r.error);
+    return r;
+  },
+  reset: async () => server.set({ reset: true }),
+  clock: async (q) => (await fetch(BASE + '/__clock' + (q ? '?' + new URLSearchParams(q).toString() : ''))).json()
+};
+const media = { grant: (ctx) => ctx.grantPermissions(['microphone', 'camera'], { origin: BASE }) };
 async function waitIdle(page) {
   await page.waitForFunction(() => document.getElementById('overlay').hidden, null, { timeout: 20000 });
   await page.waitForTimeout(150);
@@ -45,11 +134,10 @@ async function nav(page, label) {
   await waitIdle(page);
 }
 
-(async () => {
-  // 日本語のファイル名でダウンロードできるように（UTF-8 のロケールで起動）
-  const browser = await chromium.launch({ env: Object.assign({}, process.env, { LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' }) });
+/** 今までの流れ（main） */
+async function mainFlow(browser) {
   const phone = devices['iPhone 13'];
-  try {
+  {
     /* 1. 先生（スマホ）：ホーム → 日誌を話して作る → 提出 */
     let { ctx, page } = await open(browser, 'staff', phone);
     await shot(page, 'phone_staff_home');
@@ -533,8 +621,33 @@ async function nav(page, label) {
       if (who === 'staff' && t) errors.push('部品F: 保育者に管理者向けの注意が出た: ' + t);
       await c.close();
     }
-  } catch (e) {
-    errors.push('TEST FAILED: ' + (e.stack || e));
+  }
+}
+
+(async () => {
+  // 日本語のファイル名でダウンロードできるように（UTF-8 のロケールで起動）。マイク・カメラは偽物の機器
+  const args = FAKE_MEDIA ? ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'].concat(FAKE_AUDIO ? ['--use-file-for-fake-audio-capture=' + FAKE_AUDIO] : []) : [];
+  const browser = await chromium.launch({ args, env: Object.assign({}, process.env, { LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' }) });
+  const dir = path.join(__dirname, 'e2e');
+  const files = fs.readdirSync(dir).filter(f => /\.js$/.test(f)).sort().filter(f => !ONLY || ONLY.indexOf(f.replace(/\.js$/, '')) >= 0);
+  if (ONLY) ONLY.filter(n => n !== 'main' && files.indexOf(n + '.js') < 0).forEach(n => errors.push('--only ' + n + '：dev/e2e/' + n + '.js がありません'));
+  const t = {
+    browser, devices, BASE, OUT, U, errors, server, media, FAKE_MEDIA,
+    open: (who, dev) => open(browser, who, dev),
+    openFrame: (who, dev, o) => openFrame(browser, who, dev, o),
+    shot, nav, waitIdle, noOverflow, pdfMediaBox, delayApi
+  };
+  try {
+    if (!ONLY || ONLY.indexOf('main') >= 0) {
+      await server.reset();
+      try { await mainFlow(browser); } catch (e) { errors.push('TEST FAILED: ' + (e.stack || e)); }
+    }
+    for (const f of files) {
+      const name = f.replace(/\.js$/, '');
+      console.log('— e2e/' + f);
+      await server.reset();
+      try { await require(path.join(dir, f))(Object.assign({ name }, t)); } catch (e) { errors.push('[' + name + '] TEST FAILED: ' + (e.stack || e)); }
+    }
   } finally {
     await browser.close();
   }
