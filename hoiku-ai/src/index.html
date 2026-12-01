@@ -23,7 +23,11 @@
 </div></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <div id="live" class="sr-only" aria-live="assertive"></div>
-<script>window.BOOT = <?!= bootJson ?>;</script>
+<script>window.BOOT = <?!= bootJson ?>;
+/* 画面の部品がそろったかを確かめる（各ファイルの最後の行で HOIKU_PARTS に名前が入る） */
+window.HOIKU_NEED = <?!= partsJson ?>; window.HOIKU_PARTS = window.HOIKU_PARTS || []; window.HOIKU_ERRORS = [];
+window.addEventListener('error', function (e) { if (e && e.message && window.HOIKU_ERRORS.length < 5) window.HOIKU_ERRORS.push(String(e.message)); });
+window.hoikuMissingParts = function () { return window.HOIKU_NEED.filter(function (p) { return window.HOIKU_PARTS.indexOf(p) < 0; }); };</script>
 <?!= include_('js_core') ?>
 <?!= include_('js_export') ?>
 <?!= include_('js_home') ?>
@@ -31,6 +35,15 @@
 <?!= include_('js_consult') ?>
 <?!= include_('js_manage') ?>
 <?!= include_('js_admin') ?>
-<script>App.start();</script>
+<script>
+if (typeof App !== 'undefined' && window.HOIKU_PARTS.indexOf('js_core') >= 0) { App.start(); if (App.checkParts) App.checkParts(); }
+else {
+  /* 土台（js_core）が読み込めないときは、飾りなしで伝える */
+  var hoikuBox = document.getElementById('app');
+  hoikuBox.setAttribute('style', 'max-width:560px;margin:40px auto;padding:20px;border:2px solid #3B2A1F;border-radius:16px;background:#FFFDF8;color:#33251B;line-height:1.8;font-family:sans-serif');
+  hoikuBox.textContent = 'アプリの一部が読み込めませんでした（' + window.hoikuMissingParts().join('、') + '）。管理者に、この画面をお知らせください。' +
+    '（管理者の方へ：Apps Script エディタで上のファイル（.html）を開き、配布されたファイルの中身を最初の行から最後の行まで貼り付け直して、デプロイを更新してください）';
+}
+</script>
 </body>
 </html>

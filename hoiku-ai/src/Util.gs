@@ -141,6 +141,86 @@ var Props = {
   del: function (k) { PropertiesService.getScriptProperties().deleteProperty(k); }
 };
 
+/**
+ * 画面の部品（index.html がこの順に読み込むファイル）。
+ * tags：ファイルの中で開いて閉じているはずのタグ。mark：最後の行の目印（HOIKU_PARTS.push('名前')）があるはずのもの
+ */
+var APP_PARTS = [
+  { name: 'styles', tags: ['style'] },
+  { name: 'sprite', tags: ['svg'] },
+  { name: 'js_core', tags: ['script'], mark: true },
+  { name: 'js_export', tags: ['style', 'script'], mark: true },
+  { name: 'js_home', tags: ['script'], mark: true },
+  { name: 'js_editor', tags: ['script'], mark: true },
+  { name: 'js_consult', tags: ['script'], mark: true },
+  { name: 'js_manage', tags: ['script'], mark: true },
+  { name: 'js_admin', tags: ['script'], mark: true }
+];
+
+/**
+ * 画面の部品を読み込む・確かめる。
+ * Apps Script エディタへの貼り付けで最後の行（</script> など）が欠けると、ブラウザは次のファイルまで
+ * ひと続きのスクリプトとして読んでしまい、関係のない画面まで動かなくなります。開く前に確かめて、どのファイルかを伝えます。
+ */
+var Parts = (function () {
+  var cache = {};
+  function reset() { cache = {}; }
+  function read(name) {
+    if (!Object.prototype.hasOwnProperty.call(cache, name)) cache[name] = HtmlService.createHtmlOutputFromFile(name).getContent();
+    return cache[name];
+  }
+  function count(text, word) {
+    var n = 0, i = text.indexOf(word);
+    while (i >= 0) { n++; i = text.indexOf(word, i + word.length); }
+    return n;
+  }
+  function markOf(name) { return "(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('" + name + "');"; }
+  /** 1つのファイルの問題（なければ空文字） */
+  function problemOf(part) {
+    var text;
+    try { text = String(read(part.name) || ''); } catch (e) {
+      return 'ファイルがありません（Apps Script に「' + part.name + '」という名前の HTML ファイルを作ってください。名前に .html は付けません）';
+    }
+    var low = text.toLowerCase();
+    for (var i = 0; i < part.tags.length; i++) {
+      var t = part.tags[i], open = count(low, '<' + t), close = count(low, '</' + t + '>');
+      if (!open) return '中身が入っていないか、ちがうファイルの中身になっています（<' + t + '> がありません）';
+      if (close < open || low.lastIndexOf('</' + t + '>') < low.lastIndexOf('<' + t)) {
+        return '最後まで入っていません（最後の </' + t + '> がありません）';
+      }
+    }
+    if (part.mark) {
+      var marks = count(text, markOf(part.name));
+      if (marks > 1) return '中身が2回以上貼り付けられています';
+      if (!marks) return '最後まで入っていないか、ちがうファイル・前の版の中身になっています（最後の行の近くに「' + markOf(part.name) + '」がありません）';
+    }
+    return '';
+  }
+  /** すべての部品を確かめて、問題のあるものを返す */
+  function check() {
+    var bad = [];
+    APP_PARTS.forEach(function (p) {
+      var why = problemOf(p);
+      if (why) bad.push({ name: p.name, problem: why });
+    });
+    return bad;
+  }
+  /** 画面に出すエラー */
+  function error(bad) {
+    var e = new AppError('アプリのファイルが正しく入っていません。\n' + bad.map(function (b) {
+      return '・' + b.name + '.html … ' + b.problem;
+    }).join('\n'), 'PARTS');
+    e.lead = 'アプリのファイルが正しく入っていません。';
+    e.items = bad.map(function (b) { return { head: b.name + '.html', text: b.problem }; });
+    e.hint = 'Apps Script エディタで上のファイルを開き、配布されたファイルの中身を最初の行から最後の行まで、すべて選んで貼り付け直してください。' +
+      'そのあと「デプロイ」→「デプロイを管理」→ 編集（鉛筆）→ バージョン「新バージョン」→「デプロイ」で更新します。';
+    return e;
+  }
+  /** ブラウザ側で確かめる部品（スクリプトの入ったもの） */
+  function scriptNames() { return APP_PARTS.filter(function (p) { return p.mark; }).map(function (p) { return p.name; }); }
+  return { reset: reset, read: read, check: check, error: error, scriptNames: scriptNames, problemOf: problemOf };
+})();
+
 function include_(name) {
-  return HtmlService.createHtmlOutputFromFile(name).getContent();
+  return Parts.read(name);
 }

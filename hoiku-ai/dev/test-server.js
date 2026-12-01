@@ -1381,5 +1381,62 @@ test('同時に保存：ロックを外す前に書き込みを確定させる�
   } finally { S.flush = orig; }
 });
 
+test('画面の部品：配布するファイルはそのまま通り、どのファイルにも最後の行の目印が1つずつある', () => {
+  const fs = require('fs'), path = require('path');
+  g.state.htmlOverride = {};
+  g.as(USERS.admin);
+  const html = g.call('doGet', { parameter: {} }).getContent();
+  assert(/window\.BOOT = /.test(html) && !/アプリのファイルが正しく入っていません/.test(html), '配布するファイルなのにエラーになった');
+  assert(/window\.HOIKU_NEED = \["js_core","js_export","js_home","js_editor","js_consult","js_manage","js_admin"\]/.test(html), '確かめる部品の一覧が入っていない');
+  g.context.APP_PARTS.forEach(p => {
+    const text = fs.readFileSync(path.join(__dirname, '..', 'src', p.name + '.html'), 'utf8');
+    assert.strictEqual(g.context.Parts.problemOf(p), '', p.name + ' が確かめで引っかかる');
+    if (p.mark) {
+      assert.strictEqual(text.split("(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('" + p.name + "');").length - 1, 1, p.name + ' の目印が1つでない');
+      assert(/\n<\/script>\n?$/.test(text), p.name + ' の最後の行が </script> でない');
+    }
+  });
+  // index.html が読み込む部品と、確かめる部品の一覧が同じ
+  const idx = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8');
+  const inc = [...idx.matchAll(/include_\('([^']+)'\)/g)].map(m => m[1]);
+  assert.deepStrictEqual(inc, JSON.parse(JSON.stringify(g.context.APP_PARTS.map(p => p.name))), 'index.html の読み込みと APP_PARTS がずれている');
+});
+
+test('画面の部品：貼り付けで最後の行が欠けた・ない・2回・ちがう中身・前の版のときは、開く前にファイル名と直し方を出す', () => {
+  const fs = require('fs'), path = require('path');
+  const src = n => fs.readFileSync(path.join(__dirname, '..', 'src', n + '.html'), 'utf8');
+  // 画面の文字だけにして確かめる（ファイル名と理由のあいだのタグは「 … 」に置きかえる）
+  const open = () => { g.as(USERS.staff); return g.call('doGet', { parameter: {} }).getContent().replace(/<\/b><br>/g, ' … ').replace(/<(?!\/?script)[^>]+>/g, ''); };
+  const consult = src('js_consult');
+  try {
+    // 最後の </script> が欠けた（ほかの画面まで動かなくなる、いちばん起きやすい貼り付けミス）
+    g.state.htmlOverride = { js_consult: consult.replace(/<\/script>\s*$/, '') };
+    let html = open();
+    assert(/アプリのファイルが正しく入っていません/.test(html) && /js_consult\.html … 最後まで入っていません（最後の &lt;\/script&gt; がありません）/.test(html), html.slice(-900));
+    assert(/最初の行から最後の行まで/.test(html) && /新バージョン/.test(html), '直し方が出ていない');
+    assert(!/window\.BOOT = /.test(html), 'こわれたまま画面を開いてしまった');
+    // 途中までしか入っていない
+    g.state.htmlOverride = { js_consult: consult.slice(0, Math.floor(consult.length / 2)) };
+    assert(/js_consult\.html … 最後まで入っていません/.test(open()));
+    // ファイルがない
+    g.state.htmlOverride = { js_manage: null };
+    assert(/js_manage\.html … ファイルがありません/.test(open()));
+    // 2回貼り付けた
+    g.state.htmlOverride = { js_consult: consult + '\n' + consult };
+    assert(/js_consult\.html … 中身が2回以上貼り付けられています/.test(open()));
+    // ちがうファイルの中身・前の版（目印がない）
+    g.state.htmlOverride = { js_consult: src('js_manage') };
+    assert(/js_consult\.html … 最後まで入っていないか、ちがうファイル・前の版の中身/.test(open()));
+    // 2つ同時：両方の名前が出る
+    g.state.htmlOverride = { js_consult: consult.replace(/<\/script>\s*$/, ''), styles: src('styles').replace(/<\/style>\s*$/, '') };
+    html = open();
+    assert(/styles\.html … 最後まで入っていません（最後の &lt;\/style&gt; がありません）/.test(html) && /js_consult\.html/.test(html));
+    // Apps Script の新規 HTML ファイルのひな形の中に貼っても、最後まで入っていれば開ける
+    g.state.htmlOverride = { js_consult: '<!DOCTYPE html>\n<html>\n  <head>\n    <base target="_top">\n  </head>\n  <body>\n' + consult + '\n  </body>\n</html>\n' };
+    assert(/window\.BOOT = /.test(open()), 'ひな形の中に貼っただけで止めてしまう');
+  } finally { g.state.htmlOverride = {}; }
+  assert(/window\.BOOT = /.test(open()), '元に戻したのに開けない');
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
 void log;

@@ -329,4 +329,6 @@ route('/help', '使い方', async (el) => {
   el.innerHTML = sections.map(s => `<div class="card help-card"><h2>${icon(s[1])}${esc(s[0])}</h2><div class="small" style="line-height:1.9">${s[2]}</div></div>`).join('') +
     `<p class="tiny" style="text-align:center;margin-top:16px">${esc(S.boot.app.name)} ${esc(S.boot.app.version)}</p>`;
 });
+/* この行までが js_home。この行が読み込まれたら「部品がそろった」と数えます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_home');
 </script>

@@ -424,6 +424,58 @@ async function nav(page, label) {
     await waitIdle(page);
     await shot(page, 'phone_register_done');
     await ctx.close();
+
+    /* 6. 画面の部品が欠けたとき（Apps Script への貼り付けで最後の行が欠けたなど）：黙ってホームに戻らず、ファイル名を伝える */
+    const broken = async (who, change, dev) => {
+      const c = await browser.newContext(Object.assign({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }, dev || {}));
+      await c.addCookies([{ name: 'as', value: encodeURIComponent(U[who]), url: BASE }]);
+      await c.route(/\/exec(\?.*)?$/, async r => {
+        const res = await r.fetch();
+        const body = change(await res.text());
+        await r.fulfill({ response: res, body });
+      });
+      const pg = await c.newPage();
+      const pageErrors = [];
+      pg.on('pageerror', e => pageErrors.push(e.message));
+      await pg.goto(`${BASE}/exec`);
+      await pg.waitForTimeout(1200);
+      return { c, pg, pageErrors };
+    };
+    // A. js_consult だけが動かない（同じ名前の宣言がある）→ 管理者には、ファイル名と直し方
+    {
+      const { c, pg, pageErrors } = await broken('admin', b => b.replace('/* ===== AIに相談（続けてやり取りできる） ===== */', '/* ===== AIに相談（続けてやり取りできる） ===== */\nconst S = 1;'), phone);
+      if (!pageErrors.some(m => /already been declared/.test(m))) errors.push('部品A: こわしたつもりがエラーにならない: ' + pageErrors.join(' / '));
+      const t = await pg.locator('.modal').innerText().catch(() => '');
+      if (!/アプリの一部が読み込めませんでした/.test(t) || !/js_consult\.html/.test(t) || !/最初の行から最後の行まで/.test(t) || !/already been declared/.test(t)) errors.push('部品A: 管理者への知らせが足りない: ' + t);
+      if (/js_manage/.test(t)) errors.push('部品A: 動いている js_manage まで欠けていると出た');
+      await shot(pg, 'phone_parts_missing_alert');
+      await pg.keyboard.press('Escape');
+      await pg.locator('.modal [data-i]').first().click().catch(() => {});
+      await pg.evaluate(() => go('/consult', { force: true }));
+      await pg.waitForTimeout(400);
+      const v = await pg.locator('#view').innerText();
+      if (!/この画面を開けませんでした/.test(v) || !/AIに相談/.test(v)) errors.push('部品A: 開けない画面で理由が出ずに別の画面になった: ' + v.slice(0, 120));
+      await shot(pg, 'phone_parts_missing_page');
+      await pg.evaluate(() => go('/templates', { force: true }));
+      await pg.waitForTimeout(600);
+      if ((await pg.locator('#page-title').innerText()) !== '書式の登録') errors.push('部品A: 動いている画面（書式の登録）まで開けない');
+      await c.close();
+    }
+    // B. js_consult の最後の </script> が欠けた → js_consult と js_manage の両方が止まる。保育者には「管理者に知らせて」
+    {
+      const { c, pg } = await broken('staff', b => b.replace("push('js_consult');\n</script>", "push('js_consult');\n"));
+      const t = await pg.locator('.modal').innerText().catch(() => '');
+      if (!/js_consult\.html/.test(t) || !/js_manage\.html/.test(t) || !/管理者に/.test(t)) errors.push('部品B: 2つの部品が欠けたことが伝わらない: ' + t);
+      if (/最初の行から最後の行まで/.test(t)) errors.push('部品B: 保育者に管理者向けの直し方が出た');
+      await c.close();
+    }
+    // C. 土台（js_core）が動かない → 飾りなしでも、ファイル名を伝える
+    {
+      const { c, pg } = await broken('admin', b => b.replace("'use strict';\nconst S = {", "'use strict';\nconst App = 1;\nconst S = {"));
+      const t = await pg.locator('#app').innerText().catch(() => '');
+      if (!/アプリの一部が読み込めませんでした（js_core/.test(t)) errors.push('部品C: 土台が動かないときの知らせが出ない: ' + t);
+      await c.close();
+    }
   } catch (e) {
     errors.push('TEST FAILED: ' + (e.stack || e));
   } finally {

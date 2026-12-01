@@ -157,7 +157,16 @@ function createGas(opts) {
   const ScriptApp = { getService: () => ({ getUrl: () => state.urlBase }), getOAuthToken: () => 'mock-token' };
 
   /* ---------- HtmlService（テンプレートの <?= ?> を処理） ---------- */
-  function readHtml(name) { return fs.readFileSync(path.join(SRC, name + '.html'), 'utf8'); }
+  // state.htmlOverride[名前] に文字を入れると、その HTML ファイルの中身を差しかえる（null はファイルがない扱い）。貼り付けミスの再現用
+  function readHtml(name) {
+    const ov = state.htmlOverride || {};
+    if (Object.prototype.hasOwnProperty.call(ov, name)) {
+      if (ov[name] === null) throw new Error('No HTML file named ' + name + ' was found.');
+      return ov[name];
+    }
+    if (!fs.existsSync(path.join(SRC, name + '.html'))) throw new Error('No HTML file named ' + name + ' was found.');
+    return fs.readFileSync(path.join(SRC, name + '.html'), 'utf8');
+  }
   class HtmlOutput {
     constructor(html) { this.html = html; this.title = ''; }
     getContent() { return this.html; }

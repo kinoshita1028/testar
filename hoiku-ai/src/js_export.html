@@ -262,4 +262,6 @@ const Out = {
     };
   }
 };
+/* この行までが js_export。この行が読み込まれたら「部品がそろった」と数えます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_export');
 </script>

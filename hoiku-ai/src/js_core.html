@@ -692,7 +692,12 @@ function back() {
   go('/');
 }
 async function render(path) {
-  const m = match(path) || match('/');
+  let m = match(path);
+  if (!m) {
+    // 画面の部品が欠けているときは、黙ってホームに戻らずに理由を伝える（部品がそろっていれば、古いリンクなのでホームへ）
+    const miss = App.missingParts();
+    m = miss.length ? { r: { pattern: path, title: '開けませんでした', view: async (el) => { el.innerHTML = App.partsCard(miss); } }, params: {} } : match('/');
+  }
   S.route = path; S.params = m.params;
   S.stack = S.stack || [];
   if (S.stack[S.stack.length - 1] !== path) S.stack.push(path);
@@ -868,6 +873,36 @@ const App = {
     if (window.google && google.script && google.script.url) google.script.url.getLocation(loc => startAt(loc.hash));
     else startAt('/');
   },
+  /** 読み込めなかった画面の部品（ファイル名） */
+  missingParts() {
+    try { return typeof window.hoikuMissingParts === 'function' ? window.hoikuMissingParts() : []; } catch (e) { return []; }
+  },
+  /** 部品が欠けているときの説明（管理者には直し方まで） */
+  partsHelp(miss) {
+    const files = miss.map(p => `<b>${esc(p)}.html</b>`).join('・');
+    const errs = (window.HOIKU_ERRORS || []).slice(0, 3);
+    const admin = can('settings');
+    return `<p style="margin-top:0">アプリのファイル ${files} がうまく読み込めなかったため、この部分の画面（${esc(App.partsPages(miss))}）が開けません。</p>` +
+      (admin
+        ? `<p>Apps Script エディタで ${files} を開き、配布されたファイルの中身を<b>最初の行から最後の行まで</b>すべて選んで貼り付け直してください（最後の行は <code>&lt;/script&gt;</code> です）。そのあと「デプロイを管理」→ 編集 →「新バージョン」で更新します。</p>` +
+          (errs.length ? `<p class="small muted">ブラウザのエラー：${errs.map(esc).join(' ／ ')}</p>` : '')
+        : '<p>管理者に、この画面のファイル名をお知らせください。</p>');
+  },
+  /** 部品ごとの、使えなくなる画面の名前 */
+  partsPages(miss) {
+    const pages = { js_export: '印刷・保存', js_home: 'ホーム・記録をさがす・確認', js_editor: '書類をつくる', js_consult: 'AIに相談', js_manage: '書式の登録・クラスと職員・園の資料', js_admin: '園の状況・利用記録・設定' };
+    return miss.map(p => pages[p] || p).join('、');
+  },
+  partsCard(miss) {
+    return `<div class="card"><h2>${icon('alert')}この画面を開けませんでした</h2>${App.partsHelp(miss)}<button class="btn" onclick="go('/')">ホームに戻る</button></div>`;
+  },
+  /** 起動したときに部品がそろっているかを確かめ、欠けていれば知らせる */
+  checkParts() {
+    const miss = App.missingParts();
+    if (!miss.length) return;
+    console.error('ほいくAI: 読み込めなかった画面の部品: ' + miss.join(', '), window.HOIKU_ERRORS || []);
+    UI.alert('アプリの一部が読み込めませんでした', App.partsHelp(miss));
+  },
   /** 季節・時間帯・クラスの動物・きせかえ（見た目だけ。保存できない環境でも動く） */
   decorate() {
     const R = document.documentElement, now = new Date(), H = now.getHours(), M = now.getMonth() + 1, D = now.getDate();
@@ -949,4 +984,6 @@ const Register = {
     };
   }
 };
+/* この行までが js_core。この行が読み込まれたら「部品がそろった」と数えます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core');
 </script>

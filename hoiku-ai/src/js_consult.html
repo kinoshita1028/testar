@@ -153,4 +153,6 @@ route('/consult/:id', 'AIに相談', async (el, p) => {
     try { await run('consult.delete', { id: thread.id }, '削除しています…'); UI.toast('削除しました。'); go('/consult'); } catch (e) { showError(e); }
   };
 });
+/* この行までが js_consult。この行が読み込まれたら「部品がそろった」と数えます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_consult');
 </script>

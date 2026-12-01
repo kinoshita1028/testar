@@ -410,4 +410,6 @@ function aiSettingsBind(el, s) {
     } catch (e) { showError(e); }
   };
 }
+/* この行までが js_admin。この行が読み込まれたら「部品がそろった」と数えます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_admin');
 </script>
