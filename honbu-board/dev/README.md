@@ -40,7 +40,7 @@ node dev/server.js --seed
 
 | ペルソナ | URL |
 |---|---|
-| 本部管理者 | `/?as=tjn.n.kinoshita@gmail.com`（`as` を省略したときの既定） |
+| 本部管理者 | `/?as=jimu1@shinjinsha.jp`（`as` を省略したときの既定） |
 | 各園長 | `/?as=director-n01@shinjinsha.jp` 〜 `director-n10@…` |
 | 未登録ユーザー | `/?as=guest@shinjinsha.jp` |
 | メールを取得できない人 | `/?as=` （空） |

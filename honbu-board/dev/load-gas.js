@@ -3,7 +3,7 @@
  * トップレベルの関数を呼び出せるオブジェクトにする（Node とブラウザの両方で動く）。
  *
  *   const project = GasLoader.loadGasProject(env, sourceText, { fileName: 'コード.gs' });
- *   env.setActiveUser('tjn.n.kinoshita@gmail.com');
+ *   env.setActiveUser('jimu1@shinjinsha.jp');
  *   const snap = project.getBootstrap();
  *
  * 本物の GAS と同じく「呼び出し 1 回 = 実行 1 回」：既定（isolate: true）では呼び出しのたびに
@@ -193,7 +193,7 @@
    * 開発用の「世界」の準備（dev/server.js と demo で共通）
    * =================================================================== */
 
-  var DEV_ADMIN = 'tjn.n.kinoshita@gmail.com';
+  var DEV_ADMIN = 'jimu1@shinjinsha.jp';
   var DEV_GUEST = 'guest@shinjinsha.jp';
 
   function directorEmail(nurseryId) {
