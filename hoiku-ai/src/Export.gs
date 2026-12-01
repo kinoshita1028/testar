@@ -331,7 +331,7 @@ var Exporter = (function () {
     var file = DriveApp.getFileById(doc.getId());
     moveToFolder(file, folder);
     Shares.grant(doc.getId(), ctx.email, 'writer', { kind: 'doc', recordId: rec.id, facilityId: rec.facilityId, reason: 'ドキュメントに書き出し' });
-    Db.update('records', rec.id, { docUrl: doc.getUrl() });
+    Records.mutate(rec.id, ctx, function (r, tx) { tx.saveRecord({ docUrl: doc.getUrl() }); });   // 記録に書くのは mutate だけ（WS-A）
     Logs.op(ctx, 'ドキュメントに書き出し', rec.id, rec.title, rec.facilityId);
     return { url: doc.getUrl(), name: file.getName(), place: placeOf(rec) };
   }
@@ -350,7 +350,7 @@ var Exporter = (function () {
     var meta = { kind: 'archive', recordId: rec.id, facilityId: rec.facilityId, reason: auto ? 'PDFを自動で保管' : 'PDFで保管' };
     Shares.grant(file.getId(), ctx.email, 'reader', meta);
     if (auto && rec.createdBy && rec.createdBy !== ctx.email) Shares.grant(file.getId(), rec.createdBy, 'reader', meta);
-    Db.update('records', rec.id, { pdfUrl: file.getUrl() });
+    Records.mutate(rec.id, ctx, function (r, tx) { tx.saveRecord({ pdfUrl: file.getUrl() }); });   // 記録に書くのは mutate だけ（WS-A）
     Logs.op(ctx, auto ? 'PDFを自動で保管' : 'PDFで保管', rec.id, rec.title + '（' + file.getName() + '）', rec.facilityId);
     return { url: file.getUrl(), name: file.getName(), place: placeOf(rec) };
   }

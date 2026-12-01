@@ -71,7 +71,11 @@ test('閲覧の範囲：ほかの園の記録は開けない・一覧に出な�
 test('役割：保育者は確認・利用記録・設定を使えない', () => {
   g.as(USERS.staff);
   const r = g.api('records.list', { status: 'submitted' }).items[0];
-  throwsCode(() => g.api('records.status', { id: r.id, action: 'approve' }), 'FORBIDDEN');
+  // v6：自分の書類なら SELF_APPROVE（どちらにしても確認はできない）
+  assert(['FORBIDDEN', 'SELF_APPROVE'].indexOf(tryCode(() => g.api('records.status', { id: r.id, action: 'approve', version: r.version }))) >= 0);
+  g.as(USERS.staffAll);
+  throwsCode(() => g.api('records.status', { id: r.id, action: 'approve', version: r.version }), 'FORBIDDEN');
+  g.as(USERS.staff);
   throwsCode(() => g.api('audit.search', {}), 'FORBIDDEN');
   throwsCode(() => g.api('settings.get', {}), 'FORBIDDEN');
   throwsCode(() => g.api('templates.save', { template: { docType: 'diary', facilityId: f1, name: 'x' } }), 'FORBIDDEN');
@@ -163,7 +167,7 @@ test('提出 → 確認（全部の項目を書いた日誌）', () => {
   const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-03', children: 'a', activities: 'b' }) });
   assert.strictEqual(r.status, 'submitted');
   g.as(USERS.director);
-  const ap = g.api('records.status', { id: r.id, action: 'approve', comment: 'OK' });
+  const ap = g.api('records.status', { id: r.id, action: 'approve', version: r.version, comment: 'OK' });
   assert.strictEqual(ap.status, 'approved');
 });
 
@@ -188,8 +192,8 @@ test('差し戻しには理由が必要', () => {
   g.as(USERS.staff);
   const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-04', children: 'a' }) });
   g.as(USERS.leader);
-  assert.throws(() => g.api('records.status', { id: r.id, action: 'return', comment: '' }));
-  const rt = g.api('records.status', { id: r.id, action: 'return', comment: '健康の欄を書いてください' });
+  assert.throws(() => g.api('records.status', { id: r.id, action: 'return', version: r.version, comment: '' }));
+  const rt = g.api('records.status', { id: r.id, action: 'return', version: r.version, comment: '健康の欄を書いてください' });
   assert.strictEqual(rt.status, 'returned');
 });
 
@@ -198,7 +202,8 @@ test('ヒヤリハットの提出で園長・主任にメールが届く', () =>
   g.as(USERS.staff);
   g.api('records.save', { docType: 'incident', facilityId: f1, submit: true, content: fullContent('incident', { occurredAt: '2026-11-30T09:00', place: '保育室', category: 'その他', situation: 'x' }) });
   const m = g.state.mails.slice(before);
-  assert(m.length === 1 && /encho|shunin/.test(m[0].to), 'メールが送られていない');
+  // v6：確認の流れ（ヒヤリハットは園長）に合わせて、確認する人に1人1通（作った保育者には送らない）
+  assert(m.length >= 1 && m.every(x => /encho|shunin/.test(x.to)) && !m.some(x => /sensei/.test(x.to)), 'メールが送られていない: ' + JSON.stringify(m.map(x => x.to)));
 });
 
 test('園の状況：本部は全園、ヒヤリハットの集計が出る', () => {
@@ -881,7 +886,7 @@ test('自動保管：確認済みでPDFを保管、失敗したら記録して�
   g.as(USERS.staff);
   const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-12-04', children: 'a' }) });
   g.as(USERS.director);
-  const ok = g.api('records.status', { id: r.id, action: 'approve' });
+  const ok = g.api('records.status', { id: r.id, action: 'approve', version: r.version });
   assert(ok.autoPdf && ok.autoPdf.ok && ok.hasPdf, '自動保管されていない');
   assert.deepStrictEqual(sharedWith(ok.autoPdf.url, USERS.director), ['reader'], '自動保管のPDFが確認した人に共有されていない');
   assert.deepStrictEqual(sharedWith(ok.autoPdf.url, USERS.staff), ['reader'], '自動保管のPDFが作った人に共有されていない');
@@ -895,7 +900,7 @@ test('自動保管：確認済みでPDFを保管、失敗したら記録して�
   DA.create = () => { throw new Error('ドライブの容量がいっぱいです'); };
   let ng;
   g.as(USERS.director);
-  try { ng = g.api('records.status', { id: r2.id, action: 'approve' }); } finally { DA.create = orig; }
+  try { ng = g.api('records.status', { id: r2.id, action: 'approve', version: r2.version }); } finally { DA.create = orig; }
   assert.strictEqual(ng.status, 'approved', '確認が止まった');
   assert(ng.autoPdf && ng.autoPdf.ok === false && !ng.hasPdf);
   g.as(USERS.admin);
@@ -1001,9 +1006,13 @@ test('同時に保存：確認・提出など状態の変更は「内容の版�
   const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-21', children: 'a', activities: 'b' }) });
   const v = r.version;
   g.as(USERS.director);
-  const ap = g.api('records.status', { id: r.id, action: 'approve' });
+  const ap = g.api('records.status', { id: r.id, action: 'approve', version: v });
   assert.strictEqual(ap.version, v);
   g.as(USERS.staff);
+  // v6：確認済みは、理由を書いて「直す」で開き直してから（開き直しも内容の版は進めない）
+  const re = g.api('records.reopen', { id: r.id, reason: '書きまちがいを直す', mode: 'creator' }).record;
+  assert.strictEqual(re.status, 'draft');
+  assert.strictEqual(re.version, v);
   const ed = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: v, content: Object.assign({}, r.content, { children: '直した' }) });
   assert(!ed.conflict);
   assert.strictEqual(ed.id, r.id);
@@ -1649,46 +1658,47 @@ test('確認：管理者は「確認できる園」の指名がなければ確�
   assert.strictEqual(g.api('boot', {}).user.can.approve, false);
   assert.strictEqual(g.api('records.get', { id: r.id }).canApprove, false);
   assert(!g.api('records.review', {}).items.some(x => x.id === r.id));
-  throwsCode(() => g.api('records.status', { id: r.id, action: 'approve' }), 'FORBIDDEN');
+  throwsCode(() => g.api('records.status', { id: r.id, action: 'approve', version: r.version }), 'FORBIDDEN');
   g.as(USERS.leader);
   assert.strictEqual(g.api('boot', {}).user.can.approve, true);
-  // 本部・管理者は approveScope で指名された園だけ代理で確認できる
+  // 本部・管理者は approveScope で指名された園だけ代理で確認できる。代理は、その園に確認できる主任・園長がいないときだけ（spec 1.1-2 の 4）
+  const r5 = g.context.Db.get('records', S.R.R5);
   g.context.Db.update('users', USERS.admin, { approveScope: f2 });
   try {
     g.as(USERS.admin);
     assert.strictEqual(g.api('boot', {}).user.can.approve, true);
     assert.strictEqual(g.api('records.get', { id: r.id }).canApprove, false, '指名されていない園の書類を確認できる');
+    assert(g.api('records.review', {}).items.some(x => x.id === r5.id), 'f2 の日誌（主任・園長のいない園）が確認待ちに出ない');
+    assert.strictEqual(g.api('records.status', { id: r5.id, action: 'approve', version: r5.version }).status, 'approved');
     g.context.Db.update('users', USERS.admin, { approveScope: f1 });
-    assert(g.api('records.review', {}).items.some(x => x.id === r.id));
-    assert.strictEqual(g.api('records.status', { id: r.id, action: 'approve' }).status, 'approved');
+    assert.strictEqual(g.api('records.get', { id: r.id }).canApprove, false, '主任・園長のいる園で、代理が確認できる');
   } finally { g.context.Db.update('users', USERS.admin, { approveScope: '' }); }
 });
 
-test('提出中・確認済みを直したとき：管理者は今までどおり状態のまま。保育者・本部（指名なし）は「下書き」に戻る（WS-A が置きかえるまで）', () => {
+test('提出中・確認済みを直したとき（spec 1.1）：提出中は状態のまま版だけ上がる。確認済みは直せない（REOPEN_REQUIRED・管理者でも）', () => {
   g.as(USERS.staff);
   const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-05' }) });
   const edit = (who, base, text) => { g.as(who); return g.api('records.save', { id: r.id, docType: 'diary', baseVersion: base.version, content: Object.assign({}, base.content, { children: text }) }); };
-  // 管理者が提出中を直す → 提出中のまま（v6 で管理者は確認しなくなったが、直したときの動きは変えない）
+  // 管理者・乳児主任が提出中を直す → 提出中のまま、版だけ上がる（前の版への確認は数えなくなる）
   const a = edit(USERS.admin, r, '管理者が直した');
   assert.strictEqual(a.status, 'submitted');
   assert.strictEqual(a.reopened, false);
-  // 本部（確認できる園の指名なし）が直す → 下書きに戻る（前の版と同じ）
-  const h = edit(USERS.hq, a, '本部が直した');
-  assert.strictEqual(h.status, 'draft');
-  assert.strictEqual(h.reopened, true);
-  // 主任が確認したあとに管理者が直す → 確認済みのまま
-  g.as(USERS.staff);
-  g.api('records.status', { id: r.id, action: 'submit' });
+  assert.strictEqual(a.version, r.version + 1);
+  const l2 = edit(USERS.leader2, a, '乳児主任が直した');
+  assert.strictEqual(l2.status, 'submitted');
+  assert.strictEqual(l2.version, a.version + 1);
+  // 古い版のまま確認しようとすると CHANGED。開いた版なら確認できる
   g.as(USERS.leader);
-  const ok = g.api('records.status', { id: r.id, action: 'approve' });
+  throwsCode(() => g.api('records.status', { id: r.id, action: 'approve', version: a.version }), 'CHANGED');
+  const ok = g.api('records.status', { id: r.id, action: 'approve', version: l2.version });
   assert.strictEqual(ok.status, 'approved');
-  const a2 = edit(USERS.admin, ok, '確認のあとに管理者が直した');
-  assert.strictEqual(a2.status, 'approved');
-  assert.strictEqual(a2.reopened, false);
-  // 保育者が直す → 下書きに戻る
-  const s2 = edit(USERS.staff, a2, '確認のあとに保育者が直した');
-  assert.strictEqual(s2.status, 'draft');
-  assert.strictEqual(s2.reopened, true);
+  // 確認済みは、管理者でも保育者でも、そのままでは直せない
+  throwsCode(() => edit(USERS.admin, ok, '確認のあとに管理者が直した'), 'REOPEN_REQUIRED');
+  const e = throwsCode(() => edit(USERS.staff, ok, '確認のあとに保育者が直した'), 'REOPEN_REQUIRED');
+  assert.strictEqual(e.detail.reopenBy, 'creator');
+  assert(/主任/.test(e.detail.approvedByName), JSON.stringify(e.detail));
+  g.as(USERS.staff);
+  assert.strictEqual(g.api('records.get', { id: r.id }).content.children, '乳児主任が直した');
 });
 
 test('再確認待ち：確認待ちと同じに、確認の一覧・件数・園の状況に入る', () => {
@@ -1707,7 +1717,7 @@ test('再確認待ち：確認待ちと同じに、確認の一覧・件数・�
   g.as(USERS.director);
   assert.strictEqual(g.api('dash.overview', {}).facilities.find(f => f.id === f1).waiting, waitBefore, '園の状況の確認待ちに入らない');
   g.as(USERS.leader);
-  assert.strictEqual(g.api('records.status', { id: r.id, action: 'approve' }).status, 'approved');
+  assert.strictEqual(g.api('records.status', { id: r.id, action: 'approve', version: r.version }).status, 'approved');
 });
 
 test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中身のないものは「まだ使えません」', () => {
@@ -1719,7 +1729,7 @@ test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中�
     'jobs.status', 'feedback.add', 'feedback.list', 'dash.trial'];
   p0.forEach(a => assert(names.includes(a), a + ' が登録されていない'));
   g.as(USERS.admin);
-  ['records.reopen', 'records.check', 'records.alert', 'records.version', 'handover.list', 'handover.add', 'handover.delete', 'master.transition',
+  ['records.version', 'handover.list', 'handover.add', 'handover.delete', 'master.transition',
     'access.preview', 'shares.list', 'shares.revoke', 'shares.step', 'shares.scan', 'jobs.install', 'jobs.uninstall', 'jobs.status',
     'feedback.add', 'feedback.list', 'dash.trial'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
   assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' }), {});

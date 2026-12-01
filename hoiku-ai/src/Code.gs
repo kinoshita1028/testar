@@ -633,7 +633,7 @@ var AppSettings = (function () {
       { key: 'users', label: '職員を登録する（園長・主任・保育者）', done: users.length > 1, route: '/master/users' },
       { key: 'template', label: '書式を確認する（今の用紙に合わせる）', done: Db.all('templates').filter(function (t) { return !t.deleted && t.facilityId !== 'ALL'; }).length > 0, route: '/templates' },
       { key: 'auditor', label: '利用記録を確認する人を指名する', done: users.some(function (u) { return u.auditor && Auth.roleKey(u.role) !== 'admin'; }), route: '/master/users' }
-    ];
+    ].concat(Approval.checklist());   // WS-A：確認する人がいない園・書類（spec 1.1-4）
   }
 
   return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist };

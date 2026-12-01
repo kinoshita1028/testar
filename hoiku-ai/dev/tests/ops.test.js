@@ -250,7 +250,9 @@ module.exports = function (t) {
     assert(getBody.fullReads === 0 && getBody.rowReads === 1, '開く（記録の内容）: ' + JSON.stringify(getBody));
     assert.strictEqual(g.io('変更履歴').reads, 0);
     // 今ある記録の保存（直す）：ロックの中でシートをまるごと読まない・行を書くのは6行まで・ロックは1.5秒まで
-    const cur = run(USERS.staff, 'records.get', { id: 'RB-000001' });
+    // 直すのは下書き（RB-000005。確認済みの RB-000001 は REOPEN_REQUIRED になるため）
+    const cur = run(USERS.staff, 'records.get', { id: 'RB-000005' });
+    assert.strictEqual(cur.status, 'draft');
     run(USERS.staff, 'records.save', { id: cur.id, docType: cur.docType, baseVersion: cur.version, content: Object.assign({}, cur.content, { children: '2万件のなかで直した' }) });
     const locks = g.state.lockLog.filter(l => !l.busy);
     assert(locks.length >= 1, 'ロックを取っていない');
@@ -273,6 +275,8 @@ module.exports = function (t) {
     const names = Object.keys(C.Handlers_());
     C.MAINTENANCE_OPEN.forEach(a => assert(names.indexOf(a) >= 0, '更新中も使える操作の一覧に、ない操作があります: ' + a));
     g.as(USERS.staff);
+    // R1 は確認済みなので、先に開き直しておく（確認済みの内容は REOPEN_REQUIRED。WS-A）
+    g.api('records.reopen', { id: R.R1, reason: '更新のテストで直す', mode: 'creator' });
     const before = g.api('records.get', { id: R.R1 });
     const saveR1 = () => g.api('records.save', { id: R.R1, docType: 'diary', baseVersion: before.version, content: Object.assign({}, before.content, { children: '更新中に書いた' }) });
     g.state.props.MAINTENANCE = JSON.stringify({ since: '2026-12-01T20:00:00', by: USERS.admin, job: 'migrate', label: 'v6への更新', step: '記録', done: 30, total: 120 });
@@ -556,7 +560,7 @@ module.exports = function (t) {
     g.as(USERS.staff);
     const mine = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-13' }) });
     g.as(USERS.leader);
-    g.api('records.status', { id: mine.id, action: 'approve' });
+    g.api('records.status', { id: mine.id, action: 'approve', version: mine.version });
     C0.Db.reset();
     const st0 = C0.Approval.stamps(C0.Db.get('records', mine.id));
     assert.strictEqual(st0.final, true, JSON.stringify(st0));
@@ -569,7 +573,7 @@ module.exports = function (t) {
       h.as('sensei@example-hoiku.jp');
       const r = h.api('records.save', { docType: 'diary', facilityId: 'F-v5-sakura', classId: 'K-v5-usagi', submit: true, content: fullDiary({ date }) });
       h.as('shunin@example-hoiku.jp');
-      h.api('records.status', { id: r.id, action: 'approve' });
+      h.api('records.status', { id: r.id, action: 'approve', version: r.version });
       C.Db.reset();
       return C.Db.get('records', r.id);
     };

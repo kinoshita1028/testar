@@ -35,19 +35,22 @@ const GUARDS = {
     allow: [
       'Export.gs:autoArchive', 'Export.gs:collect', 'Export.gs:listRows', 'Export.gs:openSaved',
       'Oversight.gs:incidentRows', 'Oversight.gs:list', 'Oversight.gs:overview',
-      'RecordLife.gs:applyCopy', 'RecordLife.gs:body', 'RecordLife.gs:mutate', 'RecordLife.gs:remove', 'RecordLife.gs:restoreFields',
-      'RecordLife.gs:review', 'RecordLife.gs:setStatus', 'RecordLife.gs:undelete', 'RecordLife.gs:writeContent',
+      // RecordLife：mutate（ロックの中で読み直す）・body（その中の記録の内容）・review（Access.filter を通す）・
+      // submit（別保存の元の記録があるかだけを、ロックの中で見る。中身は返さない）
+      'RecordLife.gs:body', 'RecordLife.gs:mutate', 'RecordLife.gs:review', 'RecordLife.gs:submit',
       'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:list', 'RecordRead.gs:suggestRefs'
     ],
     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'
   },
   /** 記録の行に書くのはここだけ（WS-A：RecordLife.mutate・RecordSave.insertNew・RecordSave.backfill・Setup.unmigrateV6。spec 6.4.2） */
   recordsWrite: {
-    enabled: false,   // WS-A を取りこんだら true に（allow もそのときの場所に）
+    enabled: true,
     label: '記録（records・bodies）の行に書く場所',
     files: /\.gs$/,
     re: /\bDb\.(insert|update|upsert)\(\s*['"](records|bodies)['"]/g,
-    allow: ['RecordLife.gs:mutate', 'RecordSave.gs:insertNew', 'RecordSave.gs:backfill', 'Setup.gs:unmigrateV6'],
+    // RecordLife.mutate の中の tx.saveRecord・tx.saveBody と、新しい記録を作る RecordSave.insertNew だけ。
+    // v6への更新（RecordSave.backfill・Setup.unmigrateV6）は Setup.rowStep が書く（Db.writeRows）ので、ここには出てこない
+    allow: ['RecordLife.gs:saveBody', 'RecordLife.gs:saveRecord', 'RecordSave.gs:insertNew'],
     hint: '記録に書くときは RecordLife.mutate を通してください'
   },
   /** AI に送るときは、何を送るか（send:）を必ず書く（WS-C。spec 6.4.7） */

@@ -28,8 +28,16 @@ var Templates = (function () {
     return {
       id: t.id, facilityId: t.facilityId, docType: t.docType, name: t.name, isDefault: !!t.isDefault,
       fields: t.fields, print: t.print, note: t.note || '', updatedAt: t.updatedAt, updatedBy: t.updatedBy, version: t.version,
-      conflictOf: t.conflictOf || ''
+      conflictOf: t.conflictOf || '',
+      // v6（WS-A）：独自の書式だけの確認の流れ（any / director / both。空欄は法人の決まり approveRoute.custom）
+      route: t.docType === 'custom' ? routeOf(t.route) : ''
     };
+  }
+
+  /** 独自の書式の確認の流れ（決まった値のほかは空欄＝法人の決まり） */
+  function routeOf(v) {
+    v = U.str(v).trim();
+    return ['any', 'director', 'both'].indexOf(v) >= 0 ? v : '';
   }
 
   /** 使う書式を決める：指定 → 園のいつも使う書式 → 法人共通 → 標準 */
@@ -192,6 +200,7 @@ var Templates = (function () {
       fields: fixed.fields, print: normalizePrint(t.print), note: U.str(t.note),
       updatedAt: U.now(), updatedBy: ctx.email
     };
+    if (docType === 'custom') rec.route = routeOf(t.route);
     var id = t.id && U.str(t.id).indexOf('builtin-') !== 0 ? t.id : '';
     if (!id) {
       rec.id = U.id('T');
@@ -220,7 +229,7 @@ var Templates = (function () {
     if (!before) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
     Auth.assert(canManage(ctx, before.facilityId));
     var cur = Number(before.version) || 1;
-    var changed = History.diff(flat(before), flat(rec)).filter(function (k) { return ['name', 'fields', 'print', 'note', 'facilityId'].indexOf(k) >= 0; });
+    var changed = History.diff(flat(before), flat(rec)).filter(function (k) { return ['name', 'fields', 'print', 'note', 'facilityId', 'route'].indexOf(k) >= 0; });
     var base = t.version;
     if (changed.length && base !== undefined && base !== null && base !== '' && Number(base) !== cur) {
       // 開いたあとに、ほかの人がこの書式を保存していた → 上書きせずに「（別保存）」として同じ園に作る
@@ -260,7 +269,7 @@ var Templates = (function () {
   function flat(t) {
     return {
       name: t.name, facilityId: t.facilityId, note: t.note || '',
-      fields: JSON.stringify(t.fields || []), print: JSON.stringify(t.print || {})
+      fields: JSON.stringify(t.fields || []), print: JSON.stringify(t.print || {}), route: U.str(t.route)
     };
   }
 

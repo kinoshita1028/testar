@@ -147,8 +147,9 @@ function seed(opts) {
   // 主任の確認
   g.as(USERS.leader);
   const pending = g.api('records.review', {}).items;
-  pending.filter(r => r.id !== R1).slice(0, 3).forEach(r => g.api('records.status', { id: r.id, action: 'approve', comment: 'よく見ています。' }));
-  g.api('records.status', { id: R1, action: 'approve', comment: '劇あそびの様子がよくわかります。' });
+  // v6：確認は開いた版（version）にだけ（spec 1.1-5）
+  pending.filter(r => r.id !== R1).slice(0, 3).forEach(r => g.api('records.status', { id: r.id, action: 'approve', version: r.version, comment: 'よく見ています。' }));
+  g.api('records.status', { id: R1, action: 'approve', version: g.api('records.get', { id: R1 }).version, comment: '劇あそびの様子がよくわかります。' });
   // R2：りす組の日誌（主任が作った下書き。ほかのクラスの人に見えてはいけない印つき）
   const R2 = g.api('records.save', { docType: 'diary', facilityId: f1, classId: risu, content: fullDiaryContent(isoDaysAgo(2), {
     activities: '室内で感触あそび', children: '小麦粉粘土をのばして「ぺったん」と言っていた。ひみつのしるしQ7', contact: 'りす組：ひみつのしるしQ7（引き継ぎ）' }) }).id;
@@ -170,7 +171,7 @@ function seed(opts) {
     attendance: '在籍6名／出席6名／欠席0名', activities: '園庭で外気浴', children: 'はいはいで芝生の上を進み、葉っぱをさわっていた。' }) }).id;
   g.api('records.status', { id: R7, action: 'submit' });
   g.as(USERS.director);
-  [R3, R4, R7].forEach(id => g.api('records.status', { id, action: 'approve', comment: '確認しました。' }));
+  [R3, R4, R7].forEach(id => g.api('records.status', { id, action: 'approve', version: g.api('records.get', { id }).version, comment: '確認しました。' }));
 
   // ひまわりこども園の記録
   g.as(USERS.staff2);
@@ -194,7 +195,7 @@ function seed(opts) {
     decisions: '1月に第1回の研修を行う。', todo: [{ task: '講師の手配', owner: '本部', due: '12月中' }], next: '1月の園長会' } }, ctx), ctx);
   C.RecordLife.setStatus({ id: R8, action: 'submit' }, ctx);
   ctx = ctxWithAll(USERS.hqBoss);
-  C.RecordLife.setStatus({ id: R8, action: 'approve', comment: '確認しました。' }, ctx);
+  C.RecordLife.setStatus({ id: R8, action: 'approve', version: 1, comment: '確認しました。' }, ctx);
   C.Db.reset(); C.Auth.reset(); C.Settings.reset();
 
   g.as(USERS.admin);
