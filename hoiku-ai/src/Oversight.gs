@@ -14,12 +14,9 @@ var Restore = (function () {
   };
 
   function list(p, ctx) {
-    assertEntity(p.entity, p.id, ctx);
+    var row = assertEntity(p.entity, p.id, ctx);
     var tpl = null;
-    if (p.entity === 'records') {
-      var r = Db.get('records', p.id);
-      tpl = Templates.resolve(r.docType, r.facilityId, r.templateId, ctx);
-    }
+    if (p.entity === 'records') tpl = Templates.resolve(row.docType, row.facilityId, row.templateId, ctx);
     return History.listFor(p.entity, p.id).map(function (h) {
       var keys = U.list(h.fields);
       return {
@@ -40,16 +37,25 @@ var Restore = (function () {
     return (RESTORABLE[entity] || []).indexOf(k) >= 0;
   }
 
+  /** 変更の記録を見られる種類 */
+  var ENTITIES = ['records', 'templates', 'materials', 'facilities', 'classes', 'children', 'users', 'threads'];
+
+  /**
+   * 変更の記録の対象を確かめる（WS-B：spec 1.2）。種類と役割を先に確かめてから行を読み、
+   * 見られないもの（ほかの園・ほかの人の相談・見られない記録）は、ないときと同じ NOT_FOUND で答える（IDで探られないように）
+   */
   function assertEntity(entity, id, ctx) {
-    var row = Db.get(entity, id);
+    if (ENTITIES.indexOf(entity) < 0) throw new AppError('この種類の変更の記録はありません。');
+    if (entity === 'users') Auth.assert(ctx.can.manageUsers, '職員の変更の記録を見られるのは園長・本部・管理者です。');
+    var row = id ? Db.get(entity, id) : null;
     // 記録は、見られないときも「見つからない」と同じにする
     if (entity === 'records') return Access.assertView(ctx, row);
-    if (!row) throw new AppError('対象が見つかりません。', 'NOT_FOUND');
+    var hidden = function () { return new AppError(ERROR_TEXT.NOT_FOUND, 'NOT_FOUND'); };
+    if (!row) throw hidden();
     var fid = entity === 'facilities' ? row.id : row.facilityId;
-    if (entity === 'threads') Auth.assert(row.email === ctx.email);
+    if (entity === 'threads') { if (row.email !== ctx.email) throw hidden(); }
     else if (fid === 'ALL') Auth.assert(ctx.can.manageCorp || entity === 'materials');
-    else if (entity === 'users') Auth.assert(ctx.can.manageUsers && (ctx.role === 'admin' || ctx.facilities.indexOf(fid) >= 0));
-    else Auth.assert(ctx.facilities.indexOf(fid) >= 0 || ctx.role === 'admin');
+    else if (ctx.role !== 'admin' && ctx.facilities.indexOf(fid) < 0) throw hidden();
     return row;
   }
 
@@ -94,7 +100,8 @@ var Restore = (function () {
   /** 選んだ項目を「変更前」の内容に戻す */
   function apply(p, ctx) {
     var entry = History.getEntry(p.historyId, p.part);
-    if (!entry) throw new AppError('変更の記録が見つかりません。', 'NOT_FOUND');
+    // 見られない対象の変更の記録と同じ答え方にする（WS-B）
+    if (!entry) throw new AppError(ERROR_TEXT.NOT_FOUND, 'NOT_FOUND');
     var keys = (p.keys || []).filter(function (k) { return canRestoreKey(entry.entity, k); });
     if (!keys.length) throw new AppError('元に戻す項目を選んでください。');
     var row = assertEntity(entry.entity, entry.entityId, ctx);
@@ -178,8 +185,13 @@ var Restore = (function () {
   function undelete(p, ctx) {
     if (p.entity === 'records') return Records.undelete(p, ctx);
     if (p.entity === 'threads') return Consult.undelete(p, ctx);
-    var row = Db.get(p.entity, p.id);
-    if (!row) throw new AppError('見つかりません。', 'NOT_FOUND');
+    if (['materials', 'templates', 'facilities', 'users', 'classes', 'children'].indexOf(p.entity) < 0) throw new AppError('元に戻せない種類です。');
+    var row = p.id ? Db.get(p.entity, p.id) : null;
+    // ほかの園のもの・ないものは、同じ「見つからない」で答える（WS-B）
+    var fid = row ? (p.entity === 'facilities' ? row.id : row.facilityId) : '';
+    if (!row || (fid !== 'ALL' && ctx.role !== 'admin' && ctx.facilities.indexOf(fid) < 0 && !(p.entity === 'facilities' && ctx.scopeAll))) {
+      throw new AppError('見つかりません。', 'NOT_FOUND');
+    }
     if (p.entity === 'materials') Auth.assert(Materials.canEdit(ctx, row));
     else if (p.entity === 'templates') Auth.assert(row.facilityId === 'ALL' ? ctx.can.manageCorp : ctx.can.manageTemplates && ctx.facilities.indexOf(row.facilityId) >= 0);
     else if (p.entity === 'facilities') Auth.assert(ctx.can.manageFacilities && ctx.scopeAll, '削除した園を戻せるのは、すべての園を担当する本部・管理者です。');
@@ -207,9 +219,10 @@ var Audit = (function () {
     Auth.assert(ctx.auditor, '利用記録を確認できるのは、法人が指名した人だけです。');
   }
 
+  /** 確認できる園か（Auth.build：園長は自分の園・本部は auditScope・管理者は auditScope か記録を扱う範囲。spec 1.2） */
   function inScope(ctx, fid) {
     if (ctx.auditAll) return true;
-    return ctx.auditFacilities.indexOf(fid) >= 0;
+    return !!fid && (ctx.auditFacilities || []).indexOf(fid) >= 0;
   }
 
   function rowsFor(kind, p, ctx) {
@@ -263,8 +276,12 @@ var Audit = (function () {
   function detail(p, ctx) {
     assertAuditor(ctx);
     var table = KINDS[p.kind] || 'aiLog';
-    var r = Db.get(table, p.id, Db.partName(table, p.part));
-    if (!r || !inScope(ctx, r.facilityId)) throw new AppError('見つかりません。', 'NOT_FOUND');
+    var part = U.str(p.part);
+    if (!/^\d{4}(-\d{2})?$/.test(part)) throw new AppError('見つかりません。', 'NOT_FOUND');
+    var r = Db.get(table, p.id, Db.partName(table, part));
+    if (!r) throw new AppError('見つかりません。', 'NOT_FOUND');
+    // 確認できる園の外は、役割での断り（spec 6.4.5：園長は自分の園だけ。IT担当の管理者は中身を見ない）
+    if (!inScope(ctx, r.facilityId)) throw new AppError('この園の利用記録を確認する権限がありません。', 'FORBIDDEN');
     Logs.op(ctx, '利用記録の詳細を確認', p.id, (r.name || r.email) + '／' + (r.feature || r.action || r.entity) + '／' + r.at);
     var o = {};
     Object.keys(r).forEach(function (k) { if (k.charAt(0) !== '_') o[k] = r[k]; });

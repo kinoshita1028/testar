@@ -97,7 +97,7 @@ var RecordLife = (function () {
     out.template = tpl;
     out.canEdit = Access.canEdit(ctx, r) && !r.deleted;
     out.canApprove = Approval.canApprove(ctx, r) && STATUS_WAITING.indexOf(r.status) >= 0 && !r.deleted;
-    out.canDelete = (r.createdBy === ctx.email || ctx.can.editOthers) && !r.deleted;
+    out.canDelete = Access.canDelete(ctx, r) && !r.deleted;
     out.missing = missingRequired(tpl.fields, out.content);
     return out;
   }
@@ -128,7 +128,7 @@ var RecordLife = (function () {
   function writeContent(p, ctx) {
     var existing = Access.assertView(ctx, Db.get('records', p.id));
     Auth.assertFacility(ctx, existing.facilityId);
-    Auth.assert(Access.canEdit(ctx, existing), 'この記録を書き換える権限がありません。');
+    Access.assertEdit(ctx, existing);
     if (p.untouched) return { id: existing.id, unchanged: true };
     var d = RecordSave.prepare(p, ctx, existing);
     var id = existing.id;
@@ -191,9 +191,9 @@ var RecordLife = (function () {
    */
   function applyCopy(p, ctx) {
     return Db.withLock(function () {
-      var copy = Db.get('records', p.id);
-      if (!copy || copy.deleted || !copy.conflictOf) throw new AppError('別保存の記録が見つかりません。', 'NOT_FOUND');
-      Access.assertView(ctx, copy);
+      // 見られない記録は、ないときと同じ答え方にする（WS-B）
+      var copy = Access.assertView(ctx, Db.get('records', p.id));
+      if (copy.deleted || !copy.conflictOf) throw new AppError('別保存の記録が見つかりません。', 'NOT_FOUND');
       var orig = Db.get('records', copy.conflictOf);
       if (!orig || orig.deleted) throw new AppError('元の記録が見つかりません（削除されたかもしれません）。', 'NOT_FOUND');
       Auth.assert(Access.canEdit(ctx, orig), '元の記録を書き換える権限がありません。');
@@ -230,9 +230,9 @@ var RecordLife = (function () {
   }
 
   function setStatus(p, ctx) {
-    var r = Db.get('records', p.id);
-    if (!r || r.deleted) throw new AppError('記録が見つかりません。', 'NOT_FOUND');
-    Access.assertView(ctx, r);
+    // 見られない記録は、ないとき・削除したときと同じ答え方にする（WS-B）
+    var r = Access.assertView(ctx, Db.get('records', p.id));
+    if (r.deleted) throw new AppError(ERROR_TEXT.NOT_FOUND, 'NOT_FOUND');
     var approvals = r.approvals || [];
     var status = r.status;
     var now = U.now();
@@ -276,10 +276,10 @@ var RecordLife = (function () {
   }
 
   function remove(p, ctx) {
-    var r = Db.get('records', p.id);
-    if (!r || r.deleted) throw new AppError('記録が見つかりません。', 'NOT_FOUND');
-    Access.assertView(ctx, r);
-    Auth.assert(r.createdBy === ctx.email || ctx.can.editOthers, '削除できるのは作成した人か、主任・園長です。');
+    // 見られない記録は、ないとき・削除したときと同じ答え方にする（WS-B）
+    var r = Access.assertView(ctx, Db.get('records', p.id));
+    if (r.deleted) throw new AppError(ERROR_TEXT.NOT_FOUND, 'NOT_FOUND');
+    Auth.assert(Access.canDelete(ctx, r), '削除できるのは作成した人か、主任・園長です。');
     Db.update('records', r.id, { deleted: true, updatedAt: U.now(), updatedBy: ctx.email });
     History.add(ctx, 'records', r.id, r.facilityId, '削除', { deleted: false }, { deleted: true }, ['deleted']);
     Logs.op(ctx, '記録を削除', r.id, r.title, r.facilityId);
@@ -288,7 +288,7 @@ var RecordLife = (function () {
 
   function undelete(p, ctx) {
     var r = Access.assertView(ctx, Db.get('records', p.id));
-    Auth.assert(r.createdBy === ctx.email || ctx.can.editOthers);
+    Auth.assert(Access.canDelete(ctx, r));
     Db.update('records', r.id, { deleted: false, updatedAt: U.now(), updatedBy: ctx.email });
     History.add(ctx, 'records', r.id, r.facilityId, '復元', { deleted: true }, { deleted: false }, ['deleted']);
     Logs.op(ctx, '削除した記録を復元', r.id, r.title, r.facilityId);

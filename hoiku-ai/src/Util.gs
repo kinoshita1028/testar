@@ -184,6 +184,50 @@ var U = {
   /** まだ作っていない機能（後のストリームが中身を作る） */
   notReady: function () {
     throw new AppError(ERROR_TEXT.NOT_READY, 'NOT_READY');
+  },
+  /**
+   * 日本の祝日（国民の祝日に関する法律。今の決まり：2020年以降の形）→ [{ date: 'yyyy-MM-dd', name }]（日付の順）。
+   * 振替休日（日曜の祝日の次の平日）と、祝日にはさまれた日（国民の休日）も入れる。春分・秋分は計算（2099年まで）。
+   * 「今日の引き継ぎ」の前の保育日と、設定の「休園日」に祝日を入れるボタンで使う（WS-B）
+   */
+  jpHolidays: function (year) {
+    var y = Number(year);
+    if (!(y >= 2000 && y <= 2099)) return [];
+    var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    var ds = function (m, d) { return y + '-' + p2(m) + '-' + p2(d); };
+    var dow = function (iso) { return U.dateUtc(iso).getUTCDay(); };
+    /** その月の n 番目の月曜日 */
+    var monday = function (m, n) {
+      var first = U.dateUtc(ds(m, 1)).getUTCDay();
+      return ds(m, 1 + ((8 - first) % 7) + (n - 1) * 7);
+    };
+    var k = y - 1980, leap = Math.floor(k / 4);
+    var list = [
+      [ds(1, 1), '元日'], [monday(1, 2), '成人の日'], [ds(2, 11), '建国記念の日'], [ds(2, 23), '天皇誕生日'],
+      [ds(3, Math.floor(20.8431 + 0.242194 * k - leap)), '春分の日'], [ds(4, 29), '昭和の日'],
+      [ds(5, 3), '憲法記念日'], [ds(5, 4), 'みどりの日'], [ds(5, 5), 'こどもの日'], [monday(7, 3), '海の日'],
+      [ds(8, 11), '山の日'], [monday(9, 3), '敬老の日'], [ds(9, Math.floor(23.2488 + 0.242194 * k - leap)), '秋分の日'],
+      [monday(10, 2), 'スポーツの日'], [ds(11, 3), '文化の日'], [ds(11, 23), '勤労感謝の日']
+    ];
+    var set = {};
+    list.forEach(function (h) { set[h[0]] = h[1]; });
+    var extra = [];
+    // 国民の休日：前の日と次の日が祝日の日（日曜と祝日を除く）
+    list.forEach(function (h) {
+      var mid = U.addDays(h[0], 1), next = U.addDays(h[0], 2);
+      if (set[next] && !set[mid] && dow(mid) !== 0) { set[mid] = '国民の休日'; extra.push([mid, '国民の休日']); }
+    });
+    // 振替休日：日曜の祝日のあと、いちばん近い祝日でない日
+    list.forEach(function (h) {
+      if (dow(h[0]) !== 0) return;
+      var d = U.addDays(h[0], 1);
+      while (set[d]) d = U.addDays(d, 1);
+      set[d] = '振替休日';
+      extra.push([d, '振替休日']);
+    });
+    return list.concat(extra).filter(function (h) { return h[0].slice(0, 4) === String(y); })
+      .sort(function (a, b) { return a[0] < b[0] ? -1 : 1; })
+      .map(function (h) { return { date: h[0], name: h[1] }; });
   }
 };
 

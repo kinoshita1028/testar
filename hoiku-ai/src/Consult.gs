@@ -40,8 +40,8 @@ var Consult = (function () {
 
   function getThread(id, ctx) {
     var t = Db.get('threads', id);
-    if (!t || t.deleted) throw new AppError('相談が見つかりません。', 'NOT_FOUND');
-    if (t.email !== ctx.email) throw new AppError('ほかの人の相談は開けません。', 'FORBIDDEN');
+    // ほかの人の相談は、ないときと同じ答え方にする（IDで探られないように。WS-B）
+    if (!t || t.deleted || t.email !== ctx.email) throw new AppError('相談が見つかりません。', 'NOT_FOUND');
     return t;
   }
 

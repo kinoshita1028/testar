@@ -32,12 +32,16 @@ const GUARDS = {
     label: '記録（records・bodies）の行を読む場所',
     files: /\.gs$/,
     re: /\bDb\.(all|get|getMany|search|whereEquals)\(\s*['"](records|bodies)['"]/g,
+    // WS-B が足したもの：Access.gs:original（別保存の元を見る判定）・Access.gs:preview（この人に見える範囲。Access.filter で数える）、
+    // RecordRead.gs:handover・handoverCount（今日の引き継ぎ：引き継ぎの文は同じ園の人に見せ、記録のIDは Access.canView のときだけ。spec V2）
     allow: [
+      'Access.gs:original', 'Access.gs:preview',
       'Export.gs:autoArchive', 'Export.gs:collect', 'Export.gs:listRows', 'Export.gs:openSaved',
-      'Oversight.gs:incidentRows', 'Oversight.gs:list', 'Oversight.gs:overview',
+      'Oversight.gs:incidentRows', 'Oversight.gs:overview',
       'RecordLife.gs:applyCopy', 'RecordLife.gs:body', 'RecordLife.gs:mutate', 'RecordLife.gs:remove', 'RecordLife.gs:restoreFields',
       'RecordLife.gs:review', 'RecordLife.gs:setStatus', 'RecordLife.gs:undelete', 'RecordLife.gs:writeContent',
-      'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:list', 'RecordRead.gs:suggestRefs'
+      'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:handover', 'RecordRead.gs:handoverCount',
+      'RecordRead.gs:list', 'RecordRead.gs:suggestRefs'
     ],
     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'
   },

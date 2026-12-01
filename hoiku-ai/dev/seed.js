@@ -87,7 +87,8 @@ function seed(opts) {
   g.api('master.user', { item: { email: USERS.director, name: '園長 花子', role: 'director', facilityId: f1 } });
   g.api('master.user', { item: { email: USERS.leader, name: '主任 美香', role: 'leader', facilityId: f1, classIds: risu } });
   g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: usagi } });
-  g.api('master.user', { item: { email: USERS.staff2, name: '保育 さくら', role: 'staff', facilityId: f2, classIds: '' } });
+  // staff2 はもも組の担任（v6：保育者は担当クラスの日誌だけ作れる。R5 はもも組の日誌）
+  g.api('master.user', { item: { email: USERS.staff2, name: '保育 さくら', role: 'staff', facilityId: f2, classIds: momo } });
   // v6 のテスト用の人（spec 6.1）
   g.api('master.user', { item: { email: USERS.leader2, name: '小林 ゆり', role: 'leader', facilityId: f1, classIds: hiyoko, title: '乳児主任' } });
   g.api('master.user', { item: { email: USERS.director2, name: '中村 和子', role: 'director', facilityId: f1, title: '副園長' } });

@@ -193,6 +193,8 @@ module.exports = function (t) {
     h.as(USERS.admin);
     h.call('setup');
     t.loadSheets(h, V5.sheets);
+    // 前の版には v6 への更新の進み具合がない（更新が終わるまで、担当範囲が空欄の管理者は今までどおりすべての園を見る。WS-B）
+    delete h.state.props.MIGRATED_V6;
     const list = h.api('records.list', { limit: 999, from: '2020-01-01' });
     assert.strictEqual(list.total, 10, JSON.stringify(list.items.map(x => x.id)));
     const self = h.api('records.get', { id: 'R-v5-admin-self' });

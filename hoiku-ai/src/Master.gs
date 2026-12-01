@@ -38,6 +38,8 @@ var Master = (function () {
         var o = clean(u);
         o.role = Auth.roleKey(u.role);
         o.status = Auth.statusKey(u.status);
+        // 「担当する園なし」の印（SCOPE_NONE）は、画面には空欄として渡す
+        if (o.scope === SCOPE_NONE) o.scope = '';
         delete o.prefs;
         return o;
       });
@@ -92,6 +94,7 @@ var Master = (function () {
     var c = p.item || {};
     Auth.assert(ctx.can.manageClasses, 'クラスを登録できるのは主任・園長です。');
     var facilityId = c.facilityId || ctx.facilityId;
+    if (facilityId === 'ALL') throw new AppError('本部にはクラスを作れません。園を選んでください。');
     Auth.assertFacility(ctx, facilityId);
     if (!U.str(c.name).trim()) throw new AppError('クラス名を入れてください。');
     var item = {
@@ -100,6 +103,14 @@ var Master = (function () {
       active: c.active !== false, updatedAt: now(), updatedBy: ctx.email
     };
     var before = c.id ? Db.get('classes', c.id) : null;
+    // 進級先のクラス（spec 1.2-8：前の年度のこのクラスの記録を、進級先の担任が見られる）。決められるのは園長（自分の園）・管理者
+    if (c.promotesTo !== undefined) {
+      var to = promotesValue(c.promotesTo, facilityId, c.id);
+      if (to !== U.str(before ? before.promotesTo : '')) {
+        Auth.assert(ctx.role === 'director' || ctx.role === 'admin', '進級先のクラスを決められるのは、園長・管理者です。');
+        item.promotesTo = to;
+      }
+    }
     if (before) {
       Auth.assertFacility(ctx, before.facilityId);
       Db.update('classes', c.id, item);
@@ -113,10 +124,20 @@ var Master = (function () {
     return item.id;
   }
 
+  /** 進級先のクラスの値をそろえる（同じ園のクラスだけ。自分自身は入れない） */
+  function promotesValue(v, facilityId, selfId) {
+    var ids = U.list(v);
+    var ok = Db.all('classes').filter(function (k) { return !k.deleted && k.facilityId === facilityId; }).map(function (k) { return k.id; });
+    var bad = ids.filter(function (id) { return ok.indexOf(id) < 0 || id === selfId; });
+    if (bad.length) throw new AppError('進級先は、同じ園のほかのクラスから選んでください。');
+    return ids.filter(function (id, i) { return ids.indexOf(id) === i; }).join(',');
+  }
+
   function saveChild(p, ctx) {
     var c = p.item || {};
     Auth.assert(ctx.can.manageChildren, '園児を登録できるのは主任・園長です。');
     var facilityId = c.facilityId || ctx.facilityId;
+    if (facilityId === 'ALL') throw new AppError('本部には園児を登録できません。園を選んでください。');
     Auth.assertFacility(ctx, facilityId);
     if (!U.str(c.name).trim()) throw new AppError('名前を入れてください。');
     var classId = U.str(c.classId);
@@ -142,6 +163,17 @@ var Master = (function () {
     return item.id;
   }
 
+  /** 役割ごとに、設定できる役割（管理者はすべて） */
+  function assignableRoles(ctx) {
+    if (ctx.role === 'admin') return Object.keys(ROLE_DEFS);
+    if (ctx.role === 'hq') return ['staff', 'leader', 'director'];
+    if (ctx.role === 'director') return ['staff', 'leader'];
+    return [];
+  }
+
+  /** 「担当する園なし」の印（管理者の担当範囲。空欄は v6 への更新で「すべて」にするため、v6 の画面で決めた「なし」と分ける） */
+  var SCOPE_NONE = 'なし';
+
   function saveUser(p, ctx) {
     var u = p.item || {};
     Auth.assert(ctx.can.manageUsers, '職員を登録できるのは園長・本部・管理者です。');
@@ -149,43 +181,96 @@ var Master = (function () {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new AppError('メールアドレスを正しく入れてください。');
     var role = Auth.roleKey(u.role);
     var before = Db.get('users', email);
+    var live = before && !before.deleted ? before : null;
+    var beforeRole = live ? Auth.roleKey(live.role) : '';
     var facilityId = U.str(u.facilityId);
+    var self = email === ctx.email;
     if (ctx.role !== 'admin') {
       if (role === 'admin' || role === 'hq') Auth.assert(false, '本部・管理者の役割を設定できるのは管理者です。');
-      if (role === 'director') Auth.assert(ctx.role === 'hq', '園長の役割を設定できるのは本部・管理者です。');
+      if (live && ['admin', 'hq'].indexOf(beforeRole) >= 0) Auth.assert(false, 'この職員の情報を変えられるのは管理者です。');
+      if (self) {
+        // 自分の役割・所属する園は変えない（園長が自分を開いて保存しても、保育者・主任に下がらないように）
+        if (role !== beforeRole || facilityId !== U.str(live.facilityId)) {
+          throw new AppError('自分の役割と所属する園は変えられません。変えるときは本部・管理者に頼んでください。', 'FORBIDDEN');
+        }
+      } else {
+        var can = assignableRoles(ctx);
+        if (role === 'director' && can.indexOf('director') < 0) Auth.assert(false, '園長の役割を設定できるのは本部・管理者です。');
+        if (can.indexOf(role) < 0) Auth.assert(false, 'この役割を設定できるのは本部・管理者です。');
+        // 申請中の人の役割は「希望」なので、承認するときに保育者・主任にしてよい
+        if (live && can.indexOf(beforeRole) < 0 && Auth.statusKey(live.status) !== 'pending') Auth.assert(false, 'この職員（' + ROLE_DEFS[beforeRole].label + '）の情報を変えられるのは本部・管理者です。');
+      }
       Auth.assertFacility(ctx, facilityId);
       if (before && before.facilityId) Auth.assertFacility(ctx, before.facilityId);
-      if (before && ['admin', 'hq'].indexOf(Auth.roleKey(before.role)) >= 0) Auth.assert(false, 'この職員の情報を変えられるのは管理者です。');
+    } else if (self && live && role !== beforeRole) {
+      throw new AppError('自分の役割は変えられません（管理者がいなくならないように）。ほかの管理者に頼んでください。', 'FORBIDDEN');
     }
     if (role !== 'hq' && role !== 'admin' && !facilityId) throw new AppError('所属する園を選んでください。');
+    if (facilityId && (facilityId === 'ALL' || !Db.get('facilities', facilityId))) throw new AppError('所属する園を選び直してください。');
     var status = Auth.statusKey(u.status || 'active');
     // 止められている職員を「利用中」に戻せるのは管理者だけ（「元に戻す」で状態を戻せるのが管理者だけなのと同じ）。申請の承認（申請中→利用中）はできる
-    if (ctx.role !== 'admin' && before && !before.deleted && Auth.statusKey(before.status) === 'stopped' && status !== 'stopped') {
+    if (ctx.role !== 'admin' && live && Auth.statusKey(live.status) === 'stopped' && status !== 'stopped') {
       throw new AppError('利用を止めた職員を使えるように戻せるのは管理者です。管理者に頼んでください。', 'FORBIDDEN');
     }
+    if (self && live && status !== Auth.statusKey(live.status)) throw new AppError('自分の利用を止めることはできません。', 'FORBIDDEN');
+    // 担当クラス（spec 1.2）：その人が所属する園のクラスだけ。* は「すべてのクラス（フリー・延長保育・看護師など）」。本部・管理者は持たない
+    var classes = role === 'hq' || role === 'admin' ? [] : U.list(u.classIds);
+    if (classes.indexOf('*') >= 0) classes = ['*'];
+    else if (classes.length) {
+      var inFac = Db.all('classes').filter(function (c) { return c.facilityId === facilityId; }).map(function (c) { return c.id; });
+      if (classes.some(function (id) { return inFac.indexOf(id) < 0; })) throw new AppError('担当クラスは、その人が所属する園のクラスから選んでください。');
+      classes = classes.filter(function (id, i) { return classes.indexOf(id) === i; });
+    }
+    // 共有アカウント（クラスのiPadなど）は保育者だけ（spec 1.2）
+    var shared = u.shared !== undefined ? U.bool(u.shared) : !!(live && U.bool(live.shared));
+    if (shared && role !== 'staff') throw new AppError('共有アカウント（クラスのiPadなど）は「保育者」の役割だけにできます（確認＝承認はできません）。', 'FORBIDDEN');
     var item = {
       email: email, name: U.str(u.name).trim() || email, facilityId: facilityId, role: ROLE_DEFS[role].label,
-      classIds: U.list(u.classIds).join(','), status: USER_STATUS[status],
+      classIds: classes.join(','), status: USER_STATUS[status],
       updatedAt: now(), updatedBy: ctx.email, deleted: false
     };
     // 本部の担当範囲と、利用記録を確認できる権限は管理者だけが決める。
     // 送られてきた項目だけを変える（送られていない項目は今の値のまま。複数の園の担当範囲が勝手に「すべて」にならないように）
+    var auditorRefused = '利用記録の確認は、園長・本部・管理者だけに任せられます。';
     if (ctx.role === 'admin') {
-      if (u.scope !== undefined) item.scope = scopeValue(u.scope);
-      else if (!before) item.scope = '';
-      if (u.auditor !== undefined) item.auditor = !!u.auditor;
-      else if (!before) item.auditor = false;
-      var auditor = u.auditor !== undefined ? !!u.auditor : !!(before && before.auditor);
+      if (u.scope !== undefined) item.scope = scopeValue(u.scope, role);
+      else if (!before) item.scope = role === 'admin' ? SCOPE_NONE : '';
+      if (u.auditor !== undefined) {
+        if (u.auditor && Auth.AUDIT_ROLES.indexOf(role) < 0) throw new AppError(auditorRefused, 'FORBIDDEN');
+        item.auditor = !!u.auditor;
+      } else if (!before) item.auditor = false;
+      var auditor = u.auditor !== undefined ? !!u.auditor : !!(before && U.bool(before.auditor));
       if (!auditor) item.auditScope = '';
       else if (u.auditScope !== undefined && scopeValue(u.auditScope)) item.auditScope = scopeValue(u.auditScope);
       else if (!before || !U.str(before.auditScope).trim()) item.auditScope = facilityId || '*';
     }
-    // v6 の職員の項目（spec 2.4）。送られてきた項目だけを変える。WS-B fills this in（範囲の確かめ・異動・退職の処理）
-    if (u.title !== undefined) item.title = U.str(u.title).trim();
-    if (u.shared !== undefined) item.shared = U.bool(u.shared);
+    // 役割が変わって、利用記録を確認できない役割（主任・保育者）になったら外す。園長は自分の園だけ
+    var auditorNow = item.auditor !== undefined ? item.auditor : !!(before && U.bool(before.auditor));
+    var auditorCleared = false;
+    if (auditorNow && Auth.AUDIT_ROLES.indexOf(role) < 0) { item.auditor = false; item.auditScope = ''; auditorCleared = true; }
+    else if (auditorNow && role === 'director') item.auditScope = facilityId;
+    // v6 の職員の項目（spec 2.4）。送られてきた項目だけを変える
+    if (u.title !== undefined) item.title = U.truncate(U.str(u.title).trim(), 20);
+    if (u.shared !== undefined) item.shared = shared;
+    // 契約の終わりの日（パート・派遣）。先の日付でよい（その日になると、毎晩の自動処理が利用を止めて共有を外す）
     if (u.leftAt !== undefined) item.leftAt = /^\d{4}-\d{2}-\d{2}$/.test(U.str(u.leftAt).trim()) ? U.str(u.leftAt).trim() : '';
     // 代理で確認できる園は、管理者だけが決める（ほかの人から送られても変えない）
     if (ctx.role === 'admin' && u.approveScope !== undefined) item.approveScope = approveScopeValue(u.approveScope);
+    // 前に担当したクラス（spec 1.2-7）：外したクラスは、今日までの記録を見られるように残す（異動で園が変わったときも残る）
+    if (live) {
+      var oldClasses = U.list(live.classIds);
+      var removed = oldClasses.filter(function (id) { return classes.indexOf(id) < 0 || facilityId !== U.str(live.facilityId); });
+      if (removed.length) {
+        var past = U.parseJson(live.pastClasses, []);
+        if (!Array.isArray(past)) past = [];
+        var today = U.today();
+        removed.forEach(function (id) {
+          past = past.filter(function (pc) { return !(pc && pc.classId === id && U.str(pc.facilityId) === U.str(live.facilityId)); });
+          past.push({ classId: id, until: today, facilityId: U.str(live.facilityId) });
+        });
+        item.pastClasses = past.slice(-40);
+      }
+    }
     if (before) {
       Db.update('users', email, item);
       var b = clean(before);
@@ -197,8 +282,20 @@ var Master = (function () {
       Db.insert('users', item);
       track(ctx, 'users', email, facilityId, null, item);
     }
-    if (item.auditor && (!before || !before.auditor)) {
+    if (item.auditor && (!before || !U.bool(before.auditor))) {
       Logs.op(ctx, '利用記録を確認する人を指名', email, '範囲：' + item.auditScope, facilityId);
+    }
+    if (auditorCleared && before && U.bool(before.auditor)) {
+      Logs.op(ctx, '利用記録の確認を外す（役割の変更）', email, ROLE_DEFS[role].label + 'には任せられないため', facilityId);
+    }
+    // 見られる範囲が変わったら、ドライブの共有を見直す（spec 1.4。ロックの外で）
+    if (live) {
+      var changed = beforeRole !== role || U.str(live.classIds) !== item.classIds || U.str(live.facilityId) !== facilityId ||
+        (item.scope !== undefined && U.str(live.scope) !== item.scope) || (U.bool(live.auditor) && item.auditor === false) ||
+        (Auth.statusKey(live.status) === 'active' && status !== 'active');
+      if (changed) {
+        try { Shares.revalidate(email, '職員の情報の変更'); } catch (e) { console.error('共有の見直し: ' + e); }
+      }
     }
     return email;
   }
@@ -213,31 +310,42 @@ var Master = (function () {
     return out.indexOf('*') >= 0 ? '*' : out.join(',');
   }
 
-  /** 担当範囲の値をそろえる（* ＝すべて / 園IDのカンマ区切り / 空欄＝なし） */
-  function scopeValue(v) {
+  /**
+   * 担当範囲の値をそろえる（* ＝すべての園と本部 / 園IDのカンマ区切り。「本部」を入れると本部の書類も / 空欄＝なし）。
+   * role が管理者のときの空欄は「なし」（SCOPE_NONE）と書く（v6 への更新で「すべて」にしないため。Access.migrate）
+   */
+  function scopeValue(v, role) {
     var s = U.str(v).trim();
     if (s === '*' || s === 'ALL' || s === 'すべて') return '*';
     var seen = {};
-    return U.list(s).filter(function (id) { if (seen[id]) return false; seen[id] = true; return true; }).join(',');
+    var out = U.list(s).map(function (id) { return id === 'ALL' ? '本部' : id; })
+      .filter(function (id) { if (seen[id] || id === SCOPE_NONE) return false; seen[id] = true; return true; }).join(',');
+    return !out && role === 'admin' ? SCOPE_NONE : out;
   }
 
+  /**
+   * 削除。種類と役割を先に確かめてから行を読み、担当していない園のもの・ないものは、同じ「見つからない」で答える
+   * （IDを入れて、ほかの園の職員やクラスがあるかを探られないように。spec 1.2）
+   */
   function remove(p, ctx) {
     var kind = p.kind;
     var id = p.id;
-    var row = Db.get(kind, id);
-    if (!row) throw new AppError('見つかりません。', 'NOT_FOUND');
-    if (kind === 'facilities') { Auth.assert(ctx.can.manageFacilities); if (ctx.role !== 'admin') Auth.assertFacility(ctx, id); }
-    else if (kind === 'users') {
-      Auth.assert(ctx.can.manageUsers);
-      if (id === ctx.email) throw new AppError('自分自身は削除できません。');
-      if (ctx.role !== 'admin') { Auth.assertFacility(ctx, row.facilityId); Auth.assert(['admin', 'hq'].indexOf(Auth.roleKey(row.role)) < 0); }
-    } else if (kind === 'classes') { Auth.assert(ctx.can.manageClasses); Auth.assertFacility(ctx, row.facilityId); }
-    else if (kind === 'children') { Auth.assert(ctx.can.manageChildren); Auth.assertFacility(ctx, row.facilityId); }
-    else if (kind === 'materials') return Materials.remove(p, ctx);
-    else throw new AppError('削除できない種類です。');
+    if (kind === 'materials') return Materials.remove(p, ctx);
+    var perm = { facilities: 'manageFacilities', users: 'manageUsers', classes: 'manageClasses', children: 'manageChildren' }[kind];
+    if (!perm) throw new AppError('削除できない種類です。');
+    Auth.assert(ctx.can[perm]);
+    if (kind === 'users' && U.str(id).toLowerCase() === ctx.email) throw new AppError('自分自身は削除できません。');
+    var row = id ? Db.get(kind, id) : null;
+    var fid = row ? (kind === 'facilities' ? row.id : row.facilityId) : '';
+    var mine = !!row && !row.deleted && (ctx.role === 'admin' || ctx.facilities.indexOf(fid) >= 0);
+    if (!mine) throw new AppError('見つかりません。', 'NOT_FOUND');
+    if (kind === 'users' && ctx.role !== 'admin') Auth.assert(['admin', 'hq'].indexOf(Auth.roleKey(row.role)) < 0, 'この職員を削除できるのは管理者です。');
     Db.update(kind, id, { deleted: true, updatedAt: now(), updatedBy: ctx.email });
     History.add(ctx, kind, id, row.facilityId || row.id, '削除', { deleted: false }, { deleted: true }, ['deleted']);
     Logs.op(ctx, KIND_DEFS[kind].label + 'を削除', id, row.name || id, row.facilityId || row.id);
+    if (kind === 'users') {
+      try { Shares.revalidate(row.email || id, '職員の削除'); } catch (e) { console.error('共有の見直し: ' + e); }
+    }
     return true;
   }
 
@@ -355,7 +463,7 @@ var Master = (function () {
   return {
     load: load, saveFacility: saveFacility, saveClass: saveClass, saveChild: saveChild, saveUser: saveUser,
     remove: remove, requestAccess: requestAccess, aiImport: aiImport, bulkSave: bulkSave, savePrefs: savePrefs,
-    transition: transition, KIND_DEFS: KIND_DEFS
+    transition: transition, KIND_DEFS: KIND_DEFS, SCOPE_NONE: SCOPE_NONE, assignableRoles: assignableRoles
   };
 })();
 

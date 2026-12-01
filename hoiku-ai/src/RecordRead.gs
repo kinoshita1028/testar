@@ -1,8 +1,8 @@
 /**
  * ほいくAI — 記録を読む（一覧・1件・AIに渡す参考資料の候補・ホームの件数のもと）
  *
- * v6 で Records.gs から移しました（中身は今までと同じ）。記録を読むときは、かならず Access で見られるものだけにします。
- * 担当クラスでの絞り込み・今日の引き継ぎなどは WS-B が入れます（spec 1.2・V2）。
+ * v6 で Records.gs から移しました。記録を読むときは、かならず Access で見られるものだけにします（spec 1.2）。
+ * 今日の引き継ぎ（前の保育日の「連絡・引き継ぎ」と引き継ぎメモ）もここにあります（spec V2）。
  * ほかのファイルの関数は、呼ばれたときに参照します。
  */
 var RecordRead = (function () {
@@ -154,40 +154,246 @@ var RecordRead = (function () {
     return Access.filter(ctx, Db.all('records')).filter(function (r) { return !r.deleted; });
   }
 
-  /** ホームの件数のうち、園・クラスのもの（今日の日誌） */
+  /** ホームの件数のうち、園・クラスのもの（今日の日誌・今日の引き継ぎ） */
   function countsBase(ctx, rows) {
     var today = U.today();
-    var res = { todayDiary: {} };
+    var res = { todayDiary: {}, handover: 0 };
     rows.forEach(function (r) {
       // 今日の日誌は元の記録を指す（別保存しかなければ別保存）
       if (r.docType === 'diary' && r.date === today && r.classId && (!r.conflictOf || !res.todayDiary[r.classId])) res.todayDiary[r.classId] = { id: r.id, status: r.status, copy: !!r.conflictOf };
     });
+    try { res.handover = handoverCount(ctx, today); } catch (e) { console.warn('引き継ぎの数: ' + e); }
     return res;
   }
 
-  /* ---------- 今日の引き継ぎ（WS-B fills these in。spec V2） ---------- */
+  /* ---------- 今日の引き継ぎ（spec V2・3.3） ---------- */
 
-  /** 前の保育日の「連絡・引き継ぎ」と引き継ぎメモ（handover.list） */
+  /** 書類の種類ごとの「引き継ぎに出す項目」（handover: true）のキー */
+  function handoverKeys() {
+    var out = {};
+    Object.keys(DOC_TYPES).forEach(function (k) {
+      var keys = DOC_TYPES[k].fields.filter(function (f) { return f.handover; }).map(function (f) { return f.key; });
+      if (keys.length) out[k] = keys;
+    });
+    return out;
+  }
+
+  /** 設定「休園日」（1行に1日。2026-12-29・2026/12/29 のどちらでも、うしろにメモがあってもよい）→ { 'yyyy-MM-dd': true } */
+  function closedSet() {
+    var out = {};
+    var re = /(\d{4})[-\/.年](\d{1,2})[-\/.月](\d{1,2})/g, m;
+    var text = U.str(Settings.get('closedDates'));
+    while ((m = re.exec(text))) {
+      out[m[1] + '-' + (m[2].length < 2 ? '0' : '') + m[2] + '-' + (m[3].length < 2 ? '0' : '') + m[3]] = true;
+    }
+    return out;
+  }
+
+  /**
+   * その園の「保育日」か を返す関数。保育日＝園の「開いている曜日」（openDays。空欄は 月火水木金）にあり、
+   * 設定の休園日（closedDates）ではなく、祝日（U.jpHolidays）でもない日。
+   * 祝日も開いている園（休日保育）は、openDays に「祝」を入れる（例：月火水木金土祝）
+   */
+  function openDayRule(facilityId) {
+    var fac = Db.all('facilities').filter(function (f) { return f.id === facilityId; })[0] || {};
+    var open = U.str(fac.openDays).trim() || DEFAULT_OPEN_DAYS;
+    var closed = closedSet();
+    var holidaysOpen = open.indexOf('祝') >= 0;
+    var hol = {};
+    var holiday = function (iso) {
+      var y = iso.slice(0, 4);
+      if (!hol[y]) { hol[y] = {}; U.jpHolidays(y).forEach(function (h) { hol[y][h.date] = true; }); }
+      return !!hol[y][iso];
+    };
+    return function (iso) {
+      var d = U.dateUtc(iso);
+      if (!d) return false;
+      if (open.indexOf('日月火水木金土'.charAt(d.getUTCDay())) < 0) return false;
+      if (closed[iso]) return false;
+      if (!holidaysOpen && holiday(iso)) return false;
+      return true;
+    };
+  }
+
+  /** date の前の保育日（さかのぼって31日までに見つからなければ、前の日） */
+  function prevOpenDay(facilityId, date) {
+    var isOpen = openDayRule(facilityId);
+    for (var i = 1; i <= 31; i++) {
+      var d = U.addDays(date, -i);
+      if (isOpen(d)) return d;
+    }
+    return U.addDays(date, -1);
+  }
+
+  /** 引き継ぎメモのID（H-yyMMdd-…）から、入っている月のシート */
+  function memoPart(id) {
+    var m = /^H-(\d{2})(\d{2})\d{2}-/.exec(U.str(id));
+    return m ? '20' + m[1] + '-' + m[2] : '';
+  }
+
+  /** その園の、その日たちの引き継ぎメモ（消したものは除く） */
+  function memosFor(facilityId, days) {
+    var months = {};
+    days.forEach(function (d) { months[d.slice(0, 7)] = true; });
+    var out = [];
+    Object.keys(months).forEach(function (mo) {
+      Db.all('memos', Db.partName('memos', mo)).forEach(function (m) {
+        if (!m.deleted && m.kind === 'handover' && m.facilityId === facilityId && days.indexOf(U.str(m.date)) >= 0) out.push(m);
+      });
+    });
+    return out;
+  }
+
+  /** 引き継ぎを見られる園（自分の園。本部・管理者は記録を扱う範囲の園。本部の書類の場所 ALL は除く） */
+  function handoverFacility(p, ctx) {
+    var read = Access.readFacilities(ctx);
+    var fid = U.str(p.facilityId) || ctx.facilityId;
+    if (p.facilityId && (fid === 'ALL' || read.indexOf(fid) < 0)) throw new AppError('この園の情報を扱う権限がありません。', 'FORBIDDEN');
+    return fid && fid !== 'ALL' && read.indexOf(fid) >= 0 ? fid : '';
+  }
+
+  /** ホームの「今日の引き継ぎ n件」（記録の内容は読まない：日誌の facets.handover と引き継ぎメモで数える） */
+  function handoverCount(ctx, today) {
+    if (['staff', 'leader', 'director'].indexOf(ctx.role) < 0) return 0;
+    var fid = handoverFacility({}, ctx);
+    if (!fid) return 0;
+    var days = [today, prevOpenDay(fid, today)];
+    var keys = handoverKeys();
+    var all = Db.all('records');
+    var orig = {};
+    all.forEach(function (r) { if (!r.deleted && !r.conflictOf && r.facilityId === fid) orig[r.id] = true; });
+    var n = all.filter(function (r) {
+      return !r.deleted && r.facilityId === fid && keys[r.docType] && days.indexOf(r.date) >= 0 &&
+        (!r.conflictOf || !orig[r.conflictOf]) && (r.facets || {}).handover;
+    }).length;
+    return n + memosFor(fid, days).length;
+  }
+
+  /**
+   * 今日の引き継ぎ（handover.list）：その園の、今日と前の保育日の日誌の「連絡・引き継ぎ」と、引き継ぎメモ。
+   * 引き継ぎの文は、延長保育やフリーの先生が困らないように、同じ園の人にはクラスに関係なく見せる（spec 1.2・V2）。
+   * 記録を開くための recordId は、その記録を見られる人にだけ付ける（Access.canView）。
+   * → { date, prevDay, facilityId, items: [{ kind: 'diary'|'memo', classId, className, date, text, by, at, recordId?, memoId?, mine? }] }
+   */
   function handover(p, ctx) {
-    // WS-B fills this in
-    return U.notReady();
+    var date = /^\d{4}-\d{2}-\d{2}$/.test(U.str(p.date)) ? U.str(p.date) : U.today();
+    var fid = handoverFacility(p, ctx);
+    if (!fid) return { date: date, prevDay: U.addDays(date, -1), facilityId: '', items: [] };
+    var prevDay = prevOpenDay(fid, date);
+    var days = [date, prevDay];
+    var keys = handoverKeys();
+    var all = Db.all('records');
+    var rows = all.filter(function (r) { return !r.deleted && r.facilityId === fid && keys[r.docType] && days.indexOf(r.date) >= 0; });
+    // 別保存は、元の記録があれば出さない（同じクラス・同じ日が2つ並ばないように）
+    var orig = {};
+    rows.forEach(function (r) { if (!r.conflictOf) orig[r.id] = true; });
+    rows = rows.filter(function (r) { return !r.conflictOf || !orig[r.conflictOf]; });
+    var bodies = rows.length ? Db.getMany('bodies', rows.map(function (r) { return r.id; })) : {};
+    var v = Access.viewer(ctx, all);
+    var cls = {};
+    Db.all('classes').forEach(function (c) { cls[c.id] = c; });
+    var items = [];
+    rows.forEach(function (r) {
+      var c = bodies[r.id] ? bodies[r.id].content || {} : {};
+      var text = keys[r.docType].map(function (k) { return U.str(c[k]).trim(); }).filter(String).join('\n');
+      if (!text) return;
+      var it = {
+        kind: 'diary', classId: U.str(r.classId), className: cls[r.classId] ? cls[r.classId].name : '', date: r.date, text: text,
+        by: r.writerName || r.createdByName || '', at: r.contentAt || r.updatedAt || ''
+      };
+      if (v.can(r)) it.recordId = r.id;
+      items.push(it);
+    });
+    memosFor(fid, days).forEach(function (m) {
+      items.push({
+        kind: 'memo', classId: U.str(m.classId), className: cls[m.classId] ? cls[m.classId].name : '', date: m.date, text: U.str(m.text),
+        by: m.name || '', at: m.at || '', memoId: m.id, mine: m.email === ctx.email
+      });
+    });
+    var order = function (it) { var c = cls[it.classId]; return c ? (Number(c.order) || 999) : 1000; };
+    items.sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      if (order(a) !== order(b)) return order(a) - order(b);
+      if (a.kind !== b.kind) return a.kind === 'diary' ? -1 : 1;
+      return a.at < b.at ? -1 : (a.at > b.at ? 1 : 0);
+    });
+    return { date: date, prevDay: prevDay, facilityId: fid, items: items };
   }
 
-  /** 引き継ぎメモを書く（handover.add） */
+  /** 引き継ぎメモを書く（handover.add）。その園で記録を書ける人（本部で見るだけの人は書けない） */
   function handoverAdd(p, ctx) {
-    // WS-B fills this in
-    return U.notReady();
+    var fid = U.str(p.facilityId) || ctx.facilityId;
+    var scope = Access.recordScope(ctx);
+    if (!fid || fid === 'ALL' || scope.indexOf(fid) < 0) throw new AppError('この園の情報を扱う権限がありません。', 'FORBIDDEN');
+    if (ctx.role === 'hq' && !Access.hqEdit()) throw new AppError(Access.HQ_READONLY, 'FORBIDDEN');
+    var text = U.str(p.text).replace(/\r\n?/g, '\n').trim();
+    if (!text) throw new AppError('引き継ぐことを書いてください。');
+    if (text.length > 1000) throw new AppError('引き継ぎは1000字までにしてください（いまは' + text.length + '字）。');
+    var classId = U.str(p.classId);
+    if (classId) {
+      var c = Db.all('classes').filter(function (x) { return x.id === classId; })[0];
+      if (!c || c.deleted || c.facilityId !== fid) throw new AppError('クラスは、この園のクラスから選んでください。');
+    }
+    var m = {
+      id: U.id('H'), facilityId: fid, classId: classId, date: U.today(), at: U.now(), email: ctx.email,
+      name: ctx.shared && p.writerName ? U.truncate(U.str(p.writerName).trim(), 40) : ctx.name, text: text, kind: 'handover', deleted: false
+    };
+    Db.insert('memos', m);
+    Logs.op(ctx, '引き継ぎを書く', m.id, className(classId) || 'クラスなし', fid);
+    return { kind: 'memo', classId: classId, className: className(classId), date: m.date, text: text, by: m.name, at: m.at, memoId: m.id, mine: true };
   }
 
-  /** 引き継ぎメモを消す（handover.delete） */
+  /** 引き継ぎメモを消す（handover.delete）。書いた人だけ。ほかの園のメモ・ないメモは同じ「見つからない」 */
   function handoverDelete(p, ctx) {
-    // WS-B fills this in
-    return U.notReady();
+    var id = U.str(p.memoId || p.id);
+    var part = memoPart(id);
+    var m = part ? Db.get('memos', id, Db.partName('memos', part)) : null;
+    if (!m || m.deleted || Access.readFacilities(ctx).indexOf(m.facilityId) < 0 || m.facilityId === 'ALL') {
+      throw new AppError('引き継ぎのメモが見つかりません。', 'NOT_FOUND');
+    }
+    if (m.email !== ctx.email) throw new AppError('引き継ぎのメモを消せるのは、書いた人だけです。', 'FORBIDDEN');
+    Db.update('memos', id, { deleted: true }, Db.partName('memos', part));
+    Logs.op(ctx, '引き継ぎのメモを消す', id, className(m.classId) || 'クラスなし', m.facilityId);
+    return true;
+  }
+
+  /**
+   * 古い引き継ぎメモを消す（毎晩の自動処理 Jobs.nightly_ から。設定 memoKeepDays、ないときは60日）。
+   * 残す日数より前の月のシートはまるごと消し、境目の月は古い行の文を消して「削除」にする → { deleted, sheets }
+   */
+  function sweepMemos(today) {
+    today = today || U.today();
+    var keep = Math.max(1, Number(Settings.get('memoKeepDays')) || 60);
+    var cutoff = U.addDays(today, -keep);
+    var cutMonth = cutoff.slice(0, 7);
+    var out = { deleted: 0, sheets: 0 };
+    Db.parts('memos').forEach(function (mo) {
+      if (!/^\d{4}-\d{2}$/.test(mo) || mo > cutMonth) return;
+      var name = Db.partName('memos', mo);
+      if (mo < cutMonth) {
+        var sh = Db.sheet('memos', name, false);
+        if (sh) {
+          out.deleted += Math.max(0, sh.getLastRow() - 1);
+          Db.ss().deleteSheet(sh);
+          Db.invalidate(name);
+          out.sheets++;
+        }
+        return;
+      }
+      Db.all('memos', name).forEach(function (m) {
+        if (U.str(m.date) < cutoff && (!m.deleted || U.str(m.text))) {
+          Db.update('memos', m.id, { deleted: true, text: '' }, name);
+          out.deleted++;
+        }
+      });
+    });
+    return out;
   }
 
   return {
     list: list, get: get, suggestRefs: suggestRefs, asText: asText, countRows: countRows, countsBase: countsBase,
-    handover: handover, handoverAdd: handoverAdd, handoverDelete: handoverDelete,
+    handover: handover, handoverAdd: handoverAdd, handoverDelete: handoverDelete, sweepMemos: sweepMemos,
+    prevOpenDay: prevOpenDay, openDayRule: openDayRule,
     slim: slim, className: className
   };
 })();

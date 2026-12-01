@@ -430,8 +430,8 @@ function userFieldsBase(it, f) {
       read: (m, p) => { p.email = $('#mu-email', m.el).value; } },
     { id: 'name', order: 20, html: () => `<div class="field"><label>氏名</label><input class="input" id="mu-name" value="${esc(it.name || '')}"></div>`,
       read: (m, p) => { p.name = $('#mu-name', m.el).value; } },
-    { id: 'roleFac', order: 30, html: () => `<div class="row"><div class="field"><label>役割</label><select class="input" id="mu-role">${f.roles.map(r => `<option value="${r}" ${r === it.role ? 'selected' : ''}>${esc(S.boot.roles[r].label)}</option>`).join('')}</select></div>
-      <div class="field"><label>所属する園</label><select class="input" id="mu-fac">${S.master.facilities.map(x => `<option value="${esc(x.id)}" ${x.id === it.facilityId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}${f.isAdmin ? `<option value="" ${!it.facilityId ? 'selected' : ''}>（本部・どの園にも所属しない）</option>` : ''}</select></div></div>`,
+    { id: 'roleFac', order: 30, html: () => `<div class="row"><div class="field"><label for="mu-role">役割</label><select class="input" id="mu-role" ${f.roleFixed ? 'disabled aria-describedby="mu-role-note"' : ''}>${f.roles.map(r => `<option value="${r}" ${r === it.role ? 'selected' : ''}>${esc(S.boot.roles[r].label)}</option>`).join('')}</select>${f.roleFixed ? `<div class="tiny" id="mu-role-note">${f.self ? '自分の役割は変えられません。' : 'この役割は本部・管理者が変えます。'}</div>` : ''}</div>
+      <div class="field"><label for="mu-fac">所属する園</label><select class="input" id="mu-fac" ${f.self && !f.isAdmin ? 'disabled' : ''}>${S.master.facilities.map(x => `<option value="${esc(x.id)}" ${x.id === it.facilityId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}${f.isAdmin ? `<option value="" ${!it.facilityId ? 'selected' : ''}>（本部・どの園にも所属しない）</option>` : ''}</select></div></div>`,
       read: (m, p) => { p.role = $('#mu-role', m.el).value; p.facilityId = $('#mu-fac', m.el).value; } },
     { id: 'classes', order: 40, html: () => `<div class="field"><div class="label">担当クラス</div>${f.cls.map(c => `<label class="check" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-cls="${esc(c.id)}" ${f.myCls.includes(c.id) ? 'checked' : ''}>${esc(c.name)}</label>`).join('') || '<span class="tiny">この園にクラスがありません</span>'}</div>`,
       read: (m, p) => { p.classIds = $$('[data-cls]:checked', m.el).map(c => c.dataset.cls).join(','); } },
@@ -540,10 +540,15 @@ const Master = {
     const it = Object.assign({ role: 'staff', status: 'active', facilityId: fid }, item || {});
     if (approving) it.status = 'active';
     const isAdmin = user().role === 'admin';
-    const roles = Object.keys(S.boot.roles).filter(r => isAdmin || (user().role === 'hq' ? r !== 'admin' && r !== 'hq' : ['staff', 'leader'].includes(r)));
+    const can = Object.keys(S.boot.roles).filter(r => isAdmin || (user().role === 'hq' ? r !== 'admin' && r !== 'hq' : ['staff', 'leader'].includes(r)));
+    // 自分の役割と、自分では設定できない役割の人は、今の役割のまま（選べない）。
+    // 園長が自分を開くと「保育者・主任」しか選べず、保存すると保育者に下がっていた不具合を直す（サーバーも断る。WS-B）
+    const self = !!item && item.email === user().email;
+    const roleFixed = !!item && !approving && (self || !can.includes(it.role));
+    const roles = roleFixed ? [it.role] : can;
     const cls = S.master.classes.filter(c => c.facilityId === (it.facilityId || fid));
     const myCls = it.classIds ? String(it.classIds).split(',') : [];
-    const f = { item, fid, approving, isAdmin, roles, cls, myCls };
+    const f = { item, fid, approving, isAdmin, roles, roleFixed, self, cls, myCls };
     // 項目の一覧（UserFormFields）から組み立てる。group: 'admin' の項目は「管理者だけが設定できること」の中に並べる
     const fields = [].concat(...UserFormFields.map(fn => fn(it, f) || [])).filter(x => x.show !== false).sort((a, b) => a.order - b.order);
     const main = fields.filter(x => x.group !== 'admin'), adm = fields.filter(x => x.group === 'admin');

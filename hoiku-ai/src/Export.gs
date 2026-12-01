@@ -593,9 +593,15 @@ var Exporter = (function () {
     }
   }
 
+  /** 自動保管の失敗（記録のタイトルが入るので、記録を扱う範囲の園のものだけ。IT担当の管理者には出さない。WS-B） */
+  function issuesFor(ctx) {
+    var read = Access.readFacilities(ctx);
+    return issuesAll().filter(function (x) { return read.indexOf(x.facilityId) >= 0; });
+  }
+
   function issues(p, ctx) {
     Auth.assert(ctx.can.settings, '確認できるのは管理者です。');
-    return issuesAll();
+    return issuesFor(ctx);
   }
 
   function clearIssues(p, ctx) {
@@ -606,7 +612,7 @@ var Exporter = (function () {
   }
 
   function issueCount(ctx) {
-    return ctx && ctx.can && ctx.can.settings ? issuesAll().length : 0;
+    return ctx && ctx.can && ctx.can.settings ? issuesFor(ctx).length : 0;
   }
 
   return {

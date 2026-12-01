@@ -350,7 +350,9 @@ var Page = (function () {
       app: { name: APP_NAME, version: APP_VERSION, url: url(), corpName: s.corpName || '' },
       user: {
         email: ctx.email, name: ctx.name, role: ctx.role, roleLabel: ctx.roleLabel, facilityId: ctx.facilityId,
-        classIds: ctx.classIds, facilities: ctx.facilities, auditor: ctx.auditor, can: ctx.can, prefs: ctx.prefs
+        classIds: ctx.classIds, facilities: ctx.facilities, auditor: ctx.auditor, can: ctx.can, prefs: ctx.prefs,
+        // 記録を扱える範囲（WS-B：Access.summary。書類をつくる入口がカードを灰色にするのに使う）
+        title: ctx.title, shared: ctx.shared, access: Access.summary(ctx)
       },
       facilities: facs.map(function (f) { return { id: f.id, name: f.name, kind: f.kind, director: f.director, tel: f.tel, address: f.address }; }),
       classes: classes.map(function (c) { return { id: c.id, facilityId: c.facilityId, name: c.name, age: c.age, count: c.count }; }),
@@ -370,6 +372,8 @@ var Page = (function () {
       counts: Records.counts(ctx),
       exportIssues: Exporter.issueCount(ctx),
       setup: ctx.role === 'admin' ? AppSettings.checklist() : null,
+      // 管理者に1回だけ出すお知らせ（v6 への更新で変わったこと。消したものは表示設定 prefs.banners に残す。WS-B）
+      banners: ctx.role === 'admin' ? AppSettings.banners(ctx) : [],
       today: U.today(),
       // サーバーの時刻（画面の時計がずれていないか・日付が変わったかを、画面で確かめるため）
       nowMs: Date.now(),
@@ -516,6 +520,7 @@ var AppSettings = (function () {
       var v = U.str(values[k]);
       if (/^model\./.test(k)) v = checkModelValue(k.slice(6), v.trim());
       else if (k === 'aiDepth') v = ['fast', 'auto', 'deep'].indexOf(v.trim()) >= 0 ? v.trim() : 'auto';
+      else if (B_SETTING_CHECK[k]) v = B_SETTING_CHECK[k](v, d[2]);
       if (U.str(v) !== U.str(Settings.get(k)) || (/^model\./.test(k) && Settings.stored(k) === undefined)) {
         before[k] = Settings.get(k);
         after[k] = v;
@@ -525,6 +530,22 @@ var AppSettings = (function () {
     });
     if (Object.keys(after).length) Logs.op(ctx, '設定を変更', '設定', JSON.stringify({ before: before, after: after }));
     return get(p, ctx);
+  }
+
+  /** 見える範囲・ドライブの共有・休園日の設定の値をそろえる（WS-B） */
+  var B_SETTING_CHECK = {
+    staffView: function (v) { return U.str(v).trim() === 'facility' ? 'facility' : 'class'; },
+    hqEdit: function (v) { return U.bool(U.str(v).trim()) ? 'TRUE' : 'FALSE'; },
+    shareNoCopy: function (v) { return U.bool(U.str(v).trim()) ? 'TRUE' : 'FALSE'; },
+    shareDays: function (v, def) { return dayCount(v, def); },
+    docShareDays: function (v, def) { return dayCount(v, def); },
+    auditExportDays: function (v, def) { return dayCount(v, def); },
+    memoKeepDays: function (v, def) { return dayCount(v, def); }
+  };
+  function dayCount(v, def) {
+    var n = parseInt(U.str(v).replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }), 10);
+    if (!(n > 0)) n = Number(def) || 7;
+    return String(Math.min(365, Math.max(1, n)));
   }
 
   /** APIキーの登録・差し替え・削除（スクリプトのプロパティに保存。記録には末尾4文字だけ） */
@@ -636,7 +657,30 @@ var AppSettings = (function () {
     ];
   }
 
-  return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist };
+  /**
+   * 管理者のホームに出すお知らせ（Setup.banners の印から。WS-B）→ [{ key, text, route }]。
+   * 管理者が「わかった」を押したものは、その人の表示設定（prefs.banners[key] = 印の日時）に残して出さない（印が新しくなったらまた出す）
+   */
+  function banners(ctx) {
+    var b = {};
+    try { b = Setup.banners(); } catch (e) { b = {}; }
+    var seen = (ctx.prefs && ctx.prefs.banners) || {};
+    var out = [];
+    var stamp = function (v) { return typeof v === 'object' && v ? U.str(v.at) : U.str(v); };
+    if (b.staffView) {
+      out.push({ key: 'staffView', at: stamp(b.staffView), route: '/settings',
+        text: '保育者が見られる記録が『担当クラスの書類と園全体の書類』になりました。設定で変えられます。' });
+    }
+    if (b.auditorCleared) {
+      var names = (b.auditorCleared && b.auditorCleared.names) || [];
+      out.push({ key: 'auditorCleared', at: stamp(b.auditorCleared), route: '/master/users',
+        text: '主任・保育者の「利用記録の確認」を外しました（' + names.length + '人：' + names.slice(0, 5).join('、') + (names.length > 5 ? ' ほか' : '') +
+          '）。利用記録の確認は、園長・本部・管理者だけに任せられます。' });
+    }
+    return out.filter(function (x) { return !seen[x.key] || U.str(seen[x.key]) < x.at; });
+  }
+
+  return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist, banners: banners };
 })();
 
 var GS_V_Code = '6.0.0';
