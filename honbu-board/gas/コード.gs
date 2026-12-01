@@ -3,7 +3,7 @@
  * 社会福祉法人 真人舎　本部 → 各園（10園）への連絡・依頼・提出物の掲示板。
  *
  * 仕様は SPEC.md（契約）に従う。
- *  - 公開関数（google.script.run から呼べる）: getBootstrap, respond, uploadFile, saveNotice,
+ *  - 公開関数（google.script.run から呼べる）: getBootstrap, getArchive, respond, uploadFile, saveNotice,
  *    setNoticeStatus, deleteNotice, reviewResponse, sendReminder, saveSettings,
  *    exportResponses, loadSampleData, clearSampleData
  *  - エディタ/トリガー用: doGet, setup, dailyReminder, installDailyReminder, removeDailyReminder
@@ -20,12 +20,22 @@
 var APP_VERSION = '2.0.0';
 var TZ = 'Asia/Tokyo';
 
-/** コードで固定の管理者（設定画面からは削除できない） */
+/**
+ * コードで固定の管理者（設定画面からは削除できない）
+ * ※ gmail.com のアドレスは法人外のため、setup() などで Drive・スプレッドシートを共有しない（ALLOWED_EMAIL_DOMAINS 参照）。
+ *   本番で不要なら、引き渡し前に法人と確認のうえ削除すること。
+ */
 var BOOTSTRAP_ADMINS = Object.freeze([
   'tjn.n.kinoshita@gmail.com',
   'master@shinjinsha.jp',     // 旧版は "shinjunsha.jp" の誤記だった
   'jimu1@shinjinsha.jp'
 ]);
+
+/**
+ * 園長・追加の管理者として登録できるメールのドメイン（Web アプリのアクセスは「shinjinsha.jp 内の全員」なので、
+ * それ以外のアドレスはログインできず、メール・Drive 共有の漏えい先になるだけ）。空配列なら制限しない。
+ */
+var ALLOWED_EMAIL_DOMAINS = Object.freeze(['shinjinsha.jp']);
 
 /** スクリプトプロパティのキー */
 var PROP = Object.freeze({
@@ -35,8 +45,13 @@ var PROP = Object.freeze({
   UPLOAD_FOLDER_ID: 'UPLOAD_FOLDER_ID',
   EXPORT_FOLDER_ID: 'EXPORT_FOLDER_ID',
   DB_GEN: 'DB_GEN',                         // 書き込みごとに変わる世代トークン（キャッシュ整合用）
-  LAST_DAILY_REMINDER: 'LAST_DAILY_REMINDER' // 自動リマインドの二重送信防止（yyyy-MM-dd）
+  LAST_DAILY_REMINDER: 'LAST_DAILY_REMINDER', // 自動リマインドの二重送信防止（yyyy-MM-dd）
+  SETUP_VERSION: 'SETUP_VERSION',           // 初期設定を済ませたスキーマの版（一致すれば初期設定を省く）
+  APP_OWNER: 'APP_OWNER'                    // Web アプリを実行しているアカウント（トリガーの持ち主の確認用）
 });
+
+/** スキーマを変えたら上げる（runSetup_ を1回だけ走らせ、足りない列・設定を追加する） */
+var SETUP_VERSION = '2.0.0-s3';
 
 /** Drive / スプレッドシートの名前 */
 var NAMES = Object.freeze({
@@ -103,7 +118,8 @@ SCHEMA[SHEET.RESPONSES] = [
   { name: 'updatedBy', type: 'str', width: 170 },
   { name: 'proxy', type: 'bool', width: 60 },
   { name: 'version', type: 'int', width: 60 },
-  { name: 'lastRequestId', type: 'str', width: 120 }
+  { name: 'lastRequestId', type: 'str', width: 120 },
+  { name: 'submittedAt', type: 'iso', width: 170 }   // 最初に提出（完了）した日時。期限後かどうかの判定に使う
 ];
 SCHEMA[SHEET.NURSERIES] = [
   { name: 'id', type: 'str', width: 60 },
@@ -113,7 +129,8 @@ SCHEMA[SHEET.NURSERIES] = [
   { name: 'mark', type: 'str', width: 70 },
   { name: 'color', type: 'str', width: 80 },
   { name: 'emails', type: 'str', width: 320 },
-  { name: 'active', type: 'bool', width: 60 }
+  { name: 'active', type: 'bool', width: 60 },
+  { name: 'addedAt', type: 'iso', width: 170 }       // 設定画面で追加した日時（空＝最初からある園）
 ];
 SCHEMA[SHEET.SETTINGS] = [
   { name: 'key', type: 'str', width: 160 },
@@ -152,8 +169,9 @@ var DEFAULT_SETTINGS = Object.freeze([
   { key: 'boardTitle', value: '本部掲示板', note: '画面のタイトル' },
   { key: 'orgName', value: '社会福祉法人 真人舎', note: '法人名' },
   { key: 'portalUrl', value: 'https://sites.google.com/shinjinsha.jp/encho/ホーム', note: '園長ポータルのURL（メールのリンクに使用）' },
+  { key: 'webAppUrl', value: '', note: 'Web アプリのURL（https://script.google.com/…/exec）。メールの「掲示板で開く」などのリンクに使用。空なら自動で判定' },
   { key: 'allowNurserySelect', value: 'FALSE', note: 'TRUE にすると、未登録のアカウントでも園を選んで報告できます' },
-  { key: 'categories', value: 'お知らせ,依頼,提出物,調査・アンケート,研修,安全・衛生,行事,事務', note: 'カテゴリ（カンマ区切り）' },
+  { key: 'categories', value: '周知,依頼,提出物,調査・アンケート,研修,安全・衛生,行事,事務', note: 'カテゴリ（カンマ区切り）' },
   { key: 'notifyDefault', value: 'TRUE', note: '「公開時にメールで通知」の初期値' },
   { key: 'autoRemind', value: 'FALSE', note: 'TRUE にすると毎日、期限が近い・過ぎた連絡を各園にメールでお知らせします' },
   { key: 'remindHour', value: '8', note: '自動リマインドの送信時刻（0〜23時）' },
@@ -177,7 +195,9 @@ var LIMIT = Object.freeze({
   returnReason: 300, reminderMessage: 500, logDetail: 500, logsInSnapshot: 300,
   filesPerField: 5, fileName: 120,
   nurseryName: 40, nurseryShort: 8, nurseryMark: 3, emailsPerNursery: 20, admins: 50,
-  categories: 30, boardTitle: 40, orgName: 60, portalUrl: 500
+  categories: 30, boardTitle: 40, orgName: 60, portalUrl: 500,
+  cellJson: 49000,            // JSON を入れるセルの上限（スプレッドシートの1セルは 50,000 文字まで）
+  archivePage: 200            // getArchive の1回の最大件数
 });
 
 var RE = Object.freeze({
@@ -188,15 +208,23 @@ var RE = Object.freeze({
   requestId: /^[A-Za-z0-9_.:-]{1,64}$/,
   date: /^(\d{4})-(\d{2})-(\d{2})$/,
   time: /^([01]\d|2[0-3]):([0-5]\d)$/,
-  email: /^[^\s@,;:<>()\[\]"'\\]+@[^\s@,;:<>()\[\]"'\\]+\.[^\s@,;:<>()\[\]"'\\]+$/,
+  // ASCII のみ（全角英数字は normEmail_ で半角にしてから検査する）
+  email: /^(?=[\x21-\x7e]+$)[^\s@,;:<>()\[\]"'\\]+@[^\s@,;:<>()\[\]"'\\]+\.[^\s@,;:<>()\[\]"'\\]+$/,
+  // Web アプリの本番 URL（/dev は編集者しか開けないので不可）
+  webAppUrl: /^https:\/\/script\.google\.com\/(?:a\/macros\/[^\/?#]+\/|a\/[^\/?#]+\/macros\/|macros\/)s\/[A-Za-z0-9_-]+\/exec$/,
   mime: /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,99}$/
 });
 
-/** アップロードを拒否する拡張子・MIME（§5.4） */
-var BLOCKED_EXT = Object.freeze(['exe', 'bat', 'cmd', 'js', 'vbs', 'scr', 'msi', 'ps1', 'sh', 'com', 'jar', 'wsf', 'hta', 'lnk', 'jse', 'vbe']);
-var BLOCKED_MIME = Object.freeze(['application/x-msdownload', 'application/x-msdos-program', 'application/x-sh', 'application/x-bat']);
+/** アップロードを拒否する拡張子・MIME（§5.4）。実行形式・スクリプト・ショートカット・ディスクイメージ・HTML など */
+var BLOCKED_EXT = Object.freeze(['exe', 'bat', 'cmd', 'js', 'vbs', 'scr', 'msi', 'ps1', 'sh', 'com', 'jar', 'wsf', 'hta', 'lnk', 'jse', 'vbe',
+  'pif', 'cpl', 'msc', 'reg', 'dll', 'iso', 'img', 'vhd', 'vhdx', 'url', 'appref-ms', 'scf', 'inf', 'msp', 'psm1', 'vbscript',
+  'gadget', 'application', 'html', 'htm', 'xhtml', 'svg', 'mht', 'mhtml', 'chm', 'ws', 'wsc', 'wsh', 'msh', 'settingcontent-ms']);
+var BLOCKED_MIME = Object.freeze(['application/x-msdownload', 'application/x-msdos-program', 'application/x-sh', 'application/x-bat',
+  'text/html', 'application/xhtml+xml', 'image/svg+xml', 'application/hta', 'application/x-ms-shortcut']);
 
 var MAX_FILES_PER_FIELD = 5;
+var MAX_FILE_MB = 20;                // google.script.run で base64 を1回で送れる現実的な上限（設定 maxFileMb の最大）
+var ARCHIVE_DAYS = 180;              // アーカイブ後これより古い（動きのない）連絡はスナップショットに含めない（getArchive で取得）
 var CACHE_TTL = 300;                 // スナップショットキャッシュ（秒）
 var CACHE_CHUNK_CHARS = 30000;       // 1チャンクの文字数（UTF-8 で最大 ~90KB）
 var CACHE_MAX_CHARS = 3000000;       // これを超える場合はキャッシュしない
@@ -209,11 +237,11 @@ var MSG = Object.freeze({
   adminOnly: 'この操作は本部（管理者）のみ行えます。',
   noticeNotFound: 'この連絡が見つかりません。削除されたか、まだ公開されていない可能性があります。画面を更新してください。',
   noticeClosed: 'この連絡は受付を終了しています。',
-  conflict: '他の人がこの連絡を更新しました。画面を更新してから、もう一度お試しください。'
+  conflict: '他の人がこの連絡を先に更新しました。右上の更新ボタン（⟳）で最新の状態にしてから、もう一度お試しください。'
 });
 
 var RESPONSE_TYPE_LABEL = Object.freeze({
-  none: 'お知らせ（応答不要）', ack: '確認のみ', task: '対応して完了報告', submit: '提出・回答'
+  none: 'お知らせ（報告不要）', ack: '確認のみ', task: '対応して完了報告', submit: '提出・回答'
 });
 var IMPORTANCE_LABEL = Object.freeze({ normal: '通常', important: '重要', urgent: '至急' });
 var WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土'];
@@ -223,14 +251,16 @@ var WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土'];
  *    グローバルが残るため、公開関数の先頭で必ず beginRequest_() でリセットする）
  * ===================================================================== */
 
-var STATE_ = { db: null, ss: null, ids: null, props: null, user: null, lockDepth: 0 };
+var STATE_ = { db: null, ss: null, ids: null, props: null, allProps: null, user: null, lockDepth: 0, rows: null };
 
 function beginRequest_() {
   STATE_.db = null;
   STATE_.ss = null;
   STATE_.ids = null;
   STATE_.props = null;
+  STATE_.allProps = null;
   STATE_.user = null;
+  STATE_.rows = null;   // ロック内で読んだ行番号の索引（キャッシュには入れない）
   // lockDepth は withLock_ が管理するので触らない
 }
 
@@ -286,21 +316,33 @@ function isValidDate_(s) {
 }
 
 /**
- * 期限の瞬間（ミリ秒）。deadline + (deadlineTime || '23:59') を JST として解釈。期限なしは null。
+ * 期限の瞬間（ミリ秒）。deadline + deadlineTime を JST として解釈。
+ * 時刻なしは「その日の終わり」＝ 23:59:59.999 JST（画面の表示と同じ）。期限なしは null。
  */
 function deadlineMs_(deadline, deadlineTime) {
   if (!deadline || !isValidDate_(deadline)) return null;
   var d = RE.date.exec(deadline);
-  var t = RE.time.exec(deadlineTime || '') || RE.time.exec('23:59');
+  var t = RE.time.exec(deadlineTime || '');
+  if (!t) return Date.UTC(+d[1], +d[2] - 1, +d[3], 23 - 9, 59, 59, 999);
   return Date.UTC(+d[1], +d[2] - 1, +d[3], +t[1] - 9, +t[2], 0, 0);
 }
 
-/** doneAt（ISO）が期限後か */
+/** 日時（ISO）が期限後か */
 function isLate_(notice, doneAtIso) {
   var ms = deadlineMs_(notice.deadline, notice.deadlineTime);
   if (ms === null || !doneAtIso) return false;
   var done = new Date(doneAtIso).getTime();
   return isFinite(done) && done > ms;
+}
+
+/**
+ * 報告が「期限後」か（保存しておいた値ではなく、いまの期限から毎回求める）。
+ * 最初に提出した日時（submittedAt）で判定するので、期限の延長・訂正はすぐ反映され、
+ * 差し戻し後の再提出や「報告を修正」で期限後に変わることはない。
+ */
+function lateOf_(notice, r) {
+  if (!r || r.state !== 'done' || notice.responseType === 'none') return false;
+  return isLate_(notice, r.submittedAt || r.doneAt);
 }
 
 /** 'yyyy-MM-dd' → '12月2日(水)' */
@@ -358,17 +400,38 @@ function splitList_(s) {
   return out;
 }
 
+/**
+ * メールアドレスの正規化：全角英数字・＠・．を半角に（NFKC）、前後の空白・末尾のドットを除き、小文字に。
+ * Session.getActiveUser().getEmail() と必ず同じ形で比べられるようにする。
+ */
 function normEmail_(s) {
-  return String(s === null || s === undefined ? '' : s).trim().toLowerCase();
+  var v = String(s === null || s === undefined ? '' : s);
+  try { v = v.normalize('NFKC'); } catch (e) { /* normalize が無い環境ではそのまま */ }
+  return v.trim().replace(/\.+$/, '').toLowerCase();
 }
 
-/** メールアドレスのリスト（文字列 or 配列）を正規化。不正なものは除外 */
+/** 法人のドメイン（ALLOWED_EMAIL_DOMAINS）のアドレスか */
+function isOrgEmail_(email) {
+  if (!ALLOWED_EMAIL_DOMAINS.length) return true;
+  var domain = String(email || '').split('@')[1] || '';
+  return ALLOWED_EMAIL_DOMAINS.indexOf(domain) >= 0;
+}
+
+/** 許可されたドメインの説明（エラーメッセージ用） */
+function orgDomainText_() {
+  return ALLOWED_EMAIL_DOMAINS.join('・');
+}
+
+/**
+ * メールアドレスのリスト（文字列 or 配列）を正規化。不正なもの・法人外のドメインは除外
+ * （シートを直接編集して法人外のアドレスを入れても、メールや共有の宛先にしない）
+ */
 function emailList_(v) {
   var arr = Array.isArray(v) ? v : splitList_(v);
   var out = [];
   arr.forEach(function (x) {
     var e = normEmail_(x);
-    if (e && RE.email.test(e) && out.indexOf(e) < 0) out.push(e);
+    if (e && RE.email.test(e) && isOrgEmail_(e) && out.indexOf(e) < 0) out.push(e);
   });
   return out;
 }
@@ -568,7 +631,13 @@ function toCell_(col, v) {
   switch (col.type) {
     case 'bool': return v === true;
     case 'int': return String(typeof v === 'number' && isFinite(v) ? Math.floor(v) : 0);
-    case 'json': return JSON.stringify(v === undefined ? null : v);
+    case 'json':
+      var json = JSON.stringify(v === undefined ? null : v);
+      // スプレッドシートの1セルは 50,000 文字まで。超えると英語のエラーになるため、書き込む前に止める
+      if (json.length > LIMIT.cellJson) {
+        throw userError_('入力内容が長すぎて保存できません。文章を短くするか、ファイルにして添付・提出してください。');
+      }
+      return json;
     default:
       var s = v === null || v === undefined ? '' : String(v);
       // 「=」で始まる文字列は数式として解釈されないようにする
@@ -597,7 +666,27 @@ function withLock_(fn) {
     return fn();
   } finally {
     STATE_.lockDepth--;
+    // ロック内で読んだ行番号は、ロックを離すと他の実行が行を動かすかもしれないので捨てる
+    STATE_.rows = null;
+    // スプレッドシートへの書き込みはまとめて遅れて反映されるため、ロックを離す前に確定させる
+    // （次にロックを取った実行が古い行数を見て、履歴の行を上書きしないように）
+    try { SpreadsheetApp.flush(); } catch (e) { /* 無視 */ }
     try { lock.releaseLock(); } catch (e) { /* 無視 */ }
+  }
+}
+
+/**
+ * 書き込みの後の「記録」（履歴・最終送信日時など）用：ロックが混み合っていたら記録をあきらめて続ける。
+ * メールの送信やファイルの作成など、取り消せない処理が終わった後に使う（利用者にエラーを見せて再実行させないため）。
+ * @return {boolean} 記録できたか
+ */
+function withLockBestEffort_(fn) {
+  try {
+    withLock_(fn);
+    return true;
+  } catch (e) {
+    if (e && e.message === MSG.busy) return false;
+    throw e;
   }
 }
 
@@ -621,20 +710,23 @@ function scriptCache_() {
 function ensureSetup_() {
   if (STATE_.ids) return STATE_.ids;
   var all = props_().getProperties() || {};
+  STATE_.allProps = all;
   var ids = idsFromProps_(all);
-  var cache = scriptCache_();
-  if (ids && cache) {
-    var flag = null;
-    try { flag = cache.get('setup_ok_v2'); } catch (e) { flag = null; }
-    if (flag === ids.dbId) {
-      STATE_.ids = ids;
-      return ids;
-    }
+  // 保存先がそろい、いまのスキーマで初期設定済みなら何もしない（足りない列・シートは headerOf_ / sheet_ が都度補う）
+  if (ids && all[PROP.SETUP_VERSION] === SETUP_VERSION) {
+    STATE_.ids = ids;
+    return ids;
   }
   return withLock_(function () {
+    // 待っている間に他の実行が初期設定を済ませていれば、やり直さない（朝の同時アクセスで何度も走らせない）
+    var again = props_().getProperties() || {};
+    var ids1 = idsFromProps_(again);
+    if (ids1 && again[PROP.SETUP_VERSION] === SETUP_VERSION) {
+      STATE_.ids = ids1;
+      return ids1;
+    }
     var ids2 = runSetup_();
     STATE_.ids = ids2;
-    if (cache) { try { cache.put('setup_ok_v2', ids2.dbId, 21600); } catch (e) { /* 無視 */ } }
     return ids2;
   });
 }
@@ -657,7 +749,8 @@ function runSetup_() {
 
   // --- フォルダ ---
   var root = folderByIdOrNull_(all[PROP.ROOT_FOLDER_ID]);
-  if (!root) root = DriveApp.createFolder(NAMES.ROOT);
+  var rootCreated = false;
+  if (!root) { root = DriveApp.createFolder(NAMES.ROOT); rootCreated = true; }
   var attach = folderByIdOrNull_(all[PROP.ATTACH_FOLDER_ID]) || childFolder_(root, NAMES.ATTACH);
   var upload = folderByIdOrNull_(all[PROP.UPLOAD_FOLDER_ID]) || childFolder_(root, NAMES.UPLOAD);
   var exp = folderByIdOrNull_(all[PROP.EXPORT_FOLDER_ID]) || childFolder_(root, NAMES.EXPORT);
@@ -702,11 +795,57 @@ function runSetup_() {
   values[PROP.ATTACH_FOLDER_ID] = attach.getId();
   values[PROP.UPLOAD_FOLDER_ID] = upload.getId();
   values[PROP.EXPORT_FOLDER_ID] = exp.getId();
+  values[PROP.SETUP_VERSION] = SETUP_VERSION;
   props.setProperties(values);
+
+  // 初めて作ったときは、コードで固定の管理者（法人内のアドレスだけ）と共有しておく
+  // （setup() を実行し忘れても、本部が書き出し・データのスプレッドシートを開けるように）
+  if (rootCreated) {
+    shareWithAdmins_(root, ss, BOOTSTRAP_ADMINS.map(normEmail_));
+  }
   return {
     dbId: values[PROP.DB_ID], rootId: values[PROP.ROOT_FOLDER_ID], attachId: values[PROP.ATTACH_FOLDER_ID],
     uploadId: values[PROP.UPLOAD_FOLDER_ID], exportId: values[PROP.EXPORT_FOLDER_ID]
   };
+}
+
+/**
+ * ルートフォルダ（中の DB・提出ファイル・書き出しも引き継ぐ）とスプレッドシートを管理者と共有（編集者）する。
+ * 法人外のアドレスとデプロイした本人には共有しない。1件ずつ try/catch。
+ * @return {{shared: string[], failed: string[], external: string[]}}
+ */
+function shareWithAdmins_(root, ss, emails) {
+  var owner = effectiveEmail_();
+  var out = { shared: [], failed: [], external: [] };
+  (emails || []).forEach(function (a) {
+    a = normEmail_(a);
+    if (!a || a === owner) return;
+    if (!isOrgEmail_(a)) { out.external.push(a); return; }
+    var ok = true;
+    try { if (root) root.addEditor(a); } catch (e) { ok = false; }
+    try { if (ss) ss.addEditor(a); } catch (e) { ok = false; }
+    (ok ? out.shared : out.failed).push(a);
+  });
+  return out;
+}
+
+/**
+ * 管理者から外した人の Drive・スプレッドシートの編集権を外す（デプロイした本人・コードで固定の管理者は外さない）。
+ * @return {{removed: string[], failed: string[]}}
+ */
+function unshareWithAdmins_(root, ss, emails) {
+  var owner = effectiveEmail_();
+  var boot = BOOTSTRAP_ADMINS.map(normEmail_);
+  var out = { removed: [], failed: [] };
+  (emails || []).forEach(function (a) {
+    a = normEmail_(a);
+    if (!a || a === owner || boot.indexOf(a) >= 0) return;
+    var ok = true;
+    try { if (root) root.removeEditor(a); } catch (e) { ok = false; }
+    try { if (ss) ss.removeEditor(a); } catch (e) { ok = false; }
+    (ok ? out.removed : out.failed).push(a);
+  });
+  return out;
 }
 
 function folderByIdOrNull_(id) {
@@ -961,10 +1100,17 @@ function loadDb_(opts) {
 
 function readDbFromSheets_() {
   var notices = [], responses = [], nurseries = [], settingsRaw = {};
+  // ロック内で読んだときだけ、行番号と元の行を覚えておく（書き込み時にシートを読み直さないため）。
+  // ロックを離すと他の実行が行を動かすかもしれないので、withLock_ が捨てる。キャッシュには入れない。
+  var index = STATE_.lockDepth > 0 ? { notices: {}, responses: {} } : null;
   var seen = {};
   readTableRaw_(sheet_(SHEET.NOTICES), SHEET.NOTICES).rows.forEach(function (r) {
     var n = cleanNotice_(r.obj);
-    if (n && !seen[n.id]) { seen[n.id] = true; notices.push(n); }
+    if (n && !seen[n.id]) {
+      seen[n.id] = true;
+      notices.push(n);
+      if (index) index.notices[n.id] = { rowNum: r.rowNum, raw: r.raw };
+    }
   });
   var seenR = {};
   readTableRaw_(sheet_(SHEET.RESPONSES), SHEET.RESPONSES).rows.forEach(function (r) {
@@ -974,7 +1120,9 @@ function readDbFromSheets_() {
     if (seenR[k]) return;
     seenR[k] = true;
     responses.push(x);
+    if (index) index.responses[k] = { rowNum: r.rowNum, raw: r.raw };
   });
+  STATE_.rows = index;
   var seenN = {};
   readTableRaw_(sheet_(SHEET.NURSERIES), SHEET.NURSERIES).rows.forEach(function (r) {
     var x = cleanNursery_(r.obj);
@@ -1049,17 +1197,33 @@ function writeDbCache_(gen, data) {
   var cache = scriptCache_();
   if (!cache) return;
   try {
+    // 古いアーカイブ（ARCHIVE_DAYS より前から動きのない連絡）はキャッシュに入れない。
+    // 画面のスナップショットにも出さないため、年数がたってもキャッシュの大きさが増え続けない（getArchive は常にシートから読む）
+    var cold = coldNoticeIds_(data);
+    var coldN = Object.keys(cold).length;
     var json = JSON.stringify({
-      notices: data.notices, responses: data.responses, nurseries: data.nurseries,
-      settingsRaw: data.settingsRaw, logs: data.logs
+      notices: coldN ? data.notices.filter(function (x) { return !cold[x.id]; }) : data.notices,
+      responses: coldN ? data.responses.filter(function (x) { return !cold[x.noticeId]; }) : data.responses,
+      nurseries: data.nurseries,
+      settingsRaw: data.settingsRaw, logs: data.logs,
+      coldCount: (data.coldCount || 0) + coldN,
+      pruned: true
     });
     if (json.length > CACHE_MAX_CHARS) return;
     var key = Utilities.getUuid().replace(/-/g, '').slice(0, 10);
     var chunks = {};
     var n = 0;
-    for (var i = 0; i < json.length; i += CACHE_CHUNK_CHARS) {
-      chunks['dbc_' + key + '_' + n] = json.slice(i, i + CACHE_CHUNK_CHARS);
+    var i = 0;
+    while (i < json.length) {
+      // サロゲートペア（絵文字・𠮷 など）の途中で分けない（分けると文字化けする）
+      var end = Math.min(i + CACHE_CHUNK_CHARS, json.length);
+      if (end < json.length) {
+        var c = json.charCodeAt(end - 1);
+        if (c >= 0xD800 && c <= 0xDBFF) end--;
+      }
+      chunks['dbc_' + key + '_' + n] = json.slice(i, end);
       n++;
+      i = end;
     }
     var prevRaw = cache.get('dbc_meta');
     cache.putAll(chunks, CACHE_TTL);
@@ -1079,6 +1243,7 @@ function writeDbCache_(gen, data) {
 /** 書き込みのたびに呼ぶ：キャッシュ無効化＋世代トークン更新 */
 function invalidate_() {
   STATE_.db = null;
+  STATE_.rows = null;
   try { props_().setProperty(PROP.DB_GEN, Utilities.getUuid()); } catch (e) { /* 無視 */ }
   var cache = scriptCache_();
   if (cache) {
@@ -1093,6 +1258,42 @@ function invalidate_() {
       }
     } catch (e) { /* 無視（TTL で消える） */ }
   }
+}
+
+/* ---------- アーカイブ（古い連絡はスナップショットに含めない） ---------- */
+
+function maxIso_(a, b) {
+  a = a || ''; b = b || '';
+  return b > a ? b : a;
+}
+
+/** 古いアーカイブの境目（この日時より前から動きのないアーカイブは「古い」） */
+function archiveCutoffIso_() {
+  return new Date(new Date().getTime() - ARCHIVE_DAYS * 86400000).toISOString();
+}
+
+/** 連絡ごとの最後の動き（連絡の作成・更新・公開・リマインド、報告の更新・本部確認）の ISO 日時 */
+function noticeActivity_(db) {
+  var act = {};
+  db.notices.forEach(function (n) {
+    act[n.id] = maxIso_(maxIso_(maxIso_(n.updatedAt, n.publishedAt), n.createdAt), n.lastRemindedAt);
+  });
+  db.responses.forEach(function (r) {
+    if (has_(act, r.noticeId)) act[r.noticeId] = maxIso_(maxIso_(act[r.noticeId], r.updatedAt), r.reviewedAt);
+  });
+  return act;
+}
+
+/** 古いアーカイブの連絡 ID の集合（{id: true}） */
+function coldNoticeIds_(db) {
+  var out = {};
+  if (!db || !db.notices || !db.notices.some(function (n) { return n.status === 'archived'; })) return out;
+  var act = noticeActivity_(db);
+  var cutoff = archiveCutoffIso_();
+  db.notices.forEach(function (n) {
+    if (n.status === 'archived' && act[n.id] < cutoff) out[n.id] = true;
+  });
+  return out;
 }
 
 /* ---------- 行 → ドメインオブジェクト（すべて明示的に組み立てる） ---------- */
@@ -1249,7 +1450,8 @@ function cleanResponse_(o) {
     updatedBy: String(o.updatedBy || ''),
     proxy: o.proxy === true,
     version: Math.max(1, o.version || 1),
-    lastRequestId: String(o.lastRequestId || '')
+    lastRequestId: String(o.lastRequestId || ''),
+    submittedAt: o.submittedAt || ''
   };
 }
 
@@ -1265,7 +1467,8 @@ function cleanNursery_(o) {
     mark: String(o.mark || '').trim() || Array.from(name).slice(0, 2).join(''),
     color: PALETTE.indexOf(String(o.color || '').trim()) >= 0 ? String(o.color).trim() : 'slate',
     emails: emailList_(o.emails),
-    active: o.active !== false
+    active: o.active !== false,
+    addedAt: o.addedAt || ''
   };
 }
 
@@ -1284,12 +1487,13 @@ function parseSettings_(raw) {
     boardTitle: get('boardTitle') || def.boardTitle,
     orgName: get('orgName'),
     portalUrl: /^https:\/\//i.test(get('portalUrl')) ? get('portalUrl') : '',
+    webAppUrl: RE.webAppUrl.test(get('webAppUrl') || '') ? get('webAppUrl') : '',
     allowNurserySelect: cellToBool_(get('allowNurserySelect'), false),
     categories: categories,
     notifyDefault: cellToBool_(get('notifyDefault'), true),
     autoRemind: cellToBool_(get('autoRemind'), false),
     remindHour: hour >= 0 && hour <= 23 ? hour : 8,
-    maxFileMb: isFinite(mb) && mb > 0 ? Math.min(50, mb) : 10
+    maxFileMb: isFinite(mb) && mb > 0 ? Math.min(MAX_FILE_MB, mb) : 10
   };
 }
 
@@ -1357,9 +1561,12 @@ function requireAdminForEditorFn_() {
 
 /**
  * 園に対して報告できるか（§5.3）。できなければ例外。
+ * @param {Object} user resolveUser_ の結果
+ * @param {Object} nursery 園（findNursery_ の結果。emails を含む）
  * @return {boolean} proxy（管理者が他園の代理で操作する場合 true）
  */
-function authorizeForNursery_(user, nurseryId) {
+function authorizeForNursery_(user, nursery) {
+  var nurseryId = nursery.id;
   if (user.role === 'admin') return user.nurseryId !== nurseryId;
   if (user.role === 'director') {
     if (user.nurseryId !== nurseryId) throw userError_('自園以外の報告はできません。');
@@ -1368,7 +1575,31 @@ function authorizeForNursery_(user, nurseryId) {
   if (!user.canSelectNursery) {
     throw userError_('このアカウントは園長として登録されていないため、報告できません。本部に園長のメールアドレスの登録を依頼してください。');
   }
+  // 「園を選んで報告」は園長のアドレスが未登録の園のための一時的な運用。登録済みの園の報告を他人が上書きできないようにする
+  if (nursery.emails && nursery.emails.length) {
+    throw userError_('この園は園長のアカウントが登録されています。園長のアカウントから報告してください。');
+  }
   return false;
+}
+
+/** 未登録アカウントが「園を選んで報告」できる園か（園長のアドレスが未登録の有効な園） */
+function isSelectableNursery_(nursery) {
+  return !!nursery && nursery.active && !(nursery.emails && nursery.emails.length);
+}
+
+/**
+ * メールや「大きな画面で開く」に使う Web アプリの URL。
+ * 1) 設定 webAppUrl（…/exec） 2) ScriptApp の URL が本番（/exec）のとき 3) それ以外は ''。
+ * ScriptApp.getService().getUrl() は開発版（/dev）の URL を返すことがあり、/dev は編集者しか開けないため使わない。
+ * （script.google.com 以外の URL はローカル検証環境のもの）
+ */
+function appUrl_(settings) {
+  if (settings && settings.webAppUrl && RE.webAppUrl.test(settings.webAppUrl)) return settings.webAppUrl;
+  var u = '';
+  try { u = String(ScriptApp.getService().getUrl() || ''); } catch (e) { u = ''; }
+  u = u.replace(/[?#].*$/, '');
+  if (/^https:\/\/script\.google\.com\//i.test(u)) return RE.webAppUrl.test(u) ? u : '';
+  return /^https?:\/\/[^\s<>"']+$/i.test(u) ? u : '';
 }
 
 /* =====================================================================
@@ -1397,10 +1628,17 @@ function activeNurseries_(db) {
   return db.nurseries.filter(function (n) { return n.active; });
 }
 
-/** 実際の対象園（[] は有効な全園。無効な園は除く）。園の並び順で返す */
+/**
+ * 実際の対象園（[] は有効な全園。無効な園は除く）。園の並び順で返す。
+ * 「全園」の連絡には、その連絡の公開（未公開なら作成）より後に追加した園は含めない
+ * （新しい園に過去の連絡が「未対応」「期限切れ」として並ばないように）。園を明示して選んだ場合は含める。
+ */
 function effectiveTargetIds_(db, notice) {
   var active = activeNurseries_(db);
-  if (!notice.targets || !notice.targets.length) return active.map(function (n) { return n.id; });
+  if (!notice.targets || !notice.targets.length) {
+    var since = notice.publishedAt || notice.createdAt || '';
+    return active.filter(function (n) { return !(since && n.addedAt && n.addedAt > since); }).map(function (n) { return n.id; });
+  }
   return active.filter(function (n) { return notice.targets.indexOf(n.id) >= 0; }).map(function (n) { return n.id; });
 }
 
@@ -1413,7 +1651,7 @@ function stateLabel_(notice, state, r) {
   var t = notice.responseType;
   if (state === 'done') {
     var base = t === 'ack' ? '確認済み' : t === 'submit' ? '提出済み' : '完了';
-    return base + (r && r.late ? '（期限後）' : '') + (r && r.reviewed ? '・本部確認済' : '');
+    return base + (r && lateOf_(notice, r) ? '（期限後）' : '') + (r && r.reviewed ? '・本部確認済み' : '');
   }
   if (state === 'in_progress') return '対応中';
   if (state === 'returned') return '差し戻し';
@@ -1427,33 +1665,19 @@ function stateLabel_(notice, state, r) {
 function buildSnapshot_(db, user) {
   var isAdmin = user.role === 'admin';
   var settings = db.settings;
-  var webAppUrl = '';
-  try { webAppUrl = ScriptApp.getService().getUrl() || ''; } catch (e) { webAppUrl = ''; }
+  var webAppUrl = appUrl_(settings);
 
-  // --- 連絡（非管理者は公開中・アーカイブのみ。下書きは渡さない） ---
+  // --- 連絡（非管理者は公開中・アーカイブのみ。下書きは渡さない。古いアーカイブは getArchive で） ---
+  var cold = coldNoticeIds_(db);
+  var coldCount = (db.coldCount || 0) + Object.keys(cold).length;
   var visible = db.notices.filter(function (n) {
-    return isAdmin || n.status === 'published' || n.status === 'archived';
+    return !cold[n.id] && (isAdmin || n.status === 'published' || n.status === 'archived');
   });
   visible.sort(function (a, b) {
     var ka = a.publishedAt || a.createdAt, kb = b.publishedAt || b.createdAt;
     return ka < kb ? 1 : ka > kb ? -1 : 0;
   });
-  var noticeById = {};
-  var notices = visible.map(function (n) {
-    noticeById[n.id] = n;
-    return noticeOut_(n, isAdmin);
-  });
-
-  // --- 報告（内容は 管理者・自園・shareResponses の場合のみ） ---
-  // 非管理者には有効な園の報告だけ（無効な園は一覧に出ないため）
-  var known = {};
-  db.nurseries.forEach(function (n) { if (isAdmin || n.active) known[n.id] = true; });
-  var responses = [];
-  db.responses.forEach(function (r) {
-    var n = noticeById[r.noticeId];
-    if (!n || !known[r.nurseryId]) return;
-    responses.push(responseOut_(r, n, user));
-  });
+  var out = noticesAndResponsesOut_(db, user, visible);
 
   var snap = {
     appVersion: APP_VERSION,
@@ -1477,14 +1701,42 @@ function buildSnapshot_(db, user) {
       maxFiles: MAX_FILES_PER_FIELD
     },
     nurseries: activeNurseries_(db).map(function (n) {
-      return { id: n.id, name: n.name, short: n.short, mark: n.mark, color: n.color, order: n.order };
+      var x = { id: n.id, name: n.name, short: n.short, mark: n.mark, color: n.color, order: n.order, addedAt: n.addedAt || '' };
+      // 「園を選んで報告」できる園（園長のアドレスが未登録の園）。選べる人にだけ渡す
+      if (user.canSelectNursery) x.selectable = isSelectableNursery_(n);
+      return x;
     }),
-    notices: notices,
-    responses: responses
+    notices: out.notices,
+    responses: out.responses,
+    archive: { hidden: coldCount, days: ARCHIVE_DAYS }
   };
 
   if (isAdmin) snap.admin = adminBlock_(db);
   return deepSanitize_(snap);
+}
+
+/**
+ * 連絡と、その報告を表示範囲で絞り込んで出力用にする（buildSnapshot_ と getArchive で共通）
+ * @param {Object[]} notices 見せてよい連絡
+ */
+function noticesAndResponsesOut_(db, user, notices) {
+  var isAdmin = user.role === 'admin';
+  var noticeById = {};
+  var outN = notices.map(function (n) {
+    noticeById[n.id] = n;
+    return noticeOut_(n, isAdmin);
+  });
+  // --- 報告（内容は 管理者・自園・shareResponses の場合のみ） ---
+  // 非管理者には有効な園の報告だけ（無効な園は一覧に出ないため）
+  var known = {};
+  db.nurseries.forEach(function (n) { if (isAdmin || n.active) known[n.id] = true; });
+  var outR = [];
+  db.responses.forEach(function (r) {
+    var n = noticeById[r.noticeId];
+    if (!n || !known[r.nurseryId]) return;
+    outR.push(responseOut_(r, n, user));
+  });
+  return { notices: outN, responses: outR };
 }
 
 function noticeOut_(n, isAdmin) {
@@ -1529,12 +1781,13 @@ function noticeOut_(n, isAdmin) {
 function responseOut_(r, notice, user) {
   var isAdmin = user.role === 'admin';
   var own = !!user.nurseryId && user.nurseryId === r.nurseryId;
-  var canSeeContent = isAdmin || own || notice.shareResponses === true;
+  // 「回答内容を全園に公開」は園（園長）向け。法人内の未登録アカウント（viewer）には内容を渡さない
+  var canSeeContent = isAdmin || own || (notice.shareResponses === true && user.role === 'director');
   var o = {
     noticeId: r.noticeId,
     nurseryId: r.nurseryId,
     state: r.state,
-    late: r.late,
+    late: lateOf_(notice, r),
     reviewed: r.reviewed,
     doneAt: r.doneAt,
     updatedAt: r.updatedAt,
@@ -1588,7 +1841,7 @@ function adminBlock_(db) {
     nurseries: db.nurseries.map(function (n) {
       return {
         id: n.id, name: n.name, short: n.short, mark: n.mark, color: n.color, order: n.order,
-        emails: n.emails.slice(), active: n.active
+        emails: n.emails.slice(), active: n.active, addedAt: n.addedAt || ''
       };
     }),
     settings: {
@@ -1596,6 +1849,7 @@ function adminBlock_(db) {
       boardTitle: s.boardTitle,
       orgName: s.orgName,
       portalUrl: s.portalUrl,
+      webAppUrl: s.webAppUrl,
       allowNurserySelect: s.allowNurserySelect,
       categories: s.categories.slice(),
       notifyDefault: s.notifyDefault,
@@ -1607,7 +1861,9 @@ function adminBlock_(db) {
       dbUrl: 'https://docs.google.com/spreadsheets/d/' + ids.dbId + '/edit',
       folderUrl: 'https://drive.google.com/drive/folders/' + ids.rootId,
       triggerInstalled: triggerInstalled,
-      mailQuota: typeof quota === 'number' && isFinite(quota) ? quota : -1
+      mailQuota: typeof quota === 'number' && isFinite(quota) ? quota : -1,
+      allowedEmailDomains: ALLOWED_EMAIL_DOMAINS.slice(),
+      maxFileMbLimit: MAX_FILE_MB
     },
     logs: db.logs.slice(0, LIMIT.logsInSnapshot).map(function (l) {
       return { at: l.at, actor: l.actor, role: l.role, action: l.action, noticeId: l.noticeId, nurseryId: l.nurseryId, detail: l.detail };
@@ -1626,20 +1882,23 @@ function freshSnapshot_() {
  * 13. 履歴（§4.5）
  * ===================================================================== */
 
-/** 履歴を1行追加（ロック内で呼ぶ） */
+/** 履歴を1行追加（ロック内で呼ぶ）。書いた行を返す（失敗したら null） */
 function appendLog_(user, action, noticeId, nurseryId, detail) {
+  var entry = {
+    at: nowIso_(),
+    actor: user ? (user.email || '（メール不明）') : 'system',
+    role: user ? user.role : 'system',
+    action: action,
+    noticeId: noticeId || '',
+    nurseryId: nurseryId || '',
+    detail: truncate_(detail || '', LIMIT.logDetail)
+  };
   try {
-    appendObjects_(sheet_(SHEET.LOGS), SHEET.LOGS, [{
-      at: nowIso_(),
-      actor: user ? (user.email || '（メール不明）') : 'system',
-      role: user ? user.role : 'system',
-      action: action,
-      noticeId: noticeId || '',
-      nurseryId: nurseryId || '',
-      detail: truncate_(detail || '', LIMIT.logDetail)
-    }]);
+    appendObjects_(sheet_(SHEET.LOGS), SHEET.LOGS, [entry]);
+    return entry;
   } catch (e) {
     try { console.error('履歴の書き込みに失敗: ' + e); } catch (e2) { /* 無視 */ }
+    return null;
   }
 }
 
@@ -1673,7 +1932,54 @@ function getBootstrap(opts) {
     fresh = vBool_(opts.fresh, 'fresh', false);
   }
   var db = loadDb_({ fresh: fresh });
+  rememberAppOwner_();
   return buildSnapshot_(db, resolveUser_(db));
+}
+
+/**
+ * Web アプリを実行しているアカウント（デプロイした人）を覚えておく。
+ * エディタから installDailyReminder を別の人が実行すると、Web アプリから見えないトリガーができて
+ * 自動リマインドが二重に送られるため、その確認に使う。
+ */
+function rememberAppOwner_() {
+  try {
+    var me = effectiveEmail_();
+    if (!me) return;
+    var cur = STATE_.allProps ? STATE_.allProps[PROP.APP_OWNER] : props_().getProperty(PROP.APP_OWNER);
+    if (cur !== me) props_().setProperty(PROP.APP_OWNER, me);
+  } catch (e) { /* 無視 */ }
+}
+
+/**
+ * 古いアーカイブの連絡（スナップショットに含めていないもの）を、新しい順に取得する。
+ * @param {{offset?: number, limit?: number}=} p
+ * @return {{notices: Notice[], responses: Response[], total: number, nextOffset: number|null}}
+ */
+function getArchive(p) {
+  beginRequest_();
+  var offset = 0, limit = 50;
+  if (p !== undefined && p !== null) {
+    requireKeys_(p, ['offset', 'limit']);
+    if (p.offset !== undefined && p.offset !== null) offset = vInt_(p.offset, '開始位置', 0, 1000000);
+    if (p.limit !== undefined && p.limit !== null) limit = vInt_(p.limit, '件数', 1, LIMIT.archivePage);
+  }
+  var db = loadDb_({ fresh: true });
+  var user = resolveUser_(db);
+  var cold = coldNoticeIds_(db);
+  var act = noticeActivity_(db);
+  var list = db.notices.filter(function (n) { return cold[n.id]; });
+  list.sort(function (a, b) {
+    return act[a.id] < act[b.id] ? 1 : act[a.id] > act[b.id] ? -1 : (a.id < b.id ? -1 : 1);
+  });
+  var page = list.slice(offset, offset + limit);
+  var out = noticesAndResponsesOut_(db, user, page);
+  var next = offset + page.length;
+  return deepSanitize_({
+    notices: out.notices,
+    responses: out.responses,
+    total: list.length,
+    nextOffset: next < list.length ? next : null
+  });
 }
 
 /* =====================================================================
@@ -1706,11 +2012,11 @@ function respond(p) {
     var notice = findNotice_(db, noticeId);
     if (!notice || notice.status === 'draft') throw userError_(MSG.noticeNotFound);
     if (notice.status === 'archived') throw userError_(MSG.noticeClosed);
-    if (notice.responseType === 'none') throw userError_('この連絡は応答不要のお知らせです。');
+    if (notice.responseType === 'none') throw userError_('この連絡は報告不要のお知らせです。');
     var nursery = findNursery_(db, nurseryId);
     if (!nursery || !nursery.active) throw userError_('園の指定が正しくありません。');
     if (effectiveTargetIds_(db, notice).indexOf(nurseryId) < 0) throw userError_(nursery.name + 'はこの連絡の対象ではありません。');
-    var proxy = authorizeForNursery_(user, nurseryId);
+    var proxy = authorizeForNursery_(user, nursery);
 
     var existing = findResponse_(db, noticeId, nurseryId);
     // 冪等性：同じ requestId の再送は何もしない
@@ -1728,7 +2034,7 @@ function respond(p) {
     var cur = existing || {
       noticeId: noticeId, nurseryId: nurseryId, state: 'pending', comment: '', answers: {}, files: [],
       late: false, reviewed: false, reviewedAt: '', reviewedBy: '', returnReason: '', doneAt: '',
-      updatedAt: '', updatedBy: '', proxy: false, version: 0, lastRequestId: ''
+      updatedAt: '', updatedBy: '', proxy: false, version: 0, lastRequestId: '', submittedAt: ''
     };
     var next = {
       state: cur.state,
@@ -1745,7 +2051,9 @@ function respond(p) {
       updatedBy: user.email || '（メール不明）',
       proxy: proxy,
       version: (cur.version || 0) + 1,
-      lastRequestId: requestId
+      lastRequestId: requestId,
+      // 以前の版で保存した行には submittedAt が無いので、提出済み・差し戻しの行は doneAt（そのときの提出日時）で補う
+      submittedAt: cur.submittedAt || ((cur.state === 'done' || cur.state === 'returned') ? cur.doneAt : '') || ''
     };
 
     // 提出フォームの回答（submit のみ。他の種類では回答は保存しない）
@@ -1766,11 +2074,12 @@ function respond(p) {
       next.files = again.files;
     }
 
+    // submittedAt（最初に提出した日時）は「期限後」の判定に使う。
+    // 対応中への切り替え・報告の修正・差し戻し後の再提出では変えず、取り消し（未対応に戻す）でだけ消す
     var detailAction;
     if (action === 'progress') {
       next.state = 'in_progress';
       next.doneAt = '';
-      next.late = false;
       next.reviewed = false;
       next.reviewedAt = '';
       next.reviewedBy = '';
@@ -1778,40 +2087,90 @@ function respond(p) {
     } else if (action === 'done' && notice.responseType === 'ack' && cur.state === 'done') {
       // 「確認のみ」で確認済みの再送：完了時刻・本部確認はそのまま
       next.state = 'done';
+      if (!next.submittedAt) next.submittedAt = cur.doneAt || now;
       detailAction = '確認しました（再送）';
     } else if (action === 'done') {
       next.state = 'done';
       next.doneAt = now;
-      next.late = isLate_(notice, now);
+      if (!next.submittedAt) next.submittedAt = now;
       next.returnReason = '';
       next.reviewed = false;
       next.reviewedAt = '';
       next.reviewedBy = '';
       detailAction = notice.responseType === 'ack' ? '確認しました' : notice.responseType === 'submit' ? '提出しました' : '完了を報告しました';
-      if (next.late) detailAction += '（期限後）';
+      if (notice.responseType !== 'ack' && cur.state === 'returned') detailAction = notice.responseType === 'submit' ? '再提出しました' : '完了を報告しました（差し戻し後）';
+      else if (notice.responseType !== 'ack' && cur.state === 'done') detailAction = '報告を修正しました';
+      if (lateOf_(notice, next)) detailAction += '（期限後）';
     } else {
       next.state = 'pending';
       next.doneAt = '';
-      next.late = false;
+      next.submittedAt = '';
+      next.returnReason = '';   // 差し戻し理由も消す（未提出の行に「差し戻し：…」が残らないように）
       next.reviewed = false;
       next.reviewedAt = '';
       next.reviewedBy = '';
       detailAction = '報告を取り消しました';
     }
+    // 互換のため late 列にも書いておく（表示・書き出しは lateOf_ で毎回求める）
+    next.late = lateOf_(notice, next);
 
     var sh = sheet_(SHEET.RESPONSES);
-    var row = findResponseRow_(sh, noticeId, nurseryId);
+    var row = responseRow_(sh, noticeId, nurseryId);
     var obj = Object.assign({ noticeId: noticeId, nurseryId: nurseryId }, next);
     if (row) updateRow_(sh, SHEET.RESPONSES, row.rowNum, obj, row.raw);
     else appendObjects_(sh, SHEET.RESPONSES, [obj]);
 
     var detail = '「' + truncate_(notice.title, 60) + '」' + nursery.name + '：' + detailAction +
       (proxy ? '（本部が代理で操作）' : '') + (next.comment && action !== 'withdraw' && hasComment ? ' コメント：' + truncate_(next.comment, 120) : '');
+    // 提出から外したファイル（差し替え前のファイルなど）は、書き込み後にゴミ箱へ。
+    // 「園を選んで報告」の未登録アカウントは前の提出内容が見えないまま出し直すことがあるため、ゴミ箱には移さない（本部が戻せるように）
+    var keep = {};
+    (next.files || []).forEach(function (f) { keep[f.fileId] = true; });
+    var dropped = user.role === 'viewer' ? [] : (cur.files || []).filter(function (f) { return !keep[f.fileId]; }).map(function (f) { return f.fileId; });
     appendLog_(user, 'response.' + action, noticeId, nurseryId, detail);
     invalidate_();
-    return { state: next.state, changed: true };
+    return { state: next.state, changed: true, dropped: dropped };
   });
+  if (result.dropped && result.dropped.length) trashResponseFiles_(result.dropped, noticeId);
   return { result: { state: result.state }, snapshot: freshSnapshot_() };
+}
+
+/**
+ * 提出から外れたファイルをゴミ箱へ（30日間は Drive のゴミ箱から戻せる）。
+ * 念のため、提出ファイル/<noticeId>/ フォルダの中のファイルだけを対象にする。
+ * @return {number} ゴミ箱に移した件数
+ */
+function trashResponseFiles_(fileIds, noticeId) {
+  var n = 0;
+  var folderId = '';
+  try {
+    var it = DriveApp.getFolderById(ensureSetup_().uploadId).getFoldersByName(noticeId);
+    if (it.hasNext()) folderId = it.next().getId();
+  } catch (e) { folderId = ''; }
+  if (!folderId) return 0;
+  fileIds.forEach(function (fid) {
+    try {
+      var f = DriveApp.getFileById(fid);
+      var parents = f.getParents();
+      var inFolder = false;
+      while (parents.hasNext()) { if (parents.next().getId() === folderId) { inFolder = true; break; } }
+      if (inFolder) { f.setTrashed(true); n++; }
+    } catch (e) { /* 既に削除済みなど */ }
+  });
+  return n;
+}
+
+/** ロック内で読んだ行の索引から (noticeId, nurseryId) の行を得る（無ければシートを読んで探す） */
+function responseRow_(sh, noticeId, nurseryId) {
+  var k = noticeId + '|' + nurseryId;
+  if (STATE_.rows && STATE_.lockDepth > 0 && has_(STATE_.rows.responses, k)) return STATE_.rows.responses[k];
+  return findResponseRow_(sh, noticeId, nurseryId);
+}
+
+/** ロック内で読んだ行の索引から連絡の行を得る（無ければシートを読んで探す） */
+function noticeRow_(sh, id) {
+  if (STATE_.rows && STATE_.lockDepth > 0 && has_(STATE_.rows.notices, id)) return STATE_.rows.notices[id];
+  return findNoticeRow_(sh, id);
 }
 
 /** 報告シートから (noticeId, nurseryId) の行を探す */
@@ -1915,7 +2274,11 @@ function validateAnswers_(notice, answers, opts) {
   return { answers: out, files: files };
 }
 
-/** アップロード確認トークン、または既存の提出ファイルから、ファイル情報を得る */
+/**
+ * アップロード確認トークン、既存の提出ファイル、または Drive に記録した持ち主情報から、ファイル情報を得る。
+ * トークン（キャッシュ）はベストエフォートで消えることがあり、6時間で期限も切れるため、
+ * 消えていたら Drive のファイルの説明（uploadFile が書いた {p, n, u}）と保存先フォルダで確かめる。
+ */
 function verifiedFile_(cache, fileId, noticeId, nurseryId, existingById) {
   if (cache) {
     try {
@@ -1930,7 +2293,29 @@ function verifiedFile_(cache, fileId, noticeId, nurseryId, existingById) {
   }
   var ex = existingById[fileId];
   if (ex) return { name: ex.name, url: ex.url, mime: ex.mime, size: ex.size };
-  return null;
+  return verifiedFileFromDrive_(fileId, noticeId, nurseryId);
+}
+
+/** Drive のファイルの説明と保存先（提出ファイル/<noticeId>/）で、この連絡・この園のために上げたファイルか確かめる */
+function verifiedFileFromDrive_(fileId, noticeId, nurseryId) {
+  try {
+    var f = DriveApp.getFileById(fileId);
+    if (f.isTrashed && f.isTrashed()) return null;
+    var d = JSON.parse(String(f.getDescription() || '') || 'null');
+    if (!d || d.p !== 'response' || d.n !== noticeId || d.u !== nurseryId) return null;
+    var it = DriveApp.getFolderById(ensureSetup_().uploadId).getFoldersByName(noticeId);
+    if (!it.hasNext()) return null;
+    var folderId = it.next().getId();
+    var parents = f.getParents();
+    var inFolder = false;
+    while (parents.hasNext()) { if (parents.next().getId() === folderId) { inFolder = true; break; } }
+    if (!inFolder) return null;
+    var size = 0;
+    try { size = Number(f.getSize()) || 0; } catch (e) { size = 0; }
+    return { name: String(f.getName() || ''), url: String(f.getUrl() || ''), mime: String(f.getMimeType() || ''), size: size };
+  } catch (e) {
+    return null;
+  }
 }
 
 /* =====================================================================
@@ -1945,7 +2330,8 @@ function uploadFile(p) {
   beginRequest_();
   requireKeys_(p, ['purpose', 'noticeId', 'nurseryId', 'name', 'mime', 'data']);
   var purpose = vEnum_(p.purpose, ['response', 'attachment'], '用途');
-  var db = loadDb_({ fresh: true });
+  // 権限の確認はキャッシュ経由のデータで十分（書き込みのたびに世代が変わる。提出時に respond が改めて確認する）
+  var db = loadDb_();
   var user = resolveUser_(db);
   var settings = db.settings;
   var notice = null, nursery = null;
@@ -1958,6 +2344,13 @@ function uploadFile(p) {
     var noticeId = vNoticeId_(p.noticeId);
     var nurseryId = vNurseryId_(p.nurseryId);
     notice = findNotice_(db, noticeId);
+    if (!notice && db.pruned) {
+      // キャッシュには古いアーカイブが入っていないため、念のためシートから読み直す
+      db = loadDb_({ fresh: true });
+      user = resolveUser_(db);
+      settings = db.settings;
+      notice = findNotice_(db, noticeId);
+    }
     if (!notice || notice.status === 'draft') throw userError_(MSG.noticeNotFound);
     if (notice.status === 'archived') throw userError_(MSG.noticeClosed);
     if (notice.responseType !== 'submit' || !notice.fields.some(function (f) { return f.type === 'file'; })) {
@@ -1966,29 +2359,32 @@ function uploadFile(p) {
     nursery = findNursery_(db, nurseryId);
     if (!nursery || !nursery.active) throw userError_('園の指定が正しくありません。');
     if (effectiveTargetIds_(db, notice).indexOf(nurseryId) < 0) throw userError_(nursery.name + 'はこの連絡の対象ではありません。');
-    authorizeForNursery_(user, nurseryId);
+    authorizeForNursery_(user, nursery);
   }
 
   // --- ファイル名・種類 ---
   var name = sanitizeFileName_(vStr_(p.name, 'ファイル名', { max: 500, required: true }));
   var mime = typeof p.mime === 'string' && RE.mime.test(p.mime.trim()) ? p.mime.trim().toLowerCase() : 'application/octet-stream';
   if (typeof p.mime !== 'string' && p.mime !== undefined && p.mime !== null) throw userError_('ファイルの種類の形式が正しくありません。');
-  var ext = (/\.([A-Za-z0-9]+)$/.exec(name) || [])[1];
+  var ext = (/\.([A-Za-z0-9-]+)$/.exec(name) || [])[1];
   if ((ext && BLOCKED_EXT.indexOf(ext.toLowerCase()) >= 0) || BLOCKED_MIME.indexOf(mime) >= 0) {
-    throw userError_('この種類のファイル（.' + (ext || mime) + '）はアップロードできません。');
+    throw userError_('この種類のファイル（' + (ext ? '.' + ext : mime) + '）はアップロードできません。PDF・Word・Excel・画像などにしてください。');
   }
 
   // --- 本体（base64） ---
   if (typeof p.data !== 'string' || !p.data) throw userError_('ファイルの内容がありません。');
   var maxBytes = Math.floor(settings.maxFileMb * 1024 * 1024);
   var data = p.data.replace(/^data:[^,]{0,200},/, '');
-  if (data.length > Math.ceil(maxBytes / 3) * 4 + 1024) throw userError_('ファイルが大きすぎます（' + settings.maxFileMb + 'MB まで）。');
-  data = data.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');   // URL セーフ形式も受け付ける
-  if (!/^[A-Za-z0-9+\/]*={0,2}$/.test(data)) throw userError_('ファイルの読み込みに失敗しました。もう一度お試しください。');
+  if (data.length > Math.ceil(maxBytes / 3) * 4 + 1024) throw userError_('ファイルが大きすぎます（' + settings.maxFileMb + 'MB まで）。大きなファイルは Google ドライブに置き、共有リンクをコメント欄に貼ってください。');
+  // ブラウザの readAsDataURL は標準の base64 を返すので、ふつうは1回の検査で済む（大きな文字列を何度も複製しない）
+  if (!/^[A-Za-z0-9+\/]*={0,2}$/.test(data)) {
+    data = data.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');   // 改行入り・URL セーフ形式も受け付ける
+    if (!/^[A-Za-z0-9+\/]*={0,2}$/.test(data)) throw userError_('ファイルの読み込みに失敗しました。もう一度お試しください。');
+  }
   var bytes;
   try { bytes = Utilities.base64Decode(data); } catch (e) { throw userError_('ファイルの読み込みに失敗しました。もう一度お試しください。'); }
   if (!bytes || !bytes.length) throw userError_('空のファイルはアップロードできません。');
-  if (bytes.length > maxBytes) throw userError_('ファイルが大きすぎます（' + settings.maxFileMb + 'MB まで）。');
+  if (bytes.length > maxBytes) throw userError_('ファイルが大きすぎます（' + settings.maxFileMb + 'MB まで）。大きなファイルは Google ドライブに置き、共有リンクをコメント欄に貼ってください。');
 
   // --- 保存先 ---
   var ids = ensureSetup_();
@@ -2002,7 +2398,11 @@ function uploadFile(p) {
   }
   var blob = Utilities.newBlob(bytes, mime, fileName);
   var file = folder.createFile(blob);
-  try { file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) { /* 共有設定できなくても続行 */ }
+  // 提出ファイルは「どの連絡・どの園のためのものか」を Drive にも記録（確認トークンが消えても提出に使えるように）
+  if (purpose === 'response') {
+    try { file.setDescription(JSON.stringify({ p: 'response', n: notice.id, u: nursery.id })); } catch (e) { /* 無視 */ }
+  }
+  var shared = setDomainSharing_(file);
 
   var out = {
     fileId: String(file.getId()),
@@ -2020,13 +2420,37 @@ function uploadFile(p) {
       }), UPLOAD_TOKEN_TTL);
     } catch (e) { /* 無視 */ }
   }
-  return deepSanitize_({ file: out });
+  // shared=false：法人内リンク共有を設定できなかった（園長が開けない可能性がある）
+  return deepSanitize_({ file: out, shared: shared });
+}
+
+/**
+ * 「法人内でリンクを知っている人が閲覧可」に設定（失敗したら1回だけやり直す）。
+ * @return {boolean} 設定できたか（できなくてもアップロード自体は続ける）
+ */
+function setDomainSharing_(file) {
+  for (var i = 0; i < 2; i++) {
+    try {
+      file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW);
+      return true;
+    } catch (e) {
+      if (i === 1) {
+        try { console.error('ファイルの共有設定に失敗（' + file.getId() + '）: ' + e); } catch (e2) { /* 無視 */ }
+      }
+    }
+  }
+  return false;
 }
 
 /** ファイル名から使えない文字を除き、120文字以内にする（拡張子は残す） */
 function sanitizeFileName_(name) {
-  var s = String(name || '').replace(/[\/\\:*?"<>|\u0000-\u001F\u007F]/g, '').replace(/\s+/g, ' ').trim();
+  var s = String(name || '').replace(/[\/\\:*?"<>|\u0000-\u001F\u007F]/g, '')
+    // 見た目と拡張子をずらす文字（右から左への書き換え・ゼロ幅文字など）を除く
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, '')
+    .replace(/\s+/g, ' ').trim();
   s = s.replace(/^\.+/, '');
+  // 末尾のドット・空白は Windows で保存すると消えるため（invoice.exe. → invoice.exe）、先に取り除いてから拡張子を確かめる
+  s = s.replace(/[.\s]+$/, '');
   if (!s) s = 'ファイル';
   var arr = Array.from(s);
   if (arr.length <= LIMIT.fileName) return s;
@@ -2127,7 +2551,7 @@ function saveNotice(p) {
 
     var sh = sheet_(SHEET.NOTICES);
     if (old) {
-      var row = findNoticeRow_(sh, newId);
+      var row = noticeRow_(sh, newId);
       if (!row) throw userError_(MSG.noticeNotFound);
       updateRow_(sh, SHEET.NOTICES, row.rowNum, notice, row.raw);
     } else {
@@ -2136,13 +2560,17 @@ function saveNotice(p) {
 
     var action, what;
     if (!old) { action = 'notice.create'; what = input.status === 'published' ? '作成して公開しました' : '下書きを作成しました'; }
+    else if (old.status === 'archived' && input.status === 'published') { action = 'notice.publish'; what = '編集して再公開しました（受付を再開）'; }
     else if (old.status !== 'published' && input.status === 'published') { action = 'notice.publish'; what = '編集して公開しました'; }
     else if (old.status === 'published' && input.status === 'draft') { action = 'notice.draft'; what = '編集して下書きに戻しました'; }
+    else if (old.status === 'archived' && input.status === 'draft') { action = 'notice.draft'; what = 'アーカイブから下書きに戻して編集しました'; }
     else { action = 'notice.update'; what = '編集しました'; }
+    var changed = old ? noticeChanges_(db, old, notice) : '';
     appendLog_(user, action, newId, '', '「' + truncate_(notice.title, 80) + '」を' + what +
-      '（' + RESPONSE_TYPE_LABEL[notice.responseType] + '・' + deadlineText_(notice) + '）');
+      '（' + RESPONSE_TYPE_LABEL[notice.responseType] + '・' + deadlineText_(notice) + '）' + (changed ? ' 変更：' + changed : ''));
     invalidate_();
-    return { notice: notice, user: user };
+    // 一度でも公開した連絡を通知するときは「更新」のお知らせにする（「新しい連絡」と誤解させない）
+    return { notice: notice, user: user, action: action, wasPublished: !!(old && old.publishedAt) };
   });
 
   // 書き込み後のデータを読み直し、メール送信とスナップショットに使う
@@ -2150,9 +2578,55 @@ function saveNotice(p) {
   var after = loadDb_({ fresh: true });
   var mailed = 0;
   if (notify && saved.notice.status === 'published') {
-    mailed = sendNoticeMails_(after, findNotice_(after, saved.notice.id) || saved.notice, 'publish', '', null).sent.length;
+    var kind = saved.wasPublished ? 'update' : 'publish';
+    var target = findNotice_(after, saved.notice.id) || saved.notice;
+    var res = sendNoticeMails_(after, target, kind, '', null);
+    mailed = res.sent.length;
+    // 通知メールの結果も履歴に残す（メールは送信済みなので、記録できなくても成功として返す）
+    var entry = null;
+    withLockBestEffort_(function () {
+      entry = appendLog_(saved.user, saved.action, saved.notice.id, '', '「' + truncate_(saved.notice.title, 60) + '」の' +
+        (kind === 'update' ? '更新の' : '') + '通知メール：' + mailResultText_(after, res));
+      invalidate_();
+    });
+    if (entry) after.logs = [entry].concat(after.logs || []);   // 読み直さずにスナップショットへ反映
   }
   return { result: { id: saved.notice.id, mailed: mailed }, snapshot: buildSnapshot_(after, resolveUser_(after)) };
+}
+
+/** メール送信結果の説明（履歴用）「送信 3園（東江・…）／送信できず 2園（沓掛：メール未登録、…）」 */
+function mailResultText_(db, res) {
+  var REASON = { noEmail: 'メール未登録', quota: '送信上限', failed: '送信失敗' };
+  var t = '送信 ' + res.sent.length + '園' + (res.sent.length ? '（' + nurseryNames_(db, res.sent) + '）' : '');
+  if (res.skipped.length) {
+    t += '／送信できず ' + res.skipped.length + '園（' + res.skipped.map(function (id) {
+      var n = findNursery_(db, id);
+      return (n ? n.short : id) + '：' + (REASON[(res.reasons || {})[id]] || 'メール未登録など');
+    }).join('、') + '）';
+  }
+  return t;
+}
+
+/** 連絡の編集で変わった点（履歴用） */
+function noticeChanges_(db, old, n) {
+  var parts = [];
+  function dl(x) { return x.deadline ? jpDate_(x.deadline) + (x.deadlineTime ? ' ' + x.deadlineTime : '') : 'なし'; }
+  function tg(x) { return x.targets && x.targets.length ? nurseryNames_(db, x.targets) : '全園'; }
+  if (old.title !== n.title) parts.push('タイトル');
+  if (old.body !== n.body) parts.push('本文');
+  if (dl(old) !== dl(n)) parts.push('期限 ' + dl(old) + '→' + dl(n));
+  if (JSON.stringify(old.targets) !== JSON.stringify(n.targets)) parts.push('対象 ' + tg(old) + '→' + tg(n));
+  if (old.responseType !== n.responseType) parts.push('応答方法 ' + RESPONSE_TYPE_LABEL[old.responseType] + '→' + RESPONSE_TYPE_LABEL[n.responseType]);
+  if (JSON.stringify(old.fields) !== JSON.stringify(n.fields)) {
+    parts.push(old.fields.length !== n.fields.length ? 'フォーム項目 ' + old.fields.length + '→' + n.fields.length + '個' : 'フォーム項目の内容');
+  }
+  if (old.importance !== n.importance) parts.push('重要度 ' + IMPORTANCE_LABEL[old.importance] + '→' + IMPORTANCE_LABEL[n.importance]);
+  if (old.category !== n.category) parts.push('カテゴリ');
+  if (JSON.stringify(old.attachments) !== JSON.stringify(n.attachments)) parts.push('添付');
+  if (old.shareResponses !== n.shareResponses) parts.push('回答の公開 ' + (n.shareResponses ? 'する' : 'しない'));
+  if (old.pinned !== n.pinned) parts.push('ピン留め ' + (n.pinned ? 'する' : 'しない'));
+  if (old.memo !== n.memo) parts.push('管理メモ');
+  return truncate_(parts.join('、'), 300);
 }
 
 function validateFieldsInput_(arr, responseType) {
@@ -2264,7 +2738,7 @@ function setNoticeStatus(p) {
     }
     var now = nowIso_();
     var sh = sheet_(SHEET.NOTICES);
-    var row = findNoticeRow_(sh, id);
+    var row = noticeRow_(sh, id);
     if (!row) throw userError_(MSG.noticeNotFound);
     updateRow_(sh, SHEET.NOTICES, row.rowNum, {
       status: status,
@@ -2274,6 +2748,12 @@ function setNoticeStatus(p) {
       publishedAt: old.publishedAt || (status === 'published' ? now : '')
     }, row.raw);
     var label = { draft: '下書きに戻しました', published: '公開しました', archived: 'アーカイブしました（受付終了）' }[status];
+    if (old.status === 'archived' && status === 'published') label = '再公開しました（受付を再開）';
+    if (old.status === 'archived' && status === 'draft') label = 'アーカイブから下書きに戻しました';
+    if (status === 'archived') {
+      var returned = db.responses.filter(function (r) { return r.noticeId === id && r.state === 'returned'; }).length;
+      if (returned) label += '。差し戻し中の園が ' + returned + '園あります（再提出できなくなります）';
+    }
     var action = { draft: 'notice.draft', published: 'notice.publish', archived: 'notice.archive' }[status];
     appendLog_(user, action, id, '', '「' + truncate_(old.title, 80) + '」を' + label);
     invalidate_();
@@ -2299,25 +2779,69 @@ function deleteNotice(p) {
     if (!old) throw userError_(MSG.noticeNotFound);
     if (old.version !== version) throw userError_(MSG.conflict);
     var n = deleteNoticesAndResponses_([id]);
-    appendLog_(user, 'notice.delete', id, '', '「' + truncate_(old.title, 80) + '」を削除しました（報告 ' + n.responses + '件も削除）');
+    appendLog_(user, 'notice.delete', id, '', '「' + truncate_(old.title, 80) + '」を削除しました（報告 ' + n.responses + '件も削除' +
+      (n.trashed ? '・提出ファイルと添付 ' + n.trashed + '件をゴミ箱へ移動' : '') + '）');
     invalidate_();
   });
   return { result: {}, snapshot: freshSnapshot_() };
 }
 
-/** 指定した連絡の行と、その報告の行を削除（ロック内で呼ぶ） */
+/**
+ * 指定した連絡の行と、その報告の行を削除（ロック内で呼ぶ）。
+ * 提出ファイル/<noticeId>/ フォルダ（提出済み・差し替え前・提出しなかったファイル）と、
+ * ほかの連絡が使っていない本部添付もゴミ箱へ移す（30日間は Drive のゴミ箱から戻せる）。
+ */
 function deleteNoticesAndResponses_(ids) {
   var set = {};
   ids.forEach(function (x) { set[x] = true; });
   var shN = sheet_(SHEET.NOTICES);
-  var nRows = readTableRaw_(shN, SHEET.NOTICES).rows.filter(function (r) { return set[String(r.obj.id).trim()]; })
-    .map(function (r) { return r.rowNum; });
+  var tN = readTableRaw_(shN, SHEET.NOTICES);
+  var nRows = [], dropAttach = {}, keepAttach = {};
+  tN.rows.forEach(function (r) {
+    var nid = String(r.obj.id).trim();
+    var atts = Array.isArray(r.obj.attachments) ? r.obj.attachments : [];
+    atts.forEach(function (a) {
+      if (!a || typeof a.fileId !== 'string' || !RE.fileId.test(a.fileId)) return;
+      if (set[nid]) dropAttach[a.fileId] = true; else keepAttach[a.fileId] = true;   // 複製した連絡は同じ添付を使う
+    });
+    if (set[nid]) nRows.push(r.rowNum);
+  });
   deleteRowNums_(shN, nRows);
   var shR = sheet_(SHEET.RESPONSES);
   var rRows = readTableRaw_(shR, SHEET.RESPONSES).rows.filter(function (r) { return set[String(r.obj.noticeId).trim()]; })
     .map(function (r) { return r.rowNum; });
   deleteRowNums_(shR, rRows);
-  return { notices: nRows.length, responses: rRows.length };
+  STATE_.rows = null;
+
+  var trashed = 0;
+  var ids2 = null;
+  try { ids2 = ensureSetup_(); } catch (e) { ids2 = null; }
+  if (ids2) {
+    ids.forEach(function (nid) {
+      try {
+        var it = DriveApp.getFolderById(ids2.uploadId).getFoldersByName(nid);
+        while (it.hasNext()) {
+          var folder = it.next();
+          var files = folder.getFiles ? folder.getFiles() : null;
+          while (files && files.hasNext()) { files.next(); trashed++; }
+          folder.setTrashed(true);
+        }
+      } catch (e) { /* 無視（既に削除済みなど） */ }
+    });
+    Object.keys(dropAttach).forEach(function (fid) {
+      if (keepAttach[fid]) return;
+      try {
+        var f = DriveApp.getFileById(fid);
+        if (f.isTrashed && f.isTrashed()) return;
+        // 本部添付フォルダの中のファイルだけ（管理者が別のファイルの ID を指定していても消さない）
+        var parents = f.getParents();
+        var inFolder = false;
+        while (parents.hasNext()) { if (parents.next().getId() === ids2.attachId) { inFolder = true; break; } }
+        if (inFolder) { f.setTrashed(true); trashed++; }
+      } catch (e) { /* 無視 */ }
+    });
+  }
+  return { notices: nRows.length, responses: rRows.length, trashed: trashed };
 }
 
 /* =====================================================================
@@ -2325,18 +2849,22 @@ function deleteNoticesAndResponses_(ids) {
  * ===================================================================== */
 
 /**
- * @param {{noticeId, nurseryId, action:'approve'|'unapprove'|'return', reason?}} p
+ * @param {{noticeId, nurseryId, action:'approve'|'unapprove'|'return', reason?, version?, notify?}} p
+ *   version: 本部が画面で見ていた報告の版（違えば、園がその後に内容を変えたのでエラー）
+ *   notify:  差し戻しを園にメールで知らせる（既定 true）
  */
 function reviewResponse(p) {
   beginRequest_();
-  requireKeys_(p, ['noticeId', 'nurseryId', 'action', 'reason']);
+  requireKeys_(p, ['noticeId', 'nurseryId', 'action', 'reason', 'version', 'notify']);
   requireAdmin_(loadDb_());
   var noticeId = vNoticeId_(p.noticeId);
   var nurseryId = vNurseryId_(p.nurseryId);
   var action = vEnum_(p.action, ['approve', 'unapprove', 'return'], '操作');
   var reason = vStr_(p.reason, '差し戻しの理由', { max: LIMIT.returnReason, required: action === 'return' });
+  var expected = p.version === undefined || p.version === null ? null : vVersion_(p.version);
+  var notify = vBool_(p.notify, 'メール通知', true);
 
-  withLock_(function () {
+  var res = withLock_(function () {
     var db = loadDb_({ fresh: true });
     var user = requireAdmin_(db);
     var notice = findNotice_(db, noticeId);
@@ -2345,20 +2873,33 @@ function reviewResponse(p) {
     if (!nursery) throw userError_('園の指定が正しくありません。');
     var r = findResponse_(db, noticeId, nurseryId);
     var sh = sheet_(SHEET.RESPONSES);
-    var row = findResponseRow_(sh, noticeId, nurseryId);
+    var row = r ? responseRow_(sh, noticeId, nurseryId) : null;
     if (!r || !row) throw userError_(nursery.name + 'はまだ報告していません。');
+    // 本部が見ていた内容のあとに園が再提出・修正していたら、見ていない内容を承認・差し戻ししない
+    if (expected !== null && r.version !== expected) {
+      throw userError_(nursery.name + 'が内容を更新しました。右上の更新ボタン（⟳）で最新の内容を表示してから、もう一度確認してください。');
+    }
     var now = nowIso_();
     var upd = { version: r.version + 1 };
     var detail;
+    var mail = null;
     if (action === 'approve') {
       if (r.state !== 'done') throw userError_('完了・提出済みの報告だけ「本部確認済み」にできます。');
       upd.reviewed = true; upd.reviewedAt = now; upd.reviewedBy = user.email;
       detail = '本部確認済みにしました';
     } else if (action === 'unapprove') {
+      if (!r.reviewed) return { changed: false };   // もともと未確認なら何もしない（版・履歴も変えない）
       upd.reviewed = false; upd.reviewedAt = ''; upd.reviewedBy = '';
       detail = '本部確認を取り消しました';
     } else {
+      // 差し戻しは受付中（公開中）の連絡だけ。受付終了後に差し戻すと、園は再提出できないまま「差し戻し」が残る
+      if (notice.status !== 'published') {
+        throw userError_('受付を終了した（または非公開の）連絡は差し戻せません。差し戻す場合は先に再公開してください。');
+      }
       if (r.state === 'pending') throw userError_(nursery.name + 'はまだ報告していません。');
+      if (!nursery.active || effectiveTargetIds_(db, notice).indexOf(nurseryId) < 0) {
+        throw userError_(nursery.name + 'はこの連絡の対象ではないため、差し戻せません。');
+      }
       upd.state = 'returned'; upd.returnReason = reason;
       upd.reviewed = false; upd.reviewedAt = now; upd.reviewedBy = user.email;
       // 状態が変わるので更新日時も進める（園の画面の「差し戻し 12/1 09:15」は差し戻した日時を示す）
@@ -2366,10 +2907,19 @@ function reviewResponse(p) {
       detail = '差し戻しました（理由：' + truncate_(reason, 150) + '）';
     }
     updateRow_(sh, SHEET.RESPONSES, row.rowNum, upd, row.raw);
+    // 差し戻しは園にメールでも知らせる（毎朝のまとめは期限の近い連絡だけのため、気づかれないことがある）
+    if (action === 'return' && notify) {
+      mail = sendNoticeMails_(db, notice, 'return', reason, [nurseryId]);
+      detail += mail.sent.length ? '（メールで通知しました）'
+        : (mail.reasons[nurseryId] === 'noEmail' ? '（メール未登録のため通知していません）' : '（メールを送れませんでした）');
+    }
     appendLog_(user, 'response.' + action, noticeId, nurseryId, '「' + truncate_(notice.title, 60) + '」' + nursery.name + '：' + detail);
     invalidate_();
+    return { changed: true, mailed: mail ? mail.sent.length : 0 };
   });
-  return { result: {}, snapshot: freshSnapshot_() };
+  var result = {};
+  if (action === 'return') result.mailed = res.mailed || 0;
+  return { result: result, snapshot: freshSnapshot_() };
 }
 
 /** 複数行をまとめて更新（ヘッダーは1回だけ読む。連続した行は1回の setValues で書く） */
@@ -2393,9 +2943,8 @@ function updateRowsBatch_(sh, name, updates) {
  * 20. メール（§5.5）
  * ===================================================================== */
 
-function noticeLink_(notice) {
-  var base = '';
-  try { base = ScriptApp.getService().getUrl() || ''; } catch (e) { base = ''; }
+function noticeLink_(db, notice) {
+  var base = appUrl_(db.settings);
   return base ? base + '?notice=' + encodeURIComponent(notice.id) : '';
 }
 
@@ -2403,19 +2952,46 @@ function remainingQuota_() {
   try { return MailApp.getRemainingDailyQuota(); } catch (e) { return 0; }
 }
 
+/** メールで園にお願いすること（応答方法の名前ではなく、押すボタンまで書く） */
+var MAIL_ASK = Object.freeze({
+  none: 'ご対応は不要です（お知らせのみ）',
+  ack: '内容をご確認のうえ、掲示板の「確認しました」ボタンを押してください',
+  task: '対応が済みましたら、掲示板の「完了を報告」ボタンを押してください',
+  submit: '掲示板のフォームに入力し、「提出する」ボタンを押してください'
+});
+
 /**
- * 連絡のお知らせ／リマインドのメール文面
- * kind: 'publish' | 'remind'
+ * 連絡のお知らせ／更新／リマインド／差し戻しのメール文面
+ * kind: 'publish' | 'update' | 'remind' | 'return'
+ * message: remind のときは本部からのメッセージ、return のときは差し戻しの理由
  */
 function buildNoticeMail_(db, notice, nursery, kind, message) {
   var s = db.settings;
-  var link = noticeLink_(notice);
-  var subject = kind === 'remind'
-    ? '【本部掲示板・リマインド】' + notice.title
-    : '【本部掲示板】' + (notice.importance === 'urgent' ? '【至急】' : '') + notice.title;
-  var lead = kind === 'remind'
-    ? '以下の連絡について、まだ報告が完了していません。お手数ですが、ご対応をお願いします。'
-    : '本部から新しい連絡が届きました。内容をご確認ください。';
+  var link = noticeLink_(db, notice);
+  var urgent = notice.importance === 'urgent' ? '【至急】' : '';
+  var subject, lead;
+  if (kind === 'remind') {
+    subject = '【本部掲示板・リマインド】' + notice.title;
+    lead = '以下の連絡について、まだ報告が完了していません。お手数ですが、ご対応をお願いします。';
+  } else if (kind === 'update') {
+    subject = '【本部掲示板・更新】' + urgent + notice.title;
+    lead = '以下の連絡の内容が更新されました（期限など）。変更点をご確認ください。';
+  } else if (kind === 'return') {
+    subject = '【本部掲示板・差し戻し】' + notice.title;
+    lead = '本部から報告が差し戻されました。理由をご確認のうえ、内容を直して、もう一度ご報告ください。';
+  } else {
+    subject = '【本部掲示板】' + urgent + notice.title;
+    lead = '本部から新しい連絡が届きました。内容をご確認ください。';
+  }
+  var note = '';
+  if (kind === 'update' && notice.responseType !== 'none' && stateOf_(db, notice.id, nursery.id) === 'done') {
+    note = '※すでに報告済みの園は、内容に変更がなければ、あらためてのご対応は不要です。';
+  }
+  var msgLabel = kind === 'return' ? '差し戻しの理由' : '本部からのメッセージ';
+  var ask = kind === 'return'
+    ? '掲示板で内容を直し、もう一度「' + (notice.responseType === 'submit' ? '提出する' : notice.responseType === 'ack' ? '確認しました' : '完了を報告') + '」ボタンを押してください'
+    : MAIL_ASK[notice.responseType];
+  var truncated = charLen_(notice.body) > 300;
   var excerpt = truncate_(notice.body, 300);
   var lines = [
     nursery.name + ' 園長様',
@@ -2423,12 +2999,13 @@ function buildNoticeMail_(db, notice, nursery, kind, message) {
     lead,
     ''
   ];
-  if (message) lines.push('【本部からのメッセージ】', message, '');
-  lines.push('■ 件名：' + notice.title);
+  if (message) lines.push('【' + msgLabel + '】', message, '');
+  lines.push('■ 連絡：' + notice.title);
   if (notice.importance !== 'normal') lines.push('■ 重要度：' + IMPORTANCE_LABEL[notice.importance]);
-  lines.push('■ 期限：' + deadlineText_(notice));
-  lines.push('■ 応答方法：' + RESPONSE_TYPE_LABEL[notice.responseType]);
-  if (excerpt) lines.push('■ 内容（抜粋）：', excerpt);
+  lines.push('■ 期限：' + (notice.deadline ? deadlineText_(notice) : 'なし'));
+  lines.push('■ お願いしたいこと：' + ask);
+  if (excerpt) lines.push(truncated ? '■ 内容（はじめの部分）：' : '■ 内容：', excerpt + (truncated ? '（続きは掲示板でご覧ください）' : ''));
+  if (note) lines.push('', note);
   lines.push('');
   if (link) lines.push('▼ 掲示板で開く', link);
   if (s.portalUrl) lines.push('▼ 園長ポータル', s.portalUrl);
@@ -2441,16 +3018,20 @@ function buildNoticeMail_(db, notice, nursery, kind, message) {
   h.push('<p>' + escapeHtml_(lead) + '</p>');
   if (message) {
     h.push('<div style="background:#fff4e5;border-left:4px solid #8a4a00;padding:8px 12px;margin:12px 0;white-space:pre-wrap">' +
-      '<b>本部からのメッセージ</b><br>' + escapeHtml_(message) + '</div>');
+      '<b>' + escapeHtml_(msgLabel) + '</b><br>' + escapeHtml_(message) + '</div>');
   }
   h.push('<div style="border:1px solid #c4c7c5;border-radius:12px;padding:12px 16px;margin:12px 0">');
   if (notice.importance === 'urgent') h.push('<span style="background:#f9dedc;color:#410e0b;border-radius:8px;padding:2px 8px;font-size:12px;font-weight:bold">至急</span> ');
   else if (notice.importance === 'important') h.push('<span style="background:#ffe0b2;color:#2d1600;border-radius:8px;padding:2px 8px;font-size:12px;font-weight:bold">重要</span> ');
   h.push('<div style="font-size:18px;font-weight:bold;margin:4px 0 8px">' + escapeHtml_(notice.title) + '</div>');
-  h.push('<div>期限：<b>' + escapeHtml_(deadlineText_(notice)) + '</b></div>');
-  h.push('<div>応答方法：' + escapeHtml_(RESPONSE_TYPE_LABEL[notice.responseType]) + '</div>');
-  if (excerpt) h.push('<div style="white-space:pre-wrap;color:#444746;margin-top:8px">' + escapeHtml_(excerpt) + '</div>');
+  h.push('<div>期限：<b>' + escapeHtml_(notice.deadline ? deadlineText_(notice) : 'なし') + '</b></div>');
+  h.push('<div>お願いしたいこと：<b>' + escapeHtml_(ask) + '</b></div>');
+  if (excerpt) {
+    h.push('<div style="white-space:pre-wrap;color:#444746;margin-top:8px">' + escapeHtml_(excerpt) +
+      (truncated ? '<br><span style="color:#747775">（続きは掲示板でご覧ください）</span>' : '') + '</div>');
+  }
   h.push('</div>');
+  if (note) h.push('<p style="color:#444746">' + escapeHtml_(note) + '</p>');
   if (link) {
     h.push('<p><a href="' + escapeHtml_(link) + '" style="display:inline-block;background:#0b57d0;color:#fff;text-decoration:none;border-radius:20px;padding:8px 20px">掲示板で開く</a></p>');
   }
@@ -2463,15 +3044,15 @@ function buildNoticeMail_(db, notice, nursery, kind, message) {
 
 /**
  * 対象園にメールを送る（園ごとに1通。宛先＝その園の登録メール全員）
- * @return {{sent: string[], skipped: string[]}} 園ID
+ * @return {{sent: string[], skipped: string[], reasons: Object<string,string>}} 園ID。reasons[id] = 'noEmail'|'quota'|'failed'
  */
 function sendNoticeMails_(db, notice, kind, message, nurseryIds) {
   var ids = nurseryIds || effectiveTargetIds_(db, notice);
-  var sent = [], skipped = [];
+  var sent = [], skipped = [], reasons = {};
   ids.forEach(function (id) {
     var nursery = findNursery_(db, id);
-    if (!nursery || !nursery.emails.length) { skipped.push(id); return; }
-    if (remainingQuota_() < nursery.emails.length) { skipped.push(id); return; }
+    if (!nursery || !nursery.emails.length) { skipped.push(id); reasons[id] = 'noEmail'; return; }
+    if (remainingQuota_() < nursery.emails.length) { skipped.push(id); reasons[id] = 'quota'; return; }
     try {
       var m = buildNoticeMail_(db, notice, nursery, kind, message);
       MailApp.sendEmail({
@@ -2485,9 +3066,10 @@ function sendNoticeMails_(db, notice, kind, message, nurseryIds) {
     } catch (e) {
       try { console.error('メール送信に失敗（' + id + '）: ' + e); } catch (e2) { /* 無視 */ }
       skipped.push(id);
+      reasons[id] = 'failed';
     }
   });
-  return { sent: sent, skipped: skipped };
+  return { sent: sent, skipped: skipped, reasons: reasons };
 }
 
 function nurseryNames_(db, ids) {
@@ -2516,7 +3098,7 @@ function sendReminder(p) {
   var notice = findNotice_(db, noticeId);
   if (!notice || notice.status === 'draft') throw userError_(MSG.noticeNotFound);
   if (notice.status !== 'published') throw userError_('公開中の連絡だけリマインドできます。');
-  if (notice.responseType === 'none') throw userError_('応答不要のお知らせはリマインドできません。');
+  if (notice.responseType === 'none') throw userError_('報告不要のお知らせはリマインドできません。');
   var targets = effectiveTargetIds_(db, notice);
   var ids;
   if (requested) {
@@ -2528,18 +3110,28 @@ function sendReminder(p) {
     ids = targets.filter(function (id) { return stateOf_(db, noticeId, id) !== 'done'; });
   }
 
-  var res = ids.length ? sendNoticeMails_(db, notice, 'remind', message, ids) : { sent: [], skipped: [] };
+  // 二重送信の防止：同じ連絡・同じ園へのリマインドを短い間に繰り返さない
+  // （記録の書き込みが混雑で失敗しても、メールは送信済み。押し直しで全園にもう一度届かないように）
+  var cache = scriptCache_();
+  var dedupeKey = 'remind_' + noticeId + '_' + ids.join('.');
+  if (ids.length && cache) {
+    var recent = null;
+    try { recent = cache.get(dedupeKey); } catch (e) { recent = null; }
+    if (recent) throw userError_('このリマインドは送信したばかりです。1分ほど待ってからお試しください。');
+  }
+
+  var res = ids.length ? sendNoticeMails_(db, notice, 'remind', message, ids) : { sent: [], skipped: [], reasons: {} };
+  if (res.sent.length && cache) { try { cache.put(dedupeKey, '1', 60); } catch (e) { /* 無視 */ } }
 
   if (ids.length) {
-    withLock_(function () {
+    // メールは送信済みなので、記録（最終リマインド日時・履歴）は混雑していたらあきらめて成功として返す
+    withLockBestEffort_(function () {
       if (res.sent.length) {
         var sh = sheet_(SHEET.NOTICES);
         var row = findNoticeRow_(sh, noticeId);
         if (row) updateRow_(sh, SHEET.NOTICES, row.rowNum, { lastRemindedAt: nowIso_() }, row.raw);   // 版番号は変えない
       }
-      var detail = '「' + truncate_(notice.title, 60) + '」のリマインド：送信 ' + res.sent.length + '園' +
-        (res.sent.length ? '（' + nurseryNames_(db, res.sent) + '）' : '') +
-        (res.skipped.length ? '、送信できず ' + res.skipped.length + '園（' + nurseryNames_(db, res.skipped) + '：メール未登録など）' : '') +
+      var detail = '「' + truncate_(notice.title, 60) + '」のリマインド：' + mailResultText_(db, res) +
         (message ? ' メッセージ：' + truncate_(message, 100) : '');
       appendLog_(user, 'remind.send', noticeId, '', detail);
       invalidate_();
@@ -2563,17 +3155,24 @@ function saveSettings(p) {
   // --- 動作設定 ---
   var s = null;
   if (p.settings !== undefined && p.settings !== null) {
-    var si = requireKeys_(p.settings, ['boardTitle', 'orgName', 'portalUrl', 'allowNurserySelect', 'categories',
+    var si = requireKeys_(p.settings, ['boardTitle', 'orgName', 'portalUrl', 'webAppUrl', 'allowNurserySelect', 'categories',
       'notifyDefault', 'autoRemind', 'remindHour', 'maxFileMb'], '設定');
     s = {};
     if (has_(si, 'boardTitle')) s.boardTitle = vStr_(si.boardTitle, 'タイトル', { max: LIMIT.boardTitle, required: true });
     if (has_(si, 'orgName')) s.orgName = vStr_(si.orgName, '法人名', { max: LIMIT.orgName });
     if (has_(si, 'portalUrl')) s.portalUrl = vHttpsUrl_(si.portalUrl, '園長ポータルのURL', false);
+    if (has_(si, 'webAppUrl')) {
+      var wu = vStr_(si.webAppUrl, 'ウェブアプリのURL', { max: LIMIT.url }).replace(/[?#].*$/, '');
+      if (wu && !RE.webAppUrl.test(wu)) {
+        throw userError_('ウェブアプリのURLは「https://script.google.com/…/exec」の形で入力してください（「デプロイを管理」に表示される URL。末尾が /dev の URL は使えません）。');
+      }
+      s.webAppUrl = wu;
+    }
     if (has_(si, 'allowNurserySelect')) s.allowNurserySelect = vBool_(si.allowNurserySelect, '未登録アカウントの報告', false);
     if (has_(si, 'notifyDefault')) s.notifyDefault = vBool_(si.notifyDefault, 'メール通知の初期値', true);
     if (has_(si, 'autoRemind')) s.autoRemind = vBool_(si.autoRemind, '自動リマインド', false);
     if (has_(si, 'remindHour')) s.remindHour = vInt_(si.remindHour, 'リマインドの時刻', 0, 23);
-    if (has_(si, 'maxFileMb')) s.maxFileMb = vInt_(si.maxFileMb, 'ファイルの最大サイズ', 1, 50);
+    if (has_(si, 'maxFileMb')) s.maxFileMb = vInt_(si.maxFileMb, 'ファイルの最大サイズ（MB）', 1, MAX_FILE_MB);
     if (has_(si, 'categories')) {
       var cats = Array.isArray(si.categories) ? si.categories : typeof si.categories === 'string' ? splitList_(si.categories) : null;
       if (!cats) throw userError_('カテゴリの形式が正しくありません。');
@@ -2617,6 +3216,9 @@ function saveSettings(p) {
         var v = normEmail_(e);
         if (!v) return;
         if (!RE.email.test(v)) throw userError_(label + 'のメールアドレス「' + truncate_(v, 60) + '」の形式が正しくありません。');
+        if (!isOrgEmail_(v)) {
+          throw userError_(label + 'のメールアドレス「' + truncate_(v, 60) + '」は ' + orgDomainText_() + ' のアドレスではありません。' + orgDomainText_() + ' のメールアドレスを入力してください。');
+        }
         if (emails.indexOf(v) < 0) emails.push(v);
       });
       if (emails.length > LIMIT.emailsPerNursery) throw userError_(label + 'のメールアドレスは' + LIMIT.emailsPerNursery + '件までです。');
@@ -2648,16 +3250,21 @@ function saveSettings(p) {
       var v = normEmail_(e);
       if (!v) return;
       if (!RE.email.test(v)) throw userError_('管理者のメールアドレス「' + truncate_(v, 60) + '」の形式が正しくありません。');
-      if (boot.indexOf(v) < 0 && adminsIn.indexOf(v) < 0) adminsIn.push(v);
+      if (boot.indexOf(v) >= 0) return;   // コードで固定の管理者は設定に保存しない
+      if (!isOrgEmail_(v)) {
+        throw userError_('管理者のメールアドレス「' + truncate_(v, 60) + '」は ' + orgDomainText_() + ' のアドレスではありません。' + orgDomainText_() + ' のメールアドレスを入力してください。');
+      }
+      if (adminsIn.indexOf(v) < 0) adminsIn.push(v);
     });
     if (adminsIn.length > LIMIT.admins) throw userError_('管理者は' + LIMIT.admins + '名までです。');
   }
 
-  var triggerNote = '';
+  var triggerNote = '', triggerFailed = false;
   withLock_(function () {
     var db = loadDb_({ fresh: true });
     var user = requireAdmin_(db);
     var changes = [];
+    var adminDiff = { added: [], removed: [] };
 
     // 自分が管理者でなくなる変更は保存しない（ロックアウト防止）
     if (adminsIn) {
@@ -2695,6 +3302,7 @@ function saveSettings(p) {
       var maxNum = 0;
       db.nurseries.forEach(function (n) { var m = /^n(\d+)$/.exec(n.id); if (m) maxNum = Math.max(maxNum, +m[1]); });
       var updates = [], appends = [];
+      var addedAt = nowIso_();
       nurseriesIn.forEach(function (n) {
         var obj = { name: n.name, short: n.short, mark: n.mark, color: n.color, emails: n.emails.join(','), active: n.active, order: n.order };
         if (n.id && rowById[n.id]) {
@@ -2703,6 +3311,8 @@ function saveSettings(p) {
         } else {
           maxNum++;
           obj.id = 'n' + (maxNum < 10 ? '0' : '') + maxNum;
+          // 追加した日時：これより前に公開した「全園」の連絡の対象にはしない
+          obj.addedAt = addedAt;
           appends.push(obj);
         }
       });
@@ -2717,13 +3327,18 @@ function saveSettings(p) {
         if (old.name !== n.name) parts.push('名前');
         if (old.short !== n.short || old.mark !== n.mark) parts.push('略称・マーク');
         if (old.color !== n.color) parts.push('色');
-        if ((old.emails || []).join(',') !== n.emails.join(',')) parts.push('園長のメールアドレス');
+        var oldE = old.emails || [];
+        var addE = n.emails.filter(function (e) { return oldE.indexOf(e) < 0; });
+        var delE = oldE.filter(function (e) { return n.emails.indexOf(e) < 0; });
+        if (addE.length || delE.length) {
+          parts.push('園長のメールアドレス' + (addE.length ? ' 追加 ' + addE.join(' ') : '') + (delE.length ? ' 削除 ' + delE.join(' ') : ''));
+        }
         if (old.active !== n.active) parts.push(n.active ? '有効にした' : '無効にした');
         if (Number(old.order) !== Number(n.order)) parts.push('並び順');
         if (parts.length) changedN.push(n.name + '（' + parts.join('・') + '）');
       });
       if (appends.length) changedN.push('新しい園 ' + appends.length + '園');
-      if (changedN.length) changes.push('園：' + truncate_(changedN.join('、'), 300));
+      if (changedN.length) changes.push('園：' + truncate_(changedN.join('、'), 320));
     }
 
     // --- 設定シート ---
@@ -2734,7 +3349,7 @@ function saveSettings(p) {
         kv[k] = typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : Array.isArray(v) ? v.join(',') : String(v);
       });
       var SETTING_LABEL = {
-        boardTitle: '掲示板の名前', orgName: '法人名', portalUrl: '園長ポータルのURL', allowNurserySelect: '未登録アカウントの園選択',
+        boardTitle: '掲示板の名前', orgName: '法人名', portalUrl: '園長ポータルのURL', webAppUrl: 'ウェブアプリのURL', allowNurserySelect: '未登録アカウントの園選択',
         categories: 'カテゴリ', notifyDefault: '公開時のメール通知（既定）', autoRemind: '自動リマインド', remindHour: 'リマインドの時刻',
         maxFileMb: 'ファイルの上限サイズ'
       };
@@ -2746,8 +3361,14 @@ function saveSettings(p) {
     }
     if (adminsIn) {
       kv.admins = adminsIn.join(',');
-      var beforeAdmins = (db.settings.admins || []).slice().sort().join(',');
-      if (beforeAdmins !== adminsIn.slice().sort().join(',')) changes.push('管理者（追加の管理者 ' + adminsIn.length + '名）');
+      var beforeA = db.settings.admins || [];
+      adminDiff.added = adminsIn.filter(function (e) { return beforeA.indexOf(e) < 0; });
+      adminDiff.removed = beforeA.filter(function (e) { return adminsIn.indexOf(e) < 0; });
+      // 誰が管理者になった・外れたかを残す（監査用）
+      if (adminDiff.added.length || adminDiff.removed.length) {
+        changes.push('管理者' + (adminDiff.added.length ? '：追加 ' + adminDiff.added.join(' ') : '') +
+          (adminDiff.removed.length ? (adminDiff.added.length ? '／' : '：') + '削除 ' + adminDiff.removed.join(' ') : ''));
+      }
     }
     if (Object.keys(kv).length) {
       var shS = sheet_(SHEET.SETTINGS);
@@ -2778,16 +3399,43 @@ function saveSettings(p) {
           triggerNote = '自動リマインドを停止しました';
         }
       } catch (e) {
-        triggerNote = '自動リマインドのトリガー設定に失敗しました（' + truncate_(String(e && e.message || e), 80) + '）';
+        triggerNote = '自動リマインドの自動送信の設定に失敗しました（' + truncate_(String(e && e.message || e), 80) + '）';
+        triggerFailed = true;
         // 設定の保存自体は成功させるが、実行ログ（Stackdriver）には必ず残す
         try { console.error(triggerNote); } catch (e2) { /* 無視 */ }
       }
     }
 
-    appendLog_(user, 'settings.save', '', '', '設定を保存しました：' + (changes.join('、') || '変更なし') + (triggerNote ? '。' + triggerNote : ''));
+    // 管理者の追加・削除に合わせて、データのフォルダ（DB・提出ファイル・書き出しを含む）の編集権を付け外しする
+    var driveNote = syncAdminDriveAccess_(adminDiff);
+
+    appendLog_(user, 'settings.save', '', '', '設定を保存しました：' + (changes.join('、') || '変更なし') +
+      (driveNote ? '。Drive の共有：' + driveNote : '') + (triggerNote ? '。' + triggerNote : ''));
     invalidate_();
   });
-  return { result: {}, snapshot: freshSnapshot_() };
+
+  var result = {};
+  if (triggerFailed) result.warning = '設定を保存しましたが、自動リマインドを開始できませんでした。しばらくしてから、もう一度「変更を保存」を押してください。';
+  return { result: result, snapshot: freshSnapshot_() };
+}
+
+/**
+ * 追加した管理者にデータのフォルダの編集権を付け、外した管理者から外す（法人外のアドレスには付けない）。
+ * @return {string} 履歴用の説明（何もしなければ ''）
+ */
+function syncAdminDriveAccess_(diff) {
+  if (!diff || (!diff.added.length && !diff.removed.length)) return '';
+  var ids = ensureSetup_();
+  var root = null, ss = null;
+  try { root = DriveApp.getFolderById(ids.rootId); } catch (e) { root = null; }
+  try { ss = SpreadsheetApp.openById(ids.dbId); } catch (e) { ss = null; }
+  var a = shareWithAdmins_(root, ss, diff.added);
+  var r = unshareWithAdmins_(root, ss, diff.removed);
+  var parts = [];
+  if (a.shared.length) parts.push('追加 ' + a.shared.join(' '));
+  if (r.removed.length) parts.push('解除 ' + r.removed.join(' '));
+  if (a.failed.length || r.failed.length) parts.push('失敗 ' + a.failed.concat(r.failed).join(' '));
+  return parts.join('／');
 }
 
 /* =====================================================================
@@ -2810,6 +3458,7 @@ function exportResponses(p) {
   if (!notice) throw userError_(MSG.noticeNotFound);
 
   var fields = notice.fields;
+  var FIXED = 6;   // 園, 状態, 完了日時, 期限後, 本部確認, コメント
   var header = ['園', '状態', '完了日時', '期限後', '本部確認', 'コメント']
     .concat(fields.map(function (f) { return f.label || f.id; }))
     .concat(['ファイル(URLs)']);
@@ -2818,24 +3467,28 @@ function exportResponses(p) {
     var n = findNursery_(db, id);
     var r = findResponse_(db, noticeId, id);
     var state = r ? r.state : 'pending';
+    // 回答・ファイルは提出済み（done）の行だけ。対応中の下書き・取り消した回答は書き出さない（集計に混ざらないように）
+    var submitted = !!r && state === 'done';
     var row = [
       n ? n.name : id,
-      notice.responseType === 'none' ? '応答不要' : stateLabel_(notice, state, null),
+      notice.responseType === 'none' ? '報告不要' : stateLabel_(notice, state, null),
       r && r.doneAt && (state === 'done' || state === 'returned') ? fmt_(new Date(r.doneAt), 'yyyy/MM/dd HH:mm') : '',
-      r && r.late && state === 'done' ? '期限後' : '',
-      r && r.reviewed ? '確認済' : (state === 'returned' ? '差し戻し：' + (r ? r.returnReason : '') : ''),
+      r && lateOf_(notice, r) ? '期限後' : '',
+      r && r.reviewed ? '本部確認済み' : (state === 'returned' ? '差し戻し：' + (r ? r.returnReason : '') : ''),
       r ? r.comment : ''
     ];
     fields.forEach(function (f) {
-      var v = r && r.answers ? r.answers[f.id] : '';
+      var v = submitted && r.answers ? r.answers[f.id] : '';
       if (Array.isArray(v)) {
         row.push(v.map(function (x) { return typeof x === 'string' ? x : x.name; }).join(f.type === 'file' ? '\n' : '、'));
+      } else if (f.type === 'number' && v !== undefined && v !== null && v !== '' && isFinite(Number(v))) {
+        row.push(Number(v));   // 数値の項目は数値で（SUM で合計できるように）
       } else {
         row.push(v === undefined || v === null ? '' : String(v));
       }
     });
-    row.push(r ? r.files.map(function (f) { return f.url; }).filter(String).join('\n') : '');
-    rows.push(row.map(safeCellText_));
+    row.push(submitted ? r.files.map(function (f) { return f.url; }).filter(String).join('\n') : '');
+    rows.push(row.map(function (v) { return typeof v === 'number' ? v : safeCellText_(v); }));
   });
 
   var ids = ensureSetup_();
@@ -2846,7 +3499,12 @@ function exportResponses(p) {
   // 新しいシートは既定で 26 列しかないため、項目が多いフォームでは列を先に追加する
   ensureSheetSize_(sh, rows.length, header.length);
   var range = sh.getRange(1, 1, rows.length, header.length);
+  // 文字列の列は書式なしテキスト（日付・数字に勝手に変わらないように）、数値の項目の列は数値の書式
   range.setNumberFormat('@');
+  fields.forEach(function (f, i) {
+    if (f.type !== 'number' || rows.length < 2) return;
+    try { sh.getRange(2, FIXED + i + 1, rows.length - 1, 1).setNumberFormat('0.######'); } catch (e) { /* 無視 */ }
+  });
   range.setValues(rows);
   try {
     sh.getRange(1, 1, 1, header.length).setFontWeight('bold').setBackground('#e9eef6');
@@ -2861,12 +3519,29 @@ function exportResponses(p) {
     try { DriveApp.getFolderById(ids.exportId).addFile(DriveApp.getFileById(out.getId())); } catch (e2) { /* 無視 */ }
   }
   var url = String(out.getUrl() || '');
+  // 書き出した本人が開けるように（データのフォルダを共有されていない管理者のため）
+  ensureAdminCanOpen_(user.email);
 
-  withLock_(function () {
+  // 書き出しは作成済みなので、履歴の記録は混雑していたらあきらめて URL を返す（押し直しで重複して作らせない）
+  withLockBestEffort_(function () {
     appendLog_(user, 'export', noticeId, '', '「' + truncate_(notice.title, 80) + '」の回答をスプレッドシートに書き出しました（' + (rows.length - 1) + '園）');
     invalidate_();
   });
   return { result: { url: url }, snapshot: freshSnapshot_() };
+}
+
+/**
+ * 管理者がデータのフォルダ（書き出し・DB を含む）を開けるように、まだ共有されていなければ編集者に追加する。
+ * デプロイした本人・法人外のアドレスには何もしない。
+ */
+function ensureAdminCanOpen_(email) {
+  email = normEmail_(email);
+  if (!email || email === effectiveEmail_() || !isOrgEmail_(email)) return;
+  try {
+    var root = DriveApp.getFolderById(ensureSetup_().rootId);
+    var has = root.getEditors().some(function (u) { return normEmail_(u.getEmail()) === email; });
+    if (!has) root.addEditor(email);
+  } catch (e) { /* 共有できなくても書き出し自体は成功 */ }
 }
 
 /* =====================================================================
@@ -2892,6 +3567,15 @@ function installTrigger_(hour) {
 function installDailyReminder() {
   beginRequest_();
   requireAdminForEditorFn_();
+  // トリガーは作った人のものになり、Web アプリ（デプロイした人として動く）からは見えない。
+  // 別の人が作ると設定画面に「停止中」と出て、オンにしたときに二重に送られるため、デプロイした人に限る
+  var owner = '';
+  try { owner = normEmail_(props_().getProperty(PROP.APP_OWNER) || ''); } catch (e) { owner = ''; }
+  var me = effectiveEmail_();
+  if (owner && me && owner !== me) {
+    throw userError_('自動リマインドは、Web アプリをデプロイしたアカウント（' + owner + '）で設定してください。' +
+      '掲示板の「設定」タブの「自動リマインド」をオンにしても設定できます。');
+  }
   var hour = loadDb_({ fresh: true }).settings.remindHour;
   withLock_(function () { installTrigger_(hour); });
   return '自動リマインドを毎日 ' + hour + ' 時に設定しました。';
@@ -2919,52 +3603,71 @@ function isTriggerEvent_(e) {
 
 /**
  * 毎日の自動リマインド（トリガーの実行対象）。
- * autoRemind が TRUE のとき、各園の「期限3日以内または期限切れ」で未完了の連絡を1通にまとめて送る。
+ * autoRemind が TRUE のとき、各園の「差し戻し中」と「期限3日以内または期限切れで未完了」の連絡を1通にまとめて送る。
  */
 function dailyReminder(e) {
   beginRequest_();
-  if (!isTriggerEvent_(e)) requireAdminForEditorFn_();
+  var byTrigger = isTriggerEvent_(e);
+  if (!byTrigger) requireAdminForEditorFn_();
   var db = loadDb_({ fresh: true });
   if (!db.settings.autoRemind) return { sent: 0, reason: '自動リマインドは無効です。' };
   var today = todayJst_();
   var props = props_();
-  if (isTriggerEvent_(e) && props.getProperty(PROP.LAST_DAILY_REMINDER) === today) {
-    return { sent: 0, reason: '本日は送信済みです。' };
+  if (byTrigger) {
+    // 送る前に「今日の分」をロックの中で確保する（トリガーが重複していても二重に送らない）
+    var claimed = withLock_(function () {
+      if (props.getProperty(PROP.LAST_DAILY_REMINDER) === today) return false;
+      props.setProperty(PROP.LAST_DAILY_REMINDER, today);
+      return true;
+    });
+    if (!claimed) return { sent: 0, reason: '本日は送信済みです。' };
   }
   var limit = addDaysJst_(3);
   var nowMs = new Date().getTime();
-  var published = db.notices.filter(function (n) {
-    return n.status === 'published' && n.responseType !== 'none' && n.deadline && n.deadline <= limit;
-  });
+  var published = db.notices.filter(function (n) { return n.status === 'published' && n.responseType !== 'none'; });
   published.sort(function (a, b) {
-    return (deadlineMs_(a.deadline, a.deadlineTime) || 0) - (deadlineMs_(b.deadline, b.deadlineTime) || 0);
+    var x = deadlineMs_(a.deadline, a.deadlineTime), y = deadlineMs_(b.deadline, b.deadlineTime);
+    return (x === null ? 8.64e15 : x) - (y === null ? 8.64e15 : y);
   });
-  var link = '';
-  try { link = ScriptApp.getService().getUrl() || ''; } catch (err) { link = ''; }
-  var sentTo = [];
+  var link = appUrl_(db.settings);
+  var sentTo = [], noEmail = [], quota = [], failed = [];
   activeNurseries_(db).forEach(function (nursery) {
-    if (!nursery.emails.length) return;
-    var items = published.filter(function (n) {
-      return effectiveTargetIds_(db, n).indexOf(nursery.id) >= 0 && stateOf_(db, n.id, nursery.id) !== 'done';
+    var returned = [], due = [];
+    published.forEach(function (n) {
+      if (effectiveTargetIds_(db, n).indexOf(nursery.id) < 0) return;
+      var st = stateOf_(db, n.id, nursery.id);
+      if (st === 'returned') returned.push(n);   // 差し戻しは期限に関係なく必ず知らせる
+      else if (st !== 'done' && n.deadline && n.deadline <= limit) due.push(n);
     });
+    var items = returned.concat(due);
     if (!items.length) return;
-    if (remainingQuota_() < nursery.emails.length) return;
-    var lines = [nursery.name + ' 園長様', '', '期限が近い（3日以内）または期限を過ぎた、未完了の連絡が ' + items.length + ' 件あります。', ''];
+    if (!nursery.emails.length) { noEmail.push(nursery.id); return; }
+    if (remainingQuota_() < nursery.emails.length) { quota.push(nursery.id); return; }
+    var kinds = [];
+    if (returned.length) kinds.push('差し戻し');
+    if (due.length) kinds.push('期限が近い／過ぎたもの');
+    var leadText = '未完了の連絡が ' + items.length + ' 件あります（' + kinds.join('・') + '）。';
+    var lines = [nursery.name + ' 園長様', '', leadText, ''];
     var h = ['<div style="font-family:\'Noto Sans JP\',\'Hiragino Sans\',sans-serif;font-size:14px;line-height:1.7;color:#1f1f1f;max-width:640px">',
       '<p>' + escapeHtml_(nursery.name) + ' 園長様</p>',
-      '<p>期限が近い（3日以内）または期限を過ぎた、未完了の連絡が <b>' + items.length + ' 件</b>あります。</p><ul>'];
+      '<p>' + escapeHtml_(leadText) + '</p><ul>'];
     items.forEach(function (n) {
-      var overdue = (deadlineMs_(n.deadline, n.deadlineTime) || 0) < nowMs;
+      var isReturned = returned.indexOf(n) >= 0;
+      var dl = deadlineMs_(n.deadline, n.deadlineTime);
+      var overdue = dl !== null && dl < nowMs;
+      var tag = isReturned ? '【差し戻し】' : overdue ? '【期限切れ】' : '';
       var st = stateLabel_(n, stateOf_(db, n.id, nursery.id), null);
       var url = link ? link + '?notice=' + encodeURIComponent(n.id) : '';
-      lines.push('・' + (overdue ? '【期限切れ】' : '') + n.title + '（' + deadlineText_(n) + '／' + st + '）' + (url ? '\n  ' + url : ''));
-      h.push('<li style="margin-bottom:6px">' + (overdue ? '<b style="color:#b3261e">【期限切れ】</b>' : '') +
+      var dtext = n.deadline ? deadlineText_(n) : '期限なし';
+      lines.push('・' + tag + n.title + '（' + dtext + '／' + st + '）' + (url ? '\n  ' + url : ''));
+      h.push('<li style="margin-bottom:6px">' + (tag ? '<b style="color:#b3261e">' + tag + '</b>' : '') +
         (url ? '<a href="' + escapeHtml_(url) + '">' + escapeHtml_(n.title) + '</a>' : escapeHtml_(n.title)) +
-        '<br><span style="color:#444746">' + escapeHtml_(deadlineText_(n) + '／' + st) + '</span></li>');
+        '<br><span style="color:#444746">' + escapeHtml_(dtext + '／' + st) + '</span></li>');
     });
     h.push('</ul>');
-    lines.push('');
-    if (link) { lines.push('▼ 掲示板を開く', link); h.push('<p><a href="' + escapeHtml_(link) + '">掲示板を開く</a></p>'); }
+    lines.push('', 'お手数ですが、ご対応をお願いします。', '');
+    h.push('<p>お手数ですが、ご対応をお願いします。</p>');
+    if (link) { lines.push('▼ 掲示板で開く', link); h.push('<p><a href="' + escapeHtml_(link) + '">掲示板で開く</a></p>'); }
     if (db.settings.portalUrl) { lines.push('▼ 園長ポータル', db.settings.portalUrl); h.push('<p><a href="' + escapeHtml_(db.settings.portalUrl) + '">園長ポータルを開く</a></p>'); }
     lines.push('', '--', (db.settings.orgName ? db.settings.orgName + ' ' : '') + '本部', '※このメールは「' + db.settings.boardTitle + '」から毎日自動送信しています。');
     h.push('<p style="color:#747775;font-size:12px">' + escapeHtml_((db.settings.orgName ? db.settings.orgName + ' ' : '') + '本部') +
@@ -2972,7 +3675,7 @@ function dailyReminder(e) {
     try {
       MailApp.sendEmail({
         to: nursery.emails.join(','),
-        subject: '【本部掲示板】期限が近い連絡のお知らせ（' + items.length + '件）',
+        subject: '【本部掲示板】未完了の連絡のお知らせ（' + items.length + '件・' + kinds.join('・') + '）',
         body: lines.join('\n'),
         htmlBody: h.join(''),
         name: db.settings.boardTitle || '本部掲示板'
@@ -2980,16 +3683,22 @@ function dailyReminder(e) {
       sentTo.push(nursery.id);
     } catch (err) {
       try { console.error('自動リマインドの送信に失敗（' + nursery.id + '）: ' + err); } catch (e2) { /* 無視 */ }
+      failed.push(nursery.id);
     }
   });
-  withLock_(function () {
-    props.setProperty(PROP.LAST_DAILY_REMINDER, today);
-    if (sentTo.length) {
-      appendLog_(null, 'remind.send', '', '', '自動リマインド：' + sentTo.length + '園に送信しました（' + nurseryNames_(db, sentTo) + '）');
+  // 送れなかった園も含めて記録する（朝のリマインドが届かなかったことに本部が気づけるように）
+  var skipped = noEmail.concat(quota, failed);
+  if (sentTo.length || skipped.length) {
+    var reasons = {};
+    noEmail.forEach(function (id) { reasons[id] = 'noEmail'; });
+    quota.forEach(function (id) { reasons[id] = 'quota'; });
+    failed.forEach(function (id) { reasons[id] = 'failed'; });
+    withLockBestEffort_(function () {
+      appendLog_(null, 'remind.send', '', '', '自動リマインド：' + mailResultText_(db, { sent: sentTo, skipped: skipped, reasons: reasons }));
       invalidate_();
-    }
-  });
-  return { sent: sentTo.length };
+    });
+  }
+  return { sent: sentTo.length, skipped: skipped.length };
 }
 
 /* =====================================================================
@@ -3013,24 +3722,17 @@ function setup() {
     STATE_.ids = x;
     return x;
   });
-  var cache = scriptCache_();
-  if (cache) { try { cache.put('setup_ok_v2', ids.dbId, 21600); } catch (e) { /* 無視 */ } }
   invalidate_();
   var db = loadDb_({ fresh: true });
 
-  var shared = [], failed = [];
   var root = DriveApp.getFolderById(ids.rootId);
   var ss = SpreadsheetApp.openById(ids.dbId);
-  allAdminEmails_(db.settings).forEach(function (a) {
-    if (a === owner) return;
-    var ok = true;
-    try { root.addEditor(a); } catch (e) { ok = false; }
-    try { ss.addEditor(a); } catch (e) { ok = false; }
-    (ok ? shared : failed).push(a);
-  });
+  // 法人外のアドレス（gmail.com など）には、提出ファイル・DB を含むフォルダを共有しない
+  var res = shareWithAdmins_(root, ss, allAdminEmails_(db.settings));
   var msg = '初期設定が完了しました。\nスプレッドシート: ' + ss.getUrl() + '\nフォルダ: ' + root.getUrl() +
-    (shared.length ? '\n共有した管理者: ' + shared.join(', ') : '') +
-    (failed.length ? '\n共有できなかった管理者: ' + failed.join(', ') : '');
+    (res.shared.length ? '\n共有した管理者: ' + res.shared.join(', ') : '') +
+    (res.failed.length ? '\n共有できなかった管理者: ' + res.failed.join(', ') : '') +
+    (res.external.length ? '\n法人外のアドレスのため共有しなかった管理者: ' + res.external.join(', ') : '');
   try { Logger.log(msg); } catch (e) { /* 無視 */ }
   return msg;
 }
@@ -3282,13 +3984,13 @@ function sampleDefs_() {
       }
     },
     {
-      title: '年末年始の開園・閉園日程の確認', category: 'お知らせ', importance: 'normal', type: 'task',
+      title: '年末年始の開園・閉園日程の確認', category: '周知', importance: 'normal', type: 'task',
       due: 16, age: 1, pend: [1, 6, 9], reviewed: [],
       body: '12/29〜1/3の開園・閉園日程と、延長・一時保育の受入有無を確認してください。変更がある場合はコメント欄に記入して完了を報告してください。',
       comment: function (k) { return k === 2 ? '12/28は午前保育とします。' : ''; }
     },
     {
-      title: '冬季休業期間中の本部連絡窓口について', category: 'お知らせ', importance: 'normal', type: 'none',
+      title: '冬季休業期間中の本部連絡窓口について', category: '周知', importance: 'normal', type: 'none',
       due: null, age: 2, pend: [], pinned: true,
       body: '冬季休業期間中（12/29〜1/3）は、本部事務所が閉所となります。\n緊急の連絡は、本部緊急連絡用の携帯電話までお願いします（番号は園長会資料をご確認ください）。\n※この連絡は確認ボタンの操作は不要です。'
     },
@@ -3437,6 +4139,7 @@ function buildSampleData_(db, user) {
         reviewedBy: reviewed || state === 'returned' ? user.email : '',
         returnReason: state === 'returned' ? (sp.reason || '') : '',
         doneAt: isDoneLike ? at : '',
+        submittedAt: isDoneLike ? at : '',
         updatedAt: state === 'returned' ? reviewedAtIso : at,   // 差し戻しは本部が差し戻した日時
         updatedBy: state === 'returned' || proxy ? user.email : '（サンプル）' + nurs[k - 1].short,
         proxy: proxy,

@@ -447,6 +447,9 @@ scenario('admin-1280', async (ctx) => {
   // 編集画面は開いた少し後にタイトル欄へフォーカスを移す。それを待ってから入力する（人の操作と同じ順序）
   await p.waitForFunction(() => document.activeElement && document.activeElement.id === 'ed-title');
   await p.fill(T('ed-title'), title);
+  // 新しい連絡のカテゴリは既定で未選択（「お知らせ」が黙って付かない）
+  eq(await p.inputValue(T('ed-category')), '', '新しい連絡のカテゴリの既定');
+  await p.selectOption(T('ed-category'), '提出物');
   await p.fill(T('ed-body'), '12月の合同運動会について、各園の参加予定人数とプログラム案を提出してください。\n様式は自由です。詳細は https://www.cfa.go.jp/ を参照してください。');
   await p.click(T('ed-rt-submit'));
   await p.waitForSelector(T('ed-form-builder'));
@@ -492,6 +495,7 @@ scenario('admin-1280', async (ctx) => {
   eq(created.fields[0].type, 'number', '1つ目の項目の種類');
   eq(created.fields[1].type, 'file', '2つ目の項目の種類');
   eq(created.importance, 'important', '重要度');
+  eq(created.category, '提出物', 'カテゴリ');
   eq(created.deadline, jstDate(5), '期限');
   eq(created.attachments.length, 2, '保存された添付の数');
   ok(created.attachments.some((a) => a.kind === 'file' && /drive\.google\.com/.test(a.url) && a.fileId), 'アップロードした添付: ' + JSON.stringify(created.attachments));
@@ -659,6 +663,9 @@ scenario('viewer-select', async (ctx) => {
   await a.click(T('settings-save'));
   await waitSnack(a, '設定を保存しました');
   eq((await adminSnap()).settings.allowNurserySelect, true, 'allowNurserySelect が保存されていません');
+  // 「園を選んで報告」できるのは園長が未登録の園だけ（SPEC §5.3）。あやめ（n08）の園長のメールを外しておく
+  const n08 = (await adminSnap()).admin.nurseries.find((x) => x.id === 'n08');
+  await rpc('saveSettings', [{ nurseries: [{ id: n08.id, name: n08.name, short: n08.short, mark: n08.mark, color: n08.color, emails: [], active: n08.active, order: n08.order }] }]);
 
   const p = await openApp(ctx, { as: VIEWER, vp: VP.desktop });
   await selectRow(p, 'ストレスチェック');
@@ -758,6 +765,10 @@ scenario('phone-390', async (ctx) => {
   await resetData();
   let p = await openApp(ctx, { as: DIRECTOR, vp: VP.phone, coach: true });
   eq(await p.getAttribute('html', 'data-layout'), 'narrow', 'レイアウト');
+  // スマートフォンの園長は「自園のやること」から始まる（一覧ボードはタブで切り替え）
+  eq(await p.getAttribute(T('tab-mine'), 'aria-selected'), 'true', 'スマートフォンの園長の最初のタブ');
+  await p.click(T('tab-board'));
+  await p.waitForSelector(T('matrix'));
   await shot(p, ctx, '50-director-phone-board');
   await row(p, 'ストレスチェック').locator(T('matrix-cell') + '[data-nid="n03"]').click();   // 行の大半はマス
   await p.waitForSelector('#pane-detail.open');

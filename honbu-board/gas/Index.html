@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,300..600,0..1,-25..0&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0..1,0&display=block">
 <style>
 /* =====================================================================
    本部掲示板 v2 — Material 3 (Google Workspace) スタイル
@@ -31,7 +31,8 @@
   --elev1:0 1px 2px rgb(0 0 0 / .3),0 1px 3px 1px rgb(0 0 0 / .15);
   --elev2:0 1px 2px rgb(0 0 0 / .3),0 2px 6px 2px rgb(0 0 0 / .15);
   --elev3:0 4px 8px 3px rgb(0 0 0 / .15),0 1px 3px rgb(0 0 0 / .3);
-  --row-hover:#f3f6fb; --row-sel:#c2e7ff; --own-tint:rgb(194 231 255 / .38); --own-tint-strong:rgb(194 231 255 / .7);
+  --row-hover:#f3f6fb; --row-sel:#c2e7ff; --own-tint:rgb(194 231 255 / .6); --own-tint-strong:rgb(194 231 255 / .85);
+  --sel-bar-track:rgb(255 255 255 / .6); --own-sel:rgb(11 87 208 / .07);
   --skeleton:#e9eef6; --skeleton-hi:#f5f8fc;
   --ease:cubic-bezier(.2,0,0,1);
 }
@@ -52,7 +53,8 @@
     --elev1:0 1px 2px rgb(0 0 0 / .5),0 1px 3px 1px rgb(0 0 0 / .3);
     --elev2:0 1px 2px rgb(0 0 0 / .5),0 2px 6px 2px rgb(0 0 0 / .3);
     --elev3:0 4px 8px 3px rgb(0 0 0 / .3),0 1px 3px rgb(0 0 0 / .5);
-    --row-hover:#262729; --row-sel:#0d2c4d; --own-tint:rgb(0 74 119 / .30); --own-tint-strong:rgb(0 74 119 / .55);
+    --row-hover:#262729; --row-sel:#0d2c4d; --own-tint:rgb(0 74 119 / .45); --own-tint-strong:rgb(0 74 119 / .65);
+    --sel-bar-track:rgb(255 255 255 / .18); --own-sel:rgb(168 199 250 / .14);
     --skeleton:#2a2b2d; --skeleton-hi:#333537;
   }
 }
@@ -72,7 +74,8 @@
   --elev1:0 1px 2px rgb(0 0 0 / .5),0 1px 3px 1px rgb(0 0 0 / .3);
   --elev2:0 1px 2px rgb(0 0 0 / .5),0 2px 6px 2px rgb(0 0 0 / .3);
   --elev3:0 4px 8px 3px rgb(0 0 0 / .3),0 1px 3px rgb(0 0 0 / .5);
-  --row-hover:#262729; --row-sel:#0d2c4d; --own-tint:rgb(0 74 119 / .30); --own-tint-strong:rgb(0 74 119 / .55);
+  --row-hover:#262729; --row-sel:#0d2c4d; --own-tint:rgb(0 74 119 / .45); --own-tint-strong:rgb(0 74 119 / .65);
+  --sel-bar-track:rgb(255 255 255 / .18); --own-sel:rgb(168 199 250 / .14);
   --skeleton:#2a2b2d; --skeleton-hi:#333537;
 }
 
@@ -82,6 +85,11 @@ html{font-size:clamp(12px,calc(100vw / 80),17px);-webkit-text-size-adjust:100%;t
 html[data-layout=narrow]{font-size:clamp(14px,3.75vw,16px)}
 html[data-layout=narrow][data-roomy]{font-size:clamp(13px,calc(100vw / 64),15px)}
 html[data-layout=mini]{font-size:clamp(11px,calc(100vh / 17),15px)}
+/* 文字サイズ「大きめ」（アカウントメニュー・使い方から切り替え。ブラウザの拡大が効きにくい埋め込み向け） */
+html[data-fs=lg]{font-size:clamp(14px,calc(100vw / 68),20px)}
+html[data-fs=lg][data-layout=narrow]{font-size:clamp(16px,4.3vw,18px)}
+html[data-fs=lg][data-layout=narrow][data-roomy]{font-size:clamp(14px,calc(100vw / 56),17px)}
+html[data-fs=lg][data-layout=mini]{font-size:clamp(12px,calc(100vh / 15),17px)}
 body{margin:0;height:100vh;height:100dvh;overflow:hidden;background:var(--bg);color:var(--on-surface);font-family:var(--font);font-size:.875rem;line-height:1.5;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
 button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
 button{cursor:pointer;background:none;border:0;padding:0;margin:0;-webkit-tap-highlight-color:transparent}
@@ -106,7 +114,7 @@ h1,h2,h3,h4,p{margin:0}
 /* state layer (hover 8% / pressed 12%) */
 .sl{position:relative;isolation:isolate}
 .sl::before{content:"";position:absolute;inset:0;border-radius:inherit;background:currentColor;opacity:0;transition:opacity .15s var(--ease);pointer-events:none;z-index:-1}
-.sl:hover::before{opacity:.08}
+@media (hover:hover){.sl:hover::before{opacity:.08}}
 .sl:active::before{opacity:.12}
 .sl:disabled::before{opacity:0}
 
@@ -115,7 +123,7 @@ h1,h2,h3,h4,p{margin:0}
 .btn .ms{font-size:1.125rem}
 .btn.has-icon{padding-left:1rem}
 .btn-filled{background:var(--primary);color:var(--on-primary)}
-.btn-filled:hover:not(:disabled){box-shadow:var(--elev1)}
+@media (hover:hover){.btn-filled:hover:not(:disabled){box-shadow:var(--elev1)}}
 .btn-tonal{background:var(--secondary-container);color:var(--on-secondary-container)}
 .btn-outlined{border:1px solid var(--outline);color:var(--primary)}
 .btn-text{color:var(--primary);padding:0 .75rem}
@@ -171,7 +179,7 @@ h1,h2,h3,h4,p{margin:0}
 
 /* nursery avatar */
 .av{--av-bg:#e9eef6;--av-fg:#444746;width:2rem;height:2rem;border-radius:50%;display:inline-grid;place-items:center;background:var(--av-bg);color:var(--av-fg);font-weight:700;font-size:.75rem;line-height:1;flex:none;letter-spacing:-.04em;font-feature-settings:"palt";overflow:hidden;white-space:nowrap}
-.av.l3{font-size:.625rem}
+.av.l3{font-size:.6875rem}
 .av.l1{font-size:.875rem}
 .av.sm{width:1.5rem;height:1.5rem;font-size:.5625rem}
 .av.sm.l3{font-size:.46875rem}
@@ -225,13 +233,17 @@ h1,h2,h3,h4,p{margin:0}
 .tab[aria-selected=true] .ms{font-variation-settings:'FILL' 1,'wght' 400,'GRAD' 0,'opsz' 24}
 .tab[aria-selected=true]::after{content:"";position:absolute;left:.75rem;right:.75rem;bottom:0;height:3px;border-radius:3px 3px 0 0;background:var(--primary)}
 .tab-legend{align-self:center;margin:0 1rem 0 auto;flex:none}
-.tab-legend .legend{gap:.25rem .75rem;font-size:.6875rem}
+.tab-legend .legend{gap:.25rem .75rem;font-size:.6875rem;flex-wrap:nowrap}
+.tab-legend .legend-btn{display:none}
+.tabbar.legend-compact .tab-legend .legend{display:none}
+.tabbar.legend-compact .tab-legend .legend-btn{display:inline-flex}
+.menu .legend-pop{display:flex;flex-direction:column;align-items:flex-start;gap:.375rem;padding:.25rem 1rem .5rem;font-size:max(12px,.8125rem)}
 .tab-sep{width:1px;background:var(--outline-variant);margin:.75rem .5rem;flex:none}
 .tab-group-label{align-self:center;font-size:.6875rem;color:var(--on-surface-variant);padding:0 .25rem 0 .5rem;white-space:nowrap}
 .badge{display:inline-grid;place-items:center;min-width:1.25rem;height:1.25rem;padding:0 .375rem;border-radius:999px;background:var(--error);color:var(--on-error);font-size:.6875rem;font-weight:700;line-height:1}
 .badge.neutral{background:var(--surface-highest);color:var(--on-surface)}
 .fab-ext{height:2.5rem;border-radius:1rem;padding:0 1.125rem 0 .875rem;background:var(--primary-container);color:var(--on-primary-container);display:inline-flex;align-items:center;gap:.5rem;font-weight:500;font-size:.875rem;align-self:center;box-shadow:none;transition:box-shadow .15s var(--ease);white-space:nowrap;flex:none;margin-bottom:.125rem}
-.fab-ext:hover{box-shadow:var(--elev1)}
+@media (hover:hover){.fab-ext:hover{box-shadow:var(--elev1)}}
 .fab-ext .ms{font-size:1.25rem}
 
 .main{flex:1;min-height:0;display:flex;gap:.75rem;padding:.5rem .75rem .75rem}
@@ -247,8 +259,8 @@ h1,h2,h3,h4,p{margin:0}
 .legend{display:flex;align-items:center;flex-wrap:wrap;gap:.25rem .875rem;font-size:.75rem;color:var(--on-surface-variant)}
 .legend > span{display:inline-flex;align-items:center;gap:.3rem;white-space:nowrap}
 .legend .st{transform:scale(.86);transform-origin:center}
-.coach{flex:none;display:flex;align-items:center;gap:.875rem;margin:.75rem 1rem 0;padding:.75rem .5rem .75rem 1rem;border-radius:.75rem;background:var(--surface-container);font-size:.8125rem;line-height:1.6}
-.coach .coach-ic{width:2.25rem;height:2.25rem;border-radius:50%;display:grid;place-items:center;background:var(--primary-container);color:var(--on-primary-container);flex:none}
+.coach{flex:none;display:flex;align-items:center;gap:.75rem;margin:.625rem 1rem 0;padding:.4375rem .375rem .4375rem .875rem;border-radius:.75rem;background:var(--surface-container);font-size:.8125rem;line-height:1.5}
+.coach .coach-ic{width:2rem;height:2rem;border-radius:50%;display:grid;place-items:center;background:var(--primary-container);color:var(--on-primary-container);flex:none}
 .coach b{font-weight:700}
 
 /* ---------- matrix ---------- */
@@ -259,18 +271,18 @@ h1,h2,h3,h4,p{margin:0}
 .mx:focus-visible{outline-offset:-2px}
 .mx-row{display:grid;grid-template-columns:var(--mx-cols);min-width:var(--mx-min);--row-bg:var(--surface);background:var(--row-bg);border-bottom:1px solid var(--divider);position:relative}
 .mx-body .mx-row{cursor:pointer;min-height:3.375rem;transition:background .12s var(--ease)}
-.mx-body .mx-row:hover{--row-bg:var(--row-hover)}
+@media (hover:hover){.mx-body .mx-row:hover{--row-bg:var(--row-hover)}}
 .mx-body .mx-row.sel{--row-bg:var(--row-sel)}
 .mx-body .mx-row:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .mx-c{display:flex;align-items:center;justify-content:center;min-width:0;position:relative}
-.mx-c.own{background:var(--own-tint)}
+.mx-c.own{background:var(--own-tint);box-shadow:inset 2px 0 0 var(--primary),inset -2px 0 0 var(--primary)}
 .mx-head .mx-c.own,.mx-foot .mx-c.own{background:var(--own-tint-strong)}
 .mx-t{position:sticky;left:0;z-index:1;background:var(--row-bg);justify-content:flex-start;align-items:center;padding:.4375rem .75rem .4375rem 1rem;gap:.625rem;text-align:left}
 .mx-row.sel .mx-t{box-shadow:inset .1875rem 0 0 var(--primary)}
-.mx-body .mx-row.sel .mx-c.own{background:rgb(11 87 208 / .07)}
+.mx-body .mx-row.sel .mx-c.own{background:var(--own-sel)}
 .mx-row.sel .st-pend{background:transparent;box-shadow:inset 0 0 0 1.5px var(--outline)}
 .mx-row.sel .st-late::after{box-shadow:0 0 0 2px var(--row-sel)}
-.mx-row.sel .bar{background:rgb(255 255 255 / .6)}
+.mx-row.sel .bar{background:var(--sel-bar-track)}
 .mx-head{position:sticky;top:0;z-index:4;--row-bg:var(--surface);border-bottom:1px solid var(--outline-variant)}
 .mx-head .mx-c.mx-t{z-index:5;flex-direction:row;align-items:flex-end;justify-content:flex-start;gap:.375rem;padding:.5rem .75rem .625rem 1rem;font-size:.75rem;font-weight:500;color:var(--on-surface-variant)}
 .mx-head .mx-c{flex-direction:column;justify-content:flex-end;gap:.1875rem;padding:.5rem 0 .4375rem;font-size:.6875rem;color:var(--on-surface-variant)}
@@ -328,13 +340,12 @@ h1,h2,h3,h4,p{margin:0}
 .st-prog .ms,.st-ret .ms{font-size:1.125rem}
 .st-ret{background:var(--warning-container);color:var(--on-warning-container)}
 .st-pend{box-shadow:inset 0 0 0 1.5px var(--outline-variant);color:var(--on-surface-variant);background:var(--surface)}
-.st-over{background:var(--error-container);color:var(--on-error-container)}
+.st-over{background:var(--error-container);color:var(--on-error-container);box-shadow:inset 0 0 0 1.5px var(--error)}
 .st-na{color:var(--outline-variant);font-weight:400;font-size:.875rem}
 .st-late::after{content:"";position:absolute;top:0;right:.125rem;width:.5rem;height:.5rem;border-radius:50%;background:var(--warning-dot);box-shadow:0 0 0 2px var(--surface)}
 .mx-c.cell{cursor:pointer}
-.mx-c.cell:hover .st{filter:brightness(.97)}
 .mx-c.cell .st{transition:transform .12s var(--ease)}
-.mx-c.cell:hover .st{transform:scale(1.08)}
+@media (hover:hover){.mx-c.cell:hover .st{filter:brightness(.97);transform:scale(1.08)}}
 .cnt-pill{display:inline-grid;place-items:center;min-width:1.625rem;height:1.375rem;padding:0 .375rem;border-radius:.6875rem;font-size:.75rem;font-weight:700;background:var(--surface-high);color:var(--on-surface)}
 .cnt-pill.zero{background:none;color:var(--success);font-weight:500}
 .cnt-pill.over{background:var(--error-container);color:var(--on-error-container)}
@@ -354,6 +365,9 @@ h1,h2,h3,h4,p{margin:0}
 .fatal-card .empty-ic .ms{font-size:2rem}
 .fatal-card h2{font-size:1.25rem;font-weight:500}
 .fatal-card p{color:var(--on-surface-variant);line-height:1.7}
+.fatal-card details{font-size:.75rem;color:var(--on-surface-variant);max-width:100%}
+.fatal-card details code{display:block;margin-top:.375rem;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;font-size:.75rem}
+.err-detail{font-size:.75rem;opacity:.85;overflow-wrap:anywhere}
 
 /* ---------- detail ---------- */
 .dt{padding:1.25rem 1.5rem 2rem;max-width:56rem;margin:0 auto}
@@ -429,15 +443,17 @@ h1,h2,h3,h4,p{margin:0}
 .field:first-child{margin-top:0}
 .field > label,.field .lbl{font-size:.8125rem;font-weight:500;color:var(--on-surface)}
 .field .req{color:var(--error);margin-left:.125rem}
+.req-badge{display:inline-flex;align-items:center;height:1.125rem;padding:0 .375rem;margin-left:.375rem;border-radius:.25rem;background:var(--error-container);color:var(--on-error-container);font-size:max(12px,.6875rem);font-weight:700;line-height:1;vertical-align:.0625rem;white-space:nowrap}
 .field .help{font-size:.75rem;color:var(--on-surface-variant);line-height:1.5}
 .field .err{font-size:.75rem;color:var(--error);display:flex;gap:.25rem;align-items:center}
 .field .err .ms{font-size:1rem}
 .field .counter{font-size:.6875rem;color:var(--on-surface-variant);align-self:flex-end;margin-top:-.125rem}
 .inp{width:100%;min-height:2.75rem;border:1px solid var(--outline);border-radius:.25rem;background:var(--surface);padding:.5rem .875rem;font-size:.9375rem;line-height:1.5;color:var(--on-surface);transition:border-color .12s,box-shadow .12s}
-.inp:hover{border-color:var(--on-surface)}
+@media (hover:hover){.inp:hover{border-color:var(--on-surface)}}
 .inp:focus{border-color:var(--primary);box-shadow:inset 0 0 0 1px var(--primary)}
 .inp.invalid{border-color:var(--error);box-shadow:inset 0 0 0 1px var(--error)}
 .inp:disabled{opacity:.6}
+.inp[readonly]{background:var(--surface-container)}
 textarea.inp{resize:vertical;min-height:5.5rem;display:block}
 textarea.inp.autogrow{resize:none;overflow:hidden}
 select.inp{appearance:none;-webkit-appearance:none;padding-right:2.5rem;background-image:linear-gradient(45deg,transparent 50%,var(--on-surface-variant) 50%),linear-gradient(135deg,var(--on-surface-variant) 50%,transparent 50%);background-position:calc(100% - 1.125rem) 50%,calc(100% - .8125rem) 50%;background-size:.3125rem .3125rem,.3125rem .3125rem;background-repeat:no-repeat;cursor:pointer}
@@ -446,10 +462,11 @@ input[type=date].inp,input[type=time].inp{font-variant-numeric:tabular-nums}
 .opts{display:flex;flex-direction:column;gap:.125rem}
 .opts.row{flex-direction:row;flex-wrap:wrap;gap:.25rem .75rem}
 .opt{display:flex;align-items:center;gap:.625rem;min-height:2.5rem;padding:0 .5rem 0 .25rem;border-radius:.5rem;cursor:pointer;font-size:.9375rem}
-.opt:hover{background:var(--surface-container)}
+@media (hover:hover){.opt:hover{background:var(--surface-container)}}
 .opt input{width:1.25rem;height:1.25rem;accent-color:var(--primary);margin:0 .25rem;flex:none}
 .drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.375rem;padding:1rem;border:1.5px dashed var(--outline);border-radius:.75rem;color:var(--on-surface-variant);text-align:center;cursor:pointer;font-size:.8125rem;background:var(--surface);transition:background .12s,border-color .12s}
-.drop:hover,.drop.over{background:var(--primary-container);border-color:var(--primary);color:var(--on-primary-container)}
+.drop.over{background:var(--primary-container);border-color:var(--primary);color:var(--on-primary-container)}
+@media (hover:hover){.drop:hover{background:var(--primary-container);border-color:var(--primary);color:var(--on-primary-container)}}
 .drop .ms{font-size:1.75rem;color:var(--primary)}
 .drop b{color:var(--primary);font-weight:500}
 .drop.disabled{opacity:.5;pointer-events:none}
@@ -457,7 +474,8 @@ input[type=date].inp,input[type=time].inp{font-variant-numeric:tabular-nums}
 .fitem{display:flex;align-items:center;gap:.625rem;padding:.375rem .375rem .375rem .75rem;border-radius:.5rem;background:var(--surface-container);font-size:.8125rem;min-height:2.75rem}
 .fitem .fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fitem .fname a{color:inherit;text-decoration:none}
-.fitem .fname a:hover{text-decoration:underline}
+@media (hover:hover){.fitem .fname a:hover{text-decoration:underline}}
+.fitem .warn-txt{font-size:max(12px,.6875rem);color:var(--warning);white-space:normal}
 .fitem .fsize{color:var(--on-surface-variant);font-size:.6875rem;white-space:nowrap}
 .fitem.err{background:var(--error-container);color:var(--on-error-container)}
 .fitem .lin{height:3px;border-radius:2px;background:var(--primary-container);overflow:hidden;position:relative;margin-top:.25rem}
@@ -485,7 +503,7 @@ input[type=date].inp,input[type=time].inp{font-variant-numeric:tabular-nums}
 @keyframes flash{0%,40%{background:var(--secondary-container)}100%{background:transparent}}
 .sc-main{display:flex;align-items:center;gap:.625rem;padding:.4375rem .5rem;min-height:3rem;width:100%;text-align:left;border-radius:.625rem}
 .sc-main.clickable{cursor:pointer}
-.sc-main.clickable:hover{background:var(--surface-container)}
+@media (hover:hover){.sc-main.clickable:hover{background:var(--surface-container)}}
 .sc-name{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3}
 .sc-name b{font-weight:500;font-size:.875rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:.375rem}
 .sc-name small{font-size:.6875rem;color:var(--on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -505,7 +523,7 @@ input[type=date].inp,input[type=time].inp{font-variant-numeric:tabular-nums}
 .group-h.warn{color:var(--warning)}
 .group-h .badge{margin-left:.25rem}
 .li{display:flex;align-items:center;gap:.875rem;padding:.75rem;border-radius:.75rem;width:100%;text-align:left;cursor:pointer;position:relative}
-.li:hover{background:var(--row-hover)}
+@media (hover:hover){.li:hover{background:var(--row-hover)}}
 .li.sel{background:var(--row-sel)}
 .li.sel::before{content:"";position:absolute;left:0;top:.75rem;bottom:.75rem;width:.1875rem;border-radius:0 3px 3px 0;background:var(--primary)}
 .li .t-title{font-size:.9375rem}
@@ -521,10 +539,10 @@ table.tbl{border-collapse:separate;border-spacing:0;width:100%;font-size:.8125re
 .tbl th{position:sticky;top:0;background:var(--surface-low);z-index:1;text-align:left;font-weight:500;color:var(--on-surface-variant);padding:.625rem .75rem;border-bottom:1px solid var(--divider);white-space:nowrap;font-size:.75rem}
 .tbl td{padding:.625rem .75rem;border-bottom:1px solid var(--divider);vertical-align:top;line-height:1.55}
 .tbl tr:last-child td{border-bottom:0}
-.tbl tbody tr:hover td{background:var(--row-hover)}
+@media (hover:hover){.tbl tbody tr:hover td{background:var(--row-hover)}}
 .tbl .sticky-col{position:sticky;left:0;background:var(--surface);z-index:1}
 .tbl th.sticky-col{z-index:2;background:var(--surface-low)}
-.tbl tbody tr:hover td.sticky-col{background:var(--row-hover)}
+@media (hover:hover){.tbl tbody tr:hover td.sticky-col{background:var(--row-hover)}}
 .tbl .cell-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:8rem;max-width:22rem}
 .tbl .cell-text.long{min-width:15rem;max-width:26rem}
 .tbl .num{text-align:right;font-variant-numeric:tabular-nums}
@@ -533,7 +551,7 @@ table.tbl{border-collapse:separate;border-spacing:0;width:100%;font-size:.8125re
 .resp-layout{display:grid;grid-template-columns:minmax(15rem,20rem) minmax(0,1fr);gap:1rem;align-items:start}
 .resp-list{display:flex;flex-direction:column;gap:.125rem;max-height:calc(100dvh - 12rem);overflow:auto;padding-right:.25rem}
 .resp-item{display:flex;flex-direction:column;gap:.25rem;padding:.625rem .75rem;border-radius:.75rem;text-align:left;width:100%}
-.resp-item:hover{background:var(--row-hover)}
+@media (hover:hover){.resp-item:hover{background:var(--row-hover)}}
 .resp-item.sel{background:var(--secondary-container);color:var(--on-secondary-container)}
 .resp-item .t-title{font-size:.8125rem;-webkit-line-clamp:2}
 .resp-item .sub{display:flex;align-items:center;gap:.5rem;font-size:.6875rem;color:var(--on-surface-variant)}
@@ -606,13 +624,13 @@ dialog.editor[open]{display:flex;flex-direction:column}
 .ed-title-inp{font-size:1.25rem!important;font-weight:500;min-height:3.25rem!important}
 .rtc{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
 .rtc label{display:flex;gap:.5rem;align-items:flex-start;padding:.625rem .625rem;border:1px solid var(--outline-variant);border-radius:.75rem;cursor:pointer;background:var(--surface);min-width:0;transition:background .12s,border-color .12s}
-.rtc label:hover{background:var(--surface-container)}
+@media (hover:hover){.rtc label:hover{background:var(--surface-container)}}
 .rtc input{position:absolute;opacity:0;pointer-events:none}
 .rtc label.on{border-color:var(--primary);background:var(--primary-container);color:var(--on-primary-container)}
 .rtc .ms{font-size:1.25rem;color:var(--primary)}
 .rtc label.on .ms{color:inherit}
 .rtc b{display:block;font-size:.8125rem;font-weight:500;line-height:1.3}
-.rtc small{display:block;font-size:.6875rem;color:var(--on-surface-variant);line-height:1.35;margin-top:.125rem}
+.rtc small{display:block;font-size:.6875rem;color:var(--on-surface-variant);line-height:1.35;margin-top:.125rem;word-break:auto-phrase}
 .rtc label.on small{color:inherit;opacity:.85}
 .rtc label:has(input:focus-visible){outline:2px solid var(--primary);outline-offset:2px}
 .seg{display:flex;border:1px solid var(--outline);border-radius:999px;overflow:hidden;height:2.5rem}
@@ -642,6 +660,9 @@ dialog.editor[open]{display:flex;flex-direction:column}
 .linkform{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto auto;gap:.5rem;margin-top:.5rem;align-items:center}
 .linkform .inp{min-height:2.5rem;padding:.375rem .75rem;font-size:.875rem}
 .ed-err{margin:1rem 1.5rem 0}
+#ed-root{display:flex;flex-direction:column;flex:1;min-height:0}
+.ichip.warn{border-color:var(--warning);background:var(--warning-container);color:var(--on-warning-container)}
+.ed-att-warn{display:block;font-size:max(12px,.6875rem);color:var(--warning);margin-top:.125rem}
 
 /* help */
 dialog.helpdlg{width:46rem;height:min(44rem,90dvh)}
@@ -697,6 +718,8 @@ html[data-layout=narrow] .appbar{height:3.5rem;padding:0 .25rem 0 .75rem;gap:.25
 html[data-layout=narrow] .brand-logo{width:2.25rem;height:2.25rem}
 html[data-layout=narrow] .brand-title{font-size:1.0625rem}
 html[data-layout=narrow] .brand-sub{max-width:11rem}
+html[data-layout=narrow] .brand{flex:0 1 auto;min-width:0}
+html[data-layout=narrow] .brand-title{overflow:hidden;text-overflow:ellipsis}
 html[data-layout=narrow] .search{position:absolute;left:.5rem;right:.5rem;top:.375rem;margin:0;max-width:none;z-index:7;background:var(--surface);box-shadow:var(--elev2)}
 html[data-layout=narrow] .search kbd{display:none}
 .search .ic-back{display:none}
@@ -723,6 +746,8 @@ html[data-layout=narrow] .dt{padding:1rem 1rem 6rem}
 html[data-layout=narrow] .toolbar{padding:.625rem .75rem .5rem;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 html[data-layout=narrow] .toolbar::-webkit-scrollbar{display:none}
 html[data-layout=narrow] .toolbar .chips{flex-wrap:nowrap}
+html[data-layout=narrow] .toolbar.board-tools.scrollable{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 1.75rem),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 1.75rem),transparent);padding-right:2rem}
+html[data-layout=narrow] .tabs.scrollable{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 1.75rem),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 1.75rem),transparent);padding-right:1.5rem}
 html[data-layout=narrow] .legend-row{display:flex;padding:0 .75rem .5rem}
 html[data-layout=narrow][data-roomy] .legend-row{display:none}
 html[data-layout=narrow] .toolbar .legend{display:none}
@@ -756,6 +781,9 @@ html[data-layout=narrow] .nrow > .n-emails{grid-area:em}
 html[data-layout=narrow] .nrow > .n-act{grid-area:act;justify-content:flex-end}
 html[data-layout=narrow] .nrow > .n-pad{display:none}
 html[data-layout=narrow] .nrow-h{display:none}
+.n-field{display:flex;flex-direction:column;min-width:0}
+.n-cap{display:none}
+html[data-layout=narrow] .n-cap{display:block;font-size:max(12px,.75rem);color:var(--on-surface-variant);margin-bottom:.125rem}
 html[data-layout=narrow] .savebar{margin:1rem -.75rem -5rem;padding:.75rem}
 html[data-layout=narrow] dialog.editor{width:100vw;height:100dvh;max-height:100dvh;max-width:100vw;border-radius:0}
 html[data-layout=narrow] .ed-grid{grid-template-columns:1fr;padding:1rem}
@@ -780,6 +808,8 @@ html[data-layout=narrow] .mx-body .mx-c.mx-t{flex-direction:column;align-items:f
 .t-sub .pn{margin-left:auto;padding-left:.375rem;font-weight:500;color:var(--on-surface)}
 .done-tags{display:flex;flex-wrap:wrap;gap:.25rem;margin-top:.375rem}
 .done-tags .tag{background:rgb(255 255 255 / .6)}
+.dlg-check{display:flex;align-items:center;gap:.5rem;margin-top:.875rem;font-size:.875rem;cursor:pointer}
+.dlg-check input{width:1.25rem;height:1.25rem;accent-color:var(--primary)}
 :root[data-theme=dark] .done-tags .tag{background:rgb(0 0 0 / .25)}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .done-tags .tag{background:rgb(0 0 0 / .25)}}
 .ed-side .counter{display:block;text-align:right;font-size:.6875rem;color:var(--on-surface-variant);margin-top:.25rem}
@@ -809,6 +839,14 @@ html[data-layout=mini] .mini{display:flex;height:100vh;height:100dvh;padding:.5r
 .mini-items h4{font-size:.75rem;font-weight:500;color:var(--on-surface-variant)}
 .mini-empty{display:flex;align-items:center;gap:.5rem;color:var(--success);font-size:.875rem;font-weight:500}
 
+/* 古いブラウザ（dialog 要素がない）向けの最低限の表示 */
+dialog.fallback[open]{position:fixed;inset:0;margin:auto;z-index:100;display:block;overflow:auto}
+dialog.editor.fallback[open],dialog.helpdlg.fallback[open]{display:flex;flex-direction:column}
+.board-more{display:flex;justify-content:center;padding:.75rem 1rem 1rem}
+
+/* 状態を表す小さな文字は 12px 未満にしない（高齢の園長にも読めるように） */
+.tag.sm,.t-cat,.mx-due .l,.mx-due .d,.prog .n,.prog .n small,.legend,.tab-legend .legend,.acct-role,.t-meta,.t-sub{font-size:max(12px,.75rem)}
+
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
   .progress::after{animation:indet 1.2s linear infinite!important;animation-duration:1.2s!important;animation-iteration-count:infinite!important}
@@ -830,10 +868,10 @@ html[data-layout=mini] .mini{display:flex;height:100vh;height:100dvh;padding:.5r
 </div>
 <div class="mini" id="mini" data-testid="mini"></div>
 
-<dialog class="editor" id="dlg-editor" aria-labelledby="ed-heading" data-testid="editor"></dialog>
+<dialog class="editor" id="dlg-editor" aria-labelledby="ed-heading" data-testid="editor"><input type="file" id="ed-file-input" hidden multiple><div id="ed-root"></div></dialog>
 <dialog class="helpdlg" id="dlg-help" aria-labelledby="help-heading" data-testid="help-dialog"></dialog>
 <dialog id="dlg-basic" data-testid="dialog-basic"></dialog>
-<dialog id="dlg-remind" data-testid="remind-dialog"></dialog>
+<dialog id="dlg-remind" aria-labelledby="remind-h" data-testid="remind-dialog"></dialog>
 <div id="menu-layer"></div>
 <div class="snack-host" id="snack-host" role="status" aria-live="polite" data-testid="snackbar-host"></div>
 <input type="file" id="file-input" hidden>
@@ -864,10 +902,10 @@ const PALETTE = {
   orange:  {l:['#ffdbc8','#8f3f00'], d:['#723300','#ffdbc8'], name:'オレンジ'}
 };
 const RT = {
-  none:   {label:'お知らせのみ', short:'お知らせ', icon:'campaign', desc:'応答は不要。周知だけ行います'},
-  ack:    {label:'確認のみ', short:'確認', icon:'task_alt', desc:'「確認しました」ボタンだけ'},
-  task:   {label:'対応して完了報告', short:'完了報告', icon:'checklist', desc:'対応中・完了とコメントで報告'},
-  submit: {label:'提出・回答', short:'提出', icon:'assignment', desc:'入力フォームやファイルを提出'}
+  none:   {label:'お知らせのみ', long:'お知らせのみ（報告不要）', short:'お知らせ', icon:'campaign', desc:'ボタン操作なし。周知だけ'},
+  ack:    {label:'確認のみ', short:'確認', icon:'task_alt', desc:'「確認しました」を押してもらう'},
+  task:   {label:'対応して完了報告', short:'完了報告', icon:'checklist', desc:'対応後に「完了を報告」を押してもらう'},
+  submit: {label:'提出・回答', short:'提出', icon:'assignment', desc:'フォーム入力・ファイルを提出してもらう'}
 };
 const IMP = {
   normal:   {label:'通常'},
@@ -890,7 +928,9 @@ const ACTION_LABELS = {
   'remind.send':['リマインド送信','notifications'], 'settings.save':['設定を保存','settings'],
   'sample.load':['サンプル投入','dataset'], 'sample.clear':['サンプル削除','delete_sweep'], 'export':['書き出し','table_view']
 };
-const ROLE_LABEL = {admin:'本部（管理者）', director:'園長', viewer:'閲覧のみ'};
+const ROLE_LABEL = {admin:'本部（管理者）', director:'園長', viewer:'閲覧のみ', system:'自動'};
+/** dialog 要素（showModal）が使えるか。iPad の iOS 15.3 以前などでは使えない */
+const HAS_DIALOG = typeof HTMLDialogElement === 'function' && typeof HTMLDialogElement.prototype.showModal === 'function';
 
 /* ---------- 小さな道具 ---------- */
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -918,6 +958,14 @@ function norm(s){ return String(s || '').normalize('NFKC').toLowerCase(); }
 function fmtSize(b){ b = Number(b) || 0; if (!b) return ''; if (b < 1024) return b + ' B'; if (b < 1048576) return (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB'; return (b / 1048576).toFixed(1) + ' MB'; }
 function lsGet(k){ try { return window.localStorage.getItem(LS + k); } catch (e) { return null; } }
 function lsSet(k, v){ try { if (v == null) window.localStorage.removeItem(LS + k); else window.localStorage.setItem(LS + k, String(v)); } catch (e) {} }
+/** 必須の印（「*」ではなく文字で） */
+function reqMark(){ return '<span class="req-badge">必須</span>'; }
+/** ダイアログの表示・終了（dialog 要素がない古いブラウザでも最低限動くように） */
+function dlgShow(d){ if (!d) return; if (d.hasAttribute('open')) return; if (typeof d.showModal === 'function'){ try { d.showModal(); return; } catch (e) {} } d.classList.add('fallback'); d.setAttribute('open', ''); }
+function dlgClose(d){ if (!d || !d.hasAttribute('open')) return; if (typeof d.close === 'function'){ try { d.close(); return; } catch (e) {} } d.removeAttribute('open'); d.classList.remove('fallback'); try { d.dispatchEvent(new Event('close')); } catch (e) {} }
+/** 文字サイズ（標準／大きめ）。このブラウザに記憶 */
+function applyFontSize(){ const lg = lsGet('fontSize') === 'lg'; if (lg) document.documentElement.setAttribute('data-fs', 'lg'); else document.documentElement.removeAttribute('data-fs'); return lg; }
+function setFontSize(lg){ lsSet('fontSize', lg ? 'lg' : null); applyFontSize(); render(); if (S.editor) renderEditor(); if ($('#dlg-help').hasAttribute('open')) renderHelp(); }
 
 /* ---------- 日付（すべて日本時間で表示） ---------- */
 function parseYmd(s){ const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? {y:+m[1], m:+m[2], d:+m[3]} : null; }
@@ -950,12 +998,24 @@ const S = {
   drafts:{}, busy:new Set(), reqIds:{},
   respNoticeId:null, histQ:'', histType:'all',
   setDraft:null, setBase:'', editor:null, remind:null,
-  coach:lsGet('coachDismissed') !== '1',
-  urlNotice:null, urlView:null, initialSelectDone:false
+  coach:lsGet('coachDismissed') !== '1', unregDismissed:lsGet('unregDismissed') === '1',
+  urlNotice:null, urlView:null, initialSelectDone:false,
+  mutGen:0, loadFailedAt:0, loadFails:0, archive:null, setNew:{admin:'', cat:''}
 };
 const IDX = {nursery:new Map(), notice:new Map(), resp:new Map()};
 window.__board = S; // デバッグ用
 
+/** 「過去の連絡を表示」で読み込んだ古いアーカイブをスナップショットに足す（スナップショットにある連絡が優先） */
+function mergeArchive(snap){
+  const A = S.archive;
+  if (!A || !A.notices.length || !snap) return;
+  const have = new Set((snap.notices || []).map(n => n.id));
+  const add = A.notices.filter(n => !have.has(n.id));
+  if (!add.length) return;
+  const ids = new Set(add.map(n => n.id));
+  snap.notices = (snap.notices || []).concat(add);
+  snap.responses = (snap.responses || []).concat(A.responses.filter(r => ids.has(r.noticeId)));
+}
 function buildIndex(){
   IDX.nursery = new Map((S.snap.nurseries || []).map(n => [n.id, n]));
   IDX.notice = new Map((S.snap.notices || []).map(n => [n.id, n]));
@@ -982,17 +1042,25 @@ function myNid(){
   if (S.preview) return S.preview;
   const u = S.snap.user;
   if (u.nurseryId && nurseryOf(u.nurseryId)) return u.nurseryId;
-  if (u.role === 'viewer' && u.canSelectNursery && S.pickNid && nurseryOf(S.pickNid)) return S.pickNid;
+  if (u.role === 'viewer' && u.canSelectNursery && S.pickNid && selectableNid(S.pickNid)) return S.pickNid;
   return null;
 }
+/** 「園を選んで報告」で選べる園か（園長のアドレスが未登録の園だけ。サーバーが selectable で知らせる） */
+function selectableNid(id){ const x = nurseryOf(id); return !!x && x.selectable !== false; }
+function selectableNurseries(){ return nurseries().filter(x => x.selectable !== false); }
 /** この連絡で「操作する園」。null=操作できない、''=未選択 */
 function actingNid(){
   if (!S.snap) return null;
   if (S.preview) return S.preview;
   const u = S.snap.user;
   if (u.role === 'director') return u.nurseryId || null;
-  if (u.role === 'admin') return S.adminActNid && nurseryOf(S.adminActNid) ? S.adminActNid : (u.nurseryId && nurseryOf(u.nurseryId) ? u.nurseryId : '');
-  if (u.canSelectNursery) return S.pickNid && nurseryOf(S.pickNid) ? S.pickNid : '';
+  if (u.role === 'admin'){
+    // 代理で操作する園は、選んでいる連絡の対象園のときだけ（対象外の園を選んだままにしない）
+    const n = selectedNotice();
+    const ok = id => !!id && !!nurseryOf(id) && (!n || isTarget(n, id));
+    return ok(S.adminActNid) ? S.adminActNid : ok(u.nurseryId) ? u.nurseryId : '';
+  }
+  if (u.canSelectNursery) return S.pickNid && selectableNid(S.pickNid) ? S.pickNid : '';
   return null;
 }
 function userLabel(){
@@ -1005,7 +1073,11 @@ function userLabel(){
 const tracked = n => n.responseType && n.responseType !== 'none';
 function targetsOf(n){
   const act = nurseries();
-  if (!Array.isArray(n.targets) || !n.targets.length) return act.map(x => x.id);
+  if (!Array.isArray(n.targets) || !n.targets.length){
+    // 全園宛ての連絡は、その連絡の公開後に追加された園を含めない（サーバーの effectiveTargetIds_ と同じ）
+    const since = n.publishedAt || n.createdAt || '';
+    return act.filter(x => !(since && x.addedAt && x.addedAt > since)).map(x => x.id);
+  }
   const set = new Set(n.targets);
   return act.filter(x => set.has(x.id)).map(x => x.id);
 }
@@ -1051,6 +1123,10 @@ function stateLabel(n, st){
   return t === 'ack' ? '未確認' : t === 'submit' ? '未提出' : '未対応';
 }
 const doneVerb = n => n.responseType === 'ack' ? '確認' : n.responseType === 'submit' ? '提出' : '完了';
+/** 公開から days 日以内の連絡（「新着」の印） */
+const isFresh = (n, days) => n.status === 'published' && !!n.publishedAt && (nowMs() - Date.parse(n.publishedAt)) < days * 864e5;
+/** 園長・閲覧者向けには「アーカイブ」ではなく「受付終了」と表示 */
+const archWord = () => isAdmin() ? 'アーカイブ' : '受付終了';
 /** セル・ラベル用の状態記述 */
 function cellInfo(n, nid){
   if (!isTarget(n, nid)) return {kind:'na', label:'対象外', icon:''};
@@ -1058,7 +1134,7 @@ function cellInfo(n, nid){
   const st = r ? r.state || 'pending' : 'pending';
   const label = stateLabel(n, st);
   if (st === 'done'){
-    if (r.reviewed) return {kind:'rev', label:label + '・本部確認済', icon:'verified', r, st, late:!!r.late};
+    if (r.reviewed) return {kind:'rev', label:label + (r.late ? '（期限後）' : '') + '・本部確認済み', icon:'verified', r, st, late:!!r.late};
     return {kind:r.late ? 'late' : 'done', label:label + (r.late ? '（期限後）' : ''), icon:'check_circle', r, st, late:!!r.late};
   }
   if (st === 'in_progress') return {kind:'prog', label, icon:'pending', r, st};
@@ -1125,11 +1201,29 @@ function attChip(a, extra){
 }
 
 /* ---------- 通信 ---------- */
-function errMsg(e){
-  let m = e && (e.message || (typeof e === 'string' ? e : '')) || '';
-  m = String(m).replace(/^(?:Exception|Error|ScriptError|TypeError)\s*:\s*/i, '');
-  if (!m || /^NetworkError|Failed to fetch/i.test(m)) m = '通信できませんでした。ネットワークを確認して、もう一度お試しください。';
-  return m;
+const MSG_MULTI_ACCOUNT = '複数の Google アカウントにログインしていると動かないことがあります。いったんすべてのアカウントからログアウトして shinjinsha.jp のアカウントだけでログインし直すか、Chrome のプロフィールを分けてお使いください。';
+const MSG_BUSY = 'ただいま混み合っています。少し待ってから再読み込みしてください。';
+const MSG_GENERIC = 'うまく処理できませんでした。時間をおいてもう一度お試しください。何度も続く場合は本部にご連絡ください。';
+const HAS_JA = /[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+/** 失敗の内容を、園長にも分かる日本語にする（Google から返る英語のエラーはそのまま見せない） */
+function errInfo(e){
+  let raw = e && (e.message || (typeof e === 'string' ? e : '')) || '';
+  raw = String(raw);
+  let m = raw, prev;
+  do { prev = m; m = m.replace(/^\s*(?:Exception|Error|ScriptError|TypeError|ReferenceError|RangeError)\s*:\s*/i, ''); } while (m !== prev);
+  m = m.trim();
+  if (!m || /^NetworkError|Failed to fetch|NetworkError when attempting/i.test(m)) return {msg:'通信できませんでした。ネットワークを確認して、もう一度お試しください。', raw:'', kind:'network'};
+  if (/PERMISSION_DENIED|Authorization is required|reading from storage/i.test(m)) return {msg:MSG_MULTI_ACCOUNT, raw:m, kind:'account'};
+  if (/timed out|Exceeded maximum execution time|Service invoked too many times|Too many simultaneous|server error occurred|try again later|Lock timeout/i.test(m)) return {msg:MSG_BUSY, raw:m, kind:'busy'};
+  if (!HAS_JA.test(m)) return {msg:MSG_GENERIC, raw:m, kind:'generic'};
+  return {msg:m, raw:'', kind:'user'};
+}
+function errMsg(e){ return errInfo(e).msg; }
+function rpcError(e){
+  const i = errInfo(e);
+  if (i.raw){ try { console.warn('[google.script.run]', i.raw); } catch (x) {} }
+  const er = new Error(i.msg); er.raw = i.raw; er.kind = i.kind;
+  return er;
 }
 function rpc(name, ...args){
   return new Promise((resolve, reject) => {
@@ -1138,8 +1232,8 @@ function rpc(name, ...args){
     try {
       g.script.run
         .withSuccessHandler(resolve)
-        .withFailureHandler(e => reject(new Error(errMsg(e))))[name](...args);
-    } catch (e) { reject(new Error(errMsg(e))); }
+        .withFailureHandler(e => reject(rpcError(e)))[name](...args);
+    } catch (e) { reject(rpcError(e)); }
   });
 }
 
@@ -1151,12 +1245,22 @@ function keyOf(el){
   if (el.dataset.fk) return el.dataset.fk;
   if (el.id) return '#' + el.id;
   const k = [el.dataset.act, el.dataset.id, el.dataset.nid, el.dataset.f, el.dataset.ed, el.dataset.edf, el.dataset.set, el.dataset.v, el.dataset.i, el.dataset.draft].filter(v => v != null).join('|');
+  if (k && el.tagName === 'INPUT' && (el.type === 'radio' || el.type === 'checkbox') && el.dataset.v == null) return k + '|' + el.value;
   return k || null;
 }
 /** HTML が変わったときだけ置換し、スクロール位置・フォーカス・カーソル位置を復元する */
+let composing = false, renderDeferred = false;
+function flushDeferred(){ if (!renderDeferred) return; renderDeferred = false; setTimeout(render, 0); }
+document.addEventListener('compositionstart', () => { composing = true; }, true);
+document.addEventListener('compositionend', () => { composing = false; flushDeferred(); }, true);
+// 変換中のまま入力欄から離れた（compositionend が来ない）ときの保険
+document.addEventListener('focusout', () => { if (composing){ composing = false; flushDeferred(); } }, true);
 function patch(el, html){
   if (!el) return false;
   if (el.__html === html) return false;
+  // 日本語入力の変換中に、その入力欄を含む領域を作り直すと、変換中の文字が二重になる。変換が終わるまで待つ
+  const ae0 = document.activeElement;
+  if (composing && ae0 && ae0 !== document.body && el.contains(ae0)){ renderDeferred = true; return false; }
   const scrolls = {};
   el.querySelectorAll('[data-scroll]').forEach(s => { scrolls[s.dataset.scroll] = [s.scrollTop, s.scrollLeft]; });
   const self = [el.scrollTop, el.scrollLeft];
@@ -1209,6 +1313,8 @@ function render(){
   if (S.fatal){ renderFatal(); return; }
   if (!S.snap){ renderSkeleton(); return; }
   if (S.layout === 'mini'){ patch($('#mini'), miniHtml()); return; }
+  // プレビュー終了・園の選択解除などで今のタブがなくなったら一覧ボードへ
+  if (!tabsList().some(x => x.id === S.tab)) S.tab = 'board';
   renderAppbar();
   patch($('#banners'), bannersHtml());
   if (patch($('#tabbar'), tabbarHtml())){ const at = $('#tabbar .tab[aria-selected=true]'); if (at && at.scrollIntoView) at.scrollIntoView({block:'nearest', inline:'nearest'}); }
@@ -1224,9 +1330,26 @@ function render(){
     patch(D, detailHtml());
     D.classList.toggle('open', S.layout === 'narrow' && S.sheetOpen && !!selectedNotice());
   }
+  // スマートフォンで詳細シートを開いている間は、下に隠れた一覧などに Tab・読み上げが届かないようにする
+  const sheet = !full && S.layout === 'narrow' && S.sheetOpen && !!selectedNotice();
+  ['#pane-left', '#tabbar', '#appbar', '#banners'].forEach(s => { const e = $(s); if (e && e.inert !== sheet) e.inert = sheet; });
   if (S.editor) renderEditor();
   if (S.remind) renderRemind();
   if (S.focusNid) setTimeout(scrollToFocusNursery, 30);
+  fitChrome();
+}
+/** 描画後の寸法あわせ：凡例が入りきらなければ「記号の意味」ボタンに、横スクロールする列には端のぼかし */
+function fitChrome(){
+  const tb = $('#tabbar');
+  if (tb && $('.tab-legend', tb)){
+    tb.classList.toggle('legend-compact', false);
+    const tabs = $('.tabs', tb);
+    if ((tabs && tabs.scrollWidth > tabs.clientWidth + 1) || tb.scrollWidth > tb.clientWidth + 1) tb.classList.toggle('legend-compact', true);
+  }
+  $$('#tabbar .tabs, #pane-left .toolbar.board-tools').forEach(el => {
+    el.classList.toggle('scrollable', false);
+    if (S.layout === 'narrow' && el.scrollWidth > el.clientWidth + 1) el.classList.toggle('scrollable', true);
+  });
 }
 function scheduleRender(){ if (rafPending) return; rafPending = true; requestAnimationFrame(() => { rafPending = false; render(); }); }
 
@@ -1234,7 +1357,7 @@ function renderFatal(){
   const app = $('#app');
   const f = S.fatal;
   $('#mini').innerHTML = '';
-  app.innerHTML = '<div class="fatal"><div class="fatal-card" data-testid="fatal"><div class="empty-ic">' + ic(f.icon || 'cloud_off') + '</div><h2>' + esc(f.title) + '</h2><p>' + esc(f.text) + '</p>' + (f.retry ? '<button class="btn btn-filled has-icon" data-act="retry" data-testid="btn-retry">' + ic('refresh') + 'もう一度読み込む</button>' : '') + '</div></div>';
+  app.innerHTML = '<div class="fatal"><div class="fatal-card" data-testid="fatal"><div class="empty-ic">' + ic(f.icon || 'cloud_off') + '</div><h2>' + esc(f.title) + '</h2><p>' + esc(f.text) + '</p>' + (f.retry ? '<button class="btn btn-filled has-icon" data-act="retry" data-testid="btn-retry">' + ic('refresh') + 'もう一度読み込む</button>' : '') + (f.detail ? '<details><summary>詳細（本部に問い合わせるときにお伝えください）</summary><code>' + esc(f.detail) + '</code></details>' : '') + '</div></div>';
   document.documentElement.setAttribute('data-layout', S.layout === 'mini' ? 'narrow' : S.layout);
 }
 function renderSkeleton(){
@@ -1288,6 +1411,14 @@ function renderAppbar(){
 
 function bannersHtml(){
   let h = '';
+  const u = S.snap.user;
+  if (!HAS_DIALOG) h += '<div class="banner warn" data-testid="old-browser-banner">' + ic('warning') + '<div class="grow">このブラウザは古いため、一部の操作（取り消し・確認の画面など）ができません。iPad は iOS 15.4 以降に更新するか、別の端末をお使いください。</div></div>';
+  if (!S.preview && u.role === 'viewer' && !u.canSelectNursery && !S.unregDismissed){
+    h += '<div class="banner warn" data-testid="unregistered-banner">' + ic('no_accounts') + '<div class="grow">' + (u.email ? 'このアカウント（<b>' + esc(u.email) + '</b>）は園長として登録されていないため、<b>閲覧のみ</b>です。園長の方は、このメールアドレスを本部に伝えて登録を依頼してください。' : 'ログイン中のアカウントを確認できませんでした。法人の Google アカウントでログインし直してください。') + '</div>' +
+      (u.email ? '<button class="btn btn-text btn-sm" data-act="copy-email" style="color:inherit">アドレスをコピー</button>' : '') +
+      '<button class="icon-btn sm sl" data-act="unreg-dismiss" aria-label="この案内を閉じる" title="閉じる" style="color:inherit">' + ic('close') + '</button></div>';
+  }
+  if (S.loadFailedAt && S.loadFailedAt > S.loadedAt) h += '<div class="banner" data-testid="stale-banner">' + ic('cloud_off') + '<div class="grow">最新の状態に更新できません。表示は ' + esc(fmtDT(S.loadedAt + (S.skew || 0))) + ' 時点のものです。</div><button class="btn btn-text btn-sm has-icon" data-act="refresh" style="color:inherit">' + ic('refresh') + '再試行</button></div>';
   if (S.preview){
     const n = nurseryOf(S.preview);
     h += '<div class="banner warn" data-testid="preview-banner">' + ic('visibility') + '<div class="grow"><b>プレビュー中：</b>' + esc(n ? n.name : '') + 'の園長画面を表示しています。ここでの操作は本部の代理操作として記録されます。</div><button class="btn btn-text btn-sm" data-act="preview-end" data-testid="preview-end" style="color:inherit">終了</button></div>';
@@ -1298,10 +1429,10 @@ function bannersHtml(){
 /* ---------- タブ ---------- */
 function tabsList(){
   const t = [{id:'board', label:'一覧ボード', icon:'grid_view'}];
-  if (myNid()) t.push({id:'mine', label:'自園のやること', icon:'checklist', badge:mineOpenCount()});
+  if (myNid()) t.push({id:'mine', label:'自園のやること', icon:'checklist', badge:mineOpenCount(), badgeLabel:'未完了'});
   if (isAdmin()){
     t.push({sep:true});
-    t.push({id:'responses', label:'回答・提出', icon:'fact_check', badge:pendingReviewCount(), badgeNeutral:true});
+    t.push({id:'responses', label:'回答・提出', icon:'fact_check', badge:pendingReviewCount(), badgeNeutral:true, badgeLabel:'本部の確認待ち'});
     t.push({id:'history', label:'操作履歴', icon:'history'});
     t.push({id:'settings', label:'設定', icon:'settings'});
   }
@@ -1312,10 +1443,10 @@ function tabbarHtml(){
   const h = tabs.map(t => {
     if (t.sep) return '<span class="tab-sep" aria-hidden="true"></span><span class="tab-group-label" aria-hidden="true">本部メニュー</span>';
     const on = S.tab === t.id;
-    return '<button class="tab sl" role="tab" id="tab-' + t.id + '" aria-selected="' + on + '" aria-controls="' + (['responses','history','settings'].includes(t.id) ? 'pane-full' : 'pane-left') + '" tabindex="' + (on ? 0 : -1) + '" data-act="tab" data-v="' + t.id + '" data-testid="tab-' + t.id + '">' + ic(t.icon) + '<span>' + t.label + '</span>' + (t.badge ? '<span class="badge' + (t.badgeNeutral ? ' neutral' : '') + '">' + t.badge + '</span>' : '') + '</button>';
+    return '<button class="tab sl" role="tab" id="tab-' + t.id + '" aria-selected="' + on + '" aria-controls="' + (['responses','history','settings'].includes(t.id) ? 'pane-full' : 'pane-left') + '" tabindex="' + (on ? 0 : -1) + '" data-act="tab" data-v="' + t.id + '" data-testid="tab-' + t.id + '">' + ic(t.icon) + '<span>' + t.label + '</span>' + (t.badge ? '<span class="badge' + (t.badgeNeutral ? ' neutral' : '') + '" title="' + esc(t.badgeLabel + ' ' + t.badge + '件') + '"><span aria-hidden="true">' + t.badge + '</span><span class="sr">' + esc(t.badgeLabel + ' ' + t.badge + '件') + '</span></span>' : '') + '</button>';
   }).join('');
   return '<div class="tabs" role="tablist" aria-label="表示の切り替え">' + h + '</div>' +
-    (S.tab === 'board' && (S.layout === 'wide' || S.roomy) ? '<div class="tab-legend">' + legendHtml() + '</div>' : '') +
+    (S.tab === 'board' && (S.layout === 'wide' || S.roomy) ? '<div class="tab-legend">' + legendHtml() + '<button class="btn btn-text btn-sm has-icon legend-btn" data-act="legend" aria-haspopup="menu" data-testid="legend-btn">' + ic('info') + '記号の意味</button></div>' : '') +
     (isAdmin() && (S.layout === 'wide' || S.tab === 'board' || S.tab === 'mine') ? '<button class="fab-ext" data-act="new-notice" data-testid="btn-new-notice" aria-label="新しい連絡" title="新しい連絡">' + ic('edit_square') + '<span class="fab-label">新しい連絡</span></button>' : '');
 }
 function mineOpenCount(){
@@ -1346,14 +1477,16 @@ function defaultFilter(){ return isAdmin() ? 'open' : 'all'; }
 function filterDefs(){
   const vis = visibleNotices();
   const pub = vis.filter(n => n.status === 'published');
+  const adm = isAdmin();
+  // 園長には「自園の」件数と誤解されないよう、全園についての絞り込みであることが分かる名前にする
   const defs = [
-    {v:'open', label:'対応待ち', icon:'pending_actions', count:pub.filter(n => tracked(n) && openCount(n) > 0).length},
+    {v:'open', label:adm ? '対応待ち' : '未完了の園あり', icon:'pending_actions', count:pub.filter(n => tracked(n) && openCount(n) > 0).length},
     {v:'all', label:'すべて', icon:'', count:pub.length},
-    {v:'done', label:'完了', icon:'', count:pub.filter(n => tracked(n) && openCount(n) === 0).length}
+    {v:'done', label:adm ? '完了' : '全園完了', icon:'', count:pub.filter(n => tracked(n) && openCount(n) === 0).length}
   ];
-  if (isAdmin()) defs.push({v:'draft', label:'下書き', icon:'', count:vis.filter(n => n.status === 'draft').length});
+  if (adm) defs.push({v:'draft', label:'下書き', icon:'', count:vis.filter(n => n.status === 'draft').length});
   const arch = vis.filter(n => n.status === 'archived').length;
-  if (isAdmin() || arch) defs.push({v:'archived', label:'アーカイブ', icon:'', count:arch});
+  if (adm || arch || archiveHidden() > 0) defs.push({v:'archived', label:archWord(), icon:'', count:arch});
   return defs;
 }
 function boardNotices(){
@@ -1369,8 +1502,16 @@ function boardNotices(){
   return sortNotices(list);
 }
 function pubTime(n){ return Date.parse(n.publishedAt || n.updatedAt || n.createdAt || 0) || 0; }
+/** スナップショットに含まれていない古いアーカイブの件数（「過去の連絡を表示」で読み込める分） */
+function archiveHidden(){
+  const h = (S.snap && S.snap.archive && Number(S.snap.archive.hidden)) || 0;
+  const A = S.archive;
+  if (!A) return h;
+  return A.nextOffset == null ? 0 : Math.max(0, A.total - A.nextOffset);
+}
 function sortNotices(list){
-  const grp = n => !tracked(n) ? 3 : openCount(n) > 0 ? 1 : 2;
+  // お知らせのみ（応答不要）は通常は最後。ただし公開から3日以内のものは固定の次に出す（新着が埋もれないように）
+  const grp = n => !tracked(n) ? (isFresh(n, 3) ? 0.5 : 3) : openCount(n) > 0 ? 1 : 2;
   const dl = n => { const t = dueInstant(n); return t == null ? Infinity : t; };
   return list.slice().sort((a, b) => {
     const pa = a.pinned ? 0 : 1, pb = b.pinned ? 0 : 1;
@@ -1394,6 +1535,8 @@ function categoriesAll(){
 function legendHtml(){
   return '<div class="legend" aria-label="記号の意味">' +
     '<span>' + glyph({kind:'done'}) + '完了</span>' +
+    '<span>' + glyph({kind:'rev'}) + '本部確認済み</span>' +
+    '<span>' + glyph({kind:'late'}) + '期限後に完了</span>' +
     '<span>' + glyph({kind:'prog'}) + '対応中</span>' +
     '<span>' + glyph({kind:'ret'}) + '差し戻し</span>' +
     '<span>' + glyph({kind:'pend'}) + '未対応</span>' +
@@ -1410,7 +1553,7 @@ function mxCols(){
   const N = nurseries().length;
   const narrow = S.layout === 'narrow' && !S.roomy;
   if (narrow) return '--mx-cols:11rem repeat(' + N + ',2.625rem);--mx-min:calc(11rem + ' + N + ' * 2.625rem);--span:' + N;
-  const t = '12rem', d = '4.25rem', p = '3.25rem', c = '2.375rem';
+  const t = '12rem', d = '4.5rem', p = '3.25rem', c = '2.375rem';
   return '--mx-cols:minmax(' + t + ',1fr) ' + d + ' ' + p + ' repeat(' + N + ',' + c + ');--mx-min:calc(' + t + ' + ' + d + ' + ' + p + ' + ' + N + ' * ' + c + ');--span:' + N;
 }
 function boardHtml(){
@@ -1418,9 +1561,11 @@ function boardHtml(){
   const f = S.filter || defaultFilter();
   const chips = defs.map(d => '<button class="chip sl' + (f === d.v ? ' on' : '') + '" data-act="filter" data-v="' + d.v + '" aria-pressed="' + (f === d.v) + '" data-testid="filter-' + d.v + '">' + (f === d.v ? ic('check', 'chk') : '') + d.label + (d.count ? ' <span class="cnt">' + d.count + '</span>' : '') + '</button>').join('');
   const catChip = '<button class="chip sl' + (S.category ? ' on' : '') + '" data-act="category" aria-haspopup="menu" data-testid="filter-category">' + ic('label') + esc(S.category || 'カテゴリ') + ic('arrow_drop_down') + '</button>';
-  const coach = S.coach && S.tab === 'board' ? '<div class="coach" data-testid="coach-banner"><span class="coach-ic">' + ic('waving_hand') + '</span><div class="grow"><b>はじめての方へ：</b>この「一覧ボード」では、本部からの連絡（行）ごとに、各園（列）の対応状況がひと目でわかります。' + (myNid() ? '<b>色付きの列が自園</b>です。' : '') + (S.layout === 'narrow' ? '行をタップすると内容が開き、そこから報告できます。' : '行をクリックすると右側に内容が表示され、そこから報告できます。') + '</div><button class="btn btn-text btn-sm" data-act="help" data-testid="coach-help">使い方を見る</button><button class="icon-btn sm sl" data-act="coach-dismiss" aria-label="閉じる" title="閉じる" data-testid="coach-dismiss">' + ic('close') + '</button></div>' : '';
+  const hasAny = visibleNotices().length > 0;
+  const canAct = actingNid() !== null;
+  const coach = S.coach && S.tab === 'board' ? '<div class="coach" data-testid="coach-banner"><span class="coach-ic">' + ic('waving_hand') + '</span><div class="grow"><b>はじめての方へ：</b>行＝本部からの連絡、列＝各園です。' + (myNid() && hasAny ? '<b>「自園」の印の青い列</b>があなたの園です。' : '') + (S.layout === 'narrow' ? '行をタップすると' : '行をクリックすると') + (canAct ? '内容が開き、報告できます。' : '内容と各園の状況が見られます。') + '</div><button class="btn btn-text btn-sm" data-act="help" data-testid="coach-help">使い方を見る</button><button class="icon-btn sm sl" data-act="coach-dismiss" aria-label="閉じる" title="閉じる" data-testid="coach-dismiss">' + ic('close') + '</button></div>' : '';
   return coach +
-    '<div class="toolbar"><div class="chips" role="group" aria-label="絞り込み">' + chips + catChip + '</div></div>' +
+    '<div class="toolbar board-tools"><div class="chips" role="group" aria-label="絞り込み">' + chips + catChip + '</div></div>' +
     '<div class="legend-row">' + legendHtml() + '</div>' +
     matrixHtml();
 }
@@ -1432,21 +1577,27 @@ function matrixHtml(){
   const head = '<div class="mx-row mx-head" role="row" data-testid="matrix-head">' +
     '<div class="mx-c mx-t" role="columnheader"><span>連絡</span><span class="muted" style="font-weight:400">' + list.length + '件</span></div>' +
     (compact ? '' : '<div class="mx-c" role="columnheader"><span class="hcol">期限</span></div><div class="mx-c" role="columnheader"><span class="hcol">進捗</span></div>') +
-    ns.map(n => '<div class="mx-c' + (n.id === own ? ' own' : '') + '" role="columnheader" title="' + esc(n.name) + '" aria-label="' + esc(n.name) + (n.id === own ? '（自園）' : '') + '"><div class="hn">' + avatar(n) + (n.id === own ? '<span class="hn-own">自園</span>' : hnShort(n.short || n.name)) + '</div></div>').join('') +
+    ns.map(n => '<div class="mx-c' + (n.id === own ? ' own' : '') + '" role="columnheader" title="' + esc(n.name) + '" aria-label="' + esc(n.name) + (n.id === own ? '（自園）' : '') + '"><div class="hn">' + avatar(n) + (n.id === own ? '<span class="hn-own">自園</span>' : compact ? hnShort(n.short || n.name) : '') + '</div></div>').join('') +
     '</div>';
   if (!list.length && !visibleNotices().length){
     return '<div class="mx" data-scroll="mx" data-testid="matrix"><div class="empty" data-testid="board-empty"><div class="empty-ic">' + ic('campaign') + '</div><h3>' + (isAdmin() ? 'まだ連絡がありません' : '本部からの連絡はまだありません') + '</h3><p>' + (isAdmin() ? '「新しい連絡」から最初の連絡を作成しましょう。動作を試すときはサンプルデータも使えます。' : '新しい連絡が届くと、ここに各園の対応状況と一緒に表示されます。') + '</p>' +
-      (isAdmin() ? '<div class="actrow" style="justify-content:center"><button class="btn btn-outlined" data-act="sample-load" data-testid="empty-sample-load">サンプルデータを投入</button><button class="btn btn-filled has-icon" data-act="new-notice">' + ic('edit_square') + '新しい連絡</button></div>' : '') + '</div></div>';
+      (isAdmin() ? '<div class="actrow" style="justify-content:center"><button class="btn btn-outlined" data-act="sample-load" data-testid="empty-sample-load">サンプルデータを投入</button><button class="btn btn-filled has-icon" data-act="new-notice">' + ic('edit_square') + '新しい連絡</button></div>' : '') + '</div>' + archiveMoreHtml() + '</div>';
   }
   if (!list.length){
     const f = S.filter || defaultFilter();
     let title = '表示する連絡はありません', text = '絞り込みを「すべて」に切り替えると、ほかの連絡も表示されます。', icon = 'inbox';
-    if (S.q.trim()){ title = '「' + S.q.trim() + '」に一致する連絡はありません'; text = '別のことばで検索するか、検索をクリアしてください。'; icon = 'search_off'; }
-    else if (f === 'open'){ title = '対応待ちの連絡はありません'; text = 'すべての園が対応を終えています。おつかれさまでした。'; icon = 'task_alt'; }
-    return '<div class="mx" data-scroll="mx" style="' + mxCols() + '" data-testid="matrix">' + head + '<div class="mx-empty"><div class="empty" data-testid="board-empty"><div class="empty-ic">' + ic(icon) + '</div><h3>' + esc(title) + '</h3><p>' + esc(text) + '</p>' + (S.q.trim() ? '<button class="btn btn-text" data-act="search-clear">検索をクリア</button>' : f !== 'all' ? '<button class="btn btn-text" data-act="filter" data-v="all">すべての連絡を表示</button>' : '') + '</div></div></div>';
+    let btn = f !== 'all' ? '<button class="btn btn-text" data-act="filter" data-v="all">すべての連絡を表示</button>' : '';
+    if (S.q.trim()){ title = '「' + S.q.trim() + '」に一致する連絡はありません'; text = '別のことばで検索するか、検索をクリアしてください。'; icon = 'search_off'; btn = '<button class="btn btn-text" data-act="search-clear">検索をクリア</button>'; }
+    else if (S.category){ title = '「' + S.category + '」の連絡はありません'; text = 'カテゴリの絞り込みを解除すると、ほかの連絡も表示されます。'; icon = 'label_off'; btn = '<button class="btn btn-text" data-act="category-clear">カテゴリの絞り込みを解除</button>'; }
+    else if (f === 'open'){ title = isAdmin() ? '対応待ちの連絡はありません' : '未完了の園がある連絡はありません'; text = 'すべての園が対応を終えています。おつかれさまでした。'; icon = 'task_alt'; }
+    else if (f === 'archived'){ title = archiveHidden() > 0 ? '最近受付を終了した連絡はありません' : '受付を終了した連絡はありません'; text = ''; }
+    return '<div class="mx" data-scroll="mx" style="' + mxCols() + '" data-testid="matrix">' + head + '<div class="mx-empty"><div class="empty" data-testid="board-empty"><div class="empty-ic">' + ic(icon) + '</div><h3>' + esc(title) + '</h3>' + (text ? '<p>' + esc(text) + '</p>' : '') + (f === 'archived' && !S.q.trim() && !S.category ? archiveMoreHtml() : '') + btn + '</div></div></div>';
   }
   const selId = S.selectedId;
-  const rows = list.map((n, i) => rowHtml(n, ns, own, n.id === selId, !selId && i === 0, compact)).join('');
+  // 選んでいる連絡が絞り込みで一覧にないときも、先頭の行に Tab で入れるようにする
+  const selIn = list.some(n => n.id === selId);
+  const rows = list.map((n, i) => rowHtml(n, ns, own, n.id === selId, !selIn && i === 0, compact)).join('');
+  const more = (S.filter || defaultFilter()) === 'archived' ? archiveMoreHtml() : '';
   // フッター：園ごとの未完了件数（表示中の行のみ）
   const foot = '<div class="mx-row mx-foot" role="row" data-testid="matrix-foot">' +
     '<div class="mx-c mx-t" role="rowheader">' + ic('pending_actions') + '未完了の件数' + (compact ? '<span class="muted" style="margin-left:auto">計 ' + list.reduce((a, n) => a + (n.status === 'published' ? openCount(n) : 0), 0) + '</span>' : '') + '</div>' +
@@ -1454,9 +1605,9 @@ function matrixHtml(){
     ns.map(nr => {
       let c = 0, over = false;
       list.forEach(n => { if (n.status === 'published' && tracked(n) && isTarget(n, nr.id) && stateOf(n, nr.id) !== 'done'){ c++; if (isOverdue(n)) over = true; } });
-      return '<div class="mx-c' + (nr.id === own ? ' own' : '') + '" role="gridcell" title="' + esc(nr.name) + '：未完了 ' + c + '件' + (over ? '（期限切れあり）' : '') + '"><span class="cnt-pill' + (c === 0 ? ' zero' : over ? ' over' : '') + '">' + (c === 0 ? ic('check', '', false) : c) + '</span></div>';
+      return '<div class="mx-c' + (nr.id === own ? ' own' : '') + '" role="gridcell" title="' + esc(nr.name) + '：未完了 ' + c + '件' + (over ? '（期限切れあり）' : '') + '" aria-label="' + esc(nr.name) + '：未完了 ' + c + '件' + (over ? '（期限切れあり）' : '') + '"><span class="cnt-pill' + (c === 0 ? ' zero' : over ? ' over' : '') + '">' + (c === 0 ? ic('check', '', false) : (over ? '!' : '') + c) + '</span></div>';
     }).join('') + '</div>';
-  return '<div class="mx" role="grid" aria-label="連絡と各園の対応状況" aria-rowcount="' + (list.length + 2) + '" data-scroll="mx" style="' + mxCols() + '" data-testid="matrix">' + head + '<div class="mx-body" role="rowgroup">' + rows + '</div>' + foot + '</div>';
+  return '<div class="mx" role="grid" aria-label="連絡と各園の対応状況" aria-rowcount="' + (list.length + 2) + '" data-scroll="mx" style="' + mxCols() + '" data-testid="matrix">' + head + '<div class="mx-body" role="rowgroup">' + rows + '</div>' + more + foot + '</div>';
 }
 function rowHtml(n, ns, own, sel, first, compact){
   const t = tracked(n);
@@ -1466,14 +1617,15 @@ function rowHtml(n, ns, own, sel, first, compact){
   const pre = [ic(RT[n.responseType] ? RT[n.responseType].icon : 'article', 'rt-mini')];
   if (n.pinned) pre.push(ic('push_pin', 'pin', true));
   if (n.importance === 'urgent' || n.importance === 'important') pre.push(impChip(n, true));
+  if (isFresh(n, 3)) pre.push('<span class="tag sm info" title="公開から3日以内の連絡">新着</span>');
   if (n.status === 'draft') pre.push('<span class="tag sm draft">下書き</span>');
-  if (n.status === 'archived') pre.push('<span class="tag sm neutral">アーカイブ</span>');
+  if (n.status === 'archived') pre.push('<span class="tag sm neutral">' + archWord() + '</span>');
   const dueHtml = due.level === 'none' ? '<div class="mx-due"><span class="d none">—</span></div>' :
     '<div class="mx-due"><span class="d">' + esc(due.date) + '</span>' + (due.mini ? '<span class="l ' + due.level + '">' + esc(due.mini) + '</span>' : '') + '</div>';
   const prog = t ? '<div class="prog" title="' + dc + '/' + tc + '園が' + doneVerb(n) + '"><span class="n">' + dc + '<small>/' + tc + '</small></span><span class="bar"><i style="width:' + (tc ? Math.round(dc / tc * 100) : 0) + '%"></i></span></div>' : '<span class="muted">—</span>';
   let cells;
   if (!t){
-    cells = '<div class="mx-c mx-info" role="gridcell"><span class="tag neutral">' + ic('campaign') + 'お知らせ（応答不要）</span></div>';
+    cells = '<div class="mx-c mx-info" role="gridcell"><span class="tag neutral">' + ic('campaign') + 'お知らせ（報告不要）</span></div>';
   } else {
     cells = ns.map(nr => {
       const ci = cellInfo(n, nr.id);
@@ -1495,7 +1647,8 @@ function rowHtml(n, ns, own, sel, first, compact){
    ===================================================================== */
 function mineGroups(){
   const nid = myNid();
-  const list = visibleNotices().filter(n => n.status === 'published' && tracked(n) && isTarget(n, nid) && matchQuery(n) && (!S.category || n.category === S.category));
+  // カテゴリはボードだけの絞り込み（このタブには表示していない）なので使わない。検索は使う
+  const list = visibleNotices().filter(n => n.status === 'published' && tracked(n) && isTarget(n, nid) && matchQuery(n));
   const today = todayYmd();
   const dow = new Date(ymdUtc(today)).getUTCDay();
   const toSunday = (7 - dow) % 7; // 今週（日曜まで）
@@ -1503,7 +1656,8 @@ function mineGroups(){
   list.forEach(n => {
     const st = stateOf(n, nid);
     if (st === 'done') return g.done.push(n);
-    if (st === 'returned') return g.ret.push(n);
+    // 差し戻し後に一時保存（対応中）しても、再提出するまでは「差し戻し」にまとめる
+    if (st === 'returned' || (respOf(n.id, nid) || {}).returnReason) return g.ret.push(n);
     if (!n.deadline) return g.none.push(n);
     if (isOverdue(n)) return g.over.push(n);
     const d = daysBetween(today, n.deadline);
@@ -1520,7 +1674,7 @@ function mineHtml(){
   const n0 = nurseryOf(nid);
   const g = mineGroups();
   const defs = [
-    ['ret', '差し戻し（再提出してください）', 'assignment_return', 'warn'],
+    ['ret', '差し戻し（もう一度報告してください）', 'assignment_return', 'warn'],
     ['over', '期限切れ', 'alarm', 'error'],
     ['soon', '今日・明日まで', 'today', 'error'],
     ['week', '今週', 'date_range', ''],
@@ -1528,9 +1682,14 @@ function mineHtml(){
     ['none', '期限なし', 'event_busy', '']
   ];
   const open = defs.reduce((a, d) => a + g[d[0]].length, 0);
-  let h = '<div class="toolbar"><div style="display:flex;align-items:center;gap:.75rem;min-width:0">' + avatar(n0, 'lg') + '<div style="min-width:0"><div style="font-size:1.0625rem;font-weight:500">' + esc(n0 ? n0.name : '') + 'のやること</div><div class="muted" style="font-size:.8125rem">' + (open ? '未完了 <b style="color:var(--on-surface)">' + open + '件</b>' + (g.over.length ? '・うち期限切れ <b style="color:var(--error)">' + g.over.length + '件</b>' : '') : 'すべて完了しています') + '</div></div></div><span class="spacer"></span>' + '</div>';
+  // 見出しの件数は検索で絞り込む前の件数（検索で隠れているだけなのに「すべて完了」と言わない）
+  const allOpen = mineOpenCount();
+  const overAll = visibleNotices().filter(n => n.status === 'published' && tracked(n) && isTarget(n, nid) && stateOf(n, nid) !== 'done' && isOverdue(n)).length;
+  let h = '<div class="toolbar"><div style="display:flex;align-items:center;gap:.75rem;min-width:0">' + avatar(n0, 'lg') + '<div style="min-width:0"><div style="font-size:1.0625rem;font-weight:500">' + esc(n0 ? n0.name : '') + 'のやること</div><div class="muted" style="font-size:.8125rem" data-testid="mine-head-count">' + (allOpen ? '未完了 <b style="color:var(--on-surface)">' + allOpen + '件</b>' + (overAll ? '・うち期限切れ <b style="color:var(--error)">' + overAll + '件</b>' : '') : 'すべて完了しています') + '</div></div></div><span class="spacer"></span>' + '</div>';
   h += '<div class="mx" style="border-top:1px solid var(--divider)" data-scroll="mine" data-testid="mine-list"><div class="list">';
-  if (!open){
+  if (!open && allOpen && S.q.trim()){
+    h += '<div class="empty" style="min-height:14rem" data-testid="mine-search-empty"><div class="empty-ic">' + ic('search_off') + '</div><h3>「' + esc(S.q.trim()) + '」に一致する未完了の連絡はありません</h3><p>未完了の連絡は ' + allOpen + '件あります。</p><button class="btn btn-text" data-act="search-clear">検索をクリア</button></div>';
+  } else if (!open){
     h += '<div class="empty" style="min-height:14rem"><div class="empty-ic" style="color:var(--success)">' + ic('task_alt') + '</div><h3>未完了の連絡はありません</h3><p>新しい連絡が届くと、ここに期限の近い順で表示されます。</p></div>';
   }
   defs.forEach(d => {
@@ -1539,7 +1698,7 @@ function mineHtml(){
     h += '<section class="group" aria-label="' + esc(d[1]) + '"><div class="group-h ' + d[3] + '">' + ic(d[2]) + esc(d[1]) + '<span class="badge neutral">' + arr.length + '</span></div>' + arr.map(n => mineItem(n, nid)).join('') + '</section>';
   });
   if (g.done.length){
-    h += '<section class="group"><button class="group-h sl" data-act="mine-done" aria-expanded="' + S.mineDoneOpen + '" data-testid="mine-done-toggle">' + ic('expand_more', 'chev' + (S.mineDoneOpen ? ' open' : '')) + '対応済み<span class="badge neutral">' + g.done.length + '</span></button>' + (S.mineDoneOpen ? g.done.map(n => mineItem(n, nid)).join('') : '') + '</section>';
+    h += '<section class="group"><button class="group-h sl" data-act="mine-done" aria-expanded="' + S.mineDoneOpen + '" data-testid="mine-done-toggle">' + ic('expand_more', 'chev' + (S.mineDoneOpen ? ' open' : '')) + '完了<span class="badge neutral">' + g.done.length + '</span></button>' + (S.mineDoneOpen ? g.done.map(n => mineItem(n, nid)).join('') : '') + '</section>';
   }
   h += '</div></div>';
   return h;
@@ -1549,8 +1708,9 @@ function mineItem(n, nid){
   const done = st === 'done';
   const meta = [];
   if (n.pinned) meta.push(ic('push_pin', 'pin', true));
+  if (isFresh(n, 3)) meta.push('<span class="tag sm info">新着</span>');
   if (n.importance !== 'normal') meta.push(impChip(n, true));
-  meta.push('<span class="cat">' + esc(n.category) + ' · ' + esc(RT[n.responseType].short) + '</span>');
+  meta.push('<span class="cat">' + (n.category ? esc(n.category) + ' · ' : '') + esc(RT[n.responseType].short) + '</span>');
   return '<button class="li sl' + (n.id === S.selectedId ? ' sel' : '') + (done ? ' done' : '') + '" data-act="row" data-id="' + esc(n.id) + '" data-fk="mine|' + esc(n.id) + '" data-testid="mine-item">' +
     '<span class="rt-ic">' + ic(RT[n.responseType].icon) + '</span>' +
     '<span class="t-main"><span class="t-meta">' + meta.join('') + '</span><span class="t-title">' + esc(n.title) + '</span></span>' +
@@ -1563,21 +1723,23 @@ function mineItem(n, nid){
 function miniHtml(){
   const s = S.snap.settings || {};
   const nid = myNid();
-  const url = s.webAppUrl || '#';
-  const btn = '<a class="btn btn-filled has-icon" href="' + esc(safeUrl(url)) + '" target="_blank" rel="noopener" data-testid="mini-open">' + ic('open_in_new') + '大きな画面で開く</a>';
+  const url = /^https?:\/\//i.test(s.webAppUrl || '') ? s.webAppUrl : '';
+  const btn = url ? '<a class="btn btn-filled has-icon" href="' + esc(url) + '" target="_blank" rel="noopener" data-testid="mini-open">' + ic('open_in_new') + '大きな画面で開く</a>' : '';
+  const miLink = n => url ? '<a class="mi" href="' + esc(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'notice=' + encodeURIComponent(n.id)) + '" target="_blank" rel="noopener">' : '<div class="mi">';
+  const miEnd = url ? '</a>' : '</div>';
   const org = '<div class="mini-org"><div class="brand-logo">' + ic('campaign', '', true) + '</div><div style="min-width:0"><b>' + esc(s.boardTitle || '本部掲示板') + '</b><small>' + esc(s.orgName || '') + ' · ' + esc(todayLabel()) + '</small></div></div>';
   let left, items;
   const pub = visibleNotices().filter(n => n.status === 'published' && tracked(n));
   if (nid){
     const mine = pub.filter(n => isTarget(n, nid) && stateOf(n, nid) !== 'done').sort((a, b) => (dueInstant(a) || Infinity) - (dueInstant(b) || Infinity));
     const over = mine.filter(isOverdue).length;
-    left = org + '<div class="mini-num"><span class="n' + (over ? ' err' : '') + '" data-testid="mini-count">' + mine.length + '</span><span class="u">件</span></div><div class="mini-cap">' + esc((nurseryOf(nid) || {}).short || '') + 'の未対応' + (over ? '（期限切れ ' + over + '件）' : '') + '</div>' + btn;
-    items = mine.length ? '<h4>期限の近い連絡</h4>' + mine.slice(0, 3).map(n => '<a class="mi" href="' + esc(safeUrl(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'notice=' + encodeURIComponent(n.id))) + '" target="_blank" rel="noopener">' + (n.importance === 'urgent' ? ic('priority_high', '', false) : '') + '<span class="tt">' + esc(n.title) + '</span>' + dueChip(n, false) + '</a>').join('') : '<div class="mini-empty">' + ic('task_alt', '', true) + '未対応の連絡はありません</div>';
+    left = org + '<div class="mini-num"><span class="n' + (over ? ' err' : '') + '" data-testid="mini-count">' + mine.length + '</span><span class="u">件</span></div><div class="mini-cap">' + esc((nurseryOf(nid) || {}).short || '') + 'の未完了' + (over ? '（期限切れ ' + over + '件）' : '') + '</div>' + btn;
+    items = mine.length ? '<h4>期限の近い連絡</h4>' + mine.slice(0, 3).map(n => miLink(n) + (n.importance === 'urgent' ? ic('priority_high', '', false) : '') + (isFresh(n, 3) ? '<span class="tag sm info">新着</span>' : '') + '<span class="tt">' + esc(n.title) + '</span>' + dueChip(n, false) + miEnd).join('') : '<div class="mini-empty">' + ic('task_alt', '', true) + '未完了の連絡はありません</div>';
   } else {
     const open = pub.filter(n => openCount(n) > 0);
     const total = open.reduce((a, n) => a + openCount(n), 0);
-    left = org + '<div class="mini-num"><span class="n" data-testid="mini-count">' + open.length + '</span><span class="u">件</span></div><div class="mini-cap">対応待ちの連絡<small>全園の未対応 計' + total + '件</small></div>' + btn;
-    items = open.length ? '<h4>期限の近い連絡</h4>' + sortNotices(open).slice(0, 3).map(n => '<div class="mi"><span class="tt">' + esc(n.title) + '</span>' + dueChip(n, false) + '</div>').join('') : '<div class="mini-empty">' + ic('task_alt', '', true) + '対応待ちの連絡はありません</div>';
+    left = org + '<div class="mini-num"><span class="n" data-testid="mini-count">' + open.length + '</span><span class="u">件</span></div><div class="mini-cap">' + (isAdmin() ? '対応待ちの連絡' : '未完了の園がある連絡') + '<small>全園の未完了 計' + total + '件</small></div>' + btn;
+    items = open.length ? '<h4>期限の近い連絡</h4>' + sortNotices(open).slice(0, 3).map(n => '<div class="mi"><span class="tt">' + esc(n.title) + '</span>' + dueChip(n, false) + '</div>').join('') : '<div class="mini-empty">' + ic('task_alt', '', true) + '未完了の連絡はありません</div>';
   }
   return '<div class="mini-card"><div class="mini-left">' + left + '</div><div class="mini-items">' + items + '</div></div>';
 }
@@ -1597,12 +1759,14 @@ function detailHtml(){
   const narrow = S.layout === 'narrow';
   const bar = narrow ? '<div class="sheet-bar"><button class="icon-btn sl" data-act="back" aria-label="一覧に戻る" title="一覧に戻る" data-testid="btn-back">' + ic('arrow_back') + '</button><div class="ttl">' + (n ? esc(n.title) : '') + '</div>' + (n && isAdmin() ? '<button class="icon-btn sl" data-act="edit" data-id="' + esc(n.id) + '" aria-label="編集">' + ic('edit') + '</button>' : '') + '</div>' : '';
   if (!n){
-    return bar + '<div class="empty" data-testid="detail-empty"><div class="empty-ic">' + ic('touch_app') + '</div><h3>左の一覧から連絡を選んでください</h3><p>連絡の内容と、各園の対応状況がここに表示されます。</p></div>';
+    if (!visibleNotices().length) return bar + '<div class="empty" data-testid="detail-empty"><div class="empty-ic">' + ic('mark_email_unread') + '</div><h3>連絡が届くと、ここに内容が表示されます</h3><p>' + (isAdmin() ? '「新しい連絡」から最初の連絡を作成できます。' : '本部から連絡が届くと、内容と各園の対応状況をここで確認し、報告できます。') + '</p></div>';
+    return bar + '<div class="empty" data-testid="detail-empty"><div class="empty-ic">' + ic('touch_app') + '</div><h3>' + (S.layout === 'narrow' ? '一覧から連絡を選んでください' : '左の一覧から連絡を選んでください') + '</h3><p>連絡の内容と、各園の対応状況がここに表示されます。</p></div>';
   }
   const body = '<article class="dt" data-testid="detail" data-id="' + esc(n.id) + '">' + detailHeadHtml(n) + dueBannerHtml(n) +
     (n.body ? '<div class="dt-body" data-testid="detail-body">' + linkify(esc(n.body)) + '</div>' : '') +
     (Array.isArray(n.attachments) && n.attachments.length ? '<div class="atts" aria-label="添付">' + n.attachments.map(a => attChip(a)).join('') + '</div>' : '') +
-    actionCardHtml(n) + statusCardHtml(n) + (isAdmin() ? adminCardHtml(n) : '') + '</article>';
+    // 本部は毎日見る「各園の状況」「本部メニュー」を先に、代理の記録は最後に
+    (isAdmin() ? statusCardHtml(n) + adminCardHtml(n) + actionCardHtml(n) : actionCardHtml(n) + statusCardHtml(n)) + '</article>';
   return bar + (narrow ? '<div class="sheet-scroll" data-scroll="sheet" id="sheet-scroll">' + body + '</div>' : body);
 }
 function detailHeadHtml(n){
@@ -1610,20 +1774,20 @@ function detailHeadHtml(n){
   const imp = impChip(n);
   if (imp) chips.push(imp);
   if (n.status === 'draft') chips.push('<span class="tag draft">' + ic('edit_note') + '下書き（未公開）</span>');
-  if (n.status === 'archived') chips.push('<span class="tag neutral">' + ic('inventory_2') + 'アーカイブ（受付終了）</span>');
+  if (n.status === 'archived') chips.push('<span class="tag neutral">' + ic('inventory_2') + (isAdmin() ? 'アーカイブ（受付終了）' : '受付終了') + '</span>');
   if (n.category) chips.push('<span class="tag outline">' + esc(n.category) + '</span>');
-  chips.push('<span class="tag info">' + ic(RT[n.responseType].icon) + esc(RT[n.responseType].label) + '</span>');
+  chips.push('<span class="tag info">' + ic(RT[n.responseType].icon) + esc(RT[n.responseType].long || RT[n.responseType].label) + '</span>');
   if (n.pinned) chips.push('<span class="tag outline">' + ic('push_pin', '', true) + '固定</span>');
   if (n.shareResponses && tracked(n)) chips.push('<span class="tag outline" title="回答内容は全園に公開されます">' + ic('groups') + '回答を全園に公開</span>');
   let tools = '';
   if (isAdmin()){
     tools += '<button class="icon-btn sl" data-act="edit" data-id="' + esc(n.id) + '" aria-label="編集" title="編集" data-testid="btn-edit">' + ic('edit') + '</button>';
     tools += '<button class="icon-btn sl" data-act="duplicate" data-id="' + esc(n.id) + '" aria-label="複製" title="複製して新しい連絡を作る" data-testid="btn-duplicate">' + ic('content_copy') + '</button>';
-    if (n.status === 'draft') tools += '<button class="icon-btn sl" data-act="set-status" data-v="published" data-id="' + esc(n.id) + '" aria-label="公開する" title="公開する" data-testid="btn-publish">' + ic('publish') + '</button>';
+    if (n.status === 'draft') tools += '<button class="icon-btn sl" data-act="set-status" data-v="published" data-id="' + esc(n.id) + '" aria-label="公開する（メール通知なし）" title="公開する（メール通知なし）" data-testid="btn-publish">' + ic('publish') + '</button>';
     else if (n.status === 'published') tools += '<button class="icon-btn sl" data-act="set-status" data-v="archived" data-id="' + esc(n.id) + '" aria-label="アーカイブ（受付終了）" title="アーカイブ（受付終了）" data-testid="btn-archive">' + ic('inventory_2') + '</button>';
     else tools += '<button class="icon-btn sl" data-act="set-status" data-v="published" data-id="' + esc(n.id) + '" aria-label="再公開する" title="再公開する" data-testid="btn-unarchive">' + ic('unarchive') + '</button>';
     tools += '<button class="icon-btn sl" data-act="more" data-id="' + esc(n.id) + '" aria-label="その他の操作" title="その他の操作" aria-haspopup="menu" data-testid="btn-more">' + ic('more_vert') + '</button>';
-  } else {
+  } else if (appUrl()){
     tools += '<button class="icon-btn sl" data-act="copy-link" data-id="' + esc(n.id) + '" aria-label="この連絡のリンクをコピー" title="この連絡のリンクをコピー">' + ic('link') + '</button>';
   }
   const meta = [];
@@ -1642,7 +1806,8 @@ function dueBannerHtml(n){
   let done = !tracked(n) || openCount(n) === 0;
   if (nid && isTarget(n, nid) && !isAdmin() && stateOf(n, nid) === 'done') done = true;
   const i = dueInfo(n, done || n.status !== 'published');
-  const rel = i.level === 'neutral' ? (i.days > 0 ? 'あと' + i.days + '日' : i.days === 0 ? '今日' : '') : i.short;
+  // 「〜まで」が二重にならないように（「期限 12月1日(火) まで … 今日」）
+  const rel = i.level === 'neutral' ? (i.days > 0 ? 'あと' + i.days + '日' : i.days === 0 ? '今日' : '') : (!i.overdue && i.days === 0) ? '今日' : (!i.overdue && i.days === 1) ? '明日' : i.short;
   return '<div class="due-banner ' + (i.level === 'neutral' ? '' : i.level) + '" data-testid="due-banner">' + ic(i.level === 'error' ? 'alarm' : 'event') + '<div>期限 <b>' + esc(i.full) + '</b> まで</div>' + (rel && !(done && i.days < 0) ? '<span class="rel">' + esc(rel) + '</span>' : '') + '</div>';
 }
 
@@ -1653,19 +1818,34 @@ function getDraft(n, nid){
   let d = S.drafts[k];
   if (!d){
     const r = respOf(n.id, nid);
-    d = {key:k, noticeId:n.id, nid, dirty:false, editing:false, comment:(r && r.comment) || '', answers:clone((r && r.answers) || {}) || {}, files:{}, errors:{}};
+    d = {key:k, noticeId:n.id, nid, editing:false, comment:(r && r.comment) || '', answers:clone((r && r.answers) || {}) || {}, files:{}, errors:{}};
     (n.fields || []).forEach(f => {
       if (f.type === 'file'){
         const arr = Array.isArray(d.answers[f.id]) ? d.answers[f.id] : [];
         d.files[f.id] = arr.map(x => ({lid:uid(), name:x.name, size:x.size, mime:x.mime, status:'done', file:x}));
       }
     });
+    d.base = draftSig(d);
     S.drafts[k] = d;
   }
   return d;
 }
+/** 下書きの中身（入力していない欄・空にした欄は無視）。これが最初と同じなら「未保存の変更なし」 */
+function draftSig(d){
+  const a = {};
+  Object.keys(d.answers || {}).sort().forEach(k => {
+    if (d.files && d.files[k]) return;
+    const v = d.answers[k];
+    if (v == null || v === '' || (Array.isArray(v) && !v.length)) return;
+    a[k] = Array.isArray(v) ? v.slice().sort() : String(v);
+  });
+  const f = Object.keys(d.files || {}).sort().map(k => [k, d.files[k].filter(x => x.status === 'done' && x.file).map(x => x.file.fileId)]).filter(x => x[1].length);
+  return JSON.stringify([String(d.comment || '').trim(), a, f]);
+}
+function draftUploading(d){ return Object.values(d.files || {}).some(a => a.some(x => x.status === 'uploading')); }
+function draftChanged(d){ return !!d && draftSig(d) !== d.base; }
 function anyDirty(){
-  if (Object.values(S.drafts).some(d => d.dirty || Object.values(d.files).some(a => a.some(x => x.status === 'uploading')))) return true;
+  if (Object.values(S.drafts).some(d => draftChanged(d) || draftUploading(d))) return true;
   if (S.setDraft && JSON.stringify(S.setDraft) !== S.setBase) return true;
   return false;
 }
@@ -1675,7 +1855,8 @@ function actionCardHtml(n){
   const u = S.snap.user;
   const nid = actingNid();
   if (nid === null){
-    return '<div class="note" style="margin-top:1.25rem" data-testid="viewer-note">' + ic('visibility') + '<div>この画面は<b>閲覧専用</b>です。報告は各園の園長アカウント（登録済みのメールアドレス）から行えます。</div></div>';
+    return '<div class="note" style="margin-top:1.25rem" data-testid="viewer-note">' + ic('visibility') + '<div>この画面は<b>閲覧専用</b>です。報告は、登録された園長のメールアドレスでログインしたときにできます。' +
+      (u.email ? '<br>ログイン中のアカウント：<b>' + esc(u.email) + '</b>（園長として使うには、このアドレスを本部に登録してもらってください）' : '<br>ログイン中のアカウントを確認できませんでした。法人の Google アカウントでログインし直してください。') + '</div></div>';
   }
   const admin = isAdmin();
   const viewerPick = !S.preview && u.role === 'viewer';
@@ -1683,8 +1864,9 @@ function actionCardHtml(n){
   const title = admin ? '代理で対応を記録' : viewerPick ? '園を選んで報告' : 'あなたの園の対応';
   let acting;
   if (admin || viewerPick){
-    const opts = (admin ? ids : nurseries().map(x => x.id)).map(id => { const x = nurseryOf(id); return '<option value="' + esc(id) + '"' + (id === nid ? ' selected' : '') + '>' + esc(x.name) + (isTarget(n, id) ? '（' + stateLabel(n, stateOf(n, id)) + '）' : '（対象外）') + '</option>'; }).join('');
-    acting = '<div class="field" style="margin:0 0 .875rem"><label for="act-nursery">' + (admin ? '代理で操作する園' : '報告する園') + (viewerPick ? '<span class="req">*</span>' : '') + '</label><select class="inp" id="act-nursery" data-act="act-nursery" data-testid="act-nursery-select"><option value="">園を選択してください</option>' + opts + '</select>' + (admin ? '<span class="help">' + ic('info', '', false).replace('class="ms"', 'class="ms" style="font-size:.875rem"') + ' 代理操作として記録されます（操作履歴に残ります）。</span>' : '<span class="help">選んだ園はこのブラウザに記憶されます。</span>') + '</div>';
+    // 園を選んで報告できるのは、園長のアドレスが未登録の園だけ（selectable）
+    const opts = (admin ? ids : selectableNurseries().map(x => x.id)).map(id => { const x = nurseryOf(id); return '<option value="' + esc(id) + '"' + (id === nid ? ' selected' : '') + '>' + esc(x.name) + (isTarget(n, id) ? '（' + stateLabel(n, stateOf(n, id)) + '）' : '（対象外）') + '</option>'; }).join('');
+    acting = '<div class="field" style="margin:0 0 .875rem"><label for="act-nursery">' + (admin ? '代理で操作する園' : '報告する園') + (viewerPick ? reqMark() : '') + '</label><select class="inp" id="act-nursery" data-act="act-nursery" data-testid="act-nursery-select"><option value="">園を選択してください</option>' + opts + '</select>' + (admin ? '<span class="help">' + ic('info', '', false).replace('class="ms"', 'class="ms" style="font-size:.875rem"') + ' 代理操作として記録されます（操作履歴に残ります）。</span>' : '<span class="help">選べるのは、園長のメールアドレスがまだ登録されていない園だけです。選んだ園はこのブラウザに記憶されます。</span>') + '</div>';
   } else {
     const x = nurseryOf(nid);
     acting = '<div class="acting">' + avatar(x) + '<span class="name">' + esc(x ? x.name : '') + '</span><span class="tag sm own">自園</span></div>';
@@ -1701,13 +1883,14 @@ function actionCardHtml(n){
   // 状態行
   const tags = [];
   const timeTag = r && st === 'done' && r.doneAt ? '<span class="muted">' + esc(fmtDTLong(r.doneAt)) + '</span>' : r && r.updatedAt && st !== 'pending' ? '<span class="muted">' + esc(fmtDTLong(r.updatedAt)) + ' 更新</span>' : '';
-  if (r && r.late && st === 'done') tags.push('<span class="tag sm warn">' + ic('schedule') + '期限後に提出</span>');
-  if (r && r.reviewed && st === 'done') tags.push('<span class="tag sm success">' + ic('verified', '', true) + '本部確認済</span>');
+  if (r && r.late && st === 'done') tags.push('<span class="tag sm warn">' + ic('schedule') + '期限後に' + doneVerb(n) + '</span>');
+  if (r && r.reviewed && st === 'done') tags.push('<span class="tag sm success">' + ic('verified', '', true) + '本部確認済み</span>');
   if (r && r.proxy && st !== 'pending') tags.push('<span class="tag sm neutral" title="本部が代理で操作しました">' + ic('support_agent') + '本部が代理</span>');
   const statusLine = '<div class="statusline" data-testid="action-status">' + stLabelHtml(n, nid) + timeTag + tags.join('') + '</div>';
   const doneTags = tags.join('');
   let notes = '';
-  if (st === 'returned') notes += '<div class="note warn" data-testid="return-note">' + ic('assignment_return') + '<div><b>本部から差し戻されました。</b>内容を確認して、もう一度' + (n.responseType === 'submit' ? '提出' : '報告') + 'してください。' + (r && r.returnReason ? '<div class="quote" style="border-color:currentColor">' + esc(r.returnReason) + '</div>' : '') + '</div></div>';
+  // 差し戻し理由は、直している間（一時保存して対応中になっても）再提出するまで表示する
+  if (st === 'returned' || (r && r.returnReason && st !== 'done')) notes += '<div class="note warn" data-testid="return-note">' + ic('assignment_return') + '<div>' + (st === 'returned' ? '<b>本部から差し戻されました。</b>内容を確認して、もう一度' + (n.responseType === 'submit' ? '提出' : '報告') + 'してください。' : '<b>本部から差し戻されています。</b>直し終わったら、もう一度' + (n.responseType === 'submit' ? '提出' : '報告') + 'してください。') + (r && r.returnReason ? '<div class="quote" style="border-color:currentColor">' + esc(r.returnReason) + '</div>' : '') + '</div></div>';
   if (n.status === 'archived') return wrap(statusLine + notes + '<div class="note">' + ic('inventory_2') + '<div>この連絡は<b>受付を終了</b>しています。</div></div>' + (st === 'done' && hasContent(r) ? summaryHtml(n, r) : ''));
   if (n.status === 'draft') return wrap(statusLine + '<div class="note">' + ic('edit_note') + '<div>下書きのため、まだ報告できません。公開すると各園から報告できるようになります。</div></div>');
   const d = getDraft(n, nid);
@@ -1728,8 +1911,10 @@ function actionCardHtml(n){
     inner += '<div class="actrow">' + undoBtn + '<button class="btn btn-outlined has-icon" data-act="resp-edit" data-id="' + esc(n.id) + '" data-nid="' + esc(nid) + '" data-testid="btn-edit-response"' + dis + '>' + ic('edit') + (n.responseType === 'submit' ? '内容を修正して再提出' : '報告を修正') + '</button></div>';
     return wrap(inner, false);
   }
-  if (n.responseType === 'submit') (n.fields || []).forEach(f => { inner += fieldHtml(n, f, d); });
-  inner += '<div class="field"><label for="cm-' + esc(k) + '">' + (n.responseType === 'task' ? 'コメント（任意）' : '本部への連絡事項（任意）') + '</label><textarea class="inp autogrow" id="cm-' + esc(k) + '" rows="2" maxlength="1000" placeholder="' + (n.responseType === 'task' ? '対応した内容や、本部へ伝えたいことがあれば入力してください' : '補足があれば入力してください') + '" data-draft="comment" data-key="' + esc(k) + '" data-testid="comment-input">' + esc(d.comment) + '</textarea><span class="counter" data-counter="' + esc(k) + '">' + d.comment.length + ' / 1000</span>' + (n.shareResponses ? '<span class="help">' + 'この連絡の回答内容は全園に公開されます。個人情報は入力しないでください。</span>' : '<span class="help">回答内容は本部と自園だけが見られます。園児・保護者の個人情報は入力しないでください。</span>') + '</div>';
+  if (n.responseType === 'submit') (n.fields || []).forEach(f => { inner += fieldHtml(n, f, d, busy); });
+  // 送信中は入力欄を読み取り専用に（送信中に書き足した文字が、送信完了後の再描画で消えないように）
+  const ro = busy ? ' readonly aria-readonly="true"' : '';
+  inner += '<div class="field"><label for="cm-' + esc(k) + '">コメント（任意）</label><textarea class="inp autogrow" id="cm-' + esc(k) + '" rows="2" maxlength="1000" placeholder="' + (n.responseType === 'task' ? '対応した内容や、本部へ伝えたいことがあれば入力してください' : '本部へ伝えたいこと・補足があれば入力してください') + '" data-draft="comment" data-key="' + esc(k) + '" data-testid="comment-input"' + ro + '>' + esc(d.comment) + '</textarea><span class="counter" data-counter="' + esc(k) + '">' + d.comment.length + ' / 1000</span>' + (n.shareResponses ? '<span class="help">' + 'この連絡の回答内容は全園に公開されます。個人情報は入力しないでください。</span>' : '<span class="help">回答内容は本部と自園だけが見られます。園児・保護者の個人情報は入力しないでください。</span>') + '</div>';
   const uploading = Object.values(d.files).some(a => a.some(x => x.status === 'uploading'));
   const dis2 = busy || uploading ? ' disabled' : '';
   inner += '<div class="actrow">' +
@@ -1741,12 +1926,13 @@ function actionCardHtml(n){
   if (st === 'in_progress' || st === 'returned') inner += '';
   return wrap(inner, true);
 }
-function fieldHtml(n, f, d){
+function fieldHtml(n, f, d, busy){
   const k = d.key;
   const fid = 'fld-' + k.replace(/[^a-zA-Z0-9_-]/g, '_') + '-' + f.id;
   const v = d.answers[f.id];
   const err = d.errors[f.id];
-  const req = f.required ? '<span class="req" aria-hidden="true">*</span>' : '';
+  const req = f.required ? reqMark() : '';
+  const ro = busy ? ' readonly aria-readonly="true"' : '', dis = busy ? ' disabled' : '';
   const attrs = ' data-draft="ans" data-key="' + esc(k) + '" data-f="' + esc(f.id) + '"' + (f.required ? ' aria-required="true"' : '') + (err ? ' aria-invalid="true"' : '');
   const help = f.help ? '<span class="help">' + esc(f.help) + '</span>' : '';
   const errH = err ? '<span class="err" role="alert">' + ic('error') + esc(err) + '</span>' : '';
@@ -1754,24 +1940,25 @@ function fieldHtml(n, f, d){
   const inv = err ? ' invalid' : '';
   switch (f.type){
     case 'textarea':
-      input = '<textarea class="inp autogrow' + inv + '" id="' + fid + '" rows="3" maxlength="2000"' + attrs + ' data-testid="field-' + esc(f.id) + '">' + esc(v || '') + '</textarea>'; break;
+      input = '<textarea class="inp autogrow' + inv + '" id="' + fid + '" rows="3" maxlength="2000"' + attrs + ro + ' data-testid="field-' + esc(f.id) + '">' + esc(v || '') + '</textarea>'; break;
     case 'number':
-      input = '<input class="inp' + inv + '" id="' + fid + '" type="text" inputmode="decimal" value="' + esc(v == null ? '' : v) + '"' + attrs + ' data-testid="field-' + esc(f.id) + '" style="max-width:12rem">'; break;
+      input = '<input class="inp' + inv + '" id="' + fid + '" type="text" inputmode="decimal" value="' + esc(v == null ? '' : v) + '"' + attrs + ro + ' data-testid="field-' + esc(f.id) + '" style="max-width:12rem">'; break;
     case 'date':
-      input = '<input class="inp' + inv + '" id="' + fid + '" type="date" value="' + esc(v || '') + '"' + attrs + ' data-testid="field-' + esc(f.id) + '" style="max-width:14rem">'; break;
+      input = '<input class="inp' + inv + '" id="' + fid + '" type="date" value="' + esc(v || '') + '"' + attrs + ro + ' data-testid="field-' + esc(f.id) + '" style="max-width:14rem">'; break;
     case 'select':
-      input = '<select class="inp' + inv + '" id="' + fid + '"' + attrs + ' data-testid="field-' + esc(f.id) + '"><option value="">選択してください</option>' + (f.options || []).map(o => '<option' + (o === v ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>'; break;
+      input = '<select class="inp' + inv + '" id="' + fid + '"' + attrs + dis + ' data-testid="field-' + esc(f.id) + '"><option value="">選択してください</option>' + (f.options || []).map(o => '<option' + (o === v ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>'; break;
     case 'radio':
-      input = '<div class="opts' + ((f.options || []).every(o => o.length <= 6) ? ' row' : '') + '" role="radiogroup" aria-labelledby="' + fid + '-l" data-testid="field-' + esc(f.id) + '">' + (f.options || []).map((o, i) => '<label class="opt"><input type="radio" name="' + fid + '" value="' + esc(o) + '"' + (o === v ? ' checked' : '') + attrs + ' data-v="' + i + '">' + esc(o) + '</label>').join('') + '</div>'; break;
+      input = '<div class="opts' + ((f.options || []).every(o => o.length <= 6) ? ' row' : '') + '" role="radiogroup" aria-labelledby="' + fid + '-l" data-testid="field-' + esc(f.id) + '">' + (f.options || []).map((o, i) => '<label class="opt"><input type="radio" name="' + fid + '" value="' + esc(o) + '"' + (o === v ? ' checked' : '') + attrs + dis + ' data-v="' + i + '">' + esc(o) + '</label>').join('') + '</div>'; break;
     case 'checkbox': {
       const arr = Array.isArray(v) ? v : [];
-      input = '<div class="opts" role="group" aria-labelledby="' + fid + '-l" data-testid="field-' + esc(f.id) + '">' + (f.options || []).map((o, i) => '<label class="opt"><input type="checkbox" value="' + esc(o) + '"' + (arr.includes(o) ? ' checked' : '') + attrs.replace('data-draft="ans"', 'data-draft="ans-cb"') + ' data-v="' + i + '">' + esc(o) + '</label>').join('') + '</div>'; break;
+      input = '<div class="opts" role="group" aria-labelledby="' + fid + '-l" data-testid="field-' + esc(f.id) + '">' + (f.options || []).map((o, i) => '<label class="opt"><input type="checkbox" value="' + esc(o) + '"' + (arr.includes(o) ? ' checked' : '') + attrs.replace('data-draft="ans"', 'data-draft="ans-cb"') + dis + ' data-v="' + i + '">' + esc(o) + '</label>').join('') + '</div>'; break;
     }
     case 'file': {
       const list = d.files[f.id] || [];
       const full = list.length >= maxFiles();
+      const off = full || busy;
       const maxMb = (S.snap.settings && S.snap.settings.maxFileMb) || 10;
-      input = '<div class="drop' + (full ? ' disabled' : '') + (err ? ' invalid' : '') + '" role="button" tabindex="0" data-act="pick-file" data-key="' + esc(k) + '" data-f="' + esc(f.id) + '" data-testid="file-drop-' + esc(f.id) + '" aria-label="' + esc(f.label) + '：ファイルを選択">' + ic('upload_file') + '<div><b>ファイルを選択</b>またはここにドラッグ</div><small>1ファイル ' + maxMb + 'MB まで・最大 ' + maxFiles() + ' ファイル</small></div>' +
+      input = '<div class="drop' + (off ? ' disabled' : '') + (err ? ' invalid' : '') + '" role="button" tabindex="' + (off ? -1 : 0) + '"' + (off ? ' aria-disabled="true"' : '') + ' data-act="pick-file" data-key="' + esc(k) + '" data-f="' + esc(f.id) + '" data-testid="file-drop-' + esc(f.id) + '" aria-label="' + esc(f.label) + '：ファイルを選択（1ファイル ' + maxMb + 'MB まで・最大 ' + maxFiles() + ' ファイル' + (full ? '。上限に達しています' : '') + '）">' + ic('upload_file') + '<div><b>ファイルを選択</b>またはここにドラッグ</div><small>1ファイル ' + maxMb + 'MB まで・最大 ' + maxFiles() + ' ファイル</small></div>' +
         (list.length ? '<div class="flist">' + list.map(x => fileItemHtml(x, k, f.id)).join('') + '</div>' : '');
       break;
     }
@@ -1786,7 +1973,7 @@ function fileItemHtml(x, k, fid){
   const i = attIcon({name:x.name, mime:x.mime});
   const name = x.status === 'done' && x.file && x.file.url ? '<a href="' + esc(safeUrl(x.file.url)) + '" target="_blank" rel="noopener noreferrer">' + esc(x.name) + '</a>' : esc(x.name);
   return '<div class="fitem' + (x.status === 'error' ? ' err' : '') + '" data-testid="file-item" data-status="' + x.status + '">' + ic(x.status === 'error' ? 'error' : x.status === 'done' ? i[0] : 'cloud_upload', x.status === 'done' ? i[1] : '') +
-    '<div class="fname">' + name + (x.status === 'uploading' ? '<div class="lin" aria-label="アップロード中"></div>' : '') + (x.status === 'error' ? '<div style="font-size:.6875rem">' + esc(x.error || 'アップロードできませんでした') + '</div>' : '') + '</div>' +
+    '<div class="fname">' + name + (x.status === 'uploading' ? '<div class="lin" aria-label="アップロード中"></div>' : '') + (x.status === 'error' ? '<div style="font-size:.6875rem;white-space:normal">' + esc(x.error || 'アップロードできませんでした') + '</div>' : '') + (x.status === 'done' && x.shared === false ? '<div class="warn-txt" role="alert">共有設定に失敗しました：このファイルを開けない可能性があります。取り除いて、もう一度添付してください。</div>' : '') + '</div>' +
     '<span class="fsize">' + (x.status === 'uploading' ? 'アップロード中…' : fmtSize(x.size)) + '</span>' +
     '<button class="icon-btn sm sl" data-act="file-remove" data-key="' + esc(k) + '" data-f="' + esc(fid) + '" data-lid="' + esc(x.lid) + '" aria-label="' + esc(x.name) + 'を取り除く" title="取り除く"' + (x.status === 'uploading' ? ' disabled' : '') + '>' + ic('close') + '</button></div>';
 }
@@ -1819,7 +2006,7 @@ function statusCardHtml(n){
   const own = myNid();
   const filt = S.statusFilter;
   const counts = {all:tc, open:tc - dc, done:dc};
-  const chips = [['all', 'すべて'], ['open', '未対応'], ['done', '完了']].map(c => '<button class="chip sl' + (filt === c[0] ? ' on' : '') + '" data-act="status-filter" data-v="' + c[0] + '" aria-pressed="' + (filt === c[0]) + '" data-testid="status-filter-' + c[0] + '" style="height:1.875rem;font-size:.75rem">' + c[1] + ' <span class="cnt">' + counts[c[0]] + '</span></button>').join('');
+  const chips = [['all', 'すべて'], ['open', '未完了'], ['done', '完了']].map(c => '<button class="chip sl' + (filt === c[0] ? ' on' : '') + '" data-act="status-filter" data-v="' + c[0] + '" aria-pressed="' + (filt === c[0]) + '" data-testid="status-filter-' + c[0] + '" style="height:1.875rem;font-size:.75rem">' + c[1] + ' <span class="cnt">' + counts[c[0]] + '</span></button>').join('');
   const rows = ids.filter(id => { const s = stateOf(n, id); return filt === 'all' || (filt === 'done' ? s === 'done' : s !== 'done'); }).map(id => statusRowHtml(n, id, own)).join('');
   const nonTargets = nurseries().filter(x => !ids.includes(x.id));
   return '<section class="card" data-testid="status-card" id="status-card"><div class="card-head">' + ic('groups') + '<h3>各園の状況</h3>' + (n.shareResponses ? '<span class="tag sm outline">回答公開</span>' : '') + '</div>' +
@@ -1838,7 +2025,7 @@ function statusRowHtml(n, id, own){
   if (st === 'done' && r.doneAt) sub.push(doneVerb(n) + ' ' + fmtDT(r.doneAt));
   else if (r && r.updatedAt && st !== 'pending') sub.push(stateLabel(n, st) + ' ' + fmtDT(r.updatedAt));
   if (r && r.late && st === 'done') sub.push('期限後');
-  if (r && r.reviewed && st === 'done') sub.push('本部確認済');
+  if (r && r.reviewed && st === 'done') sub.push('本部確認済み');
   if (r && r.proxy && st !== 'pending') sub.push('本部が代理');
   if (st !== 'done' && isOverdue(n) && n.status === 'published') sub.push('期限切れ');
   const canExp = hasContent(r) && (r.comment || (r.answers && Object.keys(r.answers).length) || (r.files && r.files.length) || r.returnReason);
@@ -1860,7 +2047,7 @@ function adminCardHtml(n){
   let h = '<section class="card flat" data-testid="admin-card"><div class="card-head">' + ic('admin_panel_settings') + '<h3>本部メニュー</h3><span class="card-sub">園長には表示されません</span></div>';
   h += '<div class="field" style="margin-top:0"><span class="lbl">管理メモ</span>' + (n.memo ? '<div class="memo" data-testid="admin-memo">' + linkify(esc(n.memo)) + '</div>' : '<span class="help">管理メモはありません（編集画面で入力できます）。</span>') + '</div>';
   if (tracked(n) && n.status === 'published'){
-    h += '<div class="actrow start" style="margin-top:1rem"><button class="btn btn-tonal has-icon" data-act="remind" data-id="' + esc(n.id) + '" data-testid="btn-remind"' + (pend.length ? '' : ' disabled') + '>' + ic('notifications_active') + (pend.length ? '未対応の園にリマインド（' + pend.length + '園）' : 'リマインド（全園完了）') + '</button>' +
+    h += '<div class="actrow start" style="margin-top:1rem"><button class="btn btn-tonal has-icon" data-act="remind" data-id="' + esc(n.id) + '" data-testid="btn-remind"' + (pend.length ? '' : ' disabled') + '>' + ic('notifications_active') + (pend.length ? '未完了の園にリマインド（' + pend.length + '園）' : 'リマインド（全園完了）') + '</button>' +
       '<button class="btn btn-outlined has-icon" data-act="export" data-id="' + esc(n.id) + '" data-testid="btn-export"' + (S.busy.has('export:' + n.id) ? ' disabled' : '') + '>' + btnBusy('export:' + n.id, 'スプレッドシートに書き出し', 'table_view') + '</button></div>';
     h += '<div class="help" style="margin-top:.5rem">' + (n.lastRemindedAt ? '最終リマインド：' + esc(fmtDTLong(n.lastRemindedAt)) : 'まだリマインドは送っていません。') + '</div>';
   } else if (tracked(n)){
@@ -1905,7 +2092,7 @@ function responsesHtml(){
   const items = list.map(x => {
     const dc = doneCount(x), tc = targetsOf(x).length;
     const rv = x.responseType === 'submit' ? targetsOf(x).filter(id => { const r = respOf(x.id, id); return r && r.state === 'done' && !r.reviewed; }).length : 0;
-    return '<button class="resp-item sl' + (x.id === n.id ? ' sel' : '') + '" data-act="resp-pick" data-id="' + esc(x.id) + '" aria-pressed="' + (x.id === n.id) + '" data-testid="resp-item"><span class="t-title">' + esc(x.title) + '</span><span class="sub">' + ic(RT[x.responseType].icon).replace('class="ms"', 'class="ms" style="font-size:.875rem"') + '<span>' + dc + '/' + tc + '園</span><span class="bar"><i style="width:' + (tc ? dc / tc * 100 : 0) + '%"></i></span>' + (rv ? '<span class="tag sm warn">未確認 ' + rv + '</span>' : '') + (x.status === 'archived' ? '<span class="tag sm neutral">アーカイブ</span>' : '') + '</span></button>';
+    return '<button class="resp-item sl' + (x.id === n.id ? ' sel' : '') + '" data-act="resp-pick" data-id="' + esc(x.id) + '" aria-pressed="' + (x.id === n.id) + '" data-testid="resp-item"><span class="t-title">' + esc(x.title) + '</span><span class="sub">' + ic(RT[x.responseType].icon).replace('class="ms"', 'class="ms" style="font-size:.875rem"') + '<span>' + dc + '/' + tc + '園</span><span class="bar"><i style="width:' + (tc ? dc / tc * 100 : 0) + '%"></i></span>' + (rv ? '<span class="tag sm warn" title="本部の確認待ち ' + rv + '件">本部確認待ち ' + rv + '</span>' : '') + (x.status === 'archived' ? '<span class="tag sm neutral">アーカイブ</span>' : '') + '</span></button>';
   }).join('');
   return head + '<div class="resp-layout"><nav class="resp-list" aria-label="連絡を選ぶ" data-scroll="resp-list">' + items + '</nav><div style="min-width:0">' + responsesTableHtml(n) + '</div></div>';
 }
@@ -1927,12 +2114,13 @@ function responsesTableHtml(n){
     let ops = '';
     if (st === 'done' && !(r && r.reviewed)) ops += '<button class="btn btn-tonal btn-sm has-icon" data-act="review" data-v="approve" data-id="' + esc(n.id) + '" data-nid="' + esc(id) + '" data-testid="btn-approve">' + ic('verified') + '承認</button>';
     if (r && r.reviewed) ops += '<button class="btn btn-text btn-sm" data-act="review" data-v="unapprove" data-id="' + esc(n.id) + '" data-nid="' + esc(id) + '" data-testid="btn-unapprove">承認を取り消す</button>';
-    if (st === 'done' || st === 'in_progress') ops += '<button class="btn btn-text btn-sm danger" data-act="review" data-v="return" data-id="' + esc(n.id) + '" data-nid="' + esc(id) + '" data-testid="btn-return">差し戻す</button>';
+    // 差し戻しは受付中（公開中）の連絡だけ（受付終了後に差し戻すと園は再提出できない）
+    if (n.status === 'published' && (st === 'done' || st === 'in_progress')) ops += '<button class="btn btn-text btn-sm danger" data-act="review" data-v="return" data-id="' + esc(n.id) + '" data-nid="' + esc(id) + '" data-testid="btn-return">差し戻す</button>';
     const when = st === 'done' && r.doneAt ? fmtDT(r.doneAt) : r && r.updatedAt && st !== 'pending' ? fmtDT(r.updatedAt) : '';
     return '<tr' + (id === myNid() ? ' class="own"' : '') + ' data-nid="' + esc(id) + '" data-testid="resp-row"><td class="sticky-col"><div style="display:flex;align-items:center;gap:.5rem;white-space:nowrap">' + avatar(x, 'sm') + esc(x.name) + '</div></td>' +
       '<td>' + stLabelHtml(n, id, true) + (r && r.late && st === 'done' ? '<div><span class="tag sm warn" style="margin-top:.25rem">期限後</span></div>' : '') + '</td>' +
       '<td class="t-nowrap">' + esc(when) + (r && r.proxy && st !== 'pending' ? '<div class="muted" style="font-size:.6875rem">本部が代理</div>' : '') + '</td>' +
-      (n.responseType === 'submit' ? '<td class="t-nowrap">' + (r && r.reviewed ? '<span class="tag sm success">' + ic('verified', '', true) + '確認済</span>' : st === 'done' ? '<span class="muted">未確認</span>' : '') + '</td>' : '') +
+      (n.responseType === 'submit' ? '<td class="t-nowrap">' + (r && r.reviewed ? '<span class="tag sm success">' + ic('verified', '', true) + '確認済み</span>' : st === 'done' ? '<span class="muted">未確認</span>' : '') + '</td>' : '') +
       fields.map(f => '<td><div class="cell-text' + (f.type === 'textarea' ? ' long' : '') + '">' + (r && st !== 'pending' || (r && Object.keys(ans).length) ? answerText(f, ans[f.id]) : '') + '</div></td>').join('') +
       '<td><div class="cell-text long">' + (r && r.comment ? linkify(esc(r.comment)) : '') + (r && r.returnReason ? '<div class="tag sm warn" style="margin-top:.25rem;height:auto;white-space:normal;padding:.25rem .375rem">差し戻し：' + esc(r.returnReason) + '</div>' : '') + '</div></td>' +
       (n.responseType === 'submit' ? '<td>' + (extra.length ? '<div class="atts" style="margin:0">' + extra.map(a => attChip({kind:'file', name:a.name, url:a.url, mime:a.mime, size:a.size})).join('') + '</div>' : '') + '</td>' : '') +
@@ -1971,7 +2159,7 @@ function historyTableHtml(){
   const rows = list.slice(0, 300).map(l => {
     const a = ACTION_LABELS[l.action] || [l.action, 'radio_button_checked'];
     const n = noticeOf(l.noticeId), x = nurseryOf(l.nurseryId);
-    return '<tr data-testid="history-row"><td class="t-nowrap">' + esc(fmtDT(l.at)) + '</td><td><span class="log-act">' + ic(a[1]) + esc(a[0]) + '</span></td><td><div class="cell-text" style="max-width:28rem">' + esc(l.detail || '') + '</div></td><td><div class="cell-text" style="min-width:10rem">' + (n ? '<a href="#" data-act="open-in-board" data-id="' + esc(n.id) + '">' + esc(n.title) + '</a>' : l.noticeId ? '<span class="muted">（削除済み）</span>' : '') + '</div></td><td class="t-nowrap">' + (x ? avatar(x, 'sm') + ' ' + esc(x.short || x.name) : '') + '</td><td class="t-nowrap">' + esc(String(l.actor || '').replace(/@.*$/, '') || '—') + (l.role ? ' <span class="tag sm neutral">' + esc(ROLE_LABEL[l.role] ? ROLE_LABEL[l.role].replace('（管理者）', '') : l.role) + '</span>' : '') + '</td></tr>';
+    return '<tr data-testid="history-row"><td class="t-nowrap">' + esc(fmtDT(l.at)) + '</td><td><span class="log-act">' + ic(a[1]) + esc(a[0]) + '</span></td><td><div class="cell-text" style="max-width:28rem">' + esc(l.detail || '') + '</div></td><td><div class="cell-text" style="min-width:10rem">' + (n ? '<a href="#" data-act="open-in-board" data-id="' + esc(n.id) + '">' + esc(n.title) + '</a>' : l.noticeId ? '<span class="muted">（削除済み）</span>' : '') + '</div></td><td class="t-nowrap">' + (x ? avatar(x, 'sm') + ' ' + esc(x.short || x.name) : '') + '</td><td class="t-nowrap">' + (l.role === 'system' || l.actor === 'system' ? '自動送信' : esc(String(l.actor || '').replace(/@.*$/, '') || '—')) + (l.role ? ' <span class="tag sm neutral">' + esc(ROLE_LABEL[l.role] ? ROLE_LABEL[l.role].replace('（管理者）', '') : l.role) + '</span>' : '') + '</td></tr>';
   }).join('');
   return '<div class="muted" style="font-size:.75rem;margin-bottom:.5rem">' + list.length + '件' + (logs.length >= 300 ? '（最新300件まで表示）' : '') + '</div><div class="tbl-wrap" data-scroll="hist"><table class="tbl" data-testid="history-table"><thead><tr><th>日時</th><th>操作</th><th>内容</th><th>連絡</th><th>園</th><th>操作者</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
@@ -1988,6 +2176,7 @@ function initSetDraft(){
       boardTitle:st.boardTitle != null ? st.boardTitle : s.boardTitle || '',
       orgName:st.orgName != null ? st.orgName : s.orgName || '',
       portalUrl:st.portalUrl != null ? st.portalUrl : s.portalUrl || '',
+      webAppUrl:st.webAppUrl != null ? st.webAppUrl : '',
       allowNurserySelect:!!(st.allowNurserySelect != null ? st.allowNurserySelect : s.allowNurserySelect),
       categories:Array.isArray(st.categories) ? st.categories.slice() : (s.categories || []).slice(),
       notifyDefault:st.notifyDefault != null ? !!st.notifyDefault : true,
@@ -1999,7 +2188,6 @@ function initSetDraft(){
     admins:(a.admins || []).slice()
   };
   S.setBase = JSON.stringify(S.setDraft);
-  S.setNew = {admin:'', cat:''};
   S.setErr = {};
 }
 function setDirty(){ return !!S.setDraft && JSON.stringify(S.setDraft) !== S.setBase; }
@@ -2019,10 +2207,10 @@ function settingsHtml(){
     return '<div class="nrow' + (x.active ? '' : ' inactive') + '" data-testid="set-nursery" data-nid="' + esc(x.id) + '">' +
       '<div class="order-btns keep n-ord"><button class="icon-btn sl" data-act="set-move" data-i="' + i + '" data-v="-1" aria-label="上へ" title="上へ"' + (i === 0 ? ' disabled' : '') + '>' + ic('keyboard_arrow_up') + '</button><button class="icon-btn sl" data-act="set-move" data-i="' + i + '" data-v="1" aria-label="下へ" title="下へ"' + (i === d.nurseries.length - 1 ? ' disabled' : '') + '>' + ic('keyboard_arrow_down') + '</button></div>' +
       '<button class="swatch sl n-sw" data-act="set-color" data-i="' + i + '" aria-label="色を選ぶ（' + esc(p.name) + '）" title="色を選ぶ" aria-haspopup="menu">' + avatar({mark:x.mark || x.short || x.name, color:x.color}) + '</button>' +
-      '<input class="inp n-name" maxlength="40" value="' + esc(x.name) + '" data-set="n.' + i + '.name" aria-label="園名" placeholder="園名">' +
-      '<input class="inp n-short" maxlength="8" value="' + esc(x.short) + '" data-set="n.' + i + '.short" aria-label="短い名前（8文字まで）" placeholder="短い名前">' +
-      '<input class="inp n-mark" maxlength="3" value="' + esc(x.mark) + '" data-set="n.' + i + '.mark" aria-label="マーク（3文字まで）" placeholder="マーク">' +
-      '<textarea class="inp n-emails" rows="1" data-set="n.' + i + '.emails" aria-label="' + esc(x.name) + 'の園長のメールアドレス" placeholder="example@shinjinsha.jp（複数はカンマ区切り）" data-testid="set-emails">' + esc(x.emails) + '</textarea>' +
+      '<label class="n-field n-name"><span class="n-cap">園名</span><input class="inp" maxlength="40" value="' + esc(x.name) + '" data-set="n.' + i + '.name" aria-label="園名" placeholder="園名"></label>' +
+      '<label class="n-field n-short"><span class="n-cap">短い名前</span><input class="inp" maxlength="8" value="' + esc(x.short) + '" data-set="n.' + i + '.short" aria-label="短い名前（8文字まで）" placeholder="短い名前"></label>' +
+      '<label class="n-field n-mark"><span class="n-cap">マーク</span><input class="inp" maxlength="3" value="' + esc(x.mark) + '" data-set="n.' + i + '.mark" aria-label="マーク（3文字まで）" placeholder="マーク"></label>' +
+      '<label class="n-field n-emails"><span class="n-cap">園長のメールアドレス</span><textarea class="inp" rows="1" data-set="n.' + i + '.emails" aria-label="' + esc(x.name) + 'の園長のメールアドレス" placeholder="example@' + esc(orgDomain()) + '（複数はカンマ区切り）" data-testid="set-emails">' + esc(x.emails) + '</textarea></label>' +
       '<label class="keep n-act" title="有効" style="display:flex;align-items:center"><input type="checkbox" class="sw" data-set="n.' + i + '.active"' + (x.active ? ' checked' : '') + ' aria-label="' + esc(x.name) + 'を有効にする"></label>' +
       '<span class="keep n-pad"></span></div>';
   }).join('');
@@ -2033,26 +2221,27 @@ function settingsHtml(){
   const hours = Array.from({length:24}, (_, h) => '<option value="' + h + '"' + (s.remindHour === h ? ' selected' : '') + '>' + h + '時</option>').join('');
   return '<div class="full-h"><h2>設定</h2><span class="muted" style="font-size:.8125rem">変更は「変更を保存」を押すまで反映されません。</span></div>' +
     '<div class="set-grid">' +
-    '<section class="scard span2" aria-labelledby="set-n-h"><h3 id="set-n-h">' + ic('apartment') + '園の設定</h3><p class="card-sub">園長のメールアドレスを登録すると、その園長は自分の園として報告できるようになります（Google Workspace のアドレス）。</p>' +
+    '<section class="scard span2" aria-labelledby="set-n-h"><h3 id="set-n-h">' + ic('apartment') + '園の設定</h3><p class="card-sub">園長のメールアドレスを登録すると、その園長は自分の園として報告できるようになります（' + esc(orgDomain()) + ' のアドレス）。<br>園長が実際にログインする Google アカウントのアドレスを登録してください（グループや別名のアドレスではログインを判定できません）。</p>' +
       '<div class="nrow nrow-h"><span>順番</span><span>色</span><span>園名</span><span>短い名前</span><span>マーク</span><span>園長のメールアドレス</span><span>有効</span><span></span></div>' + nrows +
       (errs.nurseries ? '<div class="field"><span class="err">' + ic('error') + esc(errs.nurseries) + '</span></div>' : '') + '</section>' +
     '<section class="scard" aria-labelledby="set-a-h"><h3 id="set-a-h">' + ic('shield_person') + '管理者（本部）</h3><p class="card-sub">管理者は連絡の作成・編集、全園の回答の閲覧、設定の変更ができます。</p>' +
       '<div class="chipset">' + boot + adm + '</div>' +
-      '<div class="addrow"><input class="inp" type="email" id="set-new-admin" placeholder="メールアドレスを追加" aria-label="追加する管理者のメールアドレス" data-testid="set-admin-input"><button class="btn btn-tonal" data-act="admin-add" data-testid="set-admin-add">追加</button></div>' +
+      '<div class="addrow"><input class="inp" type="email" id="set-new-admin" placeholder="メールアドレスを追加" aria-label="追加する管理者のメールアドレス" data-testid="set-admin-input" value="' + esc(S.setNew.admin) + '"><button class="btn btn-tonal" data-act="admin-add" data-testid="set-admin-add">追加</button></div>' +
       (errs.admin ? '<div class="field" style="margin-top:.375rem"><span class="err">' + ic('error') + esc(errs.admin) + '</span></div>' : '') + '</section>' +
     '<section class="scard" aria-labelledby="set-b-h"><h3 id="set-b-h">' + ic('tune') + '動作設定</h3>' +
       sw('allowNurserySelect', '未登録のアカウントでも園を選んで報告できる', '園長のメールアドレスが未登録のときの一時的な運用に') +
       sw('notifyDefault', '公開時にメールで通知する（既定値）', '連絡の編集画面での初期設定') +
-      sw('autoRemind', '毎日リマインドメールを送る', '期限3日以内・期限切れの未対応がある園に、まとめて1通') +
+      sw('autoRemind', '毎日リマインドメールを送る', '期限3日以内・期限切れの未完了がある園に、まとめて1通') +
       '<div class="row2" style="margin-top:.5rem"><div class="field" style="margin:0"><label for="set-hour">送信時刻</label><select class="inp" id="set-hour" data-set="s.remindHour"' + (s.autoRemind ? '' : ' disabled') + '>' + hours + '</select></div>' +
-      '<div class="field" style="margin:0"><label for="set-mb">ファイルの上限（MB）</label><input class="inp" id="set-mb" type="number" min="1" max="50" value="' + esc(s.maxFileMb) + '" data-set="s.maxFileMb"></div></div></section>' +
+      '<div class="field" style="margin:0"><label for="set-mb">ファイルの上限（MB）</label><input class="inp" id="set-mb" type="number" min="1" max="' + maxMbLimit() + '" value="' + esc(s.maxFileMb) + '" data-set="s.maxFileMb"></div></div><p class="help" style="font-size:.75rem;color:var(--on-surface-variant);margin-top:.375rem">1〜' + maxMbLimit() + 'MB。大きなファイルは Google ドライブに置いて共有リンクを貼ってください。</p>' + (errs.maxFileMb ? '<div class="field" style="margin-top:.375rem"><span class="err">' + ic('error') + esc(errs.maxFileMb) + '</span></div>' : '') + '</section>' +
     '<section class="scard" aria-labelledby="set-c-h"><h3 id="set-c-h">' + ic('badge') + '表示・リンク</h3>' +
       '<div class="field"><label for="set-title">掲示板の名前</label><input class="inp" id="set-title" maxlength="40" value="' + esc(s.boardTitle) + '" data-set="s.boardTitle"></div>' +
       '<div class="field"><label for="set-org">法人名</label><input class="inp" id="set-org" maxlength="60" value="' + esc(s.orgName) + '" data-set="s.orgName"></div>' +
       '<div class="field"><label for="set-portal">園長ポータルのURL（メールに記載）</label><input class="inp" id="set-portal" type="url" value="' + esc(s.portalUrl) + '" data-set="s.portalUrl"></div></section>' +
     '<section class="scard" aria-labelledby="set-d-h"><h3 id="set-d-h">' + ic('label') + 'カテゴリ</h3><p class="card-sub">連絡の分類です。一覧ボードで絞り込みに使えます。</p><div class="chipset">' + cats + '</div>' +
-      '<div class="addrow"><input class="inp" id="set-new-cat" maxlength="30" placeholder="カテゴリを追加" aria-label="追加するカテゴリ"><button class="btn btn-tonal" data-act="cat-add">追加</button></div>' + (errs.cat ? '<div class="field" style="margin-top:.375rem"><span class="err">' + ic('error') + esc(errs.cat) + '</span></div>' : '') + '</section>' +
+      '<div class="addrow"><input class="inp" id="set-new-cat" maxlength="30" placeholder="カテゴリを追加" aria-label="追加するカテゴリ" value="' + esc(S.setNew.cat) + '"><button class="btn btn-tonal" data-act="cat-add">追加</button></div>' + (errs.cat ? '<div class="field" style="margin-top:.375rem"><span class="err">' + ic('error') + esc(errs.cat) + '</span></div>' : '') + '</section>' +
     '<section class="scard span2" aria-labelledby="set-e-h"><h3 id="set-e-h">' + ic('dns') + 'システム</h3>' +
+      '<div class="field"><label for="set-webapp">ウェブアプリのURL（…/exec）</label><input class="inp' + (errs.webAppUrl ? ' invalid' : '') + '" id="set-webapp" type="url" value="' + esc(s.webAppUrl) + '" data-set="s.webAppUrl" placeholder="https://script.google.com/a/macros/' + esc(orgDomain()) + '/s/…/exec" data-testid="set-webAppUrl"><span class="help">Apps Script の「デプロイを管理」に表示される、末尾が /exec の URL です。メールのリンク・「大きな画面で開く」・「リンクをコピー」に使います（末尾が /dev の URL は使えません）。' + (S.snap.settings && S.snap.settings.webAppUrl ? '' : '<b>未設定のため、メールに掲示板へのリンクが入りません。</b>') + '</span>' + (errs.webAppUrl ? '<span class="err">' + ic('error') + esc(errs.webAppUrl) + '</span>' : '') + '</div>' +
       '<dl class="kv" style="margin-top:.75rem">' +
       '<dt>データ</dt><dd>' + (sys.dbUrl ? '<a class="btn btn-text btn-sm has-icon" href="' + esc(safeUrl(sys.dbUrl)) + '" target="_blank" rel="noopener">' + ic('table_chart') + 'データのスプレッドシート</a>' : '—') + (sys.folderUrl ? '<a class="btn btn-text btn-sm has-icon" href="' + esc(safeUrl(sys.folderUrl)) + '" target="_blank" rel="noopener">' + ic('folder') + 'Drive フォルダ</a>' : '') + '</dd>' +
       '<dt>毎日のリマインド</dt><dd>' + (sys.triggerInstalled ? '<span class="tag sm success">' + ic('check_circle', '', true) + '動作中</span>' : '<span class="tag sm neutral">停止中</span>') + '</dd>' +
@@ -2079,7 +2268,8 @@ function openEditor(mode, src){
   const d = {
     title:mode === 'dup' ? (base.title || '') + '（コピー）' : base.title || '',
     body:base.body || '',
-    category:base.category && (cats.includes(base.category) || mode === 'edit') ? base.category : (cats[0] || ''),
+    // 新しい連絡はカテゴリを選んでもらう（先頭の「お知らせ」が黙って付くと、対応が必要な連絡まで「お知らせ」に見える）
+    category:mode === 'new' ? '' : base.category && (cats.includes(base.category) || mode === 'edit') ? base.category : '',
     importance:base.importance || 'normal',
     responseType:base.responseType || 'ack',
     fields:(base.fields || []).map(f => ({id:f.id, type:f.type, label:f.label || '', required:!!f.required, optionsText:(f.options || []).join('\n'), help:f.help || ''})),
@@ -2091,20 +2281,25 @@ function openEditor(mode, src){
     pinned:!!base.pinned,
     shareResponses:!!base.shareResponses,
     memo:base.memo || '',
-    notify:mode === 'edit' ? (base.status === 'published' ? false : s.notifyDefault !== false) : s.notifyDefault !== false
+    // 一度でも公開した連絡（公開中・受付終了・公開後に下書きへ戻したもの）は、既定では再通知しない
+    notify:mode === 'edit' ? (base.status === 'draft' && !base.publishedAt ? s.notifyDefault !== false : false) : s.notifyDefault !== false
   };
   if (mode === 'dup' && d.title.length > 120) d.title = d.title.slice(0, 120);
   S.editor = {mode, orig:mode === 'edit' ? base : null, d, base:JSON.stringify(d), errors:{}, err:'', busy:'', uploads:[], link:null};
   const dlg = $('#dlg-editor');
-  dlg.__html = null;
+  $('#ed-root').__html = null;
   renderEditor();
-  if (!dlg.open) dlg.showModal();
+  dlgShow(dlg);
   setTimeout(() => { const t = $('#ed-title'); if (t){ t.focus(); if (mode !== 'new') t.setSelectionRange(t.value.length, t.value.length); } }, 30);
 }
-function editorDirty(){ return !!S.editor && JSON.stringify(S.editor.d) !== S.editor.base; }
+function editorDirty(){
+  const E = S.editor;
+  return !!E && (JSON.stringify(E.d) !== E.base || !!(E.link && (E.link.url.trim() || E.link.name.trim())));
+}
 function renderEditor(){
   const E = S.editor; if (!E) return;
-  patch($('#dlg-editor'), editorHtml());
+  // ファイル選択の input は再描画の外（#dlg-editor 直下）に置く。選択中に作り直されると選んだファイルが届かない
+  patch($('#ed-root'), editorHtml());
 }
 function editorHtml(){
   const E = S.editor, d = E.d, er = E.errors;
@@ -2115,45 +2310,46 @@ function editorHtml(){
   const isPub = o && o.status === 'published', isArch = o && o.status === 'archived';
   const heading = E.mode === 'edit' ? '連絡を編集' : E.mode === 'dup' ? '新しい連絡（複製）' : '新しい連絡';
   const busy = !!E.busy;
-  const primaryLabel = isPub ? '更新する' : isArch ? '再公開して保存' : '公開する';
+  const primaryLabel = isPub ? '更新する' : isArch ? '保存（受付終了のまま）' : '公開する';
   const errF = k => er[k] ? '<span class="err" role="alert">' + ic('error') + esc(er[k]) + '</span>' : '';
   const hasResp = o && (S.snap.responses || []).some(r => r.noticeId === o.id && r.state && r.state !== 'pending');
   const typeChanged = o && (o.responseType !== d.responseType || JSON.stringify((o.fields || []).map(f => [f.id, f.type, (f.options || []).join('\n')])) !== JSON.stringify((d.responseType === 'submit' ? d.fields : []).map(f => [f.id, f.type, f.optionsText.split('\n').map(x => x.trim()).filter(Boolean).join('\n')])));
   let h = '<div class="ed-bar"><button class="icon-btn sl" data-act="ed-close" aria-label="閉じる" title="閉じる" data-testid="ed-close">' + ic('close') + '</button><h2 id="ed-heading">' + heading + '</h2>' +
     (o ? '<span class="tag ' + (o.status === 'draft' ? 'draft' : o.status === 'archived' ? 'neutral' : 'success') + '">' + (o.status === 'draft' ? '下書き' : o.status === 'archived' ? 'アーカイブ' : '公開中') + '</span>' : '') +
-    (!isPub ? '<button class="btn btn-text" data-act="ed-save" data-v="draft" data-testid="ed-save-draft"' + (busy ? ' disabled' : '') + '>' + (E.busy === 'draft' ? '<span class="spinner"></span>' : '') + '下書き保存</button>' : '') +
-    '<button class="btn btn-filled has-icon" data-act="ed-save" data-v="published" data-testid="ed-publish"' + (busy ? ' disabled' : '') + '>' + (E.busy === 'published' ? '<span class="spinner"></span>' : ic(isPub ? 'save' : 'send')) + primaryLabel + '</button></div>';
-  h += '<input type="file" id="ed-file-input" hidden multiple>';
+    // 受付終了（アーカイブ）の連絡は「下書き保存」を出さない（下書きにすると全園から見えなくなる）。再公開は別のボタンで明示的に
+    (isArch ? '<button class="btn btn-text" data-act="ed-save" data-v="published" data-testid="ed-republish"' + (busy ? ' disabled' : '') + '>' + (E.busy === 'published' ? '<span class="spinner"></span>' : '') + '再公開して保存</button>' :
+      !isPub ? '<button class="btn btn-text" data-act="ed-save" data-v="draft" data-testid="ed-save-draft"' + (busy ? ' disabled' : '') + '>' + (E.busy === 'draft' ? '<span class="spinner"></span>' : '') + '下書き保存</button>' : '') +
+    '<button class="btn btn-filled has-icon" data-act="ed-save" data-v="' + (isArch ? 'archived' : 'published') + '" data-testid="ed-publish"' + (busy ? ' disabled' : '') + '>' + (E.busy === (isArch ? 'archived' : 'published') ? '<span class="spinner"></span>' : ic(isPub || isArch ? 'save' : 'send')) + primaryLabel + '</button></div>';
   h += '<div class="ed-scroll" data-scroll="ed">';
-  if (E.err) h += '<div class="note error ed-err" role="alert" data-testid="ed-error">' + ic('error') + '<div>' + esc(E.err) + '</div></div>';
+  if (E.err) h += '<div class="note error ed-err" role="alert" data-testid="ed-error">' + ic('error') + '<div>' + esc(E.err) + (E.errDetail ? '<div class="err-detail">' + esc(E.errDetail) + '</div>' : '') + '</div></div>';
   if (hasResp && typeChanged) h += '<div class="note warn ed-err" data-testid="ed-warn-responses">' + ic('warning') + '<div><b>すでに園からの報告がある連絡です。</b>応答方法や提出フォームの項目を変えると、これまでの回答と合わなくなることがあります。</div></div>';
   h += '<div class="ed-grid"><div class="ed-main">';
-  h += '<div class="field"><label for="ed-title">タイトル<span class="req">*</span></label><input class="inp ed-title-inp' + (er.title ? ' invalid' : '') + '" id="ed-title" maxlength="120" value="' + esc(d.title) + '" data-ed="title" placeholder="例）避難訓練の実施報告の提出" data-testid="ed-title" autocomplete="off"><span class="counter" data-counter="ed-title">' + d.title.length + ' / 120</span>' + errF('title') + '</div>';
+  h += '<div class="field"><label for="ed-title">タイトル' + reqMark() + '</label><input class="inp ed-title-inp' + (er.title ? ' invalid' : '') + '" id="ed-title" maxlength="120" value="' + esc(d.title) + '" data-ed="title" placeholder="例）避難訓練の実施報告の提出" data-testid="ed-title" autocomplete="off"><span class="counter" data-counter="ed-title">' + d.title.length + ' / 120</span>' + errF('title') + '</div>';
   h += '<div class="field"><label for="ed-body">本文</label><textarea class="inp autogrow' + (er.body ? ' invalid' : '') + '" id="ed-body" rows="8" maxlength="5000" data-ed="body" placeholder="連絡の内容を入力してください。URL は自動でリンクになります。" data-testid="ed-body" style="min-height:10rem">' + esc(d.body) + '</textarea><span class="counter" data-counter="ed-body">' + d.body.length + ' / 5000</span>' + errF('body') + '</div>';
   // 添付
   h += '<div class="field"><span class="lbl">添付</span><div class="att-edit">' +
-    (d.attachments.length ? '<div class="atts" style="margin-top:0">' + d.attachments.map((a, i) => '<span class="ichip" data-testid="ed-attachment">' + '<span style="display:inline-flex;align-items:center;gap:.375rem">' + ic(attIcon(a)[0], attIcon(a)[1], false, 'font-size:1.125rem') + esc(a.name) + '</span><button class="icon-btn sl" data-act="ed-att-remove" data-i="' + i + '" aria-label="' + esc(a.name) + 'を削除" title="削除">' + ic('close') + '</button></span>').join('') + '</div>' : '') +
+    (d.attachments.length ? '<div class="atts" style="margin-top:0">' + d.attachments.map((a, i) => '<span class="ichip' + (a.shared === false ? ' warn' : '') + '" data-testid="ed-attachment"' + (a.shared === false ? ' title="共有設定に失敗：園長が開けない可能性があります。削除してもう一度添付してください"' : '') + '>' + '<span style="display:inline-flex;align-items:center;gap:.375rem">' + ic(a.shared === false ? 'warning' : attIcon(a)[0], a.shared === false ? '' : attIcon(a)[1], false, 'font-size:1.125rem') + esc(a.name) + '</span><button class="icon-btn sl" data-act="ed-att-remove" data-i="' + i + '" aria-label="' + esc(a.name) + 'を削除" title="削除">' + ic('close') + '</button></span>').join('') + '</div>' : '') +
     E.uploads.map(u => '<div class="fitem' + (u.status === 'error' ? ' err' : '') + '">' + ic(u.status === 'error' ? 'error' : 'cloud_upload') + '<div class="fname">' + esc(u.name) + (u.status === 'uploading' ? '<div class="lin"></div>' : '<div style="font-size:.6875rem">' + esc(u.error || '') + '</div>') + '</div>' + (u.status === 'error' ? '<button class="icon-btn sm sl" data-act="ed-upl-dismiss" data-v="' + esc(u.lid) + '" aria-label="閉じる">' + ic('close') + '</button>' : '') + '</div>').join('') +
     '<div style="display:flex;gap:.5rem;flex-wrap:wrap"><button class="btn btn-outlined btn-sm has-icon" data-act="ed-att-upload" data-testid="ed-att-upload"' + (d.attachments.length >= 10 ? ' disabled' : '') + '>' + ic('upload') + 'ファイルをアップロード</button><button class="btn btn-outlined btn-sm has-icon" data-act="ed-att-link" data-testid="ed-att-link"' + (d.attachments.length >= 10 ? ' disabled' : '') + '>' + ic('add_link') + 'リンクを追加</button></div>' +
     (E.link ? '<div class="linkform"><input class="inp" id="ed-link-name" placeholder="表示名（例：様式ダウンロード）" maxlength="200" value="' + esc(E.link.name) + '" data-ed="link.name" data-testid="ed-link-name"><input class="inp" id="ed-link-url" type="url" placeholder="https://" value="' + esc(E.link.url) + '" data-ed="link.url" data-testid="ed-link-url"><button class="btn btn-tonal btn-sm" data-act="ed-link-add" data-testid="ed-link-add">追加</button><button class="btn btn-text btn-sm" data-act="ed-link-cancel">キャンセル</button></div>' + (er.link ? errF('link') : '') : '') +
-    '</div><span class="help">ファイルは本部の Drive フォルダに保存され、法人内の人が閲覧できます（最大10件）。</span></div>';
+    '</div>' + (d.attachments.some(a => a.shared === false) ? '<span class="ed-att-warn" role="alert">' + ic('warning', '', false, 'font-size:1rem') + '共有設定に失敗：園長が開けない可能性があります。削除してもう一度添付してください。</span>' : '') + '<span class="help">ファイルは本部の Drive フォルダに保存され、法人内の人が閲覧できます（最大10件）。</span></div>';
   // 提出フォーム
   if (d.responseType === 'submit') h += formBuilderHtml(d, er);
   h += '</div>';
   // 右列：設定
   h += '<aside class="ed-side" aria-label="連絡の設定">';
-  h += '<div class="sect"><div class="sect-h">応答方法</div><div class="rtc" role="radiogroup" aria-label="応答方法">' + Object.keys(RT).map(k => '<label class="' + (d.responseType === k ? 'on' : '') + '" data-testid="ed-rt-' + k + '"><input type="radio" name="ed-rt" value="' + k + '"' + (d.responseType === k ? ' checked' : '') + ' data-ed="responseType">' + ic(RT[k].icon) + '<span><b>' + RT[k].label + '</b><small>' + RT[k].desc + '</small></span></label>').join('') + '</div></div>';
+  h += '<div class="sect"><div class="sect-h">応答方法</div><div class="rtc" role="radiogroup" aria-label="応答方法">' + Object.keys(RT).map(k => '<label class="' + (d.responseType === k ? 'on' : '') + '" data-testid="ed-rt-' + k + '"><input type="radio" name="ed-rt" value="' + k + '"' + (d.responseType === k ? ' checked' : '') + ' data-ed="responseType" data-v="' + k + '">' + ic(RT[k].icon) + '<span><b>' + RT[k].label + '</b><small>' + RT[k].desc + '</small></span></label>').join('') + '</div></div>';
   h += '<div class="sect"><div class="sect-h">期限</div><div class="row2"><input class="inp' + (er.deadline ? ' invalid' : '') + '" type="date" id="ed-deadline" value="' + esc(d.deadline) + '" data-ed="deadline" aria-label="期限の日付" data-testid="ed-deadline"><input class="inp" type="time" id="ed-deadline-time" value="' + esc(d.deadlineTime) + '" data-ed="deadlineTime" aria-label="期限の時刻（任意）" data-testid="ed-deadline-time"' + (d.deadline ? '' : ' disabled') + '></div>' +
     '<div class="help" style="margin-top:.375rem;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">' + (d.deadline ? esc(fmtDate(d.deadline)) + (d.deadlineTime ? ' ' + esc(d.deadlineTime) : ' 終日（23:59）') + 'まで <button class="btn btn-text btn-sm" data-act="ed-deadline-clear" style="height:1.75rem">期限をなしにする</button>' : '期限なし（時刻を省くと、その日の終わりまで）') + '</div>' + errF('deadline') + '</div>';
   h += '<div class="sect"><div class="sect-h">重要度</div><div class="seg" role="radiogroup" aria-label="重要度">' + Object.keys(IMP).map(k => '<button role="radio" aria-checked="' + (d.importance === k) + '" class="' + (d.importance === k ? 'on' : '') + '" data-act="ed-imp" data-v="' + k + '" data-testid="ed-imp-' + k + '">' + (d.importance === k ? ic('check') : IMP[k].icon ? ic(IMP[k].icon) : '') + IMP[k].label + '</button>').join('') + '</div></div>';
-  h += '<div class="sect"><div class="sect-h">カテゴリ</div><select class="inp" id="ed-category" data-ed="category" data-testid="ed-category">' + catOpts.map(c => '<option' + (c === d.category ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>' + errF('category') + '</div>';
+  h += '<div class="sect"><label class="sect-h" for="ed-category">カテゴリ' + reqMark() + '</label><select class="inp' + (er.category ? ' invalid' : '') + '" id="ed-category" data-ed="category" data-testid="ed-category">' + (d.category ? '' : '<option value="" selected>選択してください</option>') + catOpts.map(c => '<option' + (c === d.category ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>' + errF('category') + '</div>';
   const ns = nurseries();
   h += '<div class="sect"><label class="swrow" style="min-height:2.25rem;padding:0"><span class="txt"><b style="font-weight:500;font-size:.8125rem">対象園</b><small>' + (d.allTargets ? '全園（' + ns.length + '園）が対象です' : d.targets.filter(id => nurseryOf(id)).length + '園を選択中') + '</small></span><span style="font-size:.75rem;color:var(--on-surface-variant)">全園</span><input type="checkbox" class="sw" data-ed="allTargets"' + (d.allTargets ? ' checked' : '') + ' data-testid="ed-all-targets" aria-label="全園を対象にする"></label>' +
-    (d.allTargets ? '' : '<div class="tchips">' + ns.map(x => { const on = d.targets.includes(x.id); return '<button class="chip sl' + (on ? ' on' : '') + '" data-act="ed-target" data-nid="' + esc(x.id) + '" aria-pressed="' + on + '" data-testid="ed-target-' + esc(x.id) + '">' + avatar(x) + esc(x.short || x.name) + '</button>'; }).join('') + '</div><div style="display:flex;gap:.25rem;margin-top:.375rem"><button class="btn btn-text btn-sm" data-act="ed-target-all" data-v="1">すべて選択</button><button class="btn btn-text btn-sm" data-act="ed-target-all" data-v="0">選択を解除</button></div>') + errF('targets') + '</div>';
+    (d.allTargets ? '' : '<div class="tchips">' + ns.map(x => { const on = d.targets.includes(x.id); return '<button class="chip sl' + (on ? ' on' : '') + '" data-act="ed-target" data-nid="' + esc(x.id) + '" aria-pressed="' + on + '" data-testid="ed-target-' + esc(x.id) + '">' + avatar(x) + esc(x.short || x.name) + '</button>'; }).join('') + '</div><div style="display:flex;gap:.25rem;margin-top:.375rem"><button class="btn btn-text btn-sm" data-act="ed-target-all" data-v="1">すべて選択</button><button class="btn btn-text btn-sm" data-act="ed-target-all" data-v="0">選択を解除</button></div>') + errF('targets') + '<div class="help" style="margin-top:.375rem">本文と添付は、対象外の園を含む法人内の全員が閲覧できます。個人情報は書かないでください。</div></div>';
   h += '<div class="sect" style="padding-bottom:.25rem">' +
     '<label class="swrow"><span class="txt">一覧の上部に固定（ピン留め）</span><input type="checkbox" class="sw" data-ed="pinned"' + (d.pinned ? ' checked' : '') + ' data-testid="ed-pinned"></label>' +
     (d.responseType !== 'none' ? '<label class="swrow"><span class="txt">回答内容を全園に公開<small>オフなら回答内容は本部と各園自身だけが見られます（対応状況は常に全園に表示）</small></span><input type="checkbox" class="sw" data-ed="shareResponses"' + (d.shareResponses ? ' checked' : '') + ' data-testid="ed-share"></label>' : '') +
-    '<label class="swrow"><span class="txt">' + (isPub ? '更新をメールで再通知' : '公開時にメールで通知') + '<small>対象園の登録メールアドレスに送信します</small></span><input type="checkbox" class="sw" data-ed="notify"' + (d.notify ? ' checked' : '') + ' data-testid="ed-notify"></label></div>';
+    '<label class="swrow"><span class="txt">' + (isPub ? '更新をメールで再通知' : isArch ? '再公開をメールで通知' : o && o.publishedAt ? '公開時に更新をメールで通知' : '公開時にメールで通知') + '<small>' + (isArch ? '「再公開して保存」のときだけ、対象園に送信します' : '対象園の登録メールアドレスに送信します') + '</small></span><input type="checkbox" class="sw" data-ed="notify"' + (d.notify ? ' checked' : '') + ' data-testid="ed-notify"></label></div>';
   h += '<div class="sect"><label class="sect-h" for="ed-memo">' + ic('lock').replace('class="ms"', 'class="ms" style="font-size:1rem"') + '管理メモ（本部だけに表示）</label><textarea class="inp autogrow" id="ed-memo" rows="2" maxlength="1000" data-ed="memo" placeholder="例）未提出の園には木曜に電話で確認" data-testid="ed-memo">' + esc(d.memo) + '</textarea><span class="counter" data-counter="ed-memo">' + d.memo.length + ' / 1000</span>' + errF('memo') + '</div>';
   h += '</aside></div></div>';
   return h;
@@ -2201,7 +2397,7 @@ function validateEditor(){
   }
   return er;
 }
-function editorPayload(status){
+function editorPayload(status, over){
   const E = S.editor, d = E.d;
   const p = {
     title:d.title.trim(), body:d.body, category:d.category, importance:d.importance, responseType:d.responseType,
@@ -2212,50 +2408,98 @@ function editorPayload(status){
     pinned:!!d.pinned, shareResponses:d.responseType !== 'none' && !!d.shareResponses, memo:d.memo, status, notify:status === 'published' && !!d.notify
   };
   if (E.orig){ p.id = E.orig.id; p.version = E.orig.version; }
-  return p;
+  return Object.assign(p, over || {});
 }
 async function saveEditor(status){
   const E = S.editor; if (!E || E.busy) return;
-  if (E.uploads.some(u => u.status === 'uploading')){ E.err = 'ファイルのアップロードが終わるまでお待ちください。'; renderEditor(); return; }
+  if (E.uploads.some(u => u.status === 'uploading')){ E.err = 'ファイルのアップロードが終わるまでお待ちください。'; E.errDetail = ''; renderEditor(); return; }
   E.errors = validateEditor();
+  // 「リンクを追加」に入力したまま「公開する」を押したとき：正しい URL なら追加して保存、そうでなければ止める
+  const L = E.link;
+  if (L && (L.url.trim() || L.name.trim())){
+    const url = L.url.trim();
+    if (!/^https:\/\/[^\s]+$/.test(url)) E.errors.link = 'URL は https:// で始まる形で入力するか、「キャンセル」を押してください。';
+    else if (E.d.attachments.length >= 10) E.errors.link = '添付は10件までです。';
+    else { E.d.attachments.push({kind:'link', name:(L.name.trim() || url).slice(0, 200), url}); E.link = null; delete E.errors.link; }
+  }
   if (Object.keys(E.errors).length){
-    E.err = '入力内容を確認してください。';
+    E.err = '入力内容に不足や誤りがあります。赤く表示された項目を確認してください。'; E.errDetail = '';
     renderEditor();
-    const first = $('#dlg-editor .invalid, #dlg-editor .err');
+    const first = $('#ed-root .invalid, #ed-root .ed-main .err, #ed-root .ed-side .err');
     if (first) first.scrollIntoView({block:'center'});
     return;
   }
-  E.err = ''; E.busy = status;
+  E.err = ''; E.errDetail = ''; E.busy = status;
   renderEditor();
   S.inflight++; render();
+  const keepArchived = status === 'archived';
+  const wantMail = status === 'published' && !!E.d.notify;
   try {
-    const res = await rpc('saveNotice', editorPayload(status));
+    // 受付終了のまま保存：サーバーは archived での保存を受け付けないため、公開で保存（通知なし）→ すぐ受付終了に戻す
+    const res = await rpc('saveNotice', editorPayload(keepArchived ? 'published' : status, keepArchived ? {notify:false} : null));
+    S.mutGen++;
     const wasPub = E.orig && E.orig.status === 'published';
     S.editor = null;
     closeDialog('#dlg-editor');
     if (res && res.snapshot) applySnapshot(res.snapshot);
     const id = res && res.result && res.result.id;
+    let archFail = '';
+    if (keepArchived && id){
+      const cur = noticeOf(id);
+      try {
+        const r2 = await rpc('setNoticeStatus', {id, version:cur ? cur.version : E.orig.version + 1, status:'archived'});
+        S.mutGen++;
+        if (r2 && r2.snapshot) applySnapshot(r2.snapshot);
+      } catch (e2) { archFail = e2.message || ''; }
+    }
     if (id){
       S.selectedId = id; S.tab = 'board';
-      const f = S.filter || defaultFilter();
+      // 保存した連絡が一覧に見えるように絞り込みを合わせる（「対応待ち」ではお知らせのみ・全園完了の連絡が隠れる）
+      S.category = ''; S.q = ''; const si = $('#search'); if (si) si.value = '';
+      const st = (noticeOf(id) || {}).status;
       if (status === 'draft') S.filter = 'draft';
-      else if (f === 'draft' || f === 'archived' || f === 'done') S.filter = 'all';
-      S.category = ''; S.sheetOpen = S.layout === 'narrow';
+      else if (st === 'archived') S.filter = 'archived';
+      else if (!boardNotices().some(x => x.id === id)) S.filter = 'all';
+      S.sheetOpen = S.layout === 'narrow';
     }
-    const mailed = res && res.result && res.result.mailed;
-    snack(status === 'draft' ? '下書きを保存しました' : wasPub ? '更新しました' + (mailed ? '（' + mailed + '園にメールで通知）' : '') : '公開しました' + (mailed ? '（' + mailed + '園にメールで通知）' : ''));
+    const mailed = (res && res.result && res.result.mailed) || 0;
+    if (keepArchived){
+      if (archFail) snack('保存しましたが、受付終了に戻せませんでした（' + archFail + '）。もう一度「アーカイブ」を押してください。', {error:true});
+      else snack('保存しました（受付終了のまま）');
+    } else if (status === 'draft') snack('下書きを保存しました');
+    else {
+      const head = wasPub ? '更新しました' : E.orig && E.orig.status === 'archived' ? '再公開しました' : '公開しました';
+      const n = noticeOf(id);
+      const tc = n ? targetsOf(n).length : 0;
+      if (wantMail && !mailed) snack(head + '。ただし、メールは送られていません（園長のメールアドレスが未登録、または本日の送信上限）。「設定」タブで登録状況をご確認ください。', {error:true});
+      else if (wantMail && tc && mailed < tc){
+        const noMail = n ? targetsOf(n).filter(x => !nurseryHasMail(x)).length : 0;
+        snack(head + '（' + mailed + '園にメールで通知。' + (tc - mailed) + '園には送れませんでした' + (noMail ? '：うち' + noMail + '園はメールアドレス未登録' : '') + '）');
+      } else snack(head + (mailed ? '（' + mailed + '園にメールで通知）' : ''));
+    }
   } catch (e) {
-    if (S.editor){ S.editor.busy = ''; S.editor.err = e.message === 'NO_GAS' ? 'サーバーに接続できません。' : e.message; renderEditor(); }
+    if (S.editor){
+      S.editor.busy = '';
+      S.editor.err = e.message === 'NO_GAS' ? 'サーバーに接続できません。' : e.message;
+      // 他の人が先に更新していたとき：入力内容を控えてもらう
+      S.editor.errDetail = /先に更新しました/.test(e.message || '') ? '入力した内容を控えてから編集画面を閉じてください。' : (e.raw || '');
+      renderEditor();
+    }
     else snack(e.message, {error:true});
   } finally {
     S.inflight--; render();
   }
 }
+/** 本部の設定で、その園に園長のメールアドレスが登録されているか */
+function nurseryHasMail(id){
+  const x = ((S.snap.admin && S.snap.admin.nurseries) || []).find(y => y.id === id);
+  return !!(x && (Array.isArray(x.emails) ? x.emails.length : x.emails));
+}
 async function closeEditor(){
   if (!S.editor) { closeDialog('#dlg-editor'); return; }
   if (S.editor.busy) return;
   if (editorDirty() || S.editor.uploads.some(u => u.status === 'uploading')){
-    const ok = await confirmDialog({title:'編集内容を破棄しますか？', text:'保存されていない変更があります。閉じると入力した内容は失われます。', ok:'破棄する', cancel:'編集を続ける', danger:true, icon:'edit_off'});
+    const ok = await confirmDialog({title:'編集内容を破棄しますか？', text:'保存されていない変更があります。閉じると入力した内容は失われます。' + (S.editor && S.editor.link && (S.editor.link.url.trim() || S.editor.link.name.trim()) ? '（「リンクを追加」に入力したリンクも、まだ追加されていません）' : ''), ok:'破棄する', cancel:'編集を続ける', danger:true, icon:'edit_off'});
     if (!ok) return;
   }
   S.editor = null;
@@ -2265,7 +2509,7 @@ function edFieldPreset(kind, fields){
   const id = newFieldId(fields);
   switch (kind){
     case 'file': return {id, type:'file', label:'提出ファイル', required:true, optionsText:'', help:''};
-    case 'count': return {id, type:'number', label:'人数', required:true, optionsText:'', help:'半角数字で入力してください'};
+    case 'count': return {id, type:'number', label:'人数', required:true, optionsText:'', help:'数字で入力してください（例：12）'};
     case 'date': return {id, type:'date', label:'日付', required:true, optionsText:'', help:''};
     case 'yesno': return {id, type:'radio', label:'回答', required:true, optionsText:'はい\nいいえ', help:''};
     default: return {id, type:'text', label:'', required:false, optionsText:'', help:''};
@@ -2275,11 +2519,13 @@ function edFieldPreset(kind, fields){
 /* =====================================================================
    ダイアログ・メニュー・スナックバー
    ===================================================================== */
-function closeDialog(sel){ const d = $(sel); if (d && d.open) d.close(); }
-function anyDialogOpen(){ return $$('dialog').some(d => d.open); }
+function closeDialog(sel){ dlgClose($(sel)); }
+function anyDialogOpen(){ return $$('dialog').some(d => d.hasAttribute('open')); }
 let basicResolve = null;
 /** 確認ダイアログ（confirm の代わり） */
 function confirmDialog(o){
+  // dialog 要素がない古いブラウザでは、ブラウザ標準の確認を使う
+  if (!HAS_DIALOG){ let ok = false; try { ok = window.confirm(o.title + (o.text ? '\n\n' + o.text : '')); } catch (e) {} return Promise.resolve(!!ok); }
   return new Promise(resolve => {
     const dlg = $('#dlg-basic');
     if (basicResolve) basicResolve(false);
@@ -2288,12 +2534,24 @@ function confirmDialog(o){
       '<div class="dlg-body">' + (o.icon ? ic(o.icon, 'dlg-ic' + (o.danger ? ' danger' : '')) : '') + '<h2' + (o.icon ? ' class="center"' : '') + ' id="dlg-basic-h">' + esc(o.title) + '</h2>' + (o.html || (o.text ? '<p class="dlg-text">' + esc(o.text) + '</p>' : '')) + '</div>' +
       '<div class="dlg-actions"><button class="btn btn-text" data-dlg="cancel" data-testid="dialog-cancel">' + esc(o.cancel || 'キャンセル') + '</button><button class="btn ' + (o.danger ? 'btn-danger' : 'btn-text') + '" data-dlg="ok" data-testid="dialog-ok">' + esc(o.ok || 'OK') + '</button></div></div>';
     dlg.setAttribute('aria-labelledby', 'dlg-basic-h');
-    dlg.showModal();
+    dlgShow(dlg);
     setTimeout(() => { const b = $('[data-dlg="' + (o.danger ? 'cancel' : 'ok') + '"]', dlg); if (b) b.focus(); }, 20);
   });
 }
 /** 入力ダイアログ（prompt の代わり）。キャンセルで null */
 function promptDialog(o){
+  if (!HAS_DIALOG){
+    let v = null;
+    try {
+      if (o.readonly){ window.prompt(o.title, o.value || ''); v = true; }
+      else {
+        v = window.prompt(o.title + (o.text ? '\n\n' + o.text : ''), o.value || '');
+        if (v != null){ v = v.trim(); if (o.required && !v) v = null; }
+        if (v != null && o.check) v = {value:v, checked:o.check.checked !== false};
+      }
+    } catch (e) {}
+    return Promise.resolve(v);
+  }
   return new Promise(resolve => {
     const dlg = $('#dlg-basic');
     if (basicResolve) basicResolve(false);
@@ -2302,12 +2560,14 @@ function promptDialog(o){
       '<textarea class="inp" id="dlg-input" rows="4" maxlength="' + (o.maxlength || 500) + '" placeholder="' + esc(o.placeholder || '') + '" data-testid="dialog-input"' + (o.readonly ? ' readonly' : '') + '>' + esc(o.value || '') + '</textarea>' :
       '<input class="inp" id="dlg-input" maxlength="' + (o.maxlength || 500) + '" value="' + esc(o.value || '') + '" placeholder="' + esc(o.placeholder || '') + '" data-testid="dialog-input"' + (o.readonly ? ' readonly' : '') + '>';
     dlg.innerHTML = '<div class="dlg" role="document"><div class="dlg-body">' + (o.icon ? ic(o.icon, 'dlg-ic' + (o.danger ? ' danger' : '')) : '') + '<h2' + (o.icon ? ' class="center"' : '') + ' id="dlg-basic-h">' + esc(o.title) + '</h2>' + (o.text ? '<p class="dlg-text" style="margin-bottom:1rem">' + esc(o.text) + '</p>' : '') +
-      '<div class="field"><label for="dlg-input">' + esc(o.label || '') + (o.required ? '<span class="req">*</span>' : '') + '</label>' + input + '<span class="err" id="dlg-err" hidden></span>' + (o.maxlength && o.multiline ? '<span class="counter" id="dlg-counter">' + (o.value || '').length + ' / ' + o.maxlength + '</span>' : '') + '</div></div>' +
+      '<div class="field"><label for="dlg-input">' + esc(o.label || '') + (o.required ? reqMark() : '') + '</label>' + input + '<span class="err" id="dlg-err" hidden></span>' + (o.maxlength && o.multiline ? '<span class="counter" id="dlg-counter">' + (o.value || '').length + ' / ' + o.maxlength + '</span>' : '') + '</div>' +
+      (o.check ? '<label class="dlg-check"><input type="checkbox" id="dlg-check"' + (o.check.checked !== false ? ' checked' : '') + ' data-testid="dialog-check">' + esc(o.check.label) + '</label>' : '') + '</div>' +
       '<div class="dlg-actions">' + (o.readonly ? '' : '<button class="btn btn-text" data-dlg="cancel" data-testid="dialog-cancel">' + esc(o.cancel || 'キャンセル') + '</button>') + '<button class="btn ' + (o.danger ? 'btn-danger' : 'btn-filled') + '" data-dlg="ok" data-testid="dialog-ok">' + esc(o.ok || 'OK') + '</button></div></div>';
     dlg.__required = !!o.required;
     dlg.__readonly = !!o.readonly;
+    dlg.__check = !!o.check;
     dlg.setAttribute('aria-labelledby', 'dlg-basic-h');
-    dlg.showModal();
+    dlgShow(dlg);
     setTimeout(() => { const i = $('#dlg-input'); if (i){ i.focus(); if (o.readonly) i.select(); } }, 20);
   });
 }
@@ -2320,10 +2580,11 @@ function basicAnswer(ok){
       val = input.value.trim();
       if (dlg.__readonly) val = true;
       else if (dlg.__required && !val){ const er = $('#dlg-err'); er.hidden = false; er.innerHTML = ic('error') + '入力してください。'; input.classList.add('invalid'); input.focus(); return; }
+      else if (dlg.__check){ const c = $('#dlg-check', dlg); val = {value:val, checked:!!(c && c.checked)}; }
     } else val = false;
   }
   const r = basicResolve; basicResolve = null;
-  if (dlg.open) dlg.close();
+  dlgClose(dlg);
   if (r) r(val);
 }
 
@@ -2387,8 +2648,7 @@ let helpTab = null;
 function openHelp(tab){
   helpTab = tab || helpTab || (realAdmin() && !S.preview ? 'admin' : 'director');
   renderHelp();
-  const d = $('#dlg-help');
-  if (!d.open) d.showModal();
+  dlgShow($('#dlg-help'));
   if (S.coach){ S.coach = false; lsSet('coachDismissed', '1'); render(); }
 }
 function step(icon, title, text){ return '<li><span class="num">' + ic(icon) + '</span><div><h4>' + title + '</h4><p>' + text + '</p></div></li>'; }
@@ -2400,31 +2660,35 @@ function renderHelp(){
     '<div>' + glyph({kind:'late'}) + '期限を過ぎてから完了（オレンジの点）</div>' +
     '<div>' + glyph({kind:'prog'}) + '対応中（一時保存）</div>' +
     '<div>' + glyph({kind:'ret'}) + '差し戻し（もう一度報告が必要）</div>' +
-    '<div>' + glyph({kind:'pend'}) + '未対応</div>' +
-    '<div>' + glyph({kind:'over'}) + '未対応で期限切れ</div>' +
-    '<div>' + glyph({kind:'na'}) + '対象外の園</div></div>';
+    '<div>' + glyph({kind:'pend'}) + '未対応（未確認・未提出）</div>' +
+    '<div>' + glyph({kind:'over'}) + '未対応で期限切れ（赤い枠）</div>' +
+    '<div>' + glyph({kind:'na'}) + '対象外の園</div>' +
+    '<div><span class="cnt-pill over">!2</span>一番下の行：その園の未完了の件数（「!」は期限切れを含む）</div></div>';
+  const fsLg = lsGet('fontSize') === 'lg';
+  const fontRow = '<div class="note" style="margin-bottom:.75rem;align-items:center">' + ic('format_size') + '<div class="grow">文字が小さくて読みにくいときは、文字を大きくできます（このブラウザに記憶されます）。</div><div class="seg" role="radiogroup" aria-label="文字サイズ" style="height:2.25rem;flex:none"><button role="radio" aria-checked="' + !fsLg + '" class="' + (fsLg ? '' : 'on') + '" data-act="font-size" data-v="std" style="padding:0 .875rem">標準</button><button role="radio" aria-checked="' + fsLg + '" class="' + (fsLg ? 'on' : '') + '" data-act="font-size" data-v="lg" style="padding:0 .875rem" data-testid="font-size-lg">大きめ</button></div></div>';
   const director = '<ol class="steps">' +
-    step('grid_view', '一覧ボードで全園の状況を確認', '行が本部からの連絡、列が各園です。<b>色付きの列が自園</b>です。記号の意味は次のとおりです。' + legend) +
-    step('touch_app', '連絡をクリックすると右側に内容', '行をクリック（スマートフォンではタップ）すると、本文・添付ファイル・期限と、各園の状況が表示されます。マスをクリックすると、その園の状況へ移動します。') +
-    step('task_alt', '報告する', '連絡の種類に合わせて <b>「確認しました」</b>・<b>「完了を報告」</b>・<b>「提出する」</b> のボタンで報告します。提出物はフォームに入力し、ファイルはドラッグするか「ファイルを選択」で添付します。') +
-    step('undo', '間違えたら「取り消す」', '報告した直後に出る「元に戻す」、または報告欄の <b>「取り消す」</b> で未対応に戻せます。提出内容は「内容を修正して再提出」で直せます。') +
-    step('checklist', '「自園のやること」タブ', '自園がまだ対応していない連絡だけを、期限の近い順にまとめて表示します。差し戻しは一番上に出ます。') +
+    step('grid_view', '一覧ボードで全園の状況を確認', '行が本部からの連絡、列が各園です。<b>「自園」の印が付いた青い列</b>があなたの園です。各園の対応状況（済・未）は全園に表示されますが、コメントや提出した内容は本部と自園だけが見られます（「回答を全園に公開」と表示された連絡を除く）。記号の意味は次のとおりです。' + legend) +
+    step('touch_app', '連絡を開いて内容を見る', '行をクリック（スマートフォンではタップ）すると、本文・添付ファイル・期限と、各園の状況が表示されます。マスをクリックすると、その園の状況へ移動します。公開から3日以内の連絡には<b>「新着」</b>の印が付きます。') +
+    step('task_alt', '報告する', '連絡の種類に合わせて <b>「確認しました」</b>・<b>「完了を報告」</b>・<b>「提出する」</b> のボタンで報告します。提出物はフォームに入力し、ファイルはドラッグするか「ファイルを選択」で添付します。<b>必須</b>と書かれた項目は必ず入力してください。') +
+    step('undo', '間違えたら「取り消す」', '報告した直後に出る「元に戻す」、または「あなたの園の対応」の <b>「取り消す」</b> で報告前の状態に戻せます。提出内容は「内容を修正して再提出」で直せます。') +
+    step('checklist', '「自園のやること」タブ', '自園がまだ終えていない連絡を、期限の近い順にまとめて表示します。差し戻しは一番上に出ます。完了したものは下の「完了」にまとまります。') +
     step('alarm', '期限の色', '<b style="color:var(--error)">赤</b>＝期限切れ・今日まで、<b style="color:var(--warning)">オレンジ</b>＝明日まで・あと3日以内です。期限の時刻がない場合は、その日の終わりまでです。') +
-    step('support_agent', '困ったときは本部へ', 'ボタンが押せない、園が違って表示される、などのときは本部（事務局）にご連絡ください。園長のメールアドレスの登録が必要な場合があります。') +
+    step('switch_account', '「読み込めませんでした」と出るとき', '複数の Google アカウント（個人の Gmail など）にログインしていると、うまく動かないことがあります。いったんすべてのアカウントからログアウトして <b>shinjinsha.jp のアカウントだけ</b>でログインし直すか、Chrome のプロフィールを分けてお使いください。') +
+    step('support_agent', '困ったときは本部へ', 'ボタンが押せない、「閲覧のみ」と表示される、園が違って表示される、などのときは本部（事務局）にご連絡ください。ログイン中のメールアドレス（右上のアカウントのメニューに表示）を、園長として登録してもらう必要がある場合があります。') +
     '</ol>';
   const admin = '<ol class="steps">' +
     step('edit_square', '連絡の作り方', '「新しい連絡」から作成します。<b>応答方法</b>を選びます：<br>・お知らせのみ … 周知だけ（報告なし）<br>・確認のみ … 「確認しました」ボタン<br>・対応して完了報告 … 対応中／完了とコメント<br>・提出・回答 … 入力フォームやファイルの提出') +
-    step('groups', '対象園と期限', '「全園」をオフにすると対象の園を選べます。期限は日付だけでも、時刻まで指定してもかまいません。下書き保存しておき、あとで公開することもできます。') +
+    step('groups', '対象園と期限', '「全園」をオフにすると対象の園を選べます。期限は日付だけでも、時刻まで指定してもかまいません。下書き保存しておき、あとで公開することもできます。<b>詳細画面の公開ボタン（↑）で公開したときは、メールは送られません。</b>メールで知らせたい場合は「編集」を開き、「公開時にメールで通知」をオンにして「公開する」を押してください。') +
     step('dynamic_form', '提出フォーム', '提出・回答では、短い文章・数値・日付・選択肢・ファイルなどの項目を自由に作れます。「よく使う」から人数・日付・はい/いいえ・ファイル提出をすぐに追加できます。') +
     step('notifications_active', 'リマインド', '連絡の詳細の「本部メニュー」から、未対応の園だけにメールでリマインドできます。メールアドレスが未登録の園には送られません。設定で毎日の自動リマインドもできます。') +
-    step('verified', '承認と差し戻し', '「各園の状況」の︙メニューや「回答・提出」タブで、提出内容を<b>承認</b>（本部確認済）したり、理由を付けて<b>差し戻し</b>たりできます。差し戻すと、その園の画面に理由が表示されます。') +
+    step('verified', '承認と差し戻し', '「各園の状況」の︙メニューや「回答・提出」タブで、提出内容を<b>承認</b>（本部確認済み）したり、理由を付けて<b>差し戻し</b>たりできます。差し戻すと、その園の画面に理由が表示され、メールでも知らせます（受付中の連絡だけ差し戻せます）。') +
     step('table_view', '書き出し', '各園の回答はスプレッドシートに書き出せます（Drive の「書き出し」フォルダに作成されます）。') +
     step('settings', '設定（園長メールの登録が必要）', '「設定」タブで、<b>各園の園長のメールアドレス</b>を登録してください。登録したアドレスでログインした園長は、自園として報告できます。管理者の追加、カテゴリ、自動リマインドもここで設定します。') +
     step('visibility', '園長の画面をプレビュー', '右上のアカウントメニューから、特定の園の園長にどう見えるかを確認できます。') +
     '</ol>';
   patch($('#dlg-help'), '<div class="dlg" style="width:auto;height:100%;max-height:none;flex:1;min-height:0"><div style="display:flex;align-items:center;gap:.5rem;padding:1rem 1rem 0 1.5rem"><h2 id="help-heading" style="flex:1;margin:0;font-size:1.375rem;font-weight:400">' + ic('help', '', false).replace('class="ms"', 'class="ms" style="color:var(--primary);margin-right:.5rem;font-size:1.5rem"') + '使い方</h2><button class="icon-btn sl" data-act="help-close" aria-label="閉じる" title="閉じる" data-testid="help-close">' + ic('close') + '</button></div>' +
     '<div class="help-tabs" role="tablist"><button class="tab sl" role="tab" aria-selected="' + (t === 'director') + '" data-act="help-tab" data-v="director" data-testid="help-tab-director">' + ic('school') + '園長の方へ</button><button class="tab sl" role="tab" aria-selected="' + (t === 'admin') + '" data-act="help-tab" data-v="admin" data-testid="help-tab-admin">' + ic('admin_panel_settings') + '本部の方へ</button></div>' +
-    '<div class="help-body" role="tabpanel" data-scroll="help">' + (t === 'admin' ? admin : director) + '</div></div>');
+    '<div class="help-body" role="tabpanel" data-scroll="help">' + fontRow + (t === 'admin' ? admin : director) + '</div></div>');
 }
 
 /* =====================================================================
@@ -2437,7 +2701,7 @@ function openRemind(n){
   S.remind = {noticeId:n.id, sel:new Set(pend.filter(hasMail)), message:'', busy:false, hasMail};
   $('#dlg-remind').__html = null;
   renderRemind();
-  $('#dlg-remind').showModal();
+  dlgShow($('#dlg-remind'));
 }
 function renderRemind(){
   const R = S.remind; if (!R) return;
@@ -2449,9 +2713,9 @@ function renderRemind(){
     return '<label class="opt"' + (mail ? '' : ' style="opacity:.6;cursor:default"') + '><input type="checkbox" data-act="remind-toggle" data-nid="' + esc(id) + '"' + (R.sel.has(id) ? ' checked' : '') + (mail ? '' : ' disabled') + '><span class="grow">' + avatar(x, 'sm') + esc(x.name) + '</span>' + stLabelHtml(n, id, true) + (mail ? '' : '<span class="tag sm error">メール未登録</span>') + '</label>';
   }).join('');
   const lr = n.lastRemindedAt ? '<p class="dlg-text" style="margin-top:.5rem">前回のリマインド：' + esc(fmtDTLong(n.lastRemindedAt)) + '</p>' : '';
-  patch($('#dlg-remind'), '<div class="dlg dlg-wide"><div class="dlg-body">' + ic('notifications_active', 'dlg-ic') + '<h2 class="center">未対応の園にリマインド</h2>' +
+  patch($('#dlg-remind'), '<div class="dlg dlg-wide"><div class="dlg-body">' + ic('notifications_active', 'dlg-ic') + '<h2 class="center" id="remind-h">未完了の園にリマインド</h2>' +
     '<p class="dlg-text">「' + esc(n.title) + '」について、選んだ園の園長にメールを送ります。</p>' + lr +
-    '<div class="dlg-list" role="group" aria-label="送信先">' + (rows || '<div class="muted" style="padding:1rem">未対応の園はありません。</div>') + '</div>' +
+    '<div class="dlg-list" role="group" aria-label="送信先">' + (rows || '<div class="muted" style="padding:1rem">未完了の園はありません。</div>') + '</div>' +
     (noMail.length ? '<div class="note warn" style="margin-top:.75rem">' + ic('warning') + '<div>' + noMail.map(id => esc(nurseryOf(id).short || nurseryOf(id).name)).join('、') + ' はメールアドレスが未登録のため送信できません。「設定」タブで登録できます。</div></div>' : '') +
     '<div class="field"><label for="remind-msg">メッセージ（任意）</label><textarea class="inp" id="remind-msg" rows="3" maxlength="500" placeholder="例）明日が期限です。ご対応をお願いします。" data-testid="remind-message">' + esc(R.message) + '</textarea></div></div>' +
     '<div class="dlg-actions"><button class="btn btn-text" data-act="remind-cancel">キャンセル</button><button class="btn btn-filled has-icon" data-act="remind-send" data-testid="remind-send"' + (R.sel.size && !R.busy ? '' : ' disabled') + '>' + (R.busy ? '<span class="spinner"></span>' : ic('send')) + (R.sel.size ? R.sel.size + '園に送信' : '送信') + '</button></div></div>');
@@ -2475,18 +2739,28 @@ function getLocationP(){
   });
 }
 function applySnapshot(snap){
-  if (!snap || !snap.user) return;
+  if (!snap || !snap.user) return false;
+  // 応答の順番は保証されない。表示中より前に作られたスナップショット（遅れて届いた読み込み）は使わない
+  const t0 = S.snap && Date.parse(S.snap.now), t1 = Date.parse(snap.now);
+  if (t0 && t1 && t1 < t0) return false;
+  mergeArchive(snap);
   S.snap = snap;
-  const t = Date.parse(snap.now);
-  S.skew = isNaN(t) ? 0 : t - Date.now();
+  S.skew = isNaN(t1) ? 0 : t1 - Date.now();
   S.loadedAt = Date.now();
+  S.loadFailedAt = 0; S.loadFails = 0;
   buildIndex();
   Object.keys(S.drafts).forEach(k => {
     const d = S.drafts[k];
-    const up = Object.values(d.files).some(a => a.some(x => x.status === 'uploading'));
-    if (!d.dirty && !up && !d.editing) delete S.drafts[k];
+    const up = draftUploading(d);
+    if (up) return;
+    // 受付が終わった・削除された・対象から外れた連絡の下書きは捨てる
+    const n = noticeOf(d.noticeId);
+    if (!n || n.status !== 'published' || !isTarget(n, d.nid)){ delete S.drafts[k]; return; }
+    if (!draftChanged(d) && !d.editing) delete S.drafts[k];
   });
   if (S.preview && (!realAdmin() || !nurseryOf(S.preview))) S.preview = null;
+  // 「園を選んで報告」で選んでいた園が選べなくなった（園長が登録された）ら選択を外す
+  if (S.pickNid && snap.user.canSelectNursery && !selectableNid(S.pickNid)){ S.pickNid = ''; lsSet('pickNid', null); }
   if (S.adminActNid && !nurseryOf(S.adminActNid)) S.adminActNid = '';
   if (S.setDraft && !setDirty()) S.setDraft = null;
   if (S.filter == null) S.filter = defaultFilter();
@@ -2495,38 +2769,95 @@ function applySnapshot(snap){
     const v = S.urlView;
     if (v && ['board', 'mine', 'responses', 'history', 'settings'].includes(v)) S.tab = v;
     const n = S.urlNotice && noticeOf(S.urlNotice);
+    // メールのリンクの連絡が見つからない（古いアーカイブ・削除済み）ときは、あとで過去の連絡から探す
+    if (S.urlNotice && !n) S.urlMissing = S.urlNotice;
+    // スマートフォンの園長は「自園のやること」から（一覧ボードは1タップで切り替えられる）
+    if (!v && !n && computeLayout() === 'narrow' && window.innerWidth < 700 && myNid() && !isAdmin()) S.tab = 'mine';
     if (n && (isAdmin() || n.status !== 'draft')){
       S.selectedId = n.id;
       S.filter = n.status === 'draft' ? 'draft' : n.status === 'archived' ? 'archived' : (S.filter === 'open' && openCount(n) === 0 ? 'all' : S.filter);
       if (S.tab !== 'board' && S.tab !== 'mine') S.tab = 'board';
       S.sheetOpen = computeLayout() === 'narrow';
     } else if (computeLayout() === 'wide'){
-      const first = boardNotices()[0];
+      // 園長は、ピン留めのお知らせではなく自園のいちばん急ぐ連絡（差し戻し → 期限切れ → 今日・明日 …）を最初に開く
+      let first = null;
+      const nid = myNid();
+      if (nid && !isAdmin()){ const g = mineGroups(); first = ['ret', 'over', 'soon', 'week', 'later', 'none'].map(k => g[k][0]).find(Boolean) || null; }
+      first = first || boardNotices()[0];
       if (first) S.selectedId = first.id;
     }
   }
   if (!tabsList().some(x => x.id === S.tab)) S.tab = 'board';
   if (S.selectedId && !selectedNotice()) S.selectedId = null;
   try { document.title = (snap.settings && snap.settings.boardTitle) || '本部掲示板'; } catch (e) {}
+  return true;
 }
 async function load(fresh, manual){
   if (manual){ if (S.busy.has('refresh')) return; S.busy.add('refresh'); }
   S.inflight++; render();
+  // 読み込み中に報告などの操作が終わったら、その操作の結果（新しい）を優先し、この読み込み結果は使わない
+  const gen = S.mutGen;
+  let first = false;
   try {
     const p = rpc('getBootstrap', fresh ? {fresh:true} : {});
     const res = await Promise.all([p, locP || Promise.resolve({})]);
     if (locP){ const loc = res[1] || {}; S.urlNotice = loc.notice || null; S.urlView = loc.view || null; locP = null; }
-    applySnapshot(res[0]);
+    first = !S.snap;
+    if (!S.snap || S.mutGen === gen) applySnapshot(res[0]);
     S.fatal = null;
     if (manual) snack('最新の状態に更新しました');
   } catch (e) {
     if (e.message === 'NO_GAS') S.fatal = {icon:'link_off', title:'この画面は単独では動きません', text:'Google Apps Script のウェブアプリとして公開した URL（または園長ポータルの埋め込み）から開いてください。', retry:false};
-    else if (!S.snap) S.fatal = {icon:'cloud_off', title:'読み込めませんでした', text:e.message || '時間をおいて、もう一度お試しください。', retry:true};
-    else snack(e.message, {error:true});
+    else if (!S.snap) S.fatal = {icon:e.kind === 'account' ? 'switch_account' : 'cloud_off', title:'読み込めませんでした', text:e.message || '時間をおいて、もう一度お試しください。', retry:true, detail:e.raw || ''};
+    else if (manual) snack(e.message, {error:true});
+    else { S.loadFailedAt = Date.now(); S.loadFails = (S.loadFails || 0) + 1; }   // 自動更新の失敗は、繰り返し通知せずバナーで知らせる
   } finally {
     S.inflight--; S.busy.delete('refresh');
     render();
   }
+  if (first && S.urlMissing) openMissingNotice(S.urlMissing);
+}
+/** メールのリンクの連絡がスナップショットにないとき：古いアーカイブを読み込んで探す */
+async function openMissingNotice(id){
+  S.urlMissing = null;
+  for (let i = 0; i < 10 && !noticeOf(id) && archiveHidden() > 0; i++){
+    const r = await loadArchive(200);
+    if (!r) break;
+  }
+  const n = noticeOf(id);
+  if (n && (isAdmin() || n.status !== 'draft')){
+    S.filter = n.status === 'archived' ? 'archived' : 'all';
+    S.tab = 'board';
+    selectNotice(n.id, {});
+  } else snack('リンクの連絡が見つかりませんでした。削除されたか、まだ公開されていない可能性があります。', {error:true});
+}
+/** 古いアーカイブ（スナップショットに含まれない分）を読み込む */
+async function loadArchive(limit){
+  if (S.busy.has('archive')) return null;
+  S.busy.add('archive'); S.inflight++; render();
+  try {
+    const A = S.archive || {notices:[], responses:[], nextOffset:0, total:0};
+    const res = await rpc('getArchive', {offset:A.nextOffset || 0, limit:limit || 50});
+    const have = new Set(A.notices.map(n => n.id));
+    (res.notices || []).forEach(n => { if (!have.has(n.id)) A.notices.push(n); });
+    A.responses = A.responses.concat(res.responses || []);
+    A.total = Number(res.total) || 0;
+    A.nextOffset = res.nextOffset == null ? null : res.nextOffset;
+    S.archive = A;
+    if (S.snap){ mergeArchive(S.snap); buildIndex(); }
+    return res;
+  } catch (e) {
+    snack(e.message === 'NO_GAS' ? 'サーバーに接続できません。' : e.message, {error:true});
+    return null;
+  } finally {
+    S.busy.delete('archive'); S.inflight--; render();
+  }
+}
+function archiveMoreHtml(){
+  const h = archiveHidden();
+  if (h <= 0) return '';
+  const days = (S.snap.archive && S.snap.archive.days) || 180;
+  return '<div class="board-more" data-testid="archive-more"><button class="btn btn-outlined has-icon" data-act="archive-more"' + (S.busy.has('archive') ? ' disabled' : '') + '>' + btnBusy('archive', (S.archive && S.archive.notices.length ? 'さらに表示' : '過去の連絡を表示') + '（' + h + '件）', 'history') + '</button><span class="muted" style="font-size:.75rem;align-self:center;margin-left:.75rem">受付を終えて' + days + '日以上たった連絡</span></div>';
 }
 async function mutate(fn, payload, opt){
   opt = opt || {};
@@ -2535,6 +2866,7 @@ async function mutate(fn, payload, opt){
   S.inflight++; render();
   try {
     const res = payload === undefined ? await rpc(fn) : await rpc(fn, payload);
+    S.mutGen++;
     if (res && res.snapshot) applySnapshot(res.snapshot);
     return res || {};
   } catch (e) {
@@ -2554,6 +2886,8 @@ function selectNotice(id, opt){
   const changed = S.selectedId !== id;
   S.selectedId = id;
   if (changed){ S.statusFilter = 'all'; }
+  // はじめての方向けの案内は、一度自分で連絡を開いたら閉じる（縦の表示領域を空ける）
+  if (S.coach){ S.coach = false; lsSet('coachDismissed', '1'); }
   if (opt.nid){
     S.focusNid = opt.nid;
     if (isAdmin()) S.adminActNid = opt.nid;
@@ -2588,7 +2922,7 @@ function validateAnswers(n, d){
     const empty = v == null || v === '' || (Array.isArray(v) && !v.length);
     if (f.required && empty){ er[f.id] = f.type === 'file' ? 'ファイルを添付してください。' : ['select', 'radio', 'checkbox'].includes(f.type) ? '選択してください。' : '入力してください。'; return; }
     if (empty) return;
-    if (f.type === 'number' && !/^-?\d+(\.\d+)?$/.test(v)) er[f.id] = '数値で入力してください。';
+    if (f.type === 'number' && !/^-?\d+(\.\d+)?$/.test(v)) er[f.id] = '数字だけを入力してください（例：12）。「人」などの単位は不要です。';
     if (f.type === 'date' && !parseYmd(v)) er[f.id] = '日付が正しくありません。';
   });
   return er;
@@ -2603,12 +2937,19 @@ async function doRespond(n, nid, action, opt){
     d.errors = validateAnswers(n, d);
     if (Object.keys(d.errors).length){
       render();
-      snack('入力内容を確認してください（' + Object.keys(d.errors).length + '件）', {error:true});
+      snack('入力内容を確認してください：赤く表示された項目が' + Object.keys(d.errors).length + '件あります。', {error:true});
       setTimeout(() => { const el = $('#action-card .err'); if (el) el.closest('.field').scrollIntoView({block:'center', behavior:'smooth'}); }, 30);
       return;
     }
   }
-  if (d && Object.values(d.files).some(a => a.some(x => x.status === 'uploading'))){ snack('ファイルのアップロードが終わるまでお待ちください。', {error:true}); return; }
+  if (d && draftUploading(d)){ snack('ファイルのアップロードが終わるまでお待ちください。', {error:true}); return; }
+  const r0 = respOf(n.id, nid);
+  const prevSt = r0 ? r0.state || 'pending' : 'pending';
+  // 完了済みの報告を出し直すと「本部確認済み」は外れる（内容が変わるため）。黙って外さず、先に知らせる
+  if (action === 'done' && n.responseType !== 'ack' && prevSt === 'done' && r0 && r0.reviewed && !opt.confirmed){
+    const ok = await confirmDialog({title:(n.responseType === 'submit' ? '再提出' : '報告を修正') + 'しますか？', text:'この報告は本部が確認済み（承認済み）です。' + (n.responseType === 'submit' ? '再提出' : '修正') + 'すると「本部確認済み」の印が外れ、本部がもう一度確認します。最初の' + doneVerb(n) + 'の日時（期限内かどうか）は変わりません。', ok:n.responseType === 'submit' ? '再提出する' : '修正して報告する', icon:'edit_note'});
+    if (!ok) return;
+  }
   const p = {noticeId:n.id, nurseryId:nid, action};
   if (action !== 'withdraw' && n.responseType !== 'ack' && d){
     p.comment = d.comment || '';
@@ -2626,12 +2967,13 @@ async function doRespond(n, nid, action, opt){
   if (action !== 'progress') revealActionCard();
   const who = isAdmin() && !S.preview ? '（' + ((nurseryOf(nid) || {}).short || '') + 'の代理）' : '';
   if (action === 'done'){
-    const msg = (n.responseType === 'ack' ? '確認済みにしました' : n.responseType === 'task' ? '完了を報告しました' : '提出しました') + who;
-    snack(msg, {action:'元に戻す', onAction:() => { const nn = noticeOf(n.id); if (nn) doRespond(nn, nid, 'withdraw', {undo:true}); }});
+    const msg = (n.responseType === 'ack' ? '確認済みにしました' : prevSt === 'done' ? (n.responseType === 'submit' ? '再提出しました' : '報告を修正しました') : n.responseType === 'task' ? '完了を報告しました' : '提出しました') + who;
+    // 「元に戻す」は初めての報告のときだけ（修正・再提出を取り消すと、報告そのものが消えてしまう）
+    snack(msg, prevSt === 'done' ? {} : {action:'元に戻す', onAction:() => { const nn = noticeOf(n.id); if (nn) doRespond(nn, nid, 'withdraw', {undo:true}); }});
   } else if (action === 'progress'){
-    snack((n.responseType === 'submit' ? '一時保存しました（対応中）' : '対応中にしました') + who);
+    snack((n.responseType === 'submit' ? '一時保存しました（対応中）' : prevSt === 'in_progress' ? 'コメントを保存しました' : '対応中にしました') + who);
   } else {
-    snack((opt.undo ? '元に戻しました' : '取り消しました（未対応に戻しました）') + who);
+    snack((opt.undo ? '元に戻しました' : '取り消しました（' + stateLabel(n, 'pending') + 'に戻しました）') + who);
   }
 }
 /** 報告カードの上端が見えていなければ（長いフォームを提出して短くなったときなど）見える位置まで戻す */
@@ -2644,7 +2986,13 @@ function revealActionCard(){
   if (top < 0 || top > sc.clientHeight - 64) sc.scrollTo({top:Math.max(0, sc.scrollTop + top - 16), behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
 }
 async function confirmWithdraw(n, nid){
-  const ok = await confirmDialog({title:'報告を取り消しますか？', text:'「' + n.title + '」の' + stateLabel(n, 'done') + 'を取り消して、未対応に戻します。' + (n.responseType === 'submit' ? '入力した内容は下書きとして残ります。' : ''), ok:'取り消す', danger:true, icon:'undo'});
+  const ok = await confirmDialog({title:'報告を取り消しますか？', text:'「' + n.title + '」の' + {ack:'確認', task:'完了報告', submit:'提出'}[n.responseType] + 'を取り消して、「' + stateLabel(n, 'pending') + '」に戻します。' + (n.responseType === 'submit' ? '入力した内容は下書きとして残ります。' : ''), ok:'取り消す', danger:true, icon:'undo'});
+  if (ok) doRespond(n, nid, 'withdraw');
+}
+/** 本部が園の報告を取り消す（完了日時・本部確認が消えて元に戻せないため、必ず確認する） */
+async function confirmAdminWithdraw(n, nid){
+  const x = nurseryOf(nid) || {};
+  const ok = await confirmDialog({title:stateLabel(n, 'pending') + 'に戻しますか？', text:x.name + 'の「' + n.title + '」の報告を「' + stateLabel(n, 'pending') + '」に戻します。完了日時と本部確認は消え、元に戻せません。内容の修正を求める場合は「差し戻す」を使ってください。', ok:stateLabel(n, 'pending') + 'に戻す', danger:true, icon:'undo'});
   if (ok) doRespond(n, nid, 'withdraw');
 }
 
@@ -2685,7 +3033,6 @@ async function uploadResponseFiles(files, ctx){
   const items = arr.map(f => ({lid:uid(), name:f.name, size:f.size, mime:f.type, status:'uploading', raw:f}));
   items.forEach(it => { const er = checkFile(it.raw); if (er){ it.status = 'error'; it.error = er; } list.push(it); });
   delete d.errors[ctx.fid];
-  d.dirty = true;
   render();
   for (const it of items){
     if (it.status !== 'uploading') continue;
@@ -2693,6 +3040,7 @@ async function uploadResponseFiles(files, ctx){
       const data = await readB64(it.raw);
       const res = await rpc('uploadFile', {purpose:'response', noticeId:n.id, nurseryId:ctx.nid, name:it.name, mime:it.mime || 'application/octet-stream', data});
       it.file = res.file; it.status = 'done'; it.name = res.file.name || it.name; it.size = res.file.size || it.size;
+      if (res.shared === false) it.shared = false;
     } catch (e) {
       it.status = 'error'; it.error = e.message === 'NO_GAS' ? 'サーバーに接続できません。' : e.message;
     }
@@ -2708,6 +3056,7 @@ async function uploadAttachments(files){
     const u = {lid:uid(), name:f.name, status:'uploading'};
     const er = checkFile(f);
     if (er){ u.status = 'error'; u.error = er; E.uploads.push(u); renderEditor(); continue; }
+    if (E.d.attachments.length >= 10) break;
     E.uploads.push(u); renderEditor();
     try {
       const data = await readB64(f);
@@ -2715,7 +3064,10 @@ async function uploadAttachments(files){
       if (S.editor !== E) return;
       E.uploads = E.uploads.filter(x => x !== u);
       const fl = res.file;
-      E.d.attachments.push({kind:'file', name:fl.name, url:fl.url, mime:fl.mime, fileId:fl.fileId, size:fl.size});
+      const att = {kind:'file', name:fl.name, url:fl.url, mime:fl.mime, fileId:fl.fileId, size:fl.size};
+      // 共有設定に失敗したファイル（園長が開けないかもしれない）。印だけ付け、保存時には送らない
+      if (res.shared === false) Object.defineProperty(att, 'shared', {value:false, enumerable:false, writable:true});
+      E.d.attachments.push(att);
     } catch (e) {
       u.status = 'error'; u.error = e.message === 'NO_GAS' ? 'サーバーに接続できません。' : e.message;
     }
@@ -2740,8 +3092,10 @@ async function setStatus(n, status){
   if (status === 'published' && (f === 'draft' || f === 'archived')) S.filter = 'all';
   if (status === 'draft') S.filter = 'draft';
   S.selectedId = n.id;
+  if (status === 'published' && !boardNotices().some(x => x.id === n.id)) S.filter = 'all';
   render();
-  snack(status === 'published' ? (n.status === 'archived' ? '再公開しました' : '公開しました') : status === 'archived' ? 'アーカイブしました' : '下書きに戻しました');
+  // 詳細画面の公開ボタン（setNoticeStatus）はメールを送らない。送ったと思われないように明記する
+  snack(status === 'published' ? (n.status === 'archived' ? '再公開しました（メール通知は送っていません）' : '公開しました（メール通知は送っていません）') : status === 'archived' ? 'アーカイブしました' : '下書きに戻しました');
 }
 async function deleteNotice(n){
   const cnt = (S.snap.responses || []).filter(r => r.noticeId === n.id && r.state !== 'pending').length;
@@ -2759,19 +3113,28 @@ async function exportNotice(n){
   const url = res.result.url;
   snack('スプレッドシートに書き出しました', url ? {action:'開く', onAction:() => { window.open(url, '_blank', 'noopener'); }} : {});
 }
-async function review(n, nid, action){
-  let reason;
+async function review(n, nid, action, opt){
+  opt = opt || {};
+  let reason, notify = true;
   if (action === 'return'){
-    reason = await promptDialog({title:'差し戻しますか？', text:(nurseryOf(nid) || {}).name + 'の報告を差し戻します。理由はその園の画面に表示されます。', label:'差し戻しの理由', required:true, multiline:true, maxlength:300, ok:'差し戻す', placeholder:'例）参加人数の記入漏れがあります。', icon:'assignment_return'});
-    if (reason == null) return;
+    if (n.status !== 'published'){ snack('受付を終了した（または非公開の）連絡は差し戻せません。差し戻す場合は先に再公開してください。', {error:true}); return; }
+    const hasMail = nurseryHasMail(nid);
+    const ans = await promptDialog({title:'差し戻しますか？', text:(nurseryOf(nid) || {}).name + 'の報告を差し戻します。理由はその園の画面に表示されます。' + (hasMail ? '' : '（この園は園長のメールアドレスが未登録のため、メールでは知らせられません。急ぐ場合は電話でお知らせください）'), label:'差し戻しの理由', required:true, multiline:true, maxlength:300, ok:'差し戻す', placeholder:'例）参加人数の記入漏れがあります。', icon:'assignment_return', check:hasMail ? {label:'メールでも知らせる', checked:true} : null});
+    if (ans == null) return;
+    if (typeof ans === 'object'){ reason = ans.value; notify = !!ans.checked; } else { reason = ans; notify = hasMail; }
   }
   const p = {noticeId:n.id, nurseryId:nid, action};
   if (reason) p.reason = reason;
+  if (action === 'return') p.notify = notify;
+  // 本部が見ていた内容のまま承認・差し戻しする（その後に園が出し直していたらサーバーが止める）。スナックバーの「元に戻す」では送らない
+  const r = respOf(n.id, nid);
+  if ((action === 'approve' || action === 'return') && !opt.undo && r && typeof r.version === 'number') p.version = r.version;
   const res = await mutate('reviewResponse', p, {busy:'review:' + n.id + '|' + nid});
   if (!res) return;
   const nm = (nurseryOf(nid) || {}).short || '';
-  snack(action === 'approve' ? nm + 'を承認しました（本部確認済）' : action === 'unapprove' ? nm + 'の承認を取り消しました' : nm + 'に差し戻しました',
-    action === 'approve' ? {action:'元に戻す', onAction:() => { const nn = noticeOf(n.id); if (nn) review(nn, nid, 'unapprove'); }} : {});
+  const mailed = res.result && res.result.mailed;
+  snack(action === 'approve' ? nm + 'の報告を承認しました（本部確認済み）' : action === 'unapprove' ? nm + 'の承認を取り消しました' : nm + 'に差し戻しました' + (notify ? (mailed ? '（メールで知らせました）' : '（メールは送れませんでした）') : '（メールは送っていません）'),
+    action === 'approve' ? {action:'元に戻す', onAction:() => { const nn = noticeOf(n.id); if (nn) review(nn, nid, 'unapprove', {undo:true}); }} : {});
 }
 async function sendRemind(){
   const R = S.remind; if (!R || R.busy) return;
@@ -2784,10 +3147,12 @@ async function sendRemind(){
   if (!res){ renderRemind(); return; }
   S.remind = null; closeDialog('#dlg-remind');
   const sent = (res.result && res.result.sent) || [], sk = (res.result && res.result.skipped) || [];
-  snack(sent.length + '園にリマインドを送信しました' + (sk.length ? '（' + sk.length + '園は送信できませんでした）' : ''));
+  snack(sent.length + '園にリマインドを送信しました' + (sk.length ? '（' + sk.length + '園は送信できませんでした。本日の送信上限に達したか、送信に失敗しました。時間をおいてお試しください）' : ''), sk.length ? {timeout:12000} : {});
 }
+/** 本番のウェブアプリの URL（…/exec）。わからないときは ''（リンクのボタンを出さない） */
+function appUrl(){ const u = (S.snap && S.snap.settings && S.snap.settings.webAppUrl) || ''; return /^https?:\/\//i.test(u) ? u : ''; }
 async function copyLink(n){
-  const base = (S.snap.settings && S.snap.settings.webAppUrl) || '';
+  const base = appUrl();
   const url = base ? base + (base.indexOf('?') >= 0 ? '&' : '?') + 'notice=' + encodeURIComponent(n.id) : '';
   if (!url){ snack('ウェブアプリの URL がわかりません。', {error:true}); return; }
   try {
@@ -2802,16 +3167,16 @@ function statusMenu(anchor, n, nid){
   const st = r ? r.state || 'pending' : 'pending';
   const x = nurseryOf(nid);
   const items = [{label:x.name, labelOnly:true}];
-  if (st === 'done' && !(r && r.reviewed)) items.push({label:'承認（本部確認済にする）', icon:'verified', run:() => review(n, nid, 'approve'), testid:'menu-approve'});
+  if (st === 'done' && !(r && r.reviewed)) items.push({label:'承認する（本部確認済みにする）', icon:'verified', run:() => review(n, nid, 'approve'), testid:'menu-approve'});
   if (r && r.reviewed) items.push({label:'承認を取り消す', icon:'remove_done', run:() => review(n, nid, 'unapprove'), testid:'menu-unapprove'});
-  if (st === 'done' || st === 'in_progress') items.push({label:'差し戻す…', icon:'assignment_return', run:() => review(n, nid, 'return'), testid:'menu-return'});
+  if (n.status === 'published' && (st === 'done' || st === 'in_progress')) items.push({label:'差し戻す…', icon:'assignment_return', run:() => review(n, nid, 'return'), testid:'menu-return'});
   if (n.status === 'published'){
     items.push({divider:true});
     if (st !== 'done'){
       if (n.responseType === 'submit') items.push({label:'代理で入力して提出…', icon:'support_agent', run:() => { S.adminActNid = nid; render(); const c = $('#action-card'); if (c) c.scrollIntoView({block:'start', behavior:'smooth'}); }, testid:'menu-proxy'});
       else items.push({label:'代理で' + (n.responseType === 'ack' ? '確認済み' : '完了') + 'にする', icon:'support_agent', run:() => doRespond(n, nid, 'done'), testid:'menu-proxy-done'});
     }
-    if (st !== 'pending') items.push({label:'未対応に戻す', icon:'undo', run:() => doRespond(n, nid, 'withdraw'), testid:'menu-withdraw'});
+    if (st !== 'pending') items.push({label:stateLabel(n, 'pending') + 'に戻す…', icon:'undo', run:() => confirmAdminWithdraw(n, nid), testid:'menu-withdraw'});
   }
   openMenu(anchor, items, {label:x.name + 'の操作'});
 }
@@ -2821,7 +3186,7 @@ function moreMenu(anchor, n){
   if (n.status === 'archived') items.push({label:'再公開する', icon:'unarchive', run:() => setStatus(n, 'published')});
   if (tracked(n) && n.status !== 'draft') items.push({label:'スプレッドシートに書き出し', icon:'table_view', run:() => exportNotice(n), testid:'menu-export'});
   if (tracked(n) && n.status !== 'draft') items.push({label:'回答・提出の一覧で見る', icon:'fact_check', run:() => { S.respNoticeId = n.id; S.tab = 'responses'; render(); }});
-  if (n.status !== 'draft') items.push({label:'この連絡のリンクをコピー', icon:'link', run:() => copyLink(n)});
+  if (n.status !== 'draft' && appUrl()) items.push({label:'この連絡のリンクをコピー', icon:'link', run:() => copyLink(n)});
   items.push({divider:true});
   items.push({label:'削除', icon:'delete', danger:true, run:() => deleteNotice(n), testid:'menu-delete'});
   openMenu(anchor, items, {label:'その他の操作'});
@@ -2829,17 +3194,22 @@ function moreMenu(anchor, n){
 function accountMenu(anchor){
   const u = S.snap.user;
   const my = S.preview ? nurseryOf(S.preview) : nurseryOf(u.nurseryId);
-  const items = [{head:(my ? avatar(my, 'lg') : '<span class="av lg">' + ic('person', '', true) + '</span>') + '<div style="min-width:0"><b>' + esc(userLabel()) + '</b><small>' + esc(u.email || 'ログインしていません') + '</small><small>' + esc(S.preview ? '園長の画面をプレビュー中' : ROLE_LABEL[u.role] || '') + '</small></div>'}];
+  const items = [{head:(my ? avatar(my, 'lg') : '<span class="av lg">' + ic('person', '', true) + '</span>') + '<div style="min-width:0"><b>' + esc(userLabel()) + '</b><small>' + esc(u.email || 'メールアドレスを取得できませんでした') + '</small><small>' + esc(S.preview ? '園長の画面をプレビュー中' : ROLE_LABEL[u.role] || '') + '</small></div>'}];
   if (realAdmin()){
     if (S.preview) items.push({label:'プレビューを終了', icon:'visibility_off', run:() => endPreview(), testid:'menu-preview-end'});
     items.push({label:'園長の画面をプレビュー', labelOnly:true});
     nurseries().forEach(x => items.push({label:x.name, avatar:avatar(x, 'sm'), check:S.preview === x.id, run:() => startPreview(x.id), testid:'menu-preview-' + x.id}));
     items.push({divider:true});
   } else if (u.role === 'viewer' && u.canSelectNursery){
-    items.push({label:'報告する園', labelOnly:true});
-    nurseries().forEach(x => items.push({label:x.name, avatar:avatar(x, 'sm'), check:S.pickNid === x.id, run:() => { S.pickNid = x.id; lsSet('pickNid', x.id); render(); snack(x.name + 'として報告します'); }}));
+    items.push({label:'報告する園（園長が未登録の園）', labelOnly:true});
+    selectableNurseries().forEach(x => items.push({label:x.name, avatar:avatar(x, 'sm'), check:S.pickNid === x.id, run:() => { S.pickNid = x.id; lsSet('pickNid', x.id); render(); snack(x.name + 'として報告します'); }}));
     items.push({divider:true});
   }
+  const fsLg = lsGet('fontSize') === 'lg';
+  items.push({label:'文字サイズ', labelOnly:true});
+  items.push({label:'標準', icon:'text_fields', check:!fsLg, run:() => setFontSize(false), testid:'menu-font-std'});
+  items.push({label:'大きめ', icon:'format_size', check:fsLg, run:() => setFontSize(true), testid:'menu-font-lg'});
+  items.push({divider:true});
   items.push({label:'使い方', icon:'help', run:() => openHelp()});
   items.push({label:'最新の状態に更新', icon:'refresh', run:() => load(true, true)});
   openMenu(anchor, items, {label:'アカウント'});
@@ -2852,7 +3222,10 @@ function startPreview(nid){
   render();
   snack((nurseryOf(nid) || {}).name + 'の園長画面をプレビューしています');
 }
-function endPreview(){ S.preview = null; S.filter = defaultFilter(); resetDetailScroll(); render(); }
+function endPreview(){ S.preview = null; S.filter = defaultFilter(); if (S.tab === 'mine') S.tab = 'board'; resetDetailScroll(); render(); }
+function legendMenu(anchor){
+  openMenu(anchor, [{label:'記号の意味', labelOnly:true}, {html:'<div class="legend-pop">' + legendHtml().replace('class="legend"', 'class="legend" style="flex-direction:column;align-items:flex-start;gap:.375rem"') + '</div>'}], {label:'記号の意味'});
+}
 function categoryMenu(anchor){
   const items = [{label:'すべてのカテゴリ', check:!S.category, run:() => { S.category = ''; render(); }}, {divider:true}];
   categoriesAll().forEach(c => items.push({label:c, check:S.category === c, run:() => { S.category = c; render(); }}));
@@ -2867,17 +3240,44 @@ function colorMenu(anchor, i){
 }
 
 /* ---------- 設定 ---------- */
-const EMAIL_RE = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
-function splitEmails(s){ return String(s || '').split(/[\s,、，;；]+/).map(x => x.trim().toLowerCase()).filter(Boolean); }
+/** サーバーの RE.email と同じ（ASCII のみ） */
+const EMAIL_RE = /^(?=[\x21-\x7e]+$)[^\s@,;:<>()\[\]"'\\]+@[^\s@,;:<>()\[\]"'\\]+\.[^\s@,;:<>()\[\]"'\\]+$/;
+/** サーバーの normEmail_ と同じ正規化（全角→半角・前後の空白・末尾の点・小文字） */
+function normEmail(s){ let v = String(s == null ? '' : s); try { v = v.normalize('NFKC'); } catch (e) {} return v.trim().replace(/\.+$/, '').toLowerCase(); }
+function splitEmails(s){ return String(s || '').normalize('NFKC').split(/[\s,、，;；]+/).map(normEmail).filter(Boolean); }
+function orgDomains(){ const a = S.snap && S.snap.admin && S.snap.admin.system && S.snap.admin.system.allowedEmailDomains; return Array.isArray(a) ? a : ['shinjinsha.jp']; }
+function orgDomain(){ return orgDomains()[0] || 'shinjinsha.jp'; }
+function isOrgEmail(e){ const doms = orgDomains(); if (!doms.length) return true; const d = String(e).split('@')[1] || ''; return doms.some(x => d === String(x).toLowerCase()); }
+function maxMbLimit(){ const v = S.snap && S.snap.admin && S.snap.admin.system && Number(S.snap.admin.system.maxFileMbLimit); return v > 0 ? v : 20; }
+/** 1件のメールアドレスの確認。問題がなければ '' */
+function emailProblem(e){
+  if (!EMAIL_RE.test(e)) return 'メールアドレスの形式が正しくありません。';
+  if (!isOrgEmail(e)) return orgDomains().join('・') + ' のメールアドレスを入力してください。';
+  return '';
+}
+const WEBAPP_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^\/?#]+\/|a\/[^\/?#]+\/macros\/|macros\/)s\/[A-Za-z0-9_-]+\/exec$/;
 async function saveSettings(){
   const d = S.setDraft; if (!d) return;
   S.setErr = {};
-  const bad = [];
-  d.nurseries.forEach(x => { splitEmails(x.emails).forEach(e => { if (!EMAIL_RE.test(e)) bad.push(x.short || x.name); }); if (!x.name.trim()) bad.push('（園名が空）'); });
-  if (bad.length){ S.setErr.nurseries = 'メールアドレスまたは園名を確認してください：' + Array.from(new Set(bad)).join('、'); render(); snack('入力内容を確認してください', {error:true}); return; }
+  const bad = [], badDom = [];
+  d.nurseries.forEach(x => {
+    splitEmails(x.emails).forEach(e => { if (!EMAIL_RE.test(e)) bad.push(x.short || x.name); else if (!isOrgEmail(e)) badDom.push(x.short || x.name); });
+    if (!x.name.trim()) bad.push('（園名が空）');
+  });
+  if (bad.length) S.setErr.nurseries = 'メールアドレスまたは園名を確認してください：' + Array.from(new Set(bad)).join('、');
+  else if (badDom.length) S.setErr.nurseries = orgDomains().join('・') + ' のメールアドレスを入力してください：' + Array.from(new Set(badDom)).join('、');
   const s = d.settings;
+  const wu = String(s.webAppUrl || '').trim().replace(/[?#].*$/, '');
+  if (wu && !WEBAPP_RE.test(wu)) S.setErr.webAppUrl = '「https://script.google.com/…/exec」の形で入力してください（「デプロイを管理」に表示される URL。末尾が /dev の URL は使えません）。';
+  const mb = Math.round(Number(s.maxFileMb));
+  if (!(mb >= 1 && mb <= maxMbLimit())) S.setErr.maxFileMb = 'ファイルの上限は 1〜' + maxMbLimit() + 'MB の数字で入力してください。';
+  if (Object.keys(S.setErr).length){
+    render(); snack('入力内容を確認してください：赤く表示された項目があります。', {error:true});
+    const first = $('#set-root .err'); if (first) first.scrollIntoView({block:'center'});
+    return;
+  }
   const p = {
-    settings:{boardTitle:s.boardTitle.trim(), orgName:s.orgName.trim(), portalUrl:s.portalUrl.trim(), allowNurserySelect:!!s.allowNurserySelect, categories:s.categories.slice(), notifyDefault:!!s.notifyDefault, autoRemind:!!s.autoRemind, remindHour:Math.max(0, Math.min(23, Number(s.remindHour) || 0)), maxFileMb:Math.max(1, Math.min(50, Math.round(Number(s.maxFileMb)) || 10))},
+    settings:{boardTitle:s.boardTitle.trim(), orgName:s.orgName.trim(), portalUrl:s.portalUrl.trim(), webAppUrl:wu, allowNurserySelect:!!s.allowNurserySelect, categories:s.categories.slice(), notifyDefault:!!s.notifyDefault, autoRemind:!!s.autoRemind, remindHour:Math.max(0, Math.min(23, Number(s.remindHour) || 0)), maxFileMb:mb},
     nurseries:d.nurseries.map((x, i) => ({id:x.id, name:x.name.trim(), short:x.short.trim(), mark:x.mark.trim(), color:x.color, emails:splitEmails(x.emails), active:!!x.active, order:i + 1})),
     admins:d.admins.slice()
   };
@@ -2885,7 +3285,9 @@ async function saveSettings(){
   if (!res) return;
   S.setDraft = null;
   render();
-  snack('設定を保存しました');
+  const warn = res.result && res.result.warning;
+  if (warn) snack(warn, {error:true, timeout:15000});
+  else snack('設定を保存しました');
 }
 
 /* =====================================================================
@@ -2894,6 +3296,12 @@ async function saveSettings(){
 function isTyping(el){ return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable); }
 const ACT = {
   retry(){ if (APP_SHELL){ $('#app').innerHTML = APP_SHELL; } S.fatal = null; locP = getLocationP(); load(false); },
+  'unreg-dismiss'(){ S.unregDismissed = true; lsSet('unregDismissed', '1'); render(); },
+  async 'copy-email'(){ const e = S.snap && S.snap.user.email; if (!e) return; try { await navigator.clipboard.writeText(e); snack('メールアドレスをコピーしました'); } catch (x) { await promptDialog({title:'メールアドレス', text:'次のアドレスをコピーして本部にお伝えください。', label:'ログイン中のメールアドレス', value:e, readonly:true, ok:'閉じる', icon:'mail'}); } },
+  legend(t){ legendMenu(t); },
+  'font-size'(t){ setFontSize(t.dataset.v === 'lg'); },
+  'category-clear'(){ S.category = ''; render(); },
+  'archive-more'(){ loadArchive(50).then(r => { if (r){ S.filter = 'archived'; render(); } }); },
   help(){ openHelp(); },
   'help-close'(){ closeDialog('#dlg-help'); },
   'help-tab'(t){ helpTab = t.dataset.v; renderHelp(); const b = $('#dlg-help .help-body'); if (b) b.scrollTop = 0; },
@@ -2938,8 +3346,8 @@ const ACT = {
   withdraw(t){ const n = noticeOf(t.dataset.id); if (n) confirmWithdraw(n, t.dataset.nid); },
   'resp-edit'(t){ const n = noticeOf(t.dataset.id); if (!n) return; delete S.drafts[draftKey(n, t.dataset.nid)]; const d = getDraft(n, t.dataset.nid); d.editing = true; render(); },
   'resp-cancel-edit'(t){ const n = noticeOf(t.dataset.id); if (!n) return; delete S.drafts[draftKey(n, t.dataset.nid)]; render(); },
-  'pick-file'(t){ if (t.classList.contains('disabled')) return; const k = t.dataset.key; const d = S.drafts[k]; if (!d) return; pickFiles({purpose:'response', noticeId:d.noticeId, nid:d.nid, fid:t.dataset.f}, true); },
-  'file-remove'(t){ const d = S.drafts[t.dataset.key]; if (!d) return; d.files[t.dataset.f] = (d.files[t.dataset.f] || []).filter(x => x.lid !== t.dataset.lid); d.dirty = true; render(); },
+  'pick-file'(t){ if (t.classList.contains('disabled')) return; const k = t.dataset.key; const d = S.drafts[k]; if (!d) return; if (S.busy.has('resp:' + k)) return; pickFiles({purpose:'response', noticeId:d.noticeId, nid:d.nid, fid:t.dataset.f}, true); },
+  'file-remove'(t){ const d = S.drafts[t.dataset.key]; if (!d) return; if (S.busy.has('resp:' + t.dataset.key)) return; d.files[t.dataset.f] = (d.files[t.dataset.f] || []).filter(x => x.lid !== t.dataset.lid); render(); },
   'status-filter'(t){ S.statusFilter = t.dataset.v; render(); },
   'sc-toggle'(t){ const k = t.dataset.id + '|' + t.dataset.nid; if (S.expanded.has(k)) S.expanded.delete(k); else S.expanded.add(k); render(); },
   'status-menu'(t){ const n = noticeOf(t.dataset.id); if (n) statusMenu(t, n, t.dataset.nid); },
@@ -2954,12 +3362,12 @@ const ACT = {
   // 設定
   'set-move'(t){ const i = +t.dataset.i, j = i + (+t.dataset.v); const a = S.setDraft.nurseries; if (j < 0 || j >= a.length) return; const x = a[i]; a[i] = a[j]; a[j] = x; render(); },
   'set-color'(t){ colorMenu(t, +t.dataset.i); },
-  'admin-add'(){ const i = $('#set-new-admin'); const v = (i && i.value || '').trim().toLowerCase(); S.setErr = S.setErr || {}; delete S.setErr.admin; if (!v) return; if (!EMAIL_RE.test(v)){ S.setErr.admin = 'メールアドレスの形式が正しくありません。'; render(); return; } if (S.setDraft.admins.includes(v) || ((S.snap.admin && S.snap.admin.bootstrapAdmins) || []).includes(v)){ S.setErr.admin = 'すでに管理者です。'; render(); return; } S.setDraft.admins.push(v); render(); const j = $('#set-new-admin'); if (j){ j.value = ''; j.focus(); } },
+  'admin-add'(){ const i = $('#set-new-admin'); const v = normEmail(i ? i.value : S.setNew.admin); S.setNew.admin = i ? i.value : S.setNew.admin; S.setErr = S.setErr || {}; delete S.setErr.admin; if (!v){ render(); return; } const pr = emailProblem(v); if (pr){ S.setErr.admin = pr; render(); return; } if (S.setDraft.admins.includes(v) || ((S.snap.admin && S.snap.admin.bootstrapAdmins) || []).includes(v)){ S.setErr.admin = 'すでに管理者です。'; render(); return; } S.setDraft.admins.push(v); S.setNew.admin = ''; render(); updateSaveBar(); const j = $('#set-new-admin'); if (j){ j.value = ''; j.focus(); } },
   'admin-remove'(t){ S.setDraft.admins.splice(+t.dataset.i, 1); render(); },
-  'cat-add'(){ const i = $('#set-new-cat'); const v = (i && i.value || '').trim(); S.setErr = S.setErr || {}; delete S.setErr.cat; if (!v) return; if (v.length > 30){ S.setErr.cat = '30文字以内で入力してください。'; render(); return; } if (/[,、，]/.test(v)){ S.setErr.cat = 'カテゴリ名にカンマ・読点は使えません。'; render(); return; } if (S.setDraft.settings.categories.includes(v)){ S.setErr.cat = 'すでにあります。'; render(); return; } S.setDraft.settings.categories.push(v); render(); const j = $('#set-new-cat'); if (j){ j.value = ''; j.focus(); } },
+  'cat-add'(){ const i = $('#set-new-cat'); const v = (i ? i.value : S.setNew.cat).trim(); S.setNew.cat = i ? i.value : S.setNew.cat; S.setErr = S.setErr || {}; delete S.setErr.cat; if (!v){ render(); return; } if (v.length > 30){ S.setErr.cat = '30文字以内で入力してください。'; render(); return; } if (/[,、，]/.test(v)){ S.setErr.cat = 'カテゴリ名にカンマ・読点は使えません。'; render(); return; } if (S.setDraft.settings.categories.includes(v)){ S.setErr.cat = 'すでにあります。'; render(); return; } S.setDraft.settings.categories.push(v); S.setNew.cat = ''; render(); updateSaveBar(); const j = $('#set-new-cat'); if (j){ j.value = ''; j.focus(); } },
   'cat-remove'(t){ const c = S.setDraft.settings.categories; if (c.length <= 1){ snack('カテゴリは1つ以上必要です。', {error:true}); return; } c.splice(+t.dataset.i, 1); render(); },
   'settings-save'(){ saveSettings(); },
-  'settings-reset'(){ S.setDraft = null; S.setErr = {}; render(); },
+  'settings-reset'(){ S.setDraft = null; S.setErr = {}; S.setNew = {admin:'', cat:''}; render(); },
   async 'sample-load'(){ const ok = await confirmDialog({title:'サンプルデータを投入しますか？', text:'動作確認用の連絡（約12件）と各園の報告を作成します。実際の連絡がないときだけ実行できます。', ok:'投入する', icon:'dataset'}); if (!ok) return; const r = await mutate('loadSampleData', undefined, {busy:'sample'}); if (r){ S.tab = 'board'; S.filter = 'all'; S.selectedId = null; render(); snack('サンプルデータを投入しました'); } },
   async 'sample-clear'(){ const ok = await confirmDialog({title:'サンプルデータを削除しますか？', text:'サンプルとして作成した連絡と、その報告をすべて削除します。', ok:'削除する', danger:true, icon:'delete_sweep'}); if (!ok) return; const r = await mutate('clearSampleData', undefined, {busy:'sample'}); if (r) snack('サンプルデータを削除しました'); },
   // 編集
@@ -3007,7 +3415,7 @@ document.addEventListener('click', e => {
 // ダイアログの外側（背景）クリックで閉じる：ヘルプ・リマインドのみ
 ['#dlg-help', '#dlg-remind'].forEach(sel => {
   const d = $(sel);
-  d.addEventListener('click', e => { if (e.target === d){ if (sel === '#dlg-remind') S.remind = null; d.close(); } });
+  d.addEventListener('click', e => { if (e.target === d){ if (sel === '#dlg-remind') S.remind = null; dlgClose(d); } });
 });
 $('#dlg-basic').addEventListener('cancel', e => { e.preventDefault(); basicAnswer(false); });
 $('#dlg-basic').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'dlg-input' && e.target.tagName === 'INPUT' && !e.isComposing){ e.preventDefault(); basicAnswer(true); } });
@@ -3020,6 +3428,7 @@ document.addEventListener('input', e => {
   if (t.id === 'search'){ S.q = t.value; const c = $('#search-clear'); if (c) c.hidden = !S.q; scheduleRender(); return; }
   if (t.id === 'hist-q'){ S.histQ = t.value; patch($('#hist-table'), historyTableHtml()); return; }
   if (t.id === 'remind-msg'){ if (S.remind) S.remind.message = t.value; return; }
+  if (t.id === 'set-new-admin' || t.id === 'set-new-cat'){ S.setNew[t.id === 'set-new-admin' ? 'admin' : 'cat'] = t.value; return; }
   if (t.id === 'dlg-input'){ const c = $('#dlg-counter'); if (c) c.textContent = t.value.length + ' / ' + t.maxLength; const er = $('#dlg-err'); if (er && !er.hidden){ er.hidden = true; t.classList.remove('invalid'); } return; }
   if (t.dataset.draft){ onDraftInput(t); return; }
   if (t.dataset.ed){ onEditorInput(t, false); return; }
@@ -3032,7 +3441,7 @@ document.addEventListener('change', e => {
   if (t.dataset.act === 'act-nursery'){
     const v = t.value;
     if (isAdmin()) S.adminActNid = v;
-    else { S.pickNid = v; lsSet('pickNid', v); }
+    else { S.pickNid = v; lsSet('pickNid', v || null); }
     render(); return;
   }
   if (t.dataset.act === 'remind-toggle'){ const R = S.remind; if (!R) return; if (t.checked) R.sel.add(t.dataset.nid); else R.sel.delete(t.dataset.nid); renderRemind(); return; }
@@ -3053,7 +3462,6 @@ function onDraftInput(t){
     const box = t.closest('.opts');
     d.answers[f] = $$('input[type=checkbox]', box).filter(x => x.checked).map(x => x.value);
   }
-  d.dirty = true;
   if (f && d.errors[f]){
     delete d.errors[f];
     const fld = t.closest('.field');
@@ -3117,7 +3525,7 @@ document.addEventListener('keydown', e => {
     }
     if (e.key === 'Tab'){ closeMenu(false); }
   }
-  if (e.key === '/' && !isTyping(t) && !anyDialogOpen()){
+  if (e.key === '/' && !isTyping(t) && !anyDialogOpen() && !(S.layout === 'narrow' && S.sheetOpen && selectedNotice())){
     e.preventDefault();
     if (S.layout === 'narrow' && !S.searchOpen){ S.searchOpen = true; render(); }
     const i = $('#search'); if (i){ i.focus(); i.select(); }
@@ -3127,7 +3535,8 @@ document.addEventListener('keydown', e => {
     if (t.id === 'search'){ if (S.q){ S.q = ''; t.value = ''; render(); } else if (S.layout === 'narrow'){ S.searchOpen = false; render(); } t.blur(); return; }
     if (S.layout === 'narrow' && S.sheetOpen){ ACT.back(); return; }
   }
-  if (e.key === 'Enter' && !e.isComposing){
+  // Safari・iPad は変換を確定する Enter で isComposing が false になる（keyCode 229）。確定の Enter では送信しない
+  if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229){
     if (t.id === 'set-new-admin'){ e.preventDefault(); ACT['admin-add'](); return; }
     if (t.id === 'set-new-cat'){ e.preventDefault(); ACT['cat-add'](); return; }
     if (t.id === 'ed-link-url' || t.id === 'ed-link-name'){ e.preventDefault(); ACT['ed-link-add'](); return; }
@@ -3175,10 +3584,14 @@ document.addEventListener('drop', e => {
 });
 window.addEventListener('resize', () => { if (S.fatal) return; scheduleRender(); closeMenu(false); });
 window.addEventListener('beforeunload', e => { if (anyDirty() || editorDirty()){ e.preventDefault(); e.returnValue = ''; } });
-// 自動更新：表示中・入力中でないときに5分ごと
+// 自動更新：表示中・入力中でないときに5分ごと。失敗が続くときは間隔をあける（5・10・20・30分）
 function canAutoRefresh(){ return document.visibilityState === 'visible' && !S.editor && !anyDirty() && !S.inflight && !anyDialogOpen() && !S.fatal && S.snap; }
-setInterval(() => { if (canAutoRefresh() && Date.now() - S.loadedAt >= 5 * 60e3) load(false); }, 30e3);
-document.addEventListener('visibilitychange', () => { if (canAutoRefresh() && Date.now() - S.loadedAt >= 5 * 60e3) load(false); });
+function refreshDue(){
+  const wait = (S.loadFails ? Math.min(30, 5 * Math.pow(2, S.loadFails - 1)) : 5) * 60e3;
+  return Date.now() - Math.max(S.loadedAt, S.loadFailedAt || 0) >= wait;
+}
+setInterval(() => { if (canAutoRefresh() && refreshDue()) load(false); }, 30e3);
+document.addEventListener('visibilitychange', () => { if (canAutoRefresh() && refreshDue()) load(false); });
 
 /* ---------- アイコンフォントが読めないときのフォールバック ---------- */
 function checkIconFont(){
@@ -3193,6 +3606,7 @@ function checkIconFont(){
    起動
    ===================================================================== */
 injectPaletteCss();
+applyFontSize();
 APP_SHELL = $('#app').innerHTML;
 setLayout();
 render();

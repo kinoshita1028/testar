@@ -60,6 +60,13 @@ context: it shows the 16:9 matrix board idea, seed data, nursery marks).
   `Session.getActiveUser().getEmail()` returns the visitor's address, which is
   how we know who is 本部 (admin) and which 園 a director belongs to.
 * One single URL serves everyone. Role is decided server-side per request.
+* **Deploy checklist** (for the README): (1) deploy as above from the shinjinsha.jp account;
+  (2) run `setup()` once from the editor as that account (shares the data folder with in-domain admins);
+  (3) copy the deployment's `…/exec` URL into 設定 › システム › 「ウェブアプリのURL」 (ScriptApp can return a
+  `/dev` URL, which directors cannot open); (4) publish a test notice with mail and open the mail's
+  「掲示板で開く」 link while signed in as a **director** account; (5) turn 自動リマインド on from the
+  設定 tab (the trigger must belong to the deploying account); (6) confirm with the organisation whether
+  the gmail entry in `BOOTSTRAP_ADMINS` stays.
 * `doGet(e)` returns `HtmlService.createHtmlOutputFromFile('Index')`
   `.setTitle(<boardTitle>)` `.addMetaTag('viewport','width=device-width, initial-scale=1')`
   `.setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)` (needed for the
@@ -71,10 +78,18 @@ context: it shows the 16:9 matrix board idea, seed data, nursery marks).
 |------------|-----------------------------------------------------------------|-----|
 | `admin`    | email ∈ `BOOTSTRAP_ADMINS` (code constant) ∪ settings `admins`   | everything; can act **on behalf of** any nursery (代理) |
 | `director` | email listed in a nursery's `emails`                             | view all published/archived notices & all nurseries' **states**; respond for **own** nursery; see own response contents |
-| `viewer`   | anyone else (incl. empty email)                                  | view only. If setting `allowNurserySelect` is true → may respond choosing a nursery (like the original anonymous form); `canSelectNursery=true` |
+| `viewer`   | anyone else (incl. empty email)                                  | view only. If setting `allowNurserySelect` is true → may respond choosing a nursery **whose director emails are not registered** (stop-gap for unregistered nurseries; a registered nursery's report can never be written by another account); `canSelectNursery=true` |
 
-Email comparison is case-insensitive (lowercase + trim). If an email is in both
+Email comparison is case-insensitive. `normEmail_` = NFKC (full-width letters/＠/．→ ASCII) + trim +
+strip trailing dots + lowercase; `RE.email` is ASCII-only. If an email is in both
 admins and a nursery, role = `admin` and `user.nurseryId` = that nursery.
+
+**Org domain:** `ALLOWED_EMAIL_DOMAINS = ['shinjinsha.jp']` (code constant; `[]` = no restriction).
+`saveSettings` rejects nursery/admin addresses outside it (「…は shinjinsha.jp のアドレスではありません。」),
+and addresses outside it read from a hand-edited sheet are ignored (never mailed, never shared).
+`BOOTSTRAP_ADMINS` is not subject to this check, but Drive/Sheets are **never shared** with an
+out-of-domain address (the gmail entry below can still be an admin in the dev harness; confirm with the
+organisation before production whether to keep it).
 
 ```js
 const BOOTSTRAP_ADMINS = Object.freeze([
@@ -113,8 +128,18 @@ creates spreadsheet 「本部掲示板 データ」 and Drive folders
 「本部掲示板」/{「本部添付」,「提出ファイル」,「書き出し」}, moves the spreadsheet
 into the root folder, writes headers, seeds 園 and 設定, and stores the ids.
 `setup()` (run once from the editor by the deployer) does the same and also
-shares the root folder + spreadsheet with all admin emails as editors (try/catch
-each). If an admin-provided `DB_ID` exists in properties, use it.
+shares the root folder + spreadsheet with all **in-domain** admin emails as editors (try/catch
+each; out-of-domain admins are listed as 「法人外のアドレスのため共有しなかった管理者」).
+When the root folder is first created automatically, it is shared the same way with the in-domain
+`BOOTSTRAP_ADMINS`. `saveSettings` keeps this in sync: added admins get editor on root + DB,
+removed admins lose it (never the deployer or `BOOTSTRAP_ADMINS`). `exportResponses` adds the
+requesting admin as root editor if missing (so the returned URL opens).
+If an admin-provided `DB_ID` exists in properties, use it.
+
+Script property `SETUP_VERSION`: `ensureSetup_` skips `runSetup_` while it equals the code's
+`SETUP_VERSION` (bumped when the schema changes); on mismatch it runs once under the lock, re-checking
+after acquiring it. `APP_OWNER`: effective user of the web app (recorded by `getBootstrap`);
+`installDailyReminder` refuses when run by anyone else.
 
 All sheets: row 1 = header (frozen, bold), every column formatted as plain text
 (`'@'`) except booleans. Columns are located **by header name** (so admins may
@@ -135,8 +160,10 @@ createdBy, updatedAt, updatedBy, publishedAt, version, lastRemindedAt, sample`
   * `submit`= 提出・回答 — custom form fields and/or files, 「提出する」
 * `fields`: JSON array (only meaningful for `submit`), max 20:
   `{id:/^[a-z0-9_]{1,24}$/, type:'text'|'textarea'|'number'|'date'|'select'|'radio'|'checkbox'|'file', label(≤100), required:bool, options:[string≤100] (≤30, for select/radio/checkbox), help:string(≤200)}`
-* `targets`: JSON array of nurseryIds; `[]` = all active nurseries
-* `deadline` `'yyyy-MM-dd'|''`, `deadlineTime` `'HH:mm'|''` (empty time = end of day 23:59 JST)
+* `targets`: JSON array of nurseryIds; `[]` = all active nurseries **except** nurseries whose
+  `addedAt` is later than the notice's `publishedAt || createdAt` (a nursery added later does not
+  inherit past 全園 notices; listing it explicitly in `targets` still includes it)
+* `deadline` `'yyyy-MM-dd'|''`, `deadlineTime` `'HH:mm'|''` (empty time = end of day, 23:59:59.999 JST)
 * `attachments`: JSON array (≤10) `{kind:'file'|'link', name(≤200), url, mime?, fileId?, size?}`.
   `link` url must start with `https://`.
 * limits: title ≤120, body ≤5000, memo ≤1000, category ≤30 and must be in settings categories.
@@ -145,18 +172,23 @@ createdBy, updatedAt, updatedBy, publishedAt, version, lastRemindedAt, sample`
 
 ### 4.2 `報告` (responses) — one row per (noticeId, nurseryId), current state only
 `noticeId, nurseryId, state, comment, answers, files, late, reviewed, reviewedAt,
-reviewedBy, returnReason, doneAt, updatedAt, updatedBy, proxy, version, lastRequestId`
+reviewedBy, returnReason, doneAt, updatedAt, updatedBy, proxy, version, lastRequestId, submittedAt`
 
 * `state`: `pending | in_progress | done | returned` (no row ⇒ `pending`)
 * `answers`: JSON object `{fieldId: value}`; value: string (text/textarea/number/date/select/radio), string[] (checkbox), for `file` fields the answers value is the array of file objects.
 * `files`: JSON array of `{fileId, name, url, mime, size, fieldId}` (all uploaded files).
-* `late`: true if `done` happened after the deadline instant.
+* `submittedAt`: first submission (first `done`). Kept on `progress`, on re-`done` (報告を修正) and
+  on re-submission after 差し戻し; cleared only by `withdraw`. `doneAt` = last submission.
+* `late`: **derived, never trusted from the sheet**: `state==='done' && (submittedAt||doneAt) > deadline instant`
+  with the notice's *current* deadline (`lateOf_`). Deadline edits take effect immediately. The column
+  is still written for compatibility.
 * `reviewed`: 本部確認済み flag (approve). `returnReason` for 差し戻し.
 * `proxy`: true if last write was by an admin acting for the nursery.
 * comment ≤1000.
 
-### 4.3 `園` (nurseries): `id, order, name, short, mark, color, emails, active`
-`emails` = comma-separated. name ≤40, short ≤8, mark ≤3 chars.
+### 4.3 `園` (nurseries): `id, order, name, short, mark, color, emails, active, addedAt`
+`emails` = comma-separated. name ≤40, short ≤8, mark ≤3 chars. `addedAt` (ISO) is set by
+`saveSettings` only for nurseries it appends; blank = existed from the start.
 
 ### 4.4 `設定` (settings): `key, value, 説明`
 | key | default | note |
@@ -165,12 +197,13 @@ reviewedBy, returnReason, doneAt, updatedAt, updatedBy, proxy, version, lastRequ
 | `boardTitle` | `本部掲示板` | |
 | `orgName` | `社会福祉法人 真人舎` | |
 | `portalUrl` | `https://sites.google.com/shinjinsha.jp/encho/ホーム` | used in mail links |
+| `webAppUrl` | `''` | production URL `https://script.google.com/…/exec` (validated by `RE.webAppUrl`; `/dev` rejected). Used for mail links and 「大きな画面で開く」 |
 | `allowNurserySelect` | `FALSE` | let unregistered accounts report by choosing a 園 |
-| `categories` | `お知らせ,依頼,提出物,調査・アンケート,研修,安全・衛生,行事,事務` | |
+| `categories` | `周知,依頼,提出物,調査・アンケート,研修,安全・衛生,行事,事務` | |
 | `notifyDefault` | `TRUE` | editor's 「公開時にメールで通知」 default |
 | `autoRemind` | `FALSE` | daily reminder mail (installs a time trigger) |
 | `remindHour` | `8` | 0-23 JST |
-| `maxFileMb` | `10` | per uploaded file |
+| `maxFileMb` | `10` | per uploaded file, 1–20 (`MAX_FILE_MB`; base64 through google.script.run) |
 
 ### 4.5 `履歴` (log): `at, actor, role, action, noticeId, nurseryId, detail`
 Append-only. actions: `notice.create notice.update notice.publish notice.draft
@@ -180,8 +213,18 @@ sample.load sample.clear export`. `detail` ≤ 500 chars human-readable Japanese
 
 ### 4.6 Caching
 Snapshot of raw sheet rows cached in `CacheService.getScriptCache()` (chunked,
-≤90KB per key, TTL 300s). **Every write invalidates** the cache. `getBootstrap({fresh:true})`
+≤90KB per key, never splitting a surrogate pair, TTL 300s). **Every write invalidates** the cache. `getBootstrap({fresh:true})`
 bypasses it. If a chunk is missing, read sheets.
+
+**Cold archive:** an `archived` notice whose last activity (max of notice `createdAt/updatedAt/
+publishedAt/lastRemindedAt` and its responses' `updatedAt/reviewedAt`) is older than
+`ARCHIVE_DAYS = 180` days is *cold*: it and its responses are left out of the cache and of every
+snapshot (`snapshot.archive.hidden` counts them) and are served by `getArchive`. Any later activity
+(e.g. an approve) makes it hot again.
+
+Writes inside the lock reuse the row numbers of the in-lock fresh read (`STATE_.rows`, never cached)
+instead of re-reading the sheet; `withLock_` calls `SpreadsheetApp.flush()` before releasing the
+outermost lock. A JSON cell longer than 49,000 chars is rejected with a Japanese error.
 
 ## 5. Server API (public functions callable via `google.script.run`)
 
@@ -206,18 +249,23 @@ type Snapshot = {
     displayName: string         // e.g. '東江こども園' / '本部（jimu1）' / 'ゲスト'
   },
   settings: {
-    boardTitle, orgName, portalUrl, webAppUrl /* ScriptApp.getService().getUrl() */,
-    allowNurserySelect: boolean, categories: string[], maxFileMb: number, maxFiles: 5
+    boardTitle, orgName, portalUrl,
+    webAppUrl,                  // setting webAppUrl, else ScriptApp URL only if it is a …/exec URL, else ''
+                                // ('' ⇒ client hides 「大きな画面で開く」/リンクをコピー instead of href="#")
+    allowNurserySelect: boolean, categories: string[], maxFileMb: number /* ≤20 */, maxFiles: 5
   },
-  nurseries: Nursery[],         // active only, sorted by order. {id,name,short,mark,color,order}
-  notices: Notice[],            // non-admin: published + archived. admin: all statuses
+  nurseries: Nursery[],         // active only, sorted by order. {id,name,short,mark,color,order,addedAt}
+                                // + selectable:boolean (no director emails) ONLY when user.canSelectNursery
+  notices: Notice[],            // non-admin: published + archived. admin: all statuses. Cold archives excluded (§4.6)
   responses: Response[],        // all existing rows for visible notices, visibility-filtered (below)
+  archive: { hidden: number, days: 180 },   // cold archived notices not included (fetch with getArchive)
   admin?: {                     // only for admins
     admins: string[],           // settings admins (editable)
     bootstrapAdmins: string[],  // code constant (read-only in UI)
-    nurseries: (Nursery & {emails: string[], active: boolean})[],   // all, incl inactive
-    settings: { ...all settings keys, typed },
-    system: { dbUrl, folderUrl, triggerInstalled: boolean, mailQuota: number },
+    nurseries: (Nursery & {emails: string[], active: boolean, addedAt: string})[],   // all, incl inactive
+    settings: { ...all settings keys incl. webAppUrl, typed },
+    system: { dbUrl, folderUrl, triggerInstalled: boolean, mailQuota: number,
+              allowedEmailDomains: string[], maxFileMbLimit: 20 },
     logs: Log[]                 // newest first, max 300
   }
 }
@@ -225,55 +273,66 @@ type Notice = { id, status, title, body, category, importance, responseType, fie
   deadline, deadlineTime, attachments, pinned, shareResponses, createdAt, updatedAt,
   publishedAt, version, sample,
   /* admin only: */ memo?, createdBy?, updatedBy?, lastRemindedAt? }
-type Response = { noticeId, nurseryId, state, late, reviewed, doneAt, updatedAt, proxy, version,
-  /* content — only if admin || own nursery || notice.shareResponses: */
+type Response = { noticeId, nurseryId, state, late /* derived, §4.2 */, reviewed, doneAt, updatedAt, proxy, version,
+  /* content — only if admin || own nursery || (notice.shareResponses && role==='director'): */
   comment?, answers?, files?, returnReason?,
   /* admin only: */ updatedBy?, reviewedAt?, reviewedBy? }
 type Log = { at, actor, role, action, noticeId, nurseryId, detail }
 ```
 
 `returnReason` is also visible to the nursery itself (it's addressed to them).
+「回答内容を全園に公開」 (`shareResponses`) shares content with **directors** of other nurseries only;
+viewers (in-domain accounts that are not directors) never receive content. Notice body/attachments
+are visible to everyone in the domain regardless of `targets` (targets are not access control —
+the editor must say so).
 
 ### 5.2 Functions
 
 | function | who | input | returns |
 |---|---|---|---|
 | `getBootstrap(opts?)` | all | `{fresh?:boolean}` | `Snapshot` |
+| `getArchive(p?)` | all | `{offset?:int≥0, limit?:1..200 (default 50)}` | `{notices: Notice[], responses: Response[], total: number, nextOffset: number\|null}` — cold archived notices (§4.6), newest activity first, same visibility rules as the snapshot |
 | `respond(p)` | director (own), viewer if canSelectNursery, admin (any, proxy) | `{noticeId, nurseryId, action:'progress'\|'done'\|'withdraw', comment?, answers?, requestId}` | `{result:{state}, snapshot}` |
-| `uploadFile(p)` | same as respond for `purpose:'response'`; admin for `purpose:'attachment'` | `{purpose:'response'\|'attachment', noticeId?, nurseryId?, name, mime, data /*base64, no data: prefix*/}` | `{file:{fileId,name,url,mime,size}}` (no snapshot) |
+| `uploadFile(p)` | same as respond for `purpose:'response'`; admin for `purpose:'attachment'` | `{purpose:'response'\|'attachment', noticeId?, nurseryId?, name, mime, data /*base64, no data: prefix*/}` | `{file:{fileId,name,url,mime,size}, shared: boolean}` (no snapshot). `shared:false` = domain link sharing could not be set (directors may be unable to open it) |
 | `saveNotice(p)` | admin | `{id?, version?, title, body, category, importance, responseType, fields, targets, deadline, deadlineTime, attachments, pinned, shareResponses, memo, status:'draft'\|'published', notify:boolean}` | `{result:{id, mailed:number}, snapshot}` |
 | `setNoticeStatus(p)` | admin | `{id, version, status:'draft'\|'published'\|'archived'}` | `{result:{}, snapshot}` |
-| `deleteNotice(p)` | admin | `{id, version}` (also deletes its 報告 rows) | `{result:{}, snapshot}` |
-| `reviewResponse(p)` | admin | `{noticeId, nurseryId, action:'approve'\|'unapprove'\|'return', reason?}` (reason required for return, ≤300) | `{result:{}, snapshot}` |
+| `deleteNotice(p)` | admin | `{id, version}` (also deletes its 報告 rows, trashes 提出ファイル/<id>/ and 本部添付 files no other notice references) | `{result:{}, snapshot}` |
+| `reviewResponse(p)` | admin | `{noticeId, nurseryId, action:'approve'\|'unapprove'\|'return', reason?, version?, notify?}` (reason required for return, ≤300; `version` = the response version the reviewer saw — mismatch ⇒ 「…が内容を更新しました…」; `notify` default true = mail the nursery on return) | `{result:{} \| {mailed:number} (return), snapshot}`. `return` only while the notice is `published`, the response is not `pending`, and the nursery is active & targeted; approve/unapprove also on archived; `unapprove` of an unreviewed row is a no-op |
 | `sendReminder(p)` | admin | `{noticeId, nurseryIds?:string[], message?:string(≤500)}` default = targets whose state ≠ done | `{result:{sent:string[], skipped:string[]}, snapshot}` |
-| `saveSettings(p)` | admin | `{settings:{boardTitle,orgName,portalUrl,allowNurserySelect,categories,notifyDefault,autoRemind,remindHour,maxFileMb}, nurseries:[{id,name,short,mark,color,emails,active,order}], admins:string[]}` | `{result:{}, snapshot}` |
-| `exportResponses(p)` | admin | `{noticeId}` | `{result:{url}, snapshot}` — new spreadsheet in 書き出し folder: one row per target nursery: 園, 状態, 完了日時, 期限後, 本部確認, コメント, each field label…, ファイル(URLs) |
+| `saveSettings(p)` | admin | `{settings:{boardTitle,orgName,portalUrl,webAppUrl,allowNurserySelect,categories,notifyDefault,autoRemind,remindHour,maxFileMb(1..20)}, nurseries:[{id,name,short,mark,color,emails,active,order}], admins:string[]}` (emails/admins must be in `ALLOWED_EMAIL_DOMAINS`) | `{result:{} \| {warning:string}, snapshot}` — `warning` when the auto-remind trigger could not be installed |
+| `exportResponses(p)` | admin | `{noticeId}` | `{result:{url}, snapshot}` — new spreadsheet in 書き出し folder: one row per target nursery: 園, 状態, 完了日時, 期限後, 本部確認, コメント, each field label…, ファイル(URLs). Answers/files only for `done` rows (drafts/withdrawn/returned left blank); `number` fields written as numbers (numeric column format) |
 | `loadSampleData()` | admin | – (only if there are no non-sample notices; else throw) | `{result:{}, snapshot}` |
 | `clearSampleData()` | admin | – deletes notices with sample=TRUE and their responses | `{result:{}, snapshot}` |
 
 Editor-only (not for client): `doGet`, `setup`, `dailyReminder` (trigger target),
-`installDailyReminder`, `removeDailyReminder`.
+`installDailyReminder` (deployer only, see `APP_OWNER`), `removeDailyReminder`.
 
 ### 5.3 respond() rules
 * notice must exist, `status==='published'` (archived ⇒ 「この連絡は受付を終了しています。」; draft ⇒ not found), `responseType!=='none'`, nursery must be in effective targets & active.
-* director: `nurseryId` must equal own; viewer: requires `allowNurserySelect`; admin: any (sets `proxy=true`).
+* director: `nurseryId` must equal own; viewer: requires `allowNurserySelect` **and the nursery has no
+  registered emails** (else 「この園は園長のアカウントが登録されています。園長のアカウントから報告してください。」;
+  same check in `uploadFile`); admin: any (sets `proxy=true`).
 * `progress`: not allowed for `ack`. → state `in_progress`, saves comment/answers (no required check).
-* `done`: `ack` → done. `task` → done (+comment). `submit` → validate answers against fields: required fields must be non-empty; types checked; `file` field values are file objects that must have been uploaded by `uploadFile` for this notice+nursery (verify via cache token `upl_<fileId>` = `{noticeId,nurseryId}`, or already present in the existing row's files). Sets `doneAt`, `late`, clears `returnReason`, `reviewed=false`.
-* `withdraw`: state → `pending` (keeps comment/answers as a draft), `reviewed=false`.
+* `done`: `ack` → done. `task` → done (+comment). `submit` → validate answers against fields: required fields must be non-empty; types checked; `file` field values are file objects that must have been uploaded by `uploadFile` for this notice+nursery (verify via cache token `upl_<fileId>` = `{noticeId,nurseryId}`, or already present in the existing row's files, or — when the token is gone — the Drive file's description `{p:'response',n:noticeId,u:nurseryId}` and its parent folder 提出ファイル/<noticeId>). Sets `doneAt`, `submittedAt` (if empty), clears `returnReason`, `reviewed=false`.
+* `withdraw`: state → `pending` (keeps comment/answers as a draft), `reviewed=false`, clears `submittedAt` and `returnReason`.
+* Files that were in the row but are no longer in the new answers are trashed (only inside 提出ファイル/<noticeId>/).
 * Idempotency: if `requestId === lastRequestId` return current snapshot without changes.
 * Log every action.
 
 ### 5.4 uploadFile()
 * base64 decode, size ≤ `maxFileMb`, name sanitized (strip `/\\:*?"<>|`, ≤120 chars).
-* Blocks dangerous types (`.exe .bat .cmd .js .vbs .scr .msi .ps1 .sh` and `application/x-msdownload`).
+* Strips trailing dots/spaces and bidi/zero-width characters from the name first (`a.exe.` → `a.exe`).
+* Blocks dangerous types (`BLOCKED_EXT`: `.exe .bat .cmd .js .vbs .scr .msi .ps1 .sh .com .jar .wsf .hta .lnk .jse .vbe .pif .cpl .msc .reg .dll .iso .img .vhd(x) .url .appref-ms .scf .inf .msp .psm1 .gadget .application .html .htm .xhtml .svg .mht(ml) .chm .ws(c/h) .msh .settingcontent-ms`, and `BLOCKED_MIME` incl. `application/x-msdownload`, `text/html`, `image/svg+xml`).
+* Response uploads record `{p:'response', n:noticeId, u:nurseryId}` in the Drive file description.
 * response uploads saved to 提出ファイル/<noticeId>/ as `<short>_<yyyyMMdd-HHmm>_<name>`; attachments to 本部添付/.
-* `file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW)` in try/catch (ignore failure).
+* `file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW)`; on failure retry once, `console.error`, and return `shared:false`.
 * put cache token `upl_<fileId>` (6h).
 
 ### 5.5 Mail
-* `saveNotice` with `notify:true` and resulting status `published`: send one mail per target nursery that has emails (to: all its emails). Subject `【本部掲示板】` + (`【至急】` if urgent) + title. Plain body + simple htmlBody: title, 期限, response type label, first 300 chars of body, link = `webAppUrl + '?notice=' + id` and portalUrl. Returns `mailed` count.
-* `sendReminder`: similar, subject `【本部掲示板・リマインド】title`, includes optional message; updates `lastRemindedAt`.
-* `dailyReminder()`: if `autoRemind`, for each nursery with emails: list its not-done items of published notices whose deadline is within 3 days or overdue; one digest mail; skip if empty.
+* `saveNotice` with `notify:true` and resulting status `published`: send one mail per target nursery that has emails (to: all its emails). Kind `publish` for a never-published notice: subject `【本部掲示板】` + (`【至急】` if urgent) + title, lead 「本部から新しい連絡が届きました。…」. Kind `update` when the notice was published before (`publishedAt` set — edits and re-publishing an archive): subject `【本部掲示板・更新】` + (`【至急】`) + title, lead 「以下の連絡の内容が更新されました（期限など）。…」, plus 「※すでに報告済みの園は、内容に変更がなければ…不要です。」 for nurseries already done. Plain body + simple htmlBody: `■ 連絡：title`, 期限 (「なし」 when none), `■ お願いしたいこと：` (none: ご対応は不要です（お知らせのみ） / ack: …「確認しました」ボタンを押してください / task: …「完了を報告」ボタンを押してください / submit: …「提出する」ボタンを押してください), body as `■ 内容：` (or first 300 chars + 「（続きは掲示板でご覧ください）」), link = `webAppUrl + '?notice=' + id` (only if webAppUrl, §5.1) and portalUrl. Returns `mailed` count; the send result is appended to 履歴.
+* `sendReminder`: similar, subject `【本部掲示板・リマインド】title`, includes optional message; updates `lastRemindedAt`. The same (notice, nurseries) reminder within 60 s is refused (「このリマインドは送信したばかりです…」); if the lock is busy *after* sending, bookkeeping is skipped and the call still succeeds (same for the 履歴 line of `exportResponses`).
+* `reviewResponse` return (notify≠false): one mail, subject `【本部掲示板・差し戻し】title`, with 「差し戻しの理由」 block and link; outcome recorded in the 履歴 detail.
+* `dailyReminder()`: if `autoRemind`, for each nursery: list its `returned` items of published notices (any deadline, first, tagged 【差し戻し】) and its other not-done items whose deadline is within 3 days or overdue (【期限切れ】); one digest mail, subject `【本部掲示板】未完了の連絡のお知らせ（N件・差し戻し・期限が近い／過ぎたもの）`, closing 「お手数ですが、ご対応をお願いします。」; skip if empty. A trigger run claims the day (`LAST_DAILY_REMINDER`) under the lock *before* sending. Sent and unsent nurseries (メール未登録・送信上限・送信失敗) are logged.
 * All mail sending in try/catch per recipient; check `MailApp.getRemainingDailyQuota()`.
 
 ### 5.6 Sample data
@@ -377,7 +436,7 @@ Importance chips: 至急 = error-container + `priority_high`; 重要 = warning-c
 **Matrix (一覧ボード)** — the heart of the portal:
 * Columns: 連絡 (title, 2-line clamp, with importance chip, category text, pin icon, response-type icon) · 期限 (chip) · 進捗 (「7/10」 + tiny bar) · one column per active nursery (avatar circle with `mark` text in nursery colour + `short` label below; header sticky).
 * The **current user's nursery column** is highlighted (primary-container tint full height + 「自園」 label) and moved? → NO, keep order; just highlight.
-* Rows sorted: pinned first, then rows with any non-done target (by deadline asc, urgent first), then fully done rows (dimmed), then `none` rows (お知らせ) by publishedAt desc. Selected row highlighted (secondary-container) with left accent bar.
+* Rows sorted: pinned first, then `none` rows (お知らせ) published within the last 3 days (「新着」), then rows with any non-done target (by deadline asc, urgent first), then fully done rows (dimmed), then older `none` rows by publishedAt desc. Notices published within the last 3 days carry a 「新着」 tag (rows, 自園のやること, mini) — time-based, no per-user read state. Selected row highlighted (secondary-container) with left accent bar.
 * Cell = status glyph per §6.3, 2rem+ hit area, `title`/aria-label 「東江こども園：完了（11/29 10:12）」. Clicking a cell selects the row and scrolls the detail pane to that nursery's entry.
 * Footer row (sticky bottom): per nursery count of not-done items among filtered rows (error colour if any overdue).
 * Filter chips: 対応待ち (rows with any not-done target; default for admins), すべて (default for others? → default **すべて未完了優先** ordering handles it; use 「すべて」 default), 完了 (all done), and for admin: 下書き, アーカイブ. A category dropdown chip. Search filters title+body.
@@ -430,6 +489,20 @@ Empty detail: 「左の一覧から連絡を選んでください」 with icon.
 * `google.script.run` wrapper `rpc(name, ...args) → Promise`; if `google.script` missing show a friendly error.
 * Mutations that need idempotency send `requestId` (crypto.randomUUID fallback).
 * File upload: FileReader → base64 (strip prefix) → `uploadFile`; client-side size check against `maxFileMb`; max 5 files per field; show per-file progress state (uploading/done/error) and allow remove before submit.
+
+### 6.6 Client obligations from the server contract (review round)
+* `targetsOf(n)` for `targets: []`: all snapshot nurseries **except** those with `addedAt > (n.publishedAt || n.createdAt)` (mirror `effectiveTargetIds_`).
+* Viewer 「報告する園」 dropdown: only `nurseries.filter(x => x.selectable)`; drop a remembered pick that is no longer selectable.
+* `settings.webAppUrl === ''`: hide mini 「大きな画面で開く」, mini item links and 「リンクをコピー」 (or fall back to `portalUrl`) — never `href="#"`.
+* Settings › システム: field 「ウェブアプリのURL（…/exec）」 → `settings.webAppUrl` (server validates). Settings › 動作設定: `maxFileMb` max 20 + help 「大きなファイルは Google ドライブに置いて共有リンクを貼ってください」. Email fields: mirror `ALLOWED_EMAIL_DOMAINS` (`admin.system.allowedEmailDomains`) and NFKC-normalise before checking; inline error 「shinjinsha.jp のメールアドレスを入力してください」. Help under 園長のメールアドレス: 「園長が実際にログインする Google アカウントのアドレスを登録してください（グループや別名のアドレスではログインを判定できません）」.
+* `saveSettings` result `warning` → error snack with that text.
+* `uploadFile` result `shared === false` → warning on that attachment/file 「共有設定に失敗：園長が開けない可能性があります。削除してもう一度添付してください」.
+* Editor 対象園: help 「本文と添付は、対象外の園を含む法人内の全員が閲覧できます。個人情報は書かないでください。」.
+* Editor notify default in edit mode: `base.status === 'draft' && !base.publishedAt ? notifyDefault : false`; label for archived 「再公開をメールで通知」 (server sends the 「更新」 mail whenever `publishedAt` is set).
+* Editor conflict (`MSG.conflict`): append 「入力した内容を控えてから編集画面を閉じてください。」 to the inline error.
+* 差し戻す only when `n.status === 'published'`; `reviewResponse` sends `version: respOf(n.id, nid).version` for approve/return (not for the snackbar 元に戻す); the return dialog may offer 「メールでも知らせる」 (default on) → `notify`.
+* Board: when `snapshot.archive.hidden > 0`, a 「過去の連絡を表示（N件）」 control that pages `getArchive({offset, limit})` and merges the returned notices/responses into view state (read-only list is enough; mutations on them return a snapshot that then contains them).
+* Viewer note: show 「ログイン中のアカウント：<email>（園長として使うには、このアドレスを本部に登録してもらってください）」.
 
 ## 7. Dev harness (dev/)
 

@@ -195,7 +195,7 @@ const GUEST = 'guest@shinjinsha.jp';
 const D = (id) => 'director-' + id + '@shinjinsha.jp';
 const NIDS = ['n01', 'n02', 'n03', 'n04', 'n05', 'n06', 'n07', 'n08', 'n09', 'n10'];
 
-const PUBLIC_FUNCTIONS = ['getBootstrap', 'respond', 'uploadFile', 'saveNotice', 'setNoticeStatus', 'deleteNotice',
+const PUBLIC_FUNCTIONS = ['getBootstrap', 'getArchive', 'respond', 'uploadFile', 'saveNotice', 'setNoticeStatus', 'deleteNotice',
   'reviewResponse', 'sendReminder', 'saveSettings', 'exportResponses', 'loadSampleData', 'clearSampleData'];
 const EDITOR_FUNCTIONS = ['doGet', 'setup', 'dailyReminder', 'installDailyReminder', 'removeDailyReminder'];
 
@@ -204,8 +204,8 @@ const SPEC_COLUMNS = {
     'attachments', 'pinned', 'shareResponses', 'memo', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'publishedAt', 'version',
     'lastRemindedAt', 'sample'],
   '報告': ['noticeId', 'nurseryId', 'state', 'comment', 'answers', 'files', 'late', 'reviewed', 'reviewedAt', 'reviewedBy',
-    'returnReason', 'doneAt', 'updatedAt', 'updatedBy', 'proxy', 'version', 'lastRequestId'],
-  '園': ['id', 'order', 'name', 'short', 'mark', 'color', 'emails', 'active'],
+    'returnReason', 'doneAt', 'updatedAt', 'updatedBy', 'proxy', 'version', 'lastRequestId', 'submittedAt'],
+  '園': ['id', 'order', 'name', 'short', 'mark', 'color', 'emails', 'active', 'addedAt'],
   '設定': ['key', 'value', '説明'],
   '履歴': ['at', 'actor', 'role', 'action', 'noticeId', 'nurseryId', 'detail']
 };
@@ -223,10 +223,10 @@ const SPEC_NURSERIES = [
   ['n09', 9, '東山ガーデニアこども園', '東山', 'ガーデ', 'slate'],
   ['n10', 10, '沓掛けやき保育園', '沓掛', 'けやき', 'olive']
 ];
-const SPEC_CATEGORIES = ['お知らせ', '依頼', '提出物', '調査・アンケート', '研修', '安全・衛生', '行事', '事務'];
+const SPEC_CATEGORIES = ['周知', '依頼', '提出物', '調査・アンケート', '研修', '安全・衛生', '行事', '事務'];
 const SPEC_SETTINGS = {
   admins: '', boardTitle: '本部掲示板', orgName: '社会福祉法人 真人舎', portalUrl: 'https://sites.google.com/shinjinsha.jp/encho/ホーム',
-  allowNurserySelect: 'FALSE', categories: SPEC_CATEGORIES.join(','), notifyDefault: 'TRUE', autoRemind: 'FALSE', remindHour: '8', maxFileMb: '10'
+  webAppUrl: '', allowNurserySelect: 'FALSE', categories: SPEC_CATEGORIES.join(','), notifyDefault: 'TRUE', autoRemind: 'FALSE', remindHour: '8', maxFileMb: '10'
 };
 const BUSY_MESSAGE = 'ただいま混み合っています。数秒後にもう一度お試しください。';
 
@@ -360,7 +360,7 @@ function settingsPayload(admin) {
   const s = admin.settings;
   return {
     settings: {
-      boardTitle: s.boardTitle, orgName: s.orgName, portalUrl: s.portalUrl, allowNurserySelect: s.allowNurserySelect,
+      boardTitle: s.boardTitle, orgName: s.orgName, portalUrl: s.portalUrl, webAppUrl: s.webAppUrl, allowNurserySelect: s.allowNurserySelect,
       categories: s.categories.slice(), notifyDefault: s.notifyDefault, autoRemind: s.autoRemind, remindHour: s.remindHour, maxFileMb: s.maxFileMb
     },
     nurseries: admin.nurseries.map((n) => ({
@@ -372,7 +372,7 @@ function settingsPayload(admin) {
 
 function noticeInput(over) {
   return Object.assign({
-    title: 'テストの連絡', body: '本文です。', category: 'お知らせ', importance: 'normal', responseType: 'ack',
+    title: 'テストの連絡', body: '本文です。', category: '周知', importance: 'normal', responseType: 'ack',
     fields: [], targets: [], deadline: jstDate(5), deadlineTime: '', attachments: [], pinned: false,
     shareResponses: false, memo: '', status: 'published', notify: false
   }, over || {});
@@ -514,15 +514,24 @@ group('1. 初期設定：保存先の自動作成（§4）', () => {
     const count = w.env.spreadsheetIds().filter((x) => w.env.openSpreadsheet(x).getName() === '本部掲示板 データ').length;
     eq(count, 1, '「本部掲示板 データ」の数');
   });
-  test('setup()：デプロイした人が実行すると、フォルダとスプレッドシートを管理者全員と共有（編集者）', () => {
+  test('setup()：デプロイした人が実行すると、フォルダとスプレッドシートを法人内（shinjinsha.jp）の管理者と共有（編集者）', () => {
     w.call(OWNER, 'setup');
     const p = w.props();
     const folderEditors = w.env.globals.DriveApp.getFolderById(p.ROOT_FOLDER_ID).getEditors().map((u) => u.getEmail());
     const ssEditors = w.env.globals.DriveApp.getFileById(p.DB_ID).getEditors().map((u) => u.getEmail());
-    BOOT_ADMINS.filter((a) => a !== OWNER).forEach((a) => {
+    BOOT_ADMINS.filter((a) => a !== OWNER && /@shinjinsha\.jp$/.test(a)).forEach((a) => {
       ok(folderEditors.indexOf(a) >= 0, 'フォルダの編集者に ' + a + ' がいません（' + folderEditors.join(', ') + '）');
       ok(ssEditors.indexOf(a) >= 0, 'スプレッドシートの編集者に ' + a + ' がいません（' + ssEditors.join(', ') + '）');
     });
+  });
+  test('setup()：法人外のアドレス（gmail.com など）には、提出ファイル・DB を含むフォルダを共有しない（結果に明記）', () => {
+    const msg = w.call(OWNER, 'setup');
+    const p = w.props();
+    const folderEditors = w.env.globals.DriveApp.getFolderById(p.ROOT_FOLDER_ID).getEditors().map((u) => u.getEmail());
+    const ssEditors = w.env.globals.DriveApp.getFileById(p.DB_ID).getEditors().map((u) => u.getEmail());
+    ok(!folderEditors.some((e) => !/@shinjinsha\.jp$/.test(e)), 'フォルダに法人外の編集者: ' + folderEditors.join(', '));
+    ok(!ssEditors.some((e) => !/@shinjinsha\.jp$/.test(e)), 'スプレッドシートに法人外の編集者: ' + ssEditors.join(', '));
+    ok(/法人外のアドレスのため共有しなかった管理者: tjn\.n\.kinoshita@gmail\.com/.test(msg), 'setup() の結果: ' + msg);
   });
   test('setup()：足りない列（管理者が消した列）を追加する', () => {
     const sh = w.sheet('連絡');
@@ -578,13 +587,13 @@ group('2. スナップショットの形（§5.1）', () => {
     eq(s.maxFileMb, 10, 'maxFileMb');
     eq(s.maxFiles, 5, 'maxFiles');
   });
-  test('nurseries：有効な園だけを order 順に・キーは {id,name,short,mark,color,order}（メールを含まない）', () => {
+  test('nurseries：有効な園だけを order 順に・キーは {id,name,short,mark,color,order,addedAt}（メールを含まない）', () => {
     [sA, sD, sV].forEach((s) => {
       eq(s.nurseries.length, 10, '園の数');
       deepEq(s.nurseries.map((n) => n.id), NIDS, '並び順');
-      s.nurseries.forEach((n) => deepEq(Object.keys(n).sort(), ['color', 'id', 'mark', 'name', 'order', 'short'], n.id + ' のキー'));
+      s.nurseries.forEach((n) => deepEq(Object.keys(n).sort(), ['addedAt', 'color', 'id', 'mark', 'name', 'order', 'short'], n.id + ' のキー'));
       SPEC_NURSERIES.forEach(([id, order, name, short, mark, color], i) => {
-        deepEq(s.nurseries[i], { id, name, short, mark, color, order }, id);
+        deepEq(s.nurseries[i], { id, name, short, mark, color, order, addedAt: '' }, id);
       });
     });
   });
@@ -917,7 +926,10 @@ group('6. 公開時のメール（§5.5）', () => {
     const m = w.mails().find((x) => x.recipients.indexOf(D('n02')) >= 0);
     ok(m.body.indexOf('避難訓練の実施報告') >= 0, 'タイトルがありません');
     ok(/期限/.test(m.body), '「期限」がありません');
-    ok(m.body.indexOf('確認のみ') >= 0, '応答方法（確認のみ）がありません');
+    ok(m.body.indexOf('■ お願いしたいこと：内容をご確認のうえ、掲示板の「確認しました」ボタンを押してください') >= 0, 'お願いしたいこと（確認しました ボタン）がありません');
+    ok(m.body.indexOf('応答方法') < 0 && m.body.indexOf('確認のみ') < 0, '設定用の言葉（応答方法・確認のみ）が残っています');
+    ok(m.body.indexOf('■ 連絡：避難訓練の実施報告') >= 0, '「■ 連絡：」がありません');
+    ok(m.body.indexOf('（続きは掲示板でご覧ください）') >= 0, '300 文字で切ったときの案内がありません');
     ok(m.body.indexOf('Ａ'.repeat(299)) >= 0, '本文の先頭 300 文字がありません');   // 300 文字目が「…」になる実装も可
     ok(m.body.indexOf('【ここから先はメールに入らない】') < 0, '本文が 300 文字で切られていません');
     ok(m.body.indexOf(WEB_APP_URL + '?notice=' + id) >= 0, '掲示板へのリンクがありません');
@@ -1113,12 +1125,44 @@ group('8. 報告：確認のみ（ack）と共通の規則（§5.3）', () => {
     w.fail(ADMIN, 'respond', [{ noticeId: id, nurseryId: 'n10', action: 'done', requestId: 'x14' }]);
     w.saveSettingsWith(ADMIN, (p) => { p.nurseries.find((n) => n.id === 'n10').active = true; });
   });
-  test('allowNurserySelect=TRUE なら未登録でも園を選んで報告できる（proxy=false）', () => {
-    w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = true; });
-    const res = w.respond(GUEST, id, 'n06', 'done');
-    eq(res.result.state, 'done');
-    eq(R(w.boot(ADMIN), id, 'n06').proxy, false, 'proxy');
-    w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = false; });
+  test('allowNurserySelect=TRUE なら未登録でも、園長が未登録の園を選んで報告できる（proxy=false）', () => {
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = true; p.nurseries.find((n) => n.id === 'n06').emails = []; });
+    try {
+      const res = w.respond(GUEST, id, 'n06', 'done');
+      eq(res.result.state, 'done');
+      eq(R(w.boot(ADMIN), id, 'n06').proxy, false, 'proxy');
+    } finally {
+      w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = false; p.nurseries.find((n) => n.id === 'n06').emails = [D('n06')]; });
+    }
+  });
+  test('allowNurserySelect=TRUE でも、園長が登録済みの園は未登録アカウントから報告・アップロードできない（上書き防止）', () => {
+    const sid = w.notice({ title: '登録済みの園の上書き', responseType: 'submit', fields: FORM });
+    const f = w.upload(D('n01'), sid, 'n01').file;
+    w.respond(D('n01'), sid, 'n01', 'done', { answers: validAnswers(f) });
+    w.admin('reviewResponse', { noticeId: sid, nurseryId: 'n01', action: 'approve' });
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = true; p.nurseries.find((n) => n.id === 'n10').emails = []; });
+    try {
+      const fp = w.fingerprint();
+      ['progress', 'withdraw', 'done'].forEach((action, i) => {
+        w.fail(GUEST, 'respond', [{ noticeId: sid, nurseryId: 'n01', action, answers: action === 'withdraw' ? undefined : {}, requestId: 'ow-' + i }],
+          /園長のアカウントが登録されています/);
+      });
+      w.fail(GUEST, 'uploadFile', [{ purpose: 'response', noticeId: sid, nurseryId: 'n01', name: 'a.pdf', mime: 'application/pdf', data: b64('x') }],
+        /園長のアカウントが登録されています/);
+      eq(w.fingerprint(), fp, 'データが変わりました');
+      const r = R(w.boot(ADMIN, true), sid, 'n01');
+      eq(r.state, 'done', '東江の状態');
+      eq(r.reviewed, true, '本部確認');
+      eq(r.answers.count, '12', '東江の回答');
+      // 未登録の園（n10）は選べる・アップロードできる
+      ok(w.upload(GUEST, sid, 'n10').file.fileId, '未登録の園へのアップロード');
+      const sV = w.boot(GUEST, true);
+      eq(sV.nurseries.find((n) => n.id === 'n10').selectable, true, 'n10 の selectable');
+      eq(sV.nurseries.find((n) => n.id === 'n01').selectable, false, 'n01 の selectable');
+      ok(!('selectable' in w.boot(D('n02'), true).nurseries[0]), '園長のスナップショットに selectable があります');
+    } finally {
+      w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = false; p.nurseries.find((n) => n.id === 'n10').emails = [D('n10')]; });
+    }
   });
   test('履歴：response.done・response.withdraw（actor・noticeId・nurseryId つき）', () => {
     ok(w.hasLog('response.done', (r) => String(r.noticeId) === id && String(r.nurseryId) === 'n01' && String(r.actor) === D('n01')), 'response.done がありません');
@@ -1405,9 +1449,12 @@ group('12. 表示範囲：報告の内容と管理者専用の項目（§5.1）'
   test('園長・未登録には updatedBy・reviewedAt・reviewedBy を返さない', () => {
     [s1, s3, sV].forEach((s) => s.responses.forEach((r) => hasNoKeys(r, ADMIN_ONLY_R, '報告')));
   });
-  test('shareResponses=TRUE の連絡は他園の内容も見える', () => {
+  test('shareResponses=TRUE の連絡は他園（園長）には内容も見える', () => {
     eq(R(s3, sid, 'n01').comment, '公開コメント');
-    eq(R(sV, sid, 'n01').comment, '公開コメント');
+  });
+  test('shareResponses=TRUE でも、園長でない法人内のアカウント（viewer）には内容を返さない（「全園に公開」は園向け）', () => {
+    hasNoKeys(R(sV, sid, 'n01'), CONTENT, '未登録アカウントから見た公開の報告');
+    ok(JSON.stringify(sV).indexOf('公開コメント') < 0, '未登録アカウントに公開コメントが見えます');
   });
   test('連絡の memo・createdBy・updatedBy・lastRemindedAt は管理者だけ', () => {
     [s1, s3, sV].forEach((s) => s.notices.forEach((n) => hasNoKeys(n, ['memo', 'createdBy', 'updatedBy', 'lastRemindedAt'], '連絡')));
@@ -1576,14 +1623,14 @@ group('15. 設定（saveSettings）', () => {
     w.saveSettingsWith(ADMIN, (p) => {
       p.settings.boardTitle = '本部からのお知らせ';
       p.settings.orgName = '真人舎';
-      p.settings.categories = ['お知らせ', '提出物', '新カテゴリ'];
+      p.settings.categories = ['周知', '提出物', '新カテゴリ'];
       p.settings.allowNurserySelect = true;
       p.settings.maxFileMb = 5;
     });
     const s = w.boot(D('n01'), true).settings;
     eq(s.boardTitle, '本部からのお知らせ');
     eq(s.orgName, '真人舎');
-    deepEq(s.categories, ['お知らせ', '提出物', '新カテゴリ']);
+    deepEq(s.categories, ['周知', '提出物', '新カテゴリ']);
     eq(s.allowNurserySelect, true);
     eq(s.maxFileMb, 5);
     eq(w.boot(ADMIN).admin.settings.maxFileMb, 5);
@@ -2071,7 +2118,8 @@ group('23. 追加の安全性チェック（表示範囲・ロックアウト防
     [ADMIN, D('n01')].forEach((x) => ok(json.indexOf(x) < 0, '「' + x + '」が含まれています'));
   });
   test('表示範囲：未登録ユーザーが園を選んで報告しても、その園の報告内容は返さない（自園ではない）', () => {
-    w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = true; });
+    // 「園を選んで報告」は園長が未登録の園だけ（もちのき を一時的に未登録にする）
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = true; p.nurseries.find((n) => n.id === 'n05').emails = []; });
     try {
       const res = w.respond(GUEST, tid, 'n05', 'done', { comment: 'ゲストが書いたコメント' });
       eq(res.result.state, 'done');
@@ -2080,10 +2128,10 @@ group('23. 追加の安全性チェック（表示範囲・ロックアウト防
       hasNoKeys(r, CONTENT, 'ゲストから見た もちのき の報告');
       hasNoKeys(R(res.snapshot, id, 'n01'), CONTENT, 'ゲストから見た東江の報告');
       ok(JSON.stringify(res.snapshot).indexOf(SECRET_COMMENT) < 0, '東江のコメントが見えます');
-      eq(R(w.boot(D('n05'), true), tid, 'n05').comment, 'ゲストが書いたコメント', 'もちのきの園長には見える');
     } finally {
-      w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = false; });
+      w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = false; p.nurseries.find((n) => n.id === 'n05').emails = [D('n05')]; });
     }
+    eq(R(w.boot(D('n05'), true), tid, 'n05').comment, 'ゲストが書いたコメント', 'もちのきの園長には見える');
   });
   test('表示範囲：園を無効にすると、その園長は未登録扱いになり、自園だった報告の内容も見えない', () => {
     w.saveSettingsWith(ADMIN, (p) => { p.nurseries.find((x) => x.id === 'n02').active = false; });
@@ -2194,13 +2242,22 @@ group('23. 追加の安全性チェック（表示範囲・ロックアウト防
     w.fail(D('n07'), 'respond', [{ noticeId: id, nurseryId: 'n07', action: 'done', answers: validAnswers(f), requestId: 'sec-px2' }]);
     eq(w.respond(D('n06'), id, 'n06', 'done', { answers: validAnswers(f) }).result.state, 'done', '上げた園（n06）では使える');
   });
-  test('ファイル確認：確認トークンの期限（6 時間）が切れた未提出のファイルは使えない', () => {
+  test('ファイル確認：確認トークン（キャッシュ）が切れても、上げた園・上げた連絡なら Drive の記録で確かめて提出できる', () => {
     const f = w.upload(D('n08'), id, 'n08').file;
+    const f9 = w.upload(D('n09'), id, 'n09').file;
     w.env.advanceCacheClock(6 * 3600 * 1000 + 60 * 1000);
+    ok(!w.env.inspectCache('script', 'upl_' + f.fileId), 'トークンが残っています');
+    // ほかの園（n08 のファイルを n09 が使う）・別の連絡には使えない
     const fp = w.fingerprint();
-    w.fail(D('n08'), 'respond', [{ noticeId: id, nurseryId: 'n08', action: 'done', answers: validAnswers(f), requestId: 'sec-exp1' }]);
-    w.fail(D('n08'), 'respond', [{ noticeId: id, nurseryId: 'n08', action: 'progress', answers: { file: [f] }, requestId: 'sec-exp2' }]);
+    w.fail(D('n09'), 'respond', [{ noticeId: id, nurseryId: 'n09', action: 'done', answers: validAnswers(f), requestId: 'sec-exp0' }]);
+    w.fail(ADMIN, 'respond', [{ noticeId: id, nurseryId: 'n07', action: 'progress', answers: { file: [f] }, requestId: 'sec-exp0b' }]);
     eq(w.fingerprint(), fp, 'データが変わりました');
+    // 説明（持ち主の記録）を書き換えたファイルは使えない
+    w.env.drive.get(f9.fileId).setDescription(JSON.stringify({ p: 'response', n: id, u: 'n08' }));
+    w.fail(D('n09'), 'respond', [{ noticeId: id, nurseryId: 'n09', action: 'done', answers: validAnswers(f9), requestId: 'sec-exp1' }]);
+    const r = R(w.respond(D('n08'), id, 'n08', 'done', { answers: validAnswers(f) }).snapshot, id, 'n08');
+    eq(r.files.length, 1, '提出できたファイル');
+    eq(r.files[0].url, f.url, 'URL は Drive の記録');
   });
   test('ファイル確認：他園の提出済みファイル（報告の行にあるファイル）は、トークンが消えても自園には使えない', () => {
     w.env.clearCaches();
@@ -2285,6 +2342,600 @@ group('23. 追加の安全性チェック（表示範囲・ロックアウト防
     w.admin('setNoticeStatus', { id: rid, version: w.version(rid), status: 'draft' });
     w.fail(ADMIN, 'sendReminder', [{ noticeId: rid }]);
     eq(w.mails().length, mails, 'メールが送られました');
+  });
+});
+
+/* =====================================================================
+ * 25. レビュー指摘への対応（セキュリティ・GAS の実行環境・文言・サーバーの動作）
+ * ===================================================================== */
+
+/** シートの行を直接書き換える（管理者がスプレッドシートを編集した・時間がたった状態を作る） */
+function editRows(w, name, pred, patch) {
+  const sh = w.sheet(name);
+  const lr = sh.getLastRow(), lc = sh.getLastColumn();
+  const values = sh.getRange(1, 1, lr, lc).getValues();
+  const header = values[0].map((h) => String(h).trim());
+  let n = 0;
+  for (let r = 1; r < values.length; r++) {
+    const o = {};
+    header.forEach((h, i) => { o[h] = values[r][i]; });
+    if (!pred(o)) continue;
+    Object.keys(patch).forEach((k) => {
+      const c = header.indexOf(k);
+      ok(c >= 0, '「' + name + '」に ' + k + ' 列がありません');
+      sh.getRange(r + 1, c + 1).setValue(patch[k]);
+    });
+    n++;
+  }
+  ok(n > 0, '「' + name + '」に該当する行がありません');
+  return n;
+}
+const daysAgoIso = (d) => new Date(Date.now() - d * 86400000).toISOString();
+const lastLog = (w, action) => w.logs().filter((r) => String(r.action) === action).pop();
+const rootFolder = (w) => w.env.globals.DriveApp.getFolderById(w.props().ROOT_FOLDER_ID);
+const editorsOf = (item) => item.getEditors().map((u) => u.getEmail());
+
+group('25. レビュー指摘への対応', () => {
+  const w = makeWorld('review-fixes');
+  w.registerDirectors();
+
+  /* ---------- 未登録アカウントの「園を選んで報告」・回答の公開範囲 ---------- */
+  // （グループ 8・12・23 に追加したテストで確認）
+
+  /* ---------- Drive：削除した連絡・差し替えたファイル ---------- */
+
+  test('deleteNotice：提出ファイル/<id>/ と、ほかの連絡が使っていない本部添付をゴミ箱へ（複製先が使う添付は残す）', () => {
+    const a1 = w.admin('uploadFile', { purpose: 'attachment', name: '様式A.pdf', mime: 'application/pdf', data: b64('A') }).file;
+    const a2 = w.admin('uploadFile', { purpose: 'attachment', name: '様式B.pdf', mime: 'application/pdf', data: b64('B') }).file;
+    const att = (f) => ({ kind: 'file', name: f.name, url: f.url, mime: f.mime, fileId: f.fileId, size: f.size });
+    const id = w.notice({ title: '削除する提出', responseType: 'submit', fields: FORM, attachments: [att(a1), att(a2)] });
+    w.notice({ title: '複製した連絡', attachments: [att(a2)] });
+    const f = w.upload(D('n01'), id, 'n01').file;
+    w.respond(D('n01'), id, 'n01', 'done', { answers: validAnswers(f) });
+    const orphan = w.upload(D('n02'), id, 'n02').file;   // アップロードしただけで提出しなかったファイル
+    const folder = w.env.drive.list().find((x) => x.kind === 'folder' && x.name === id);
+    ok(folder && !folder.trashed, '提出ファイルのフォルダがありません');
+    w.admin('deleteNotice', { id, version: w.version(id) });
+    const item = (fid) => w.env.drive.list().find((x) => x.id === fid);
+    eq(item(folder.id).trashed, true, '提出ファイル/<id>/ フォルダ');
+    eq(item(a1.fileId).trashed, true, '使われなくなった本部添付');
+    eq(item(a2.fileId).trashed, false, '複製した連絡が使っている本部添付');
+    ok(item(f.fileId) && item(orphan.fileId), 'ファイルの記録が消えています');
+    ok(/ゴミ箱/.test(String(lastLog(w, 'notice.delete').detail)), '履歴: ' + lastLog(w, 'notice.delete').detail);
+  });
+  test('respond：「園を選んで報告」の未登録アカウントが出し直しても、前のファイルはゴミ箱に移さない（内容が見えないため）', () => {
+    const id = w.notice({ title: '未登録の園の出し直し', responseType: 'submit', fields: FORM });
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = true; p.nurseries.find((n) => n.id === 'n10').emails = []; });
+    try {
+      const f1 = w.upload(GUEST, id, 'n10').file;
+      w.respond(GUEST, id, 'n10', 'done', { answers: validAnswers(f1) });
+      const f2 = w.upload('staff2@shinjinsha.jp', id, 'n10').file;
+      w.respond('staff2@shinjinsha.jp', id, 'n10', 'done', { answers: validAnswers(f2) });
+      eq(w.env.drive.get(f1.fileId).isTrashed(), false, '前のファイル');
+    } finally {
+      w.saveSettingsWith(ADMIN, (p) => { p.settings.allowNurserySelect = false; p.nurseries.find((n) => n.id === 'n10').emails = [D('n10')]; });
+    }
+  });
+  test('respond：提出から外したファイル（差し替え前のファイル）はゴミ箱へ、提出中のファイルは残す', () => {
+    const id = w.notice({ title: '差し替え', responseType: 'submit', fields: FORM });
+    const f1 = w.upload(D('n01'), id, 'n01', { name: '間違えたファイル.pdf' }).file;
+    const f2 = w.upload(D('n01'), id, 'n01', { name: '正しいファイル.pdf' }).file;
+    w.respond(D('n01'), id, 'n01', 'progress', { answers: { file: [f1] } });
+    eq(w.env.drive.get(f1.fileId).isTrashed(), false, '一時保存中のファイル');
+    w.respond(D('n01'), id, 'n01', 'done', { answers: validAnswers(f2) });
+    eq(w.env.drive.get(f1.fileId).isTrashed(), true, '差し替え前のファイル');
+    eq(w.env.drive.get(f2.fileId).isTrashed(), false, '提出中のファイル');
+  });
+
+  /* ---------- メールアドレス：法人のドメインだけ・全角の正規化 ---------- */
+
+  test('saveSettings：shinjinsha.jp 以外の園長・管理者のアドレスはエラー（打ち間違い shinjunsha.jp・gmail.com）', () => {
+    const fp = w.fingerprint();
+    const e1 = expectFail(() => w.saveSettingsWith(ADMIN, (p) => { p.nurseries.find((n) => n.id === 'n01').emails = ['director-n01@shinjunsha.jp']; }),
+      /shinjinsha\.jp のアドレスではありません/);
+    ok(/東江こども園/.test(e1.message), 'どの園かが分かりません: ' + e1.message);
+    expectFail(() => w.saveSettingsWith(ADMIN, (p) => { p.admins = ['someone@gmail.com']; }), /shinjinsha\.jp のアドレスではありません/);
+    eq(w.fingerprint(), fp, 'データが変わりました');
+  });
+  test('メールアドレスの正規化：全角英数字・全角＠・末尾のドットを直して保存し、ログインと一致する', () => {
+    w.saveSettingsWith(ADMIN, (p) => { p.nurseries.find((n) => n.id === 'n02').emails = ['ｋｉｍｕｒａ＠ｓｈｉｎｊｉｎｓｈａ．ｊｐ', 'Tanaka@ShinJinsha.jp.']; });
+    deepEq(w.boot(ADMIN, true).admin.nurseries.find((n) => n.id === 'n02').emails, ['kimura@shinjinsha.jp', 'tanaka@shinjinsha.jp']);
+    eq(w.boot('kimura@shinjinsha.jp', true).user.nurseryId, 'n02', 'kimura の園');
+    eq(w.boot('tanaka@shinjinsha.jp').user.role, 'director', 'tanaka の役割');
+    w.saveSettingsWith(ADMIN, (p) => { p.nurseries.find((n) => n.id === 'n02').emails = [D('n02')]; });
+  });
+  test('シートを直接編集して法人外のアドレスを入れても、メールの宛先にしない', () => {
+    editRows(w, '園', (o) => String(o.id) === 'n03', { emails: D('n03') + ',leak@shinjunsha.jp' });
+    deepEq(w.boot(ADMIN, true).admin.nurseries.find((n) => n.id === 'n03').emails, [D('n03')]);
+    const before = w.mails().length;
+    w.notice({ title: '宛先の確認', notify: true, targets: ['n03'] });
+    const m = w.mails().slice(before);
+    eq(m.length, 1, '送信数');
+    deepEq(m[0].recipients, [D('n03')], '宛先');
+  });
+
+  /* ---------- アップロード：拒否する種類 ---------- */
+
+  test('アップロード：末尾のドット・空白（a.exe.）や、追加した危険な種類（.msc .cpl .reg .iso .url .dll .pif .appref-ms .html .svg）は拒否', () => {
+    const id = w.notice({ title: '危険なファイル', responseType: 'submit', fields: FORM });
+    const before = w.env.drive.list().length;
+    ['invoice.exe.', 'invoice.exe. .', 'invoice.exe .', 'a.msc', 'a.cpl', 'a.reg', 'a.iso', 'a.url', 'a.dll', 'a.pif', 'a.appref-ms',
+      'a.html', 'a.HTM', 'a.svg', 'a.docm.lnk', 'report‮fdp.exe', 'x.exe​'].forEach((name) => {
+      w.fail(D('n01'), 'uploadFile', [{ purpose: 'response', noticeId: id, nurseryId: 'n01', name, mime: 'application/pdf', data: b64('x') }],
+        /アップロードできません/);
+    });
+    w.fail(D('n01'), 'uploadFile', [{ purpose: 'response', noticeId: id, nurseryId: 'n01', name: 'a.txt', mime: 'text/html', data: b64('<b>x</b>') }]);
+    eq(w.env.drive.list().length, before, 'Drive にファイルが増えました');
+    const r = w.upload(D('n01'), id, 'n01', { name: 'memo.pdf. ' });
+    ok(/_memo\.pdf$/.test(r.file.name), '末尾のドットを除いた名前: ' + r.file.name);
+  });
+  test('アップロード：法人内の共有を設定できたか（shared）を返す（失敗したら false）', () => {
+    const id = w.notice({ title: '共有の結果', responseType: 'submit', fields: FORM });
+    eq(w.upload(D('n01'), id, 'n01').shared, true, 'shared');
+    w.env.setSharingFails(true);
+    try {
+      const r = w.allowingConsoleErrors(() => w.upload(D('n01'), id, 'n01'));
+      eq(r.shared, false, '共有できなかったときの shared');
+      ok(r.file.fileId, 'アップロード自体は成功');
+    } finally { w.env.setSharingFails(false); }
+  });
+  test('ファイルの上限（maxFileMb）は 20MB まで（21 はエラー。シートに 50 と書いても 20 として扱う）', () => {
+    w.fail(ADMIN, 'saveSettings', [settingsPayload(w.boot(ADMIN, true).admin)].map((p) => { p.settings.maxFileMb = 21; return p; }), /1〜20/);
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.maxFileMb = 20; });
+    eq(w.boot(D('n01'), true).settings.maxFileMb, 20);
+    editRows(w, '設定', (o) => String(o.key) === 'maxFileMb', { value: '50' });
+    eq(w.boot(D('n01'), true).settings.maxFileMb, 20, 'シートの 50');
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.maxFileMb = 10; });
+  });
+
+  /* ---------- 取り消せない処理の後のロック・ロックを離す前の確定 ---------- */
+
+  test('sendReminder：記録のときにロックが混雑していても成功として返し、押し直しても二重に送らない', () => {
+    const id = w.notice({ title: '混雑時のリマインド' });
+    w.respond(D('n01'), id, 'n01', 'done');
+    const before = w.mails().length;
+    w.env.setLockBusy(true);
+    let res;
+    try { res = w.admin('sendReminder', { noticeId: id }); } finally { w.env.setLockBusy(false); }
+    eq(res.result.sent.length, 9, 'sent');
+    eq(w.mails().length - before, 9, '送信数');
+    w.fail(ADMIN, 'sendReminder', [{ noticeId: id }], /送信したばかり/);
+    eq(w.mails().length - before, 9, '押し直しで送られました');
+    eq(w.admin('sendReminder', { noticeId: id, nurseryIds: ['n02'] }).result.sent.length, 1, '別の園へのリマインドは送れる');
+  });
+  test('exportResponses：履歴の記録でロックが混雑していても、作ったスプレッドシートの URL を返す', () => {
+    const id = w.notice({ title: '混雑時の書き出し' });
+    const count = w.env.spreadsheetIds().length;
+    w.env.setLockBusy(true);
+    let res;
+    try { res = w.admin('exportResponses', { noticeId: id }); } finally { w.env.setLockBusy(false); }
+    ok(/\/d\//.test(res.result.url), 'url: ' + res.result.url);
+    eq(w.env.spreadsheetIds().length, count + 1, '作ったスプレッドシートの数');
+  });
+  test('withLock_：ロックを離す前に SpreadsheetApp.flush() で書き込みを確定する', () => {
+    const SA = w.env.globals.SpreadsheetApp;
+    const orig = SA.flush;
+    const calls = [];
+    SA.flush = function () { calls.push(w.env.isScriptLockHeld()); };
+    try {
+      const id = w.notice({ title: 'flush の確認' });
+      calls.length = 0;
+      w.respond(D('n04'), id, 'n04', 'done');
+    } finally { SA.flush = orig; }
+    ok(calls.length >= 1, 'flush が呼ばれていません');
+    ok(calls.every((x) => x === true), 'ロックの外で flush しています');
+  });
+
+  /* ---------- Web アプリの URL（/dev のリンクを園長に送らない） ---------- */
+
+  test('webAppUrl：ScriptApp が /dev の URL を返しても使わない（設定の …/exec を優先。不正な URL はエラー）', () => {
+    const devUrl = 'https://script.google.com/a/macros/shinjinsha.jp/s/AKfycbTEST/dev';
+    const prodUrl = 'https://script.google.com/a/macros/shinjinsha.jp/s/AKfycbPROD123/exec';
+    const orig = w.env.options.webAppUrl;
+    w.env.options.webAppUrl = devUrl;
+    try {
+      eq(w.boot(D('n01'), true).settings.webAppUrl, '', '/dev のときの webAppUrl');
+      let before = w.mails().length;
+      w.notice({ title: '/dev のとき', notify: true, targets: ['n01'] });
+      let m = w.mails().slice(before)[0];
+      ok(m.body.indexOf('script.google.com') < 0, '/dev のリンクがメールにあります');
+      ok(m.body.indexOf(SPEC_SETTINGS.portalUrl) >= 0, 'ポータルのリンクがありません');
+      w.fail(ADMIN, 'saveSettings', [{ settings: { webAppUrl: devUrl } }], /exec/);
+      w.fail(ADMIN, 'saveSettings', [{ settings: { webAppUrl: 'http://example.com/exec' } }], /exec/);
+      w.admin('saveSettings', { settings: { webAppUrl: prodUrl } });
+      const s = w.boot(ADMIN, true);
+      eq(s.settings.webAppUrl, prodUrl, 'snapshot の webAppUrl');
+      eq(s.admin.settings.webAppUrl, prodUrl, 'admin.settings.webAppUrl');
+      before = w.mails().length;
+      const id = w.notice({ title: '設定の URL', notify: true, targets: ['n01'] });
+      m = w.mails().slice(before)[0];
+      ok(m.body.indexOf(prodUrl + '?notice=' + id) >= 0, 'メールのリンク: ' + m.body);
+    } finally {
+      w.env.options.webAppUrl = orig;
+      w.admin('saveSettings', { settings: { webAppUrl: '' } });
+    }
+    eq(w.boot(D('n01'), true).settings.webAppUrl, WEB_APP_URL, '設定が空なら ScriptApp の …/exec');
+  });
+
+  /* ---------- 古いアーカイブ（スナップショットの大きさ） ---------- */
+
+  test('古いアーカイブ（' + 180 + '日以上動きなし）はスナップショットに含めず、getArchive で取得できる（表示範囲も同じ）', () => {
+    const id = w.notice({ title: '去年の連絡', responseType: 'task' });
+    w.respond(D('n01'), id, 'n01', 'done', { comment: '東江の古いコメント' });
+    w.respond(D('n02'), id, 'n02', 'done', { comment: 'コスモスの古いコメント' });
+    w.admin('setNoticeStatus', { id, version: w.version(id), status: 'archived' });
+    const old = daysAgoIso(200);
+    editRows(w, '連絡', (o) => String(o.id) === id, { createdAt: old, updatedAt: old, publishedAt: old });
+    editRows(w, '報告', (o) => String(o.noticeId) === id, { updatedAt: old, doneAt: old, submittedAt: old });
+    const sA = w.boot(ADMIN, true), s1 = w.boot(D('n01'), true);
+    ok(!N(sA, id) && !N(s1, id), 'スナップショットに古いアーカイブがあります');
+    ok(!s1.responses.some((r) => r.noticeId === id), '古いアーカイブの報告があります');
+    eq(sA.archive.hidden, 1, 'archive.hidden');
+    eq(sA.archive.days, 180, 'archive.days');
+    const a1 = w.call(D('n01'), 'getArchive', { limit: 10 });
+    eq(a1.total, 1, 'total');
+    eq(a1.nextOffset, null, 'nextOffset');
+    eq(a1.notices[0].id, id);
+    hasNoKeys(a1.notices[0], ['memo', 'createdBy'], '園長に返す連絡');
+    eq(R(a1, id, 'n01').comment, '東江の古いコメント', '自園の内容');
+    hasNoKeys(R(a1, id, 'n02'), ['comment', 'answers', 'files'], '他園の報告');
+    eq(R(w.call(ADMIN, 'getArchive'), id, 'n02').comment, 'コスモスの古いコメント', '本部は内容も見える');
+    w.fail(ADMIN, 'getArchive', [{ offset: -1 }]);
+    w.fail(ADMIN, 'getArchive', [{ before: 'x' }]);
+    // 本部が触ると（承認など）最近の動きになり、スナップショットに戻る
+    const res = w.admin('reviewResponse', { noticeId: id, nurseryId: 'n02', action: 'approve' });
+    ok(N(res.snapshot, id), '承認した後のスナップショットにありません');
+    eq(res.snapshot.archive.hidden, 0, '承認した後の archive.hidden');
+  });
+
+  /* ---------- 管理者の Drive の共有 ---------- */
+
+  test('saveSettings：追加した管理者にデータのフォルダ・DB を共有し、外した管理者からは外す（履歴に名前）', () => {
+    w.saveSettingsWith(ADMIN, (p) => { p.admins = ['newboss@shinjinsha.jp']; });
+    ok(editorsOf(rootFolder(w)).indexOf('newboss@shinjinsha.jp') >= 0, 'フォルダの編集者: ' + editorsOf(rootFolder(w)));
+    ok(/追加 newboss@shinjinsha\.jp/.test(String(lastLog(w, 'settings.save').detail)), '履歴: ' + lastLog(w, 'settings.save').detail);
+    w.saveSettingsWith(ADMIN, (p) => { p.admins = ['other@shinjinsha.jp']; });
+    ok(editorsOf(rootFolder(w)).indexOf('newboss@shinjinsha.jp') < 0, '外した管理者がフォルダの編集者に残っています');
+    ok(editorsOf(w.db()).indexOf('newboss@shinjinsha.jp') < 0, '外した管理者がスプレッドシートの編集者に残っています');
+    const d = String(lastLog(w, 'settings.save').detail);
+    ok(/追加 other@shinjinsha\.jp/.test(d) && /削除 newboss@shinjinsha\.jp/.test(d), '入れ替えの履歴: ' + d);
+    BOOT_ADMINS.filter((a) => a !== OWNER && /@shinjinsha\.jp$/.test(a)).forEach((a) => ok(editorsOf(rootFolder(w)).indexOf(a) >= 0, a + ' が外されました'));
+  });
+  test('exportResponses：書き出した管理者がデータのフォルダを共有されていなければ共有する（URL を開けるように）', () => {
+    rootFolder(w).removeEditor('other@shinjinsha.jp');
+    const id = w.notice({ title: '書き出しの共有' });
+    w.call('other@shinjinsha.jp', 'exportResponses', { noticeId: id });
+    ok(editorsOf(rootFolder(w)).indexOf('other@shinjinsha.jp') >= 0, 'フォルダの編集者: ' + editorsOf(rootFolder(w)));
+    w.saveSettingsWith(ADMIN, (p) => { p.admins = []; });
+  });
+
+  test('respond・reviewResponse：書き込む行はロック内で読んだ行番号を使い、報告シートを読み直さない（全体の読み込みは 2 回）', () => {
+    const id = w.notice({ title: '読み込み回数', responseType: 'task' });
+    w.respond(D('n09'), id, 'n09', 'done');
+    const sh = w.sheet('報告');
+    ok(w.db().getSheetByName('報告') === sh, 'シートのオブジェクトが毎回変わるため数えられません');
+    const orig = sh.getRange;
+    let full = 0;
+    sh.getRange = function (r, c, nr) {
+      if (r === 1 && c === 1 && typeof nr === 'number' && nr === sh.getLastRow() && nr > 1) full++;
+      return orig.apply(this, arguments);
+    };
+    try {
+      full = 0;
+      w.respond(D('n09'), id, 'n09', 'done', { comment: '修正' });
+      eq(full, 2, 'respond で報告シート全体を読んだ回数（ロック内の最新・書き込み後のスナップショット）');
+      full = 0;
+      w.admin('reviewResponse', { noticeId: id, nurseryId: 'n09', action: 'approve' });
+      ok(full <= 3, 'reviewResponse で報告シート全体を読んだ回数: ' + full);
+    } finally { sh.getRange = orig; }
+    eq(R(w.boot(ADMIN, true), id, 'n09').reviewed, true, '正しい行に書けている');
+    eq(R(w.boot(ADMIN), id, 'n09').comment, '修正');
+  });
+
+  /* ---------- 初期設定を毎回やり直さない ---------- */
+
+  test('初期設定：済んでいれば、キャッシュが消えても読み込みでロックを取らない（版が変わったときだけやり直す）', () => {
+    w.boot(ADMIN, true);
+    w.env.clearCaches();
+    const before = w.env.stats.lockAcquisitions;
+    w.boot(D('n01'));
+    w.boot(D('n02'));
+    eq(w.env.stats.lockAcquisitions, before, 'ロックを取った回数');
+    w.env.globals.PropertiesService.getScriptProperties().deleteProperty('SETUP_VERSION');
+    w.boot(D('n01'));
+    ok(w.env.stats.lockAcquisitions > before, '版が無いのに初期設定をしていません');
+    ok(w.props().SETUP_VERSION, 'SETUP_VERSION が保存されていません');
+  });
+
+  /* ---------- セルの文字数・キャッシュの分割 ---------- */
+
+  test('1 セル 50,000 文字を超える回答は、英語のエラーではなく日本語で止める（データは変わらない）', () => {
+    const fields = Array.from({ length: 17 }, (_, i) => ({ id: 't' + i, type: 'textarea', label: '記述' + (i + 1), required: false, options: [], help: '' }));
+    const id = w.notice({ title: '長い回答', responseType: 'submit', fields });
+    const answers = {};
+    fields.forEach((f) => { answers[f.id] = 'あ'.repeat(3000); });
+    const fp = w.fingerprint();
+    w.fail(D('n01'), 'respond', [{ noticeId: id, nurseryId: 'n01', action: 'progress', answers, requestId: 'long-1' }], /長すぎて保存できません/);
+    eq(w.fingerprint(), fp, 'データが変わりました');
+  });
+  test('キャッシュの分割：サロゲートペア（𠮷 など）の途中で分けない（キャッシュ経由でも文字化けしない）', () => {
+    const body = '𠮷'.repeat(4000);
+    let split = false, meta = null, json = '';
+    for (let k = 0; k < 12 && !split; k++) {
+      w.notice({ title: 'サロゲート' + 'a'.repeat(k), body });
+      w.boot(ADMIN, true);
+      meta = JSON.parse(w.env.inspectCache('script', 'dbc_meta').value);
+      const parts = [];
+      for (let i = 0; i < meta.n; i++) parts.push(w.env.inspectCache('script', 'dbc_' + meta.key + '_' + i).value);
+      json = parts.join('');
+      for (let b = 30000; b < json.length; b += 30000) {
+        const c = json.charCodeAt(b - 1);
+        if (c >= 0xD800 && c <= 0xDBFF) split = true;   // 30000 文字ごとに切ると、ここでペアが分かれる
+      }
+    }
+    ok(split, '分割の境目にサロゲートペアが来る状態を作れませんでした');
+    for (let i = 0; i < meta.n; i++) {
+      const v = w.env.inspectCache('script', 'dbc_' + meta.key + '_' + i).value;
+      const last = v.charCodeAt(v.length - 1), first = v.charCodeAt(0);
+      ok(!(last >= 0xD800 && last <= 0xDBFF), 'チャンク ' + i + ' の末尾がペアの前半です');
+      ok(!(first >= 0xDC00 && first <= 0xDFFF), 'チャンク ' + i + ' の先頭がペアの後半です');
+    }
+    const s = w.boot(D('n01'));   // キャッシュから
+    ok(s.notices.filter((n) => /^サロゲート/.test(n.title)).every((n) => n.body === body), 'キャッシュ経由の本文が変わっています');
+  });
+
+  /* ---------- 自動リマインド：二重送信・トリガーの持ち主・記録 ---------- */
+
+  test('dailyReminder：同じ日にトリガーが 2 回動いても 1 回だけ送る（送る前に今日の分を確保）', () => {
+    const id = w.notice({ title: '自動リマインドの重複', deadline: jstDate(1) });
+    void id;
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = true; });
+    try {
+      const ev = w.env.triggerEvent('dailyReminder');
+      ok(ev, 'トリガーがありません');
+      const before = w.mails().length;
+      const r1 = w.call('', 'dailyReminder', ev);
+      const sent = w.mails().length - before;
+      ok(r1.sent > 0 && sent > 0, '1 回目に送っていません');
+      const r2 = w.call('', 'dailyReminder', ev);
+      eq(w.mails().length - before, sent, '2 回目にも送りました');
+      ok(/送信済み/.test(r2.reason || ''), '2 回目の結果: ' + show(r2));
+    } finally {
+      w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = false; });
+    }
+  });
+  test('installDailyReminder：Web アプリをデプロイした人以外がエディタから実行すると断る（見えないトリガーで二重送信になるため）', () => {
+    w.boot(ADMIN, true);   // Web アプリの実行で、デプロイした人（OWNER）を覚える
+    eq(w.props().APP_OWNER, OWNER, 'APP_OWNER');
+    w.env.setEffectiveUser('master@shinjinsha.jp');
+    try {
+      w.fail('master@shinjinsha.jp', 'installDailyReminder', [], /デプロイしたアカウント/);
+      eq(w.env.triggers().filter((t) => t.owner === 'master@shinjinsha.jp').length, 0, 'トリガーができました');
+    } finally { w.env.setEffectiveUser(OWNER); }
+  });
+  test('saveSettings：自動リマインドの設定に失敗したら result.warning で知らせる', () => {
+    const SA = w.env.globals.ScriptApp;
+    const extra = [];
+    for (let i = 0; i < 20; i++) extra.push(SA.newTrigger('otherJob').timeBased().everyDays(1).create());
+    try {
+      const res = w.allowingConsoleErrors(() => w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = true; }));
+      ok(res.result && /自動リマインドを開始できませんでした/.test(res.result.warning || ''), 'result: ' + show(res.result));
+    } finally {
+      extra.forEach((t) => SA.deleteTrigger(t));
+      w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = false; });
+    }
+    eq(Object.keys(w.saveSettingsWith(ADMIN, () => {}).result).length, 0, '成功したときの result');
+  });
+
+  /* ---------- メールの文面 ---------- */
+
+  test('公開済みの連絡の再通知は「更新」のメール（件名【本部掲示板・更新】・報告済みの園には対応不要の一言）', () => {
+    const id = w.notice({ title: '人数報告', notify: false, deadline: '', body: '短い本文' });
+    w.respond(D('n01'), id, 'n01', 'done');
+    const before = w.mails().length;
+    const r = w.admin('saveNotice', noticeInput({ id, version: w.version(id), title: '人数報告', notify: true, deadline: '', body: '短い本文' }));
+    const m = w.mails().slice(before);
+    eq(r.result.mailed, 10, 'mailed');
+    m.forEach((x) => eq(x.subject, '【本部掲示板・更新】人数報告', '件名'));
+    const m1 = m.find((x) => x.recipients.indexOf(D('n01')) >= 0), m2 = m.find((x) => x.recipients.indexOf(D('n02')) >= 0);
+    ok(m1.body.indexOf('内容が更新されました') >= 0 && m1.body.indexOf('新しい連絡') < 0, 'リード文: ' + m1.body.split('\n')[2]);
+    ok(m1.body.indexOf('すでに報告済みの園は') >= 0, '報告済みの園への一言がありません');
+    ok(m2.body.indexOf('すでに報告済みの園は') < 0, '未報告の園に「報告済み」の一言があります');
+    ok(m2.body.indexOf('■ 期限：なし') >= 0, '期限なしの書き方');
+    ok(m2.body.indexOf('■ 内容：\n短い本文') >= 0 && m2.body.indexOf('続きは掲示板') < 0, '短い本文は「■ 内容：」（続きの案内なし）');
+    ok(/通知メール：送信 10園/.test(String(lastLog(w, 'notice.update').detail)), '通知メールの履歴: ' + lastLog(w, 'notice.update').detail);
+  });
+  test('競合のメッセージは「右上の更新ボタン（⟳）」を案内する', () => {
+    const id = w.notice({ title: '競合の文言' });
+    w.admin('saveNotice', noticeInput({ id, version: 1, title: '競合の文言（1）' }));
+    w.fail(ADMIN, 'saveNotice', [noticeInput({ id, version: 1, title: '競合の文言（2）' })], /更新ボタン（⟳）/);
+  });
+
+  /* ---------- 期限後（late）は毎回求める ---------- */
+
+  test('期限後：期限を延ばす・直すと、すでにある報告の「期限後」も直る（全園から見て）', () => {
+    const id = w.notice({ title: '期限の訂正', responseType: 'task', deadline: jstDate(-1) });
+    w.respond(D('n01'), id, 'n01', 'done');
+    eq(R(w.boot(D('n05'), true), id, 'n01').late, true, '延ばす前');
+    w.admin('saveNotice', noticeInput({ id, version: w.version(id), title: '期限の訂正', responseType: 'task', deadline: jstDate(5) }));
+    eq(R(w.boot(D('n05'), true), id, 'n01').late, false, '延ばした後（他園から）');
+    eq(R(w.boot(ADMIN, true), id, 'n01').late, false, '延ばした後（本部）');
+    ok(/期限 .+→.+/.test(String(lastLog(w, 'notice.update').detail)), '履歴に期限の変更: ' + lastLog(w, 'notice.update').detail);
+  });
+  test('期限後：期限内に出した報告は、期限後の差し戻し→再提出や「報告を修正」でも期限後にならない（取り消して出し直せば期限後）', () => {
+    const id = w.notice({ title: '期限内の提出', responseType: 'task', deadline: jstDate(-1) });
+    w.respond(D('n02'), id, 'n02', 'done', { comment: '期限内に出しました' });
+    const before = daysAgoIso(3);
+    editRows(w, '報告', (o) => String(o.noticeId) === id && String(o.nurseryId) === 'n02', { doneAt: before, submittedAt: before });
+    eq(R(w.boot(D('n05'), true), id, 'n02').late, false, '期限内の提出');
+    w.admin('reviewResponse', { noticeId: id, nurseryId: 'n02', action: 'return', reason: '記入漏れがあります' });
+    w.respond(D('n02'), id, 'n02', 'done', { comment: '直しました' });
+    let r = R(w.boot(D('n05'), true), id, 'n02');
+    eq(r.state, 'done');
+    eq(r.late, false, '差し戻し後の再提出');
+    w.admin('reviewResponse', { noticeId: id, nurseryId: 'n02', action: 'approve' });
+    r = R(w.respond(D('n02'), id, 'n02', 'done', { comment: '誤字を直しました' }).snapshot, id, 'n02');
+    eq(r.late, false, '報告を修正');
+    eq(r.reviewed, false, '内容を変えたので本部確認は外れる');
+    w.respond(D('n02'), id, 'n02', 'withdraw');
+    eq(R(w.respond(D('n02'), id, 'n02', 'done').snapshot, id, 'n02').late, true, '取り消して出し直した');
+  });
+  test('期限後：以前の版で保存した差し戻しの行（submittedAt なし）も、再提出で期限後にならない（doneAt で補う）', () => {
+    const id = w.notice({ title: '以前の版の行', responseType: 'task', deadline: jstDate(-1) });
+    w.respond(D('n08'), id, 'n08', 'done');
+    w.admin('reviewResponse', { noticeId: id, nurseryId: 'n08', action: 'return', reason: '直してください' });
+    const before = daysAgoIso(3);
+    editRows(w, '報告', (o) => String(o.noticeId) === id && String(o.nurseryId) === 'n08', { doneAt: before, submittedAt: '' });
+    eq(R(w.respond(D('n08'), id, 'n08', 'done').snapshot, id, 'n08').late, false, '再提出の late');
+  });
+  test('期限：時刻なしは 23:59:59.999（画面と同じ「その日の終わり」）', () => {
+    eq(w.project.deadlineMs_('2026-12-01', ''), Date.UTC(2026, 11, 1, 14, 59, 59, 999), '時刻なし');
+    eq(w.project.deadlineMs_('2026-12-01', '17:00'), Date.UTC(2026, 11, 1, 8, 0, 0, 0), '17:00');
+  });
+
+  /* ---------- 新しく追加した園 ---------- */
+
+  test('新しく追加した園は、それより前に公開した「全園」の連絡の対象にならない（明示して選べば対象）', () => {
+    const oldId = w.notice({ title: '追加前の全園の連絡', deadline: jstDate(-1) });
+    w.saveSettingsWith(ADMIN, (p) => {
+      p.nurseries.push({ id: '', name: '新しいこども園', short: '新園', mark: '新', color: 'indigo', emails: ['director-n11@shinjinsha.jp'], active: true, order: 11 });
+    });
+    const s = w.boot(ADMIN, true);
+    const n11 = s.nurseries.find((n) => n.name === '新しいこども園');
+    ok(n11 && isIso(n11.addedAt), '追加した園の addedAt: ' + show(n11));
+    w.fail('director-n11@shinjinsha.jp', 'respond', [{ noticeId: oldId, nurseryId: n11.id, action: 'done', requestId: 'n11-old' }], /対象ではありません/);
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = true; });
+    const before = w.mails().length;
+    w.call(ADMIN, 'dailyReminder');
+    ok(!w.mails().slice(before).some((m) => m.recipients.indexOf('director-n11@shinjinsha.jp') >= 0 && m.body.indexOf('追加前の全園の連絡') >= 0),
+      '追加した園に、追加前の連絡のリマインドが届きました');
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = false; });
+    const newId = w.notice({ title: '追加後の全園の連絡' });
+    eq(w.respond('director-n11@shinjinsha.jp', newId, n11.id, 'done').result.state, 'done', '追加後の連絡');
+    w.admin('saveNotice', noticeInput({ id: oldId, version: w.version(oldId), title: '追加前の全園の連絡', deadline: jstDate(-1), targets: NIDS.concat([n11.id]) }));
+    eq(w.respond('director-n11@shinjinsha.jp', oldId, n11.id, 'done').result.state, 'done', '明示して選んだとき');
+    w.saveSettingsWith(ADMIN, (p) => { p.nurseries.find((n) => n.id === n11.id).active = false; });
+  });
+
+  /* ---------- 差し戻し・承認 ---------- */
+
+  test('差し戻し：受付終了（アーカイブ）後は差し戻せない・承認はできる・未確認の「承認を取り消す」は何もしない', () => {
+    const id = w.notice({ title: '受付終了後の確認', responseType: 'task' });
+    w.respond(D('n01'), id, 'n01', 'done');
+    w.respond(D('n02'), id, 'n02', 'done');
+    w.admin('setNoticeStatus', { id, version: w.version(id), status: 'archived' });
+    const fp = w.fingerprint();
+    w.fail(ADMIN, 'reviewResponse', [{ noticeId: id, nurseryId: 'n01', action: 'return', reason: '直してください' }], /差し戻せません/);
+    eq(w.fingerprint(), fp, 'データが変わりました');
+    eq(R(w.admin('reviewResponse', { noticeId: id, nurseryId: 'n02', action: 'approve' }).snapshot, id, 'n02').reviewed, true, '承認');
+    const v = R(w.boot(ADMIN, true), id, 'n01').version;
+    const logs = w.logs().length;
+    w.admin('reviewResponse', { noticeId: id, nurseryId: 'n01', action: 'unapprove' });
+    eq(R(w.boot(ADMIN, true), id, 'n01').version, v, '未確認の取り消しで version が変わりました');
+    eq(w.logs().length, logs, '未確認の取り消しで履歴が増えました');
+  });
+  test('差し戻し：対象から外した園は差し戻せない', () => {
+    const id = w.notice({ title: '対象の変更' , responseType: 'task' });
+    w.respond(D('n03'), id, 'n03', 'done');
+    w.admin('saveNotice', noticeInput({ id, version: w.version(id), title: '対象の変更', responseType: 'task', targets: ['n01'] }));
+    w.fail(ADMIN, 'reviewResponse', [{ noticeId: id, nurseryId: 'n03', action: 'return', reason: '直して' }], /対象ではない/);
+  });
+  test('差し戻し：園にメールで知らせる（件名【本部掲示板・差し戻し】・理由・リンク。notify:false なら送らない）', () => {
+    const id = w.notice({ title: '差し戻しの通知', responseType: 'submit', fields: FORM, deadline: jstDate(20) });
+    const f = w.upload(D('n04'), id, 'n04').file;
+    w.respond(D('n04'), id, 'n04', 'done', { answers: validAnswers(f) });
+    let before = w.mails().length;
+    const res = w.admin('reviewResponse', { noticeId: id, nurseryId: 'n04', action: 'return', reason: '参加人数を確認してください' });
+    const m = w.mails().slice(before);
+    eq(m.length, 1, '送信数');
+    eq(res.result.mailed, 1, 'result.mailed');
+    deepEq(m[0].recipients, [D('n04')]);
+    eq(m[0].subject, '【本部掲示板・差し戻し】差し戻しの通知');
+    ok(m[0].body.indexOf('参加人数を確認してください') >= 0, '理由がありません');
+    ok(m[0].body.indexOf(WEB_APP_URL + '?notice=' + id) >= 0, 'リンクがありません');
+    ok(/メールで通知しました/.test(String(lastLog(w, 'response.return').detail)), '履歴: ' + lastLog(w, 'response.return').detail);
+    w.respond(D('n04'), id, 'n04', 'done', { answers: validAnswers(f) });
+    before = w.mails().length;
+    w.admin('reviewResponse', { noticeId: id, nurseryId: 'n04', action: 'return', reason: 'もう一度', notify: false });
+    eq(w.mails().length, before, 'notify:false で送りました');
+  });
+  test('自動リマインド：差し戻し中の連絡は期限に関係なく【差し戻し】として先頭に入る（件名・結びの一言）', () => {
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = true; });
+    try {
+      const before = w.mails().length;
+      w.call(ADMIN, 'dailyReminder');
+      const m = w.mails().slice(before).find((x) => x.recipients.indexOf(D('n04')) >= 0);
+      ok(m, 'n04 に送っていません');
+      ok(m.body.indexOf('【差し戻し】差し戻しの通知') >= 0, '差し戻しの連絡がありません');
+      ok(/^【本部掲示板】未完了の連絡のお知らせ（\d+件・差し戻し/.test(m.subject), '件名: ' + m.subject);
+      ok(m.body.indexOf('お手数ですが、ご対応をお願いします。') >= 0, '結びの一言がありません');
+      ok(m.body.indexOf('▼ 掲示板で開く') >= 0, 'リンクの見出し');
+    } finally {
+      w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = false; });
+    }
+  });
+  test('承認・差し戻し：本部が見ていた版（version）と違えば断る（見ていない内容を承認しない）', () => {
+    const id = w.notice({ title: '見ていない内容', responseType: 'task' });
+    w.respond(D('n05'), id, 'n05', 'done', { comment: '10人' });
+    const v1 = R(w.boot(ADMIN, true), id, 'n05').version;
+    w.respond(D('n05'), id, 'n05', 'done', { comment: '99人' });
+    w.fail(ADMIN, 'reviewResponse', [{ noticeId: id, nurseryId: 'n05', action: 'approve', version: v1 }], /内容を更新しました/);
+    eq(R(w.boot(ADMIN, true), id, 'n05').reviewed, false, '承認されました');
+    const v2 = R(w.boot(ADMIN, true), id, 'n05').version;
+    eq(R(w.admin('reviewResponse', { noticeId: id, nurseryId: 'n05', action: 'approve', version: v2 }).snapshot, id, 'n05').reviewed, true);
+  });
+  test('取り消し（未対応に戻す）で差し戻し理由も消える', () => {
+    const id = w.notice({ title: '差し戻し後の取り消し', responseType: 'task' });
+    w.respond(D('n06'), id, 'n06', 'done');
+    w.admin('reviewResponse', { noticeId: id, nurseryId: 'n06', action: 'return', reason: '人数が違います' });
+    const r = R(w.respond(ADMIN, id, 'n06', 'withdraw').snapshot, id, 'n06');
+    eq(r.state, 'pending');
+    eq(r.returnReason, '', 'returnReason');
+  });
+
+  /* ---------- 書き出し ---------- */
+
+  test('書き出し：数値の項目は数値（SUM で合計できる）・提出していない下書きの回答は書き出さない', () => {
+    const id = w.notice({ title: '人数の集計', responseType: 'submit', fields: FORM });
+    const f = w.upload(D('n01'), id, 'n01').file;
+    w.respond(D('n01'), id, 'n01', 'done', { answers: validAnswers(f) });
+    w.respond(D('n02'), id, 'n02', 'progress', { comment: '集計中です', answers: { name: '下書き', count: '5' } });
+    const url = w.admin('exportResponses', { noticeId: id }).result.url;
+    const sh = w.env.openSpreadsheet(/\/d\/([A-Za-z0-9_-]+)/.exec(url)[1]).getSheets()[0];
+    const v = sh.getDataRange().getValues();
+    const col = v[0].indexOf('参加人数');
+    const r1 = v.find((r) => r[0] === '東江こども園'), r2 = v.find((r) => r[0] === '今尾コスモスこども園');
+    eq(r1[col], 12, '東江の参加人数（数値）');
+    ok(sh.getRange(2, col + 1).getNumberFormat() !== '@', '参加人数の列が文字列の書式です');
+    eq(r2[col], '', '下書きの参加人数');
+    ok(r2.indexOf('下書き') < 0, '下書きの回答が書き出されています');
+    ok(r2.indexOf('集計中です') >= 0, 'コメントは書き出す');
+  });
+
+  /* ---------- 履歴 ---------- */
+
+  test('履歴：園長のメールアドレスの追加・削除、アーカイブから下書きへの変更を記録する', () => {
+    w.saveSettingsWith(ADMIN, (p) => { p.nurseries.find((n) => n.id === 'n07').emails = ['new-n07@shinjinsha.jp']; });
+    const d = String(lastLog(w, 'settings.save').detail);
+    ok(/追加 new-n07@shinjinsha\.jp/.test(d) && /削除 director-n07@shinjinsha\.jp/.test(d), '履歴: ' + d);
+    w.saveSettingsWith(ADMIN, (p) => { p.nurseries.find((n) => n.id === 'n07').emails = [D('n07')]; });
+    const id = w.notice({ title: 'アーカイブから戻す' });
+    w.admin('setNoticeStatus', { id, version: w.version(id), status: 'archived' });
+    w.admin('saveNotice', noticeInput({ id, version: w.version(id), title: 'アーカイブから戻す', status: 'draft' }));
+    ok(w.hasLog('notice.draft', (r) => String(r.noticeId) === id && /アーカイブから下書き/.test(String(r.detail))), 'notice.draft がありません');
+  });
+  test('自動リマインド：送れなかった園（送信上限・メール未登録）も履歴に残す', () => {
+    w.notice({ title: '送れないリマインド', deadline: jstDate(1) });
+    w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = true; });
+    w.env.setMailQuota(0);
+    try {
+      w.call(ADMIN, 'dailyReminder');
+    } finally {
+      w.env.setMailQuota(1500);
+      w.saveSettingsWith(ADMIN, (p) => { p.settings.autoRemind = false; });
+    }
+    const d = String(lastLog(w, 'remind.send').detail);
+    ok(/自動リマインド：送信 0園／送信できず \d+園（.*送信上限/.test(d), '履歴: ' + d);
   });
 });
 
