@@ -140,7 +140,8 @@ var Restore = (function () {
   function trash(p, ctx) {
     var out = [];
     Records.list({ deleted: true, limit: 300 }, ctx).items.forEach(function (r) {
-      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: r.updatedBy, canRestore: r.createdBy === ctx.email || ctx.can.editOthers });
+      // 削除の理由（確認済み・提出中の書類を消したときは必ずある。WS-A）
+      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: r.updatedBy, canRestore: r.createdBy === ctx.email || ctx.can.editOthers, reason: U.str(r.deleteReason) });
     });
     Materials.list({ deleted: true }, ctx).forEach(function (m) {
       out.push({ entity: 'materials', id: m.id, title: m.title, kind: '資料', facilityId: m.facilityId, at: m.updatedAt, canRestore: m.createdBy === ctx.email || ctx.can.editOthers });

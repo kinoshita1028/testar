@@ -6,8 +6,9 @@
 
 /** 確認した人のはんこ（一覧の小さな行に） */
 function approverStamps(r) {
-  if (r.status !== 'approved') return '';
-  return (r.approvals || []).filter(a => a.type === 'approve').slice(-2).map(a => ` <span class="stamp">${esc(a.title || a.roleLabel || '')} ${esc(a.name || '')} <small>${esc(String(a.at || '').slice(5, 10).replace('-', '/'))}</small></span>`).join('');
+  // 一覧の確認印は、記録の行の値だけ（サーバーの Approval.listStamps）。確認した版が今の版のときだけ出す
+  if (r.status !== 'approved' || !r.stamps || !r.stamps.final || !r.approvedBy) return '';
+  return ` <span class="stamp">${esc(r.approvedBy)}${r.stamps.code ? ` <small>${esc(r.stamps.code)}</small>` : ''}</span>`;
 }
 
 const Review = {

@@ -197,7 +197,11 @@ module.exports = function (t) {
     assert.strictEqual(list.total, 10, JSON.stringify(list.items.map(x => x.id)));
     const self = h.api('records.get', { id: 'R-v5-admin-self' });
     assert.strictEqual(self.status, 'approved');
-    assert.strictEqual(self.approvals[0].email, self.createdBy, '管理者が自分で確認した日誌（移行で再確認待ちにするもの）');
+    // 画面に渡す記録には確認の記録（メールアドレスつき）を入れない（WS-A）。シートの行で見る
+    h.context.Db.reset();
+    const selfRow = h.context.Db.get('records', 'R-v5-admin-self');
+    assert.strictEqual(selfRow.approvals[0].email, selfRow.createdBy, '管理者が自分で確認した日誌（移行で再確認待ちにするもの）');
+    assert(!/@example-hoiku\.jp/.test(JSON.stringify(self.stamps)) && self.approvals === undefined, '画面に確認の記録のメールアドレスが出た');
     const sh = h.db().getSheetByName('記録');
     const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
     assert(head.indexOf('確認した版') >= 0 && head.indexOf('書類の枠') >= 0, 'v6 の列が足されていない');
@@ -425,13 +429,15 @@ module.exports = function (t) {
     const r3 = asMenu(h, () => C.Setup.migrateV6());
     assert.strictEqual(r3.state, 'done');
     assert.strictEqual(dump(), once, 'もう一度動かしたら変わった');
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(r3.changed)), { keys: 0, settings: 0, users: 0, records: 0 });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(r3.changed)), { keys: 0, settings: 0, users: 0, records: 0, protect: 0 });
     assert.strictEqual(h.state.props.INTEGRITY_KEY, snapKey, '鍵が作り直された');
     C.Db.reset();
     assert.strictEqual(C.Db.get('records', added.id).schemaV, 6);
 
-    // 元に戻す（A の移行が作る「再確認待ち」は、ここでは手で作る）
-    ['R-v5-admin-self', 'R-v5-admin-only'].forEach(id => C.Db.update('records', id, { status: 'recheck' }));
+    // 元に戻す（確認のしるしの更新 Approval.migrate が作った「再確認待ち」：自分で確認・管理者だけの確認・確認のあとに直した）
+    C.Db.reset();
+    const RECHECK = ['R-v5-admin-self', 'R-v5-admin-only', 'R-v5-edited'];
+    RECHECK.forEach(id => assert.strictEqual(C.Db.get('records', id).status, 'recheck', id));
     const u = asMenu(h, () => h.call('menuUnmigrateV6'));
     assert.strictEqual(u.state, 'done');
     assert(/元に戻すが終わりました/.test(h.state.ui[h.state.ui.length - 1].prompt));
@@ -447,7 +453,7 @@ module.exports = function (t) {
     V5.sheets['記録'].slice(1).forEach(row => {
       head5.forEach((k, i) => {
         let want = String(row[i]);
-        if (k === '状態' && (row[0] === 'R-v5-admin-self' || row[0] === 'R-v5-admin-only')) want = 'submitted';
+        if (k === '状態' && RECHECK.indexOf(row[0]) >= 0) want = 'submitted';
         assert.strictEqual(String(now[row[0]][k]), want, row[0] + ' の「' + k + '」');
       });
     });

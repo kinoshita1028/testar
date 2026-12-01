@@ -763,9 +763,10 @@ test('書き出し：同じ名前は上書きせず (2) (3)、名前に使えな
   const a = g.api('export.record', { id: r.id, format: 'drive' });
   const b = g.api('export.record', { id: r.id, format: 'drive' });
   const c = g.api('export.record', { id: r.id, format: 'drive' });
-  assert.strictEqual(a.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月.pdf');
-  assert.strictEqual(b.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月(2).pdf');
-  assert.strictEqual(c.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月(3).pdf');
+  // まだ確認されていない書類の名前には「_確認前」（WS-A。spec 3.2）
+  assert.strictEqual(a.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月_確認前.pdf');
+  assert.strictEqual(b.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月_確認前(2).pdf');
+  assert.strictEqual(c.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月_確認前(3).pdf');
   assert(a.url !== b.url && b.url !== c.url, '上書きされている');
 });
 
@@ -816,7 +817,7 @@ test('まとめて：この月の日誌を1つのPDF・Word、1件ずつのPDF�
   const zip = g.api('export.bulk', { ids: diaries.slice(0, 3).map(d => d.id), format: 'zip' });
   const files = g.context.Utilities.unzip(g.context.Utilities.newBlob(Buffer.from(zip.data, 'base64')));
   assert.strictEqual(files.length, 3);
-  assert(files.every(f => /^\d{4}-\d{2}-\d{2}_保育日誌_うさぎ組(\(\d\))?\.pdf$/.test(f.getName()) && /^%PDF/.test(f.getDataAsString())), files.map(f => f.getName()).join(','));
+  assert(files.every(f => /^\d{4}-\d{2}-\d{2}_保育日誌_うさぎ組_(確認前|版\d+_確認済み)(\(\d\))?\.pdf$/.test(f.getName()) && /^%PDF/.test(f.getDataAsString())), files.map(f => f.getName()).join(','));
   const week = g.api('export.bulk', { preset: 'weekDiary', date: diaries[0].date, format: 'pdf' });
   assert(/^\d{4}-\d{2}-\d{2}〜/.test(week.name), week.name);
   const inc = g.api('export.bulk', { preset: 'monthIncident', date: '2026-11-28', format: 'pdf' });
@@ -1729,7 +1730,7 @@ test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中�
     'jobs.status', 'feedback.add', 'feedback.list', 'dash.trial'];
   p0.forEach(a => assert(names.includes(a), a + ' が登録されていない'));
   g.as(USERS.admin);
-  ['records.version', 'handover.list', 'handover.add', 'handover.delete', 'master.transition',
+  ['handover.list', 'handover.add', 'handover.delete', 'master.transition',
     'access.preview', 'shares.list', 'shares.revoke', 'shares.step', 'shares.scan', 'jobs.install', 'jobs.uninstall', 'jobs.status',
     'feedback.add', 'feedback.list', 'dash.trial'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
   assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' }), {});

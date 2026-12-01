@@ -10,9 +10,11 @@ var RecordRead = (function () {
   function slim(r) {
     return {
       id: r.id, facilityId: r.facilityId, classId: r.classId, docType: r.docType, templateId: r.templateId,
-      date: r.date, title: r.title, summary: r.summary, status: r.status, approvals: r.approvals || [],
+      // 確認の記録（approvals）はメールアドレスを含むので画面に送らない。確認印は Approval.listStamps（記録の行の値だけ。WS-A）
+      date: r.date, title: r.title, summary: r.summary, status: r.status, stamps: Approval.listStamps(r), approvedBy: U.str(r.approvedBy),
+      stage: U.str(r.stage), openChecks: Number(r.openChecks) || 0, pendingCount: Number(r.pendingCount) || 0,
       createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt, submittedAt: r.submittedAt || '',
-      updatedBy: r.updatedBy, updatedAt: r.updatedAt, deleted: !!r.deleted, hasDoc: !!r.docUrl, hasPdf: !!r.pdfUrl,
+      updatedAt: r.updatedAt, deleted: !!r.deleted, hasDoc: !!r.docUrl, hasPdf: !!r.pdfUrl,
       facets: r.facets || {}, version: Number(r.version) || 1, conflictOf: r.conflictOf || ''
     };
   }

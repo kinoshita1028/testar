@@ -452,8 +452,12 @@ var Print = {
   page: function (p) {
     var ctx = Auth.context();
     var data = { mode: p.mode || 'sheet', url: Page.url(), papers: PAPERS };
+    // 園の控え（保護者向けの書類に確認印と確認コードをつける。WS-A）
+    if (p.mode === 'archive') { data.mode = 'sheet'; data.archive = true; }
     if (p.id) {
-      var rec = Records.get({ id: p.id }, ctx);
+      // 確認した版を印刷（?version=N：確認した版のシートの内容と確認印。WS-A）。開くたびに封印を確かめる（Records.get）
+      var rec = p.version ? Records.version({ id: p.id, version: p.version }, ctx).record : Records.get({ id: p.id }, ctx);
+      rec.template = Object.assign({}, rec.template, { fields: (rec.template.fields || []).concat(rec.orphans || []) });
       data.record = rec;
       data.facility = Db.get('facilities', rec.facilityId) || {};
       data.className = Records.className(rec.classId);

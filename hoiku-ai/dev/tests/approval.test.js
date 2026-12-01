@@ -7,7 +7,7 @@
  * モック：g.state.lockBusy・onLock・lockLog・failAfter・mailQuota・io（dev/gas-mock.js の説明）
  *
  * どのテストも t.fresh()（お試しデータの直後）から始め、日付は1件ずつ変える（同じクラス・同じ日の2つ目の日誌にしないため）。
- * まだのもの（WS-A の次の段）：6.4.2 の封印・確認した版・印刷と書き出し、6.4.4 計画と振り返り
+ * 変更の記録の並び（History の hash chain）は作らない（リードの決定。spec 1.1-7 の最後）
  */
 'use strict';
 module.exports = function (t) {
@@ -576,6 +576,421 @@ module.exports = function (t) {
     assert.deepStrictEqual(bad, [], 'mutate の外で書いた');
   });
 
+  /* ===================== 6.4.2 封印・確認印・訂正（封印・確認した版・印刷と書き出し・v6 への更新） ===================== */
+
+  const crypto = require('crypto');
+  const b64 = s => Buffer.from(String(s || ''), 'base64').toString('utf8');
+  const keyOf = () => JSON.parse(g.state.props.INTEGRITY_KEY).key;
+  const dbRec = (id) => { C().Db.reset(); return C().Db.get('records', id); };
+  const dbBody = (id) => { C().Db.reset(); return C().Db.get('bodies', id); };
+  const fileIdOf = (url) => t.fileIdOf(url);
+  const opsCount = (action) => { C().Db.reset(); return C().Db.all('opLog', C().Db.partName('opLog', C().U.month())).filter(o => o.action === action).length; };
+  /** 印刷画面（doGet page=print）に渡したデータ */
+  const printData = (id, params) => {
+    const html = g.call('doGet', { parameter: Object.assign({ page: 'print', id }, params || {}) }).getContent();
+    const m = /window\.DATA = (\{[\s\S]*?\});<\/script>/.exec(html);
+    if (!m) throw new Error('印刷画面のデータがない: ' + html.slice(-400));
+    return JSON.parse(m[1]);
+  };
+  /** spec 1.1-6 の並べかえた JSON（Util の canonicalJson とは別に、テストの側で作る） */
+  const canon = (x) => {
+    if (x === null || x === undefined) return 'null';
+    if (typeof x === 'string') return JSON.stringify(x.normalize('NFC'));
+    if (typeof x === 'number' || typeof x === 'boolean') return JSON.stringify(x);
+    if (Array.isArray(x)) return '[' + x.map(canon).join(',') + ']';
+    const keys = Object.keys(x).filter(k => x[k] !== undefined).map(k => [k.normalize('NFC'), x[k]]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    return '{' + keys.map(p => JSON.stringify(p[0]) + ':' + canon(p[1])).join(',') + '}';
+  };
+  const approveAll = (who, docType, over) => { const s = submitNew('staff', docType, over); approve(who, s.id); return s.id; };
+
+  test('確認の封印：v1:＋64桁・確認コード（4-4）・確認した版の行（rowSeal が合う・内容が同じ・メールアドレスなし）・一覧は記録の行だけで final', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary');
+    const ap = approve('leader', s.id);
+    assert.strictEqual(ap.stamps.final, true);
+    assert.strictEqual(ap.integrity, 'ok');
+    assert(/^[0-9A-F]{4}-[0-9A-F]{4}$/.test(ap.stamps.code), ap.stamps.code);
+    const b = dbBody(s.id);
+    assert(/^v1:[0-9a-f]{64}$/.test(b.approvedSeal), b.approvedSeal);
+    assert.strictEqual(ap.stamps.code, (b.approvedSeal.slice(3, 7) + '-' + b.approvedSeal.slice(7, 11)).toUpperCase());
+    assert.strictEqual(ap.stamps.footer, '版' + ap.version + '・確認コード ' + ap.stamps.code);
+    assert.strictEqual(ap.stamps.watermark, '');
+    const rows = C().Approval.snapshotRows(s.id);
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(C().Approval.verifyRow(rows[0]), 'ok');
+    assert.strictEqual(canon(rows[0].content), canon(b.content));
+    assert.strictEqual(rows[0].seal, b.approvedSeal);
+    assert.strictEqual(rows[0].version, ap.version);
+    assert(!/@example-hoiku\.jp/.test(JSON.stringify(rows[0])), '確認した版の行にメールアドレス');
+    // 一覧：記録の内容を読まずに final とコード
+    as('staff');
+    g.resetIo();
+    const it = g.api('records.list', { limit: 200 }).items.find(x => x.id === s.id);
+    assert.deepStrictEqual(it.stamps, { final: true, code: ap.stamps.code });
+    assert.strictEqual(g.io('記録の内容').reads, 0, '一覧が記録の内容を読んだ');
+    assert.strictEqual(it.approvals, undefined, '一覧に確認の記録（メールアドレスつき）が出た');
+    // 確認した版を開く
+    const v = g.api('records.version', { id: s.id, version: ap.version });
+    assert.strictEqual(v.integrity, 'ok');
+    assert.strictEqual(v.code, ap.stamps.code);
+    assert.strictEqual(canon(v.content), canon(b.content));
+  });
+
+  test('封印は Node の HMAC と同じ（はなちゃん🌸・ＡＢＣ１２３・=SUM(A1)・先頭の \' がシートを通っても変わらない）', () => {
+    t.fresh();
+    const over = { children: 'はなちゃん🌸が笑った', activities: 'ＡＢＣ１２３', support: '=SUM(A1)', health: "'特になし" };
+    const s = submitNew('staff', 'diary', over);
+    approve('leader', s.id);
+    const r = dbRec(s.id), b = dbBody(s.id);
+    Object.keys(over).forEach(k => assert.strictEqual(b.content[k], over[k], k + ' がシートを通って変わった'));
+    const entries = r.approvals.filter(a => a.type === 'approve' && a.version === r.version && a.cycle === r.cycle).map(a => ({
+      step: a.step, role: a.role, roleLabel: a.roleLabel, title: a.title || '', name: a.name, at: a.at, comment: a.comment || '', edited: !!a.edited,
+      proxy: a.proxy || '', delegateOf: a.delegateOf || '', pendingAtApproval: a.pendingAtApproval || []
+    }));
+    assert.strictEqual(entries.length, 1);
+    const payload = { v: 1, id: r.id, docType: 'diary', facilityId: r.facilityId, classId: r.classId, templateId: r.templateId || '', stage: '',
+      content: b.content, approvedVersion: r.version, approvals: entries, reopen: null, planSeal: null };
+    const want = 'v1:' + crypto.createHmac('sha256', keyOf()).update(canon(payload), 'utf8').digest('hex');
+    assert.strictEqual(b.approvedSeal, want);
+    assert.strictEqual(C().Approval.SEAL_VECTOR, C().Approval.selfCheck().find(x => x.key === 'sealVector').ok ? C().Approval.SEAL_VECTOR : 'ちがう');
+  });
+
+  test('アプリの外での書きかえに気づく：内容のセル・確認した人の名前・確認した版の数・確認した版の行（印は出さず、一覧も final でなくなる）', () => {
+    t.fresh();
+    // 1) 内容のセルをシートで書きかえた
+    const a = approveAll('leader', 'diary');
+    C().Db.update('bodies', a, { content: Object.assign({}, dbBody(a).content, { children: 'シートで書きかえた' }) });
+    C().Db.reset();
+    as('staff');
+    const before = g.api('records.list', { limit: 200 }).items.find(x => x.id === a);
+    assert.strictEqual(before.stamps.final, true, '開く前の一覧は、記録の行の値だけで決める');
+    const ops0 = opsCount('確認後にアプリの外で内容が変わっていた');
+    const got = get(a);
+    assert.strictEqual(got.integrity, 'changed-outside');
+    assert.strictEqual(got.stamps.final, false);
+    assert.deepStrictEqual(got.stamps.items, [], '確認印を出した');
+    assert.strictEqual(got.stamps.code, '');
+    get(a);
+    assert.strictEqual(opsCount('確認後にアプリの外で内容が変わっていた') - ops0, 1, '操作記録は1日1回');
+    g.resetIo();
+    assert.strictEqual(g.api('records.list', { limit: 200 }).items.find(x => x.id === a).stamps.final, false, '開いたあとの一覧が final のまま');
+    assert.strictEqual(g.io('記録の内容').reads, 0);
+    const docx = b64(g.api('export.record', { id: a, format: 'docx' }).data);
+    assert(docx.indexOf('確認：') < 0 && docx.indexOf('確認コード') < 0, 'Word に確認印が出た');
+    as('admin');
+    assert.strictEqual(g.api('home.counts', {}).integrity, 1, '管理者のホームのお知らせ');
+    // 2) 確認した人の名前
+    const b = approveAll('leader', 'diary');
+    const rb = dbRec(b);
+    rb.approvals[rb.approvals.length - 1].name = '別の人';
+    C().Db.update('records', b, { approvals: rb.approvals });
+    as('staff');
+    assert.strictEqual(get(b).integrity, 'changed-outside', '確認した人の名前の書きかえ');
+    // 3) 確認した版の数
+    const c = approveAll('leader', 'diary');
+    C().Db.update('records', c, { approvedVersion: dbRec(c).version + 1 });
+    assert.strictEqual(get(c).integrity, 'changed-outside', '確認した版の書きかえ');
+    // 4) 確認した版の行
+    const d = approveAll('leader', 'diary');
+    const row = C().Approval.snapshotRows(d)[0];
+    C().Db.update('approvedVersions', row.id, { content: Object.assign({}, row.content, { weather: '雪' }) }, C().Db.partName('approvedVersions', row.at.slice(0, 4)));
+    C().Db.reset();
+    as('staff');
+    assert.strictEqual(g.api('records.version', { id: d, version: row.version }).integrity, 'changed-outside', '確認した版の行の書きかえ');
+    assert.strictEqual(get(d).integrity, 'ok', '記録そのものは変わっていない');
+    // 元に戻したら、また確認印が出る
+    C().Db.update('bodies', a, { content: rows0Content(a) });
+    as('staff');
+    assert.strictEqual(get(a).stamps.final, true, '元に戻したのに final にならない');
+    as('admin');
+    assert.strictEqual(g.api('home.counts', {}).integrity, 2);
+    function rows0Content(id) { return C().Approval.snapshotRows(id)[0].content; }
+  });
+
+  test('保存の途中で止まった：次に開くと直る（repaired・管理者へのお知らせなし）。同じ saveId は別保存にならない。確認済みなら再確認待ち（保存の途中で止まったため）', () => {
+    t.fresh();
+    const s = make('staff', 'diary');
+    as('staff');
+    const content = Object.assign({}, s.content, { children: '途中で止まった保存' });
+    g.state.failAfter = { table: 'bodies', op: 'update' };
+    const quiet = console.error; console.error = () => {};
+    try {
+      assert.notStrictEqual(tryCode(() => g.api('records.save', { id: s.id, docType: 'diary', baseVersion: s.version, saveId: 'S-torn-1', content })), 'OK');
+    } finally { console.error = quiet; g.state.failAfter = null; }
+    assert.strictEqual(dbRec(s.id).version, s.version, '記録の行は前の版のまま（止まった）');
+    assert.strictEqual(dbBody(s.id).bodyVersion, s.version + 1);
+    const ops0 = opsCount('確認後にアプリの外で内容が変わっていた');
+    const fixed = get(s.id);
+    assert.strictEqual(fixed.integrity, 'repaired');
+    assert.strictEqual(fixed.version, s.version + 1);
+    assert.strictEqual(fixed.content.children, '途中で止まった保存');
+    assert.strictEqual(opsCount('確認後にアプリの外で内容が変わっていた'), ops0, '外での書きかえとして記録した');
+    assert(opsCount('保存の途中で止まった記録を直した') >= 1);
+    assert.strictEqual(get(s.id).integrity, 'ok');
+    const again = g.api('records.save', { id: s.id, docType: 'diary', baseVersion: s.version, saveId: 'S-torn-1', content });
+    assert(!again.conflict, '同じ保存のやり直しが別保存になった');
+    assert.strictEqual(again.version, s.version + 1);
+    as('admin');
+    assert.strictEqual(g.api('home.counts', {}).integrity, 0);
+    // 確認済みの記録で、内容だけ新しい版になっていた → 再確認待ち
+    const ap = approveAll('leader', 'diary');
+    const v = dbRec(ap).version;
+    const c2 = Object.assign({}, dbBody(ap).content, { weather: '雨' });
+    C().Db.update('bodies', ap, { content: c2, bodyVersion: v + 1, contentHash: C().RecordLife.hashOf(c2) });
+    as('staff');
+    const r = get(ap);
+    assert.strictEqual(r.integrity, 'repaired');
+    assert.strictEqual(r.status, 'recheck');
+    assert.strictEqual(r.version, v + 1);
+    assert(g.api('history.list', { entity: 'records', id: ap }).some(x => /保存の途中で止まったため/.test(x.action)), '変更の記録に理由がない');
+  });
+
+  test('タイトル・日付の書きかえでは封印は外れない（クラスの名前・自動のタイトル）。開く・印刷は確認したときのタイトル', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary');
+    const ap = approve('leader', s.id);
+    C().Db.update('classes', usagi, { name: 'うさぎ2組' });
+    C().Db.update('records', s.id, { title: 'うさぎ2組 の日誌（自動のタイトルをやり直した）', summary: 'ちがう要約', date: '2020-01-01' });
+    C().Db.reset();
+    as('staff');
+    const r = get(s.id);
+    assert.strictEqual(r.integrity, 'ok');
+    assert.strictEqual(r.stamps.final, true);
+    assert.strictEqual(r.title, ap.title, '確認したときのタイトル');
+    assert.strictEqual(printData(s.id).record.title, ap.title);
+    assert.strictEqual(g.api('records.list', { limit: 300, from: '2000-01-01' }).items.find(x => x.id === s.id).stamps.final, true);
+  });
+
+  test('訂正のあと：前に確認した版から変わったところ（sinceApproved）・再確認待ち・次の final の下に「版N を訂正：理由」', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary');
+    const ap = approve('leader', s.id);
+    as('staff');
+    const re = g.api('records.reopen', { id: s.id, reason: '欠席の人数のまちがい', mode: 'creator' }).record;
+    assert.strictEqual(re.stamps.watermark, '下書き');
+    const ed = g.api('records.save', { id: s.id, docType: 'diary', baseVersion: re.version, content: Object.assign({}, re.content, { attendance: '在籍12名／出席10名／欠席2名（発熱）' }) });
+    assert(ed.sinceApproved.some(x => x.key === 'attendance' && x.label === '出欠' && /出席10名/.test(x.after)), JSON.stringify(ed.sinceApproved));
+    assert.strictEqual(ed.previous.version, ap.version);
+    assert.strictEqual(ed.reopenReason, '欠席の人数のまちがい');
+    const sub = g.api('records.status', { id: s.id, action: 'submit' });
+    assert.strictEqual(sub.status, 'recheck');
+    assert.strictEqual(sub.stamps.watermark, '確認前');
+    const fin = approve('leader', s.id);
+    assert.strictEqual(fin.stamps.final, true);
+    assert(fin.stamps.footer.indexOf('版' + fin.version + '（版' + ap.version + 'を訂正：欠席の人数のまちがい）') === 0, fin.stamps.footer);
+    assert(printData(s.id).record.stamps.footer.indexOf('を訂正：欠席の人数のまちがい') >= 0);
+    assert.strictEqual(C().Approval.snapshotRows(s.id).length, 2);
+  });
+
+  test('保護者向けの連絡：確認済みは手紙の形で確認コード・確認印なし、確認前は透かし。園の控えは確認印と確認コード。ドキュメントは手紙の文から始まり、説明に「編集用のコピー」', () => {
+    t.fresh();
+    const s = submitNew('staff', 'notice');
+    as('staff');
+    const pre = printData(s.id);
+    assert.strictEqual(pre.record.stamps.watermark, '確認前');
+    assert.strictEqual(pre.record.stamps.parents, true);
+    const ap = approve('director', s.id);
+    assert.strictEqual(ap.stamps.final, true);
+    as('staff');
+    const pd = printData(s.id);
+    assert.strictEqual(pd.printStyle, 'letter');
+    assert.strictEqual(pd.record.stamps.watermark, '');
+    assert(!pd.archive, '園の控えではない');
+    const ar = printData(s.id, { mode: 'archive' });
+    assert.strictEqual(ar.archive, true);
+    assert.strictEqual(ar.mode, 'sheet');
+    assert(ar.record.stamps.footer.indexOf('確認コード ' + ap.stamps.code) >= 0);
+    assert.strictEqual(ar.record.stamps.cells.director.length, 1);
+    const docx = b64(g.api('export.record', { id: s.id, format: 'docx' }).data);
+    assert(docx.indexOf('確認コード') < 0 && docx.indexOf('確認：') < 0, '保護者向けの Word に確認印');
+    const gd = g.api('export.record', { id: s.id, format: 'gdoc' });
+    const f = g.drive.peek(fileIdOf(gd.url));
+    const text = g.drive.docText(f.doc);
+    assert.strictEqual(text.split('\n')[0], C().U.dateJa(s.content.date), text.slice(0, 80));
+    assert(/編集用のコピー/.test(f.description || ''), f.description);
+    // 確認前の連絡文の Word・PDF の名前は「_確認前」
+    const s2 = submitNew('staff', 'notice');
+    as('staff');
+    assert(/_確認前\.pdf$/.test(g.api('export.record', { id: s2.id, format: 'pdf' }).name));
+    assert(/_版\d+_確認済み\.pdf$/.test(g.api('export.record', { id: s.id, format: 'pdf' }).name));
+  });
+
+  test('確認したときの書式で出す：書式から天気を消し、子どもの姿の名前を変えても、画面・印刷・Word・CSV に天気と子どもの姿。下書きは（今の書式にない項目）', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary', { weather: '晴れのち雨' });
+    approve('leader', s.id);
+    const d = make('staff', 'diary', { weather: 'くもり' });
+    // この記録が使っている書式（標準なら、園のいつも使う書式を作る）から天気を消し、子どもの姿の名前を変える（法人共通の書式は管理者）
+    as('admin');
+    const tid = get(s.id).templateId;
+    assert.strictEqual(get(d.id).templateId, tid);
+    const cur = String(tid).indexOf('builtin-') === 0 ? null : g.api('templates.get', { id: tid });
+    const fields = JSON.parse(JSON.stringify(cur ? cur.fields : C().DOC_TYPES.diary.fields)).filter(f => f.key !== 'weather')
+      .map(f => f.key === 'children' ? Object.assign(f, { label: '子どもの様子' }) : f);
+    g.api('templates.save', { template: cur ? Object.assign({}, cur, { fields }) : { docType: 'diary', facilityId: f1, name: '園の日誌', fields, isDefault: true } });
+    as('staff');
+    assert(!get(d.id).template.fields.some(f => f.key === 'weather'), '書式から天気が消えていない');
+    const r = get(s.id);
+    assert.strictEqual(r.templatePinned, true);
+    assert.strictEqual(r.stamps.final, true);
+    const lab = (rec, k) => (rec.template.fields.find(f => f.key === k) || {}).label;
+    assert.strictEqual(lab(r, 'weather'), '天気');
+    assert.strictEqual(lab(r, 'children'), '子どもの姿');
+    const pd = printData(s.id);
+    assert.strictEqual(lab(pd, 'weather') || lab({ template: pd.template }, 'weather'), '天気');
+    assert.strictEqual(pd.record.content.weather, '晴れのち雨');
+    const docx = b64(g.api('export.record', { id: s.id, format: 'docx' }).data);
+    assert(docx.indexOf('天気') >= 0 && docx.indexOf('晴れのち雨') >= 0 && docx.indexOf('子どもの姿') >= 0, 'Word に確認したときの項目がない');
+    const csv = g.api('export.list', { format: 'csv', docType: 'diary' });
+    const csvText = b64(csv.data);
+    assert(csvText.indexOf('天気') >= 0 && csvText.indexOf('晴れのち雨') >= 0 && csvText.indexOf('子どもの姿') >= 0, 'CSV に天気・子どもの姿がない');
+    // 下書き：今の書式にない項目も落とさない
+    const dr = get(d.id);
+    assert.strictEqual(dr.templatePinned, false);
+    assert(dr.orphans.some(f => f.key === 'weather' && f.label === '（今の書式にない項目）天気'), JSON.stringify(dr.orphans));
+    const dp = printData(d.id);
+    assert(dp.template.fields.some(f => f.key === 'weather' && /今の書式にない項目/.test(f.label)), '印刷に今の書式にない項目がない');
+    assert(b64(g.api('export.record', { id: d.id, format: 'docx' }).data).indexOf('（今の書式にない項目）天気') >= 0);
+  });
+
+  test('確認した版を印刷：再確認待ちのあいだも、版N を確認印と確認コードつきで（いまの版は訂正中）。今の版は透かし「確認前」。見られない人は NOT_FOUND', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary', { weather: '晴れ' });
+    const ap = approve('leader', s.id);
+    as('director');
+    const re = g.api('records.reopen', { id: s.id, reason: '天気のまちがい', mode: 'self' }).record;
+    assert.strictEqual(re.status, 'recheck');
+    g.api('records.save', { id: s.id, docType: 'diary', baseVersion: re.version, content: Object.assign({}, re.content, { weather: '雪' }) });
+    as('staff');
+    const pv = printData(s.id, { version: ap.version });
+    assert.strictEqual(pv.record.stamps.final, true);
+    assert.strictEqual(pv.record.stamps.code, ap.stamps.code);
+    assert(/版\d+（確認済み）・いまの版は訂正中/.test(pv.record.stamps.band), pv.record.stamps.band);
+    assert.strictEqual(pv.record.content.weather, '晴れ');
+    assert.strictEqual(pv.record.stamps.watermark, '');
+    const now = printData(s.id);
+    assert.strictEqual(now.record.stamps.watermark, '確認前');
+    assert.strictEqual(now.record.content.weather, '雪');
+    const vdocx = g.api('export.record', { id: s.id, format: 'docx', version: ap.version });
+    assert(/_確認した版\.docx$/.test(vdocx.name) && b64(vdocx.data).indexOf('確認コード ' + ap.stamps.code) >= 0 && b64(vdocx.data).indexOf('晴れ') >= 0);
+    as('staff2');
+    throwsCode(() => g.api('records.version', { id: s.id, version: ap.version }), 'NOT_FOUND');
+    assert(/見つからないか/.test(g.call('doGet', { parameter: { page: 'print', id: s.id, version: String(ap.version) } }).getContent()));
+  });
+
+  test('画面に渡すものに確認した人のメールアドレス・封印の鍵が入らない（開く・一覧・確認待ち・確認した版・印刷・件数・設定・点検）', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary');
+    approve('leader', s.id);
+    const s2 = submitNew('staff', 'diary');
+    as('leader');
+    g.api('records.status', { id: s2.id, action: 'return', version: s2.version, comment: '理由' });
+    const key = keyOf();
+    const emails = /(shunin|encho|leader|director|admin|hq)[^"]*@example-hoiku\.jp/;
+    const look = (label, x) => {
+      const text = JSON.stringify(x);
+      assert(text.indexOf(key) < 0, label + ' に封印の鍵');
+      const y = JSON.parse(text);
+      const strip = (o) => { if (o && typeof o === 'object') { delete o.createdBy; delete o.updatedBy; Object.keys(o).forEach(k => strip(o[k])); } };
+      strip(y);
+      if (y && y.template) delete y.template;
+      assert(!emails.test(JSON.stringify(y)), label + ' に確認した人のメールアドレス: ' + (emails.exec(JSON.stringify(y)) || [])[0]);
+    };
+    ['staff', 'leader', 'director', 'admin'].forEach(who => {
+      as(who);
+      look(who + ' get', get(s.id));
+      look(who + ' get（差し戻し）', get(s2.id));
+      look(who + ' list', g.api('records.list', { limit: 200 }));
+      look(who + ' review', g.api('records.review', {}));
+      look(who + ' version', g.api('records.version', { id: s.id }));
+      look(who + ' print', printData(s.id));
+      look(who + ' counts', g.api('home.counts', {}));
+    });
+    as('admin');
+    assert(JSON.stringify(g.api('settings.get', {})).indexOf(key) < 0, '設定に封印の鍵');
+    assert(JSON.stringify(C().SelfTest.run()).indexOf(key) < 0, '点検の結果に封印の鍵');
+    C().Db.reset();
+    const sheets = g.db().getSheets().map(sh => JSON.stringify(sh.data)).join('\n');
+    assert(sheets.indexOf(key) < 0, 'シートに封印の鍵');
+  });
+
+  test('動作の点検（Approval.selfCheck）：鍵・封印の既知の値・確認した版の行。行を書きかえると見つかる', () => {
+    t.fresh();
+    approveAll('leader', 'diary');
+    let res = C().Approval.selfCheck();
+    assert(res.every(x => x.ok), JSON.stringify(res));
+    const row = C().Db.all('approvedVersions', C().Db.partName('approvedVersions', C().U.today().slice(0, 4))).slice(-1)[0];
+    C().Db.update('approvedVersions', row.id, { meta: Object.assign({}, row.meta, { title: '書きかえ' }) }, C().Db.partName('approvedVersions', C().U.today().slice(0, 4)));
+    C().Db.reset();
+    res = C().Approval.selfCheck();
+    const sn = res.find(x => x.key === 'snapshots');
+    assert(!sn.ok && /合わない行 1/.test(sn.detail), JSON.stringify(sn));
+  });
+
+  test('v6への更新（確認のしるし）：前の版の確認済みは封印して final（前の版での確認）。管理者が自分で・管理者だけ・確認のあとに直した → 再確認待ち。振り返りの空の週案は計画の確認。2回動かしても変わらない・シートの保護', () => {
+    const { createGas } = require('../gas-mock');
+    const V5 = require('../fixtures/v5-snapshot.json');
+    const h = createGas({ owner: USERS.admin });
+    h.as(USERS.admin);
+    const quiet = console.log; console.log = () => {};
+    try { h.call('setup'); } finally { console.log = quiet; }
+    t.loadSheets(h, JSON.parse(JSON.stringify(V5.sheets)));
+    ['INTEGRITY_KEY', 'OWNER_EMAIL', 'MIGRATED_V6', 'V6_BANNERS'].forEach(k => { delete h.state.props[k]; });
+    h.context.Setup.dropTriggers();
+    const X = h.context;
+    const run = () => h.withContext({ call: 'menu', user: USERS.admin }, () => X.Setup.migrateV6());
+    assert.strictEqual(run().state, 'done');
+    X.Db.reset();
+    const rec = id => X.Db.get('records', id);
+    const body = id => X.Db.get('bodies', id);
+    // 前の版の確認済み（先生 → 主任）：封印して final
+    const L = rec('R-v5-legacy');
+    assert.strictEqual(L.status, 'approved');
+    assert.strictEqual(L.approvedVersion, 1);
+    assert.strictEqual(L.sealState, 'ok');
+    assert(/^v1:[0-9a-f]{64}$/.test(body('R-v5-legacy').approvedSeal));
+    h.as('sensei@example-hoiku.jp');
+    const lg = h.api('records.get', { id: 'R-v5-legacy' });
+    assert.strictEqual(lg.integrity, 'ok');
+    assert.strictEqual(lg.stamps.final, true);
+    assert(lg.stamps.items.length === 1 && lg.stamps.items[0].legacy === true && /主任 美香/.test(lg.stamps.items[0].label), JSON.stringify(lg.stamps.items));
+    assert.strictEqual(lg.stamps.code, L.approvedCode);
+    assert.strictEqual(h.api('records.get', { id: 'R-v5-incident' }).stamps.final, true);
+    // 自分で確認・管理者だけ・確認のあとに直した → 再確認待ち
+    ['R-v5-admin-self', 'R-v5-admin-only', 'R-v5-edited'].forEach(id => assert.strictEqual(rec(id).status, 'recheck', id));
+    const hist = X.Db.all('history', X.Db.partName('history', X.U.today().slice(0, 4))).filter(x => x.entityId === 'R-v5-admin-self').map(x => x.action);
+    assert(hist.indexOf('確認のやり直しが必要（自分で確認していたため）') >= 0, hist.join(' / '));
+    // 管理者が作って自分で確認した日誌：管理者は確認できない（再確認待ちのまま、ほかの人が確認する）
+    h.as(USERS.admin);
+    const self = h.api('records.get', { id: 'R-v5-admin-self' });
+    assert.strictEqual(self.canApprove, false);
+    assert.strictEqual(self.stamps.final, false);
+    // 振り返りが空の週案：計画の確認（stage=plan・planSeal）
+    const W = rec('R-v5-weekly');
+    assert.strictEqual(W.stage, 'plan');
+    assert(X.Approval.planSealOf(body('R-v5-weekly')), '計画の確認がない');
+    h.as('sensei@example-hoiku.jp');
+    const wk = h.api('records.get', { id: 'R-v5-weekly' });
+    assert.strictEqual(wk.integrity, 'ok');
+    assert.strictEqual(wk.stageStatus.plan, 'approved');
+    assert.strictEqual(wk.stamps.final, false);
+    assert.strictEqual(wk.canEdit, true, '振り返りは書ける');
+    // 確認待ちは提出の回1（前の版の確認はもう数えない）
+    assert.strictEqual(rec('R-v5-submitted').cycle, 1);
+    const snaps = () => { X.Db.reset(); return X.Db.parts('approvedVersions').reduce((n, p) => n + X.Db.all('approvedVersions', X.Db.partName('approvedVersions', p)).length, 0); };
+    assert.strictEqual(snaps(), 3, '確認した版の行（前の版の確認済み・ヒヤリハット・週案の計画）');
+    // シートの保護（警告だけ）
+    const pr = h.db().getSheetByName('記録').getProtections('SHEET');
+    assert(pr.length === 1 && pr[0].isWarningOnly(), '記録のシートの保護');
+    assert(h.db().getSheetByName('確認した版_' + X.U.today().slice(0, 4)).getProtections('SHEET').length === 1);
+    // もう一度動かしても変わらない
+    const dump = () => ['記録', '記録の内容'].map(n => JSON.stringify(h.db().getSheetByName(n).data)).join('\n');
+    const once = dump();
+    assert.strictEqual(run().state, 'done');
+    assert.strictEqual(dump(), once, 'もう一度動かしたら変わった');
+    assert.strictEqual(snaps(), 3, '確認した版の行がふえた');
+  });
+
   /* ===================== 6.4.3 提出前の確かめ ===================== */
 
   test('要確認の印（いろいろな書き方）：出欠と週案の表のマスで提出が止まる。「要確認事項を話し合った」は止まらない', () => {
@@ -738,5 +1153,190 @@ module.exports = function (t) {
       assert.strictEqual(s.status, 'submitted');
       assert.strictEqual(approve('director', s.id).status, 'approved');
     } finally { g.state.mailFail = null; console.error = quiet; }
+  });
+
+  /* ===================== 6.4.4 計画と振り返り ===================== */
+
+  /** 計画を書いて（振り返りは空）提出し、主任が確認する → 確認したあとの記録（主任が開いた形） */
+  const planApproved = (docType, over) => {
+    as('staff');
+    const dt = C().DOC_TYPES[docType];
+    const date = uniqDate();
+    const content = fullContent(docType, Object.assign({ [dt.dateKey]: docType === 'monthly' ? date.slice(0, 7) : date }, over || {}), { plan: true });
+    const s = g.api('records.save', { docType, facilityId: f1, classId: dt.perClass ? usagi : '', content, submit: true });
+    assert.strictEqual(s.status, 'submitted', docType + ' の計画を提出できない: ' + JSON.stringify(s.submitBlocked || s.readiness));
+    assert.strictEqual(s.stage, 'plan');
+    return approve('leader', s.id);
+  };
+  const saveAs = (who, rec, over) => { as(who); return g.api('records.save', { id: rec.id, docType: rec.docType, baseVersion: rec.version, content: Object.assign({}, rec.content, over) }); };
+
+  test('週案：計画を確認すると計画の確認（planSeal）。振り返りだけ、または「実際・変更」（水）だけを書くと、計画の印はそのまま振り返りの段階（下書き）へ', () => {
+    t.fresh();
+    const p = planApproved('weekly');
+    assert.strictEqual(p.status, 'approved');
+    assert.strictEqual(p.stage, 'plan');
+    assert.strictEqual(p.stamps.final, false, '計画だけの確認は final ではない');
+    assert.deepStrictEqual(p.stamps.rows.map(r => [r.label, r.done]), [['計画の確認', true], ['振り返りの確認', false]]);
+    assert(/振り返り/.test(p.stamps.band) && !p.stamps.watermark, JSON.stringify([p.stamps.band, p.stamps.watermark]));
+    assert.deepStrictEqual(p.stageStatus, { plan: 'approved', review: 'notyet' });
+    assert.strictEqual(p.locked, false);
+    assert.strictEqual(p.planLocked, true);
+    const ps = C().Approval.planSealOf(dbBody(p.id));
+    assert(ps && /^v1:[0-9a-f]{64}$/.test(ps.seal) && ps.version === p.version, JSON.stringify(ps));
+    assert.strictEqual(JSON.stringify(ps.parts.cols), JSON.stringify({ days: ['actual'] }));
+    as('staff');
+    assert.strictEqual(get(p.id).canEdit, true, '振り返りを書けない');
+    // 「実際・変更」の列（水）だけ
+    const days = p.content.days.map(r => r.row === '水' ? Object.assign({}, r, { actual: '雨のため室内でリズム遊び' }) : r);
+    const e1 = saveAs('staff', p, { days });
+    assert.strictEqual(e1.status, 'draft');
+    assert.strictEqual(e1.stage, 'review');
+    assert.strictEqual(e1.stageMoved, true);
+    assert.strictEqual(e1.integrity, 'ok');
+    assert.strictEqual(e1.stamps.rows[0].done, true, '計画の確認印が外れた');
+    assert.deepStrictEqual(e1.stageStatus, { plan: 'approved', review: 'draft' });
+    assert(g.api('history.list', { entity: 'records', id: p.id }).some(h => h.action === '振り返りを書きはじめる'));
+    // 振り返り（評価・反省）だけ：別の週案
+    const q = planApproved('weekly');
+    const e2 = saveAs('staff', q, { reflection: '雨の日の過ごし方を見直したい。' });
+    assert.strictEqual(e2.stage, 'review');
+    assert.strictEqual(e2.stamps.rows[0].done, true);
+    // 振り返りが空のまま提出 → NEEDS_CHECK（評価・反省）
+    as('staff');
+    const nc = throwsCode(() => g.api('records.status', { id: p.id, action: 'submit' }), 'NEEDS_CHECK');
+    assert(nc.detail.items.some(i => i.kind === 'required' && i.key === 'reflection'), JSON.stringify(nc.detail.items));
+    // ねらい（計画の部分）を直す → REOPEN_REQUIRED（計画）
+    const rr = throwsCode(() => saveAs('staff', e1, { aim: 'ねらいを変えた' }), 'REOPEN_REQUIRED');
+    assert.strictEqual(rr.detail.stage, 'plan');
+    assert(/計画を直す/.test(rr.message), rr.message);
+    // 振り返りを書いて提出 → 確認待ち（再確認待ちではない）→ 確認で final・2段の印
+    const e3 = saveAs('staff', e1, { reflection: '室内での遊びも楽しめた。' });
+    const sub = g.api('records.status', { id: p.id, action: 'submit' });
+    assert.strictEqual(sub.status, 'submitted');
+    assert.strictEqual(sub.stage, 'review');
+    const fin = approve('leader', p.id);
+    assert.strictEqual(fin.status, 'approved');
+    assert.strictEqual(fin.stamps.final, true);
+    assert.deepStrictEqual(fin.stamps.rows.map(r => r.done), [true, true]);
+    assert(/^版\d+・確認コード [0-9A-F]{4}-[0-9A-F]{4}$/.test(fin.stamps.footer), fin.stamps.footer);
+    assert.deepStrictEqual(fin.stageStatus, { plan: 'approved', review: 'approved' });
+    assert.strictEqual(fin.version, e3.version);
+    const b = dbBody(p.id);
+    assert(b.approvedSeal !== b.planSeal.seal, '振り返りの封印が計画の封印と同じ');
+    assert.strictEqual(C().Approval.snapshotRows(p.id).map(r => r.stage).sort().join(','), 'plan,review');
+    // final のあとは、振り返りも直せない
+    throwsCode(() => saveAs('staff', fin, { reflection: '直したい' }), 'REOPEN_REQUIRED');
+    // 一覧：final
+    assert.strictEqual(g.api('records.list', { limit: 300, from: '2000-01-01' }).items.find(x => x.id === p.id).stamps.final, true);
+    // 計画の部分をシートで書きかえると気づく
+    const c3 = Object.assign({}, dbBody(q.id).content, { aim: 'シートで変えたねらい' });
+    C().Db.update('bodies', q.id, { content: c3, contentHash: C().RecordLife.hashOf(c3) });
+    as('staff');
+    assert.strictEqual(get(q.id).integrity, 'changed-outside', '計画の部分の書きかえに気づかない');
+  });
+
+  test('月案・行事（当日の変更）も同じ：振り返りの部分だけなら計画の印はそのまま。振り返りを書いて確認すると final。計画の部分は開き直しが要る', () => {
+    t.fresh();
+    [['monthly', { reflection: '' }, { reflection: '月の終わりの評価・反省。' }, 'aim'],
+      ['event', { changes: '雨のため体育館で行った。' }, { review: '子どもたちが楽しめた。' }, 'purpose']].forEach(([docType, first, rest, planKey]) => {
+      const p = planApproved(docType);
+      assert.strictEqual(p.stamps.rows[0].done, true, docType);
+      const e1 = saveAs('staff', p, Object.assign({}, first, docType === 'monthly' ? { reflection: '途中まで書いた反省。' } : {}));
+      assert.strictEqual(e1.stage, 'review', docType);
+      assert.strictEqual(e1.status, 'draft', docType);
+      assert.strictEqual(e1.stamps.rows[0].done, true, docType + ' の計画の印');
+      if (docType === 'event') {
+        // 当日の変更だけでは出せない（振り返りが要る）
+        const nc = throwsCode(() => g.api('records.status', { id: p.id, action: 'submit' }), 'NEEDS_CHECK');
+        assert(nc.detail.items.some(i => i.key === 'review'), JSON.stringify(nc.detail.items));
+      }
+      throwsCode(() => saveAs('staff', e1, { [planKey]: '変えた' }), 'REOPEN_REQUIRED');
+      const e2 = saveAs('staff', e1, rest);
+      assert.strictEqual(g.api('records.status', { id: p.id, action: 'submit' }).status, 'submitted', docType);
+      const fin = approve('leader', p.id);
+      assert.strictEqual(fin.stamps.final, true, docType);
+      assert.deepStrictEqual(fin.stamps.rows.map(r => r.done), [true, true], docType);
+      assert.strictEqual(fin.version, e2.version);
+    });
+  });
+
+  test('振り返りを計画と一緒に書いてあった週案：計画の確認のあと、直さずにそのまま振り返りを提出でき、確認で final。振り返りが空なら NEEDS_CHECK', () => {
+    t.fresh();
+    const p = planApproved('weekly', { reflection: 'まとめて書いた評価・反省。' });
+    assert.strictEqual(p.stage, 'plan');
+    assert.strictEqual(p.stamps.final, false);
+    assert.strictEqual(p.canSubmitReview, true);
+    const sub = g.api('records.status', { id: p.id, action: 'submit' });
+    assert.strictEqual(sub.status, 'submitted');
+    assert.strictEqual(sub.stage, 'review');
+    assert.strictEqual(sub.version, p.version, '提出で版が変わった');
+    assert.strictEqual(sub.stamps.rows[0].done, true, '計画の確認印が外れた');
+    assert(g.api('history.list', { entity: 'records', id: p.id }).some(h => h.action === '提出（振り返り）'));
+    // もう一度送っても同じ（already）
+    assert.strictEqual(g.api('records.status', { id: p.id, action: 'submit' }).already, true);
+    // 計画を確認した主任が、同じ版の振り返りも確認できる（提出の回がちがう）
+    const fin = approve('leader', p.id);
+    assert.strictEqual(fin.status, 'approved');
+    assert.strictEqual(fin.stamps.final, true);
+    assert.deepStrictEqual(fin.stamps.rows.map(r => r.done), [true, true]);
+    assert.strictEqual(fin.canSubmitReview, false);
+    assert.strictEqual(fin.integrity, 'ok');
+    assert.strictEqual(C().Approval.snapshotRows(p.id).map(r => r.stage).sort().join(','), 'plan,review');
+    assert.strictEqual(g.api('records.version', { id: p.id, version: fin.version }).stage, 'review');
+    // final のあとは提出できない
+    as('staff');
+    throwsCode(() => g.api('records.status', { id: p.id, action: 'submit' }), 'INVALID_STATE');
+    // 振り返りが空の計画（確認済み）は、そのままでは出せない
+    const q = planApproved('weekly');
+    assert.strictEqual(q.canSubmitReview, true);
+    const nc = throwsCode(() => g.api('records.status', { id: q.id, action: 'submit' }), 'NEEDS_CHECK');
+    assert(nc.detail.items.some(i => i.kind === 'required' && i.key === 'reflection'), JSON.stringify(nc.detail.items));
+    assert.strictEqual(get(q.id).status, 'approved', '断ったのに状態が変わった');
+    assert.strictEqual(get(q.id).stage, 'plan');
+  });
+
+  test('計画の確認のあとに別の書式を選んで保存しても：書式は計画を確認したときのまま、計画の確認もそのまま。確認すると final', () => {
+    t.fresh();
+    const p = planApproved('weekly');
+    const tid = p.templateId;
+    // 管理者が、新しい週案の書式を作る（画面が別の書式のIDを送ってくると、計画の封印が合わなくなるところだった）
+    as('admin');
+    const fields = JSON.parse(JSON.stringify(C().DOC_TYPES.weekly.fields));
+    const nt = g.api('templates.save', { template: { docType: 'weekly', facilityId: f1, name: '園の新しい週案', fields, isDefault: true } });
+    assert(nt.id && nt.id !== tid);
+    as('staff');
+    const e1 = g.api('records.save', { id: p.id, docType: 'weekly', templateId: nt.id, baseVersion: p.version, content: Object.assign({}, p.content, { reflection: '新しい書式で書いた振り返り。' }) });
+    assert.strictEqual(e1.stage, 'review');
+    assert.strictEqual(e1.integrity, 'ok', '計画の封印が外れた');
+    assert.strictEqual(e1.stamps.rows[0].done, true);
+    assert.strictEqual(String(e1.templateId || ''), String(tid || ''), '計画の確認が生きているのに書式が変わった');
+    assert(!g.api('history.list', { entity: 'records', id: p.id }).some(h => h.action === '更新' && (h.items || []).some(i => i.key === 'templateId')), '変わっていない書式が変更の記録に出た');
+    g.api('records.status', { id: p.id, action: 'submit' });
+    const fin = approve('leader', p.id);
+    assert.strictEqual(fin.stamps.final, true);
+    assert.strictEqual(fin.integrity, 'ok');
+  });
+
+  test('計画を直す：振り返りを書いている週案のねらいは、理由を書いて開き直すと計画の段階（下書き）に戻り、計画の確認が外れる。もう一度出すと再確認待ち', () => {
+    t.fresh();
+    const p = planApproved('weekly');
+    const e1 = saveAs('staff', p, { reflection: '書きはじめ。' });
+    assert.strictEqual(e1.reopenKind, 'plan');
+    assert.deepStrictEqual(e1.reopenModes, ['creator']);
+    throwsCode(() => g.api('records.reopen', { id: p.id, reason: 'ね', mode: 'creator' }), 'REASON_REQUIRED');
+    const re = g.api('records.reopen', { id: p.id, reason: 'ねらいの書きまちがい', mode: 'creator' }).record;
+    assert.strictEqual(re.stage, 'plan');
+    assert.strictEqual(re.status, 'draft');
+    assert.strictEqual(re.planLocked, false);
+    assert.strictEqual(C().Approval.planSealOf(dbBody(p.id)), null);
+    assert(g.api('history.list', { entity: 'records', id: p.id }).some(h => h.action === '計画を開き直す'));
+    const e2 = saveAs('staff', re, { aim: '正しいねらい' });
+    assert.strictEqual(e2.stage, 'plan');
+    const sub = g.api('records.status', { id: p.id, action: 'submit' });
+    assert.strictEqual(sub.status, 'recheck');
+    const again = approve('leader', p.id);
+    assert.strictEqual(again.stamps.rows[0].done, true);
+    assert.strictEqual(again.stamps.final, false);
+    assert.strictEqual(C().Approval.snapshotRows(p.id).map(r => r.stage).join(','), 'plan,plan');
   });
 };

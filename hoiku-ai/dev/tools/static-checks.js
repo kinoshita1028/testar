@@ -75,7 +75,7 @@ const GUARDS = {
   },
   /** 画面には確認の生のデータ（approvals）を渡さない（WS-A。確認印は stamps で渡す） */
   rawApprovals: {
-    enabled: false,   // WS-A を取りこんだら true に
+    enabled: true,    // WS-A：画面・印刷には確認の記録（メールアドレスつき）を送らない。確認印は rec.stamps（Approval.stamps）
     label: '画面の部品・印刷画面での .approvals',
     files: /\.html$/,
     re: /\.approvals\b/g,
