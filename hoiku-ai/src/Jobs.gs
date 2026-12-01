@@ -95,7 +95,12 @@ var Jobs = {
     if (!opts.menu) Auth.assert(!!(ctx && ctx.can.settings), '毎晩の自動処理を始められるのは管理者です。');
     var me = Jobs.me();
     var owner = U.str(Props.get('OWNER_EMAIL')).trim().toLowerCase();
-    if (opts.menu && owner && me !== owner) throw new AppError(Jobs.OWNER_TEXT, 'FORBIDDEN');
+    if (opts.menu) {
+      // メニューは押した人として動く（開いている人＝動かしている人）。ちがうときは、Webアプリの画面から呼ばれたもの（持ち主として動く）なので断る
+      var active = '';
+      try { active = U.str(Session.getActiveUser().getEmail()).trim().toLowerCase(); } catch (e) { active = ''; }
+      if ((active && active !== me) || (owner && me !== owner)) throw new AppError(Jobs.OWNER_TEXT, 'FORBIDDEN');
+    }
     if (!owner && me) Props.set('OWNER_EMAIL', me);
     Jobs.triggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
     ScriptApp.newTrigger(Jobs.HANDLER).timeBased().everyDays(1).atHour(Jobs.AT_HOUR).nearMinute(Jobs.AT_MINUTE).inTimezone(U.tz()).create();

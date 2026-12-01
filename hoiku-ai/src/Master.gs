@@ -292,7 +292,9 @@ var Master = (function () {
     if (live) {
       var changed = beforeRole !== role || U.str(live.classIds) !== item.classIds || U.str(live.facilityId) !== facilityId ||
         (item.scope !== undefined && U.str(live.scope) !== item.scope) || (U.bool(live.auditor) && item.auditor === false) ||
-        (Auth.statusKey(live.status) === 'active' && status !== 'active');
+        (Auth.statusKey(live.status) === 'active' && status !== 'active') ||
+        // 契約の終わりの日を今日か過去にした（利用は毎晩の自動処理が止めるが、共有はすぐ外す）
+        (item.leftAt !== undefined && U.str(item.leftAt) !== U.str(live.leftAt) && !!item.leftAt && item.leftAt <= U.today());
       if (changed) {
         try { Shares.revalidate(email, '職員の情報の変更', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
       }

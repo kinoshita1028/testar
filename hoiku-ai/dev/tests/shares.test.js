@@ -184,6 +184,22 @@ module.exports = function (t) {
     assert.strictEqual(ledger().length, 0);
   });
 
+  test('台帳に書けないとき（ほかの人が保存中）：いま付けたドライブの共有を外してから断る（台帳にない共有を残さない）', () => {
+    t.fresh();
+    const f = C().DriveApp.createFile('共有のテスト.txt', 'x', 'text/plain');
+    g.state.lockBusy = 1;
+    throwsCode(() => C().Shares.grant(f.getId(), USERS.leader, 'reader', { kind: 'open' }), 'BUSY');
+    assert.strictEqual(g.state.lockBusy, 0, 'ロックを取りに行っていない');
+    assert.deepStrictEqual(peekShares(f.getId()).map(x => x.role), ['owner'], '台帳にない共有が残った');
+    assert.strictEqual(ledger().length, 0);
+    // 開き直し（前から台帳にある共有）で書けないときは、前の共有と台帳をそのままにする
+    const row = C().Shares.grant(f.getId(), USERS.leader, 'reader', { kind: 'open' });
+    g.state.lockBusy = 1;
+    throwsCode(() => C().Shares.grant(f.getId(), USERS.leader, 'reader', { kind: 'open' }), 'BUSY');
+    assert(peekShares(f.getId()).some(x => x.email === USERS.leader), '台帳にある共有まで外した');
+    assert.strictEqual(JSON.stringify(ledger().map(r => [r.id, r.state, r.expiresAt])), JSON.stringify([[row.id, 'active', row.expiresAt]]));
+  });
+
   test('設定「コピーできないようにする」（shareNoCopy）：保管したPDFを閲覧で開く人には、コピー・ダウンロードの制限を付ける', () => {
     t.fresh();
     g.as(USERS.admin);
@@ -479,6 +495,13 @@ module.exports = function (t) {
     assert.strictEqual(r.message, 'アプリの持ち主のアカウントで開いて『毎晩の自動処理を始める』を押してください');
     assert(g.state.ui.some(u => u.prompt === r.message), '画面に知らせていない');
     assert.strictEqual(g.state.triggers.filter(x => x.handler === 'jobsNightly').length, 1);
+    // Webアプリの画面から（google.script.run）メニューの入口を呼ばれても断る（持ち主として動くが、開いている人は持ち主でない）
+    g.as(USERS.hq);
+    const web = g.call('menuJobsInstall');
+    assert.strictEqual(web.ok, false);
+    assert.strictEqual(web.message, 'アプリの持ち主のアカウントで開いて『毎晩の自動処理を始める』を押してください');
+    assert.strictEqual(g.state.triggers.filter(x => x.handler === 'jobsNightly').length, 1);
+    g.as(USERS.admin);
     // 持ち主のアカウントなら、メニューからも始められる（増えない）
     g.withContext({ call: 'menu', user: USERS.admin }, () => g.call('menuJobsInstall'));
     assert.strictEqual(g.state.triggers.filter(x => x.handler === 'jobsNightly').length, 1);
@@ -554,6 +577,16 @@ module.exports = function (t) {
     assert(!peekShares(url).some(x => x.email === USERS.staff), '共有が外れていない');
     assert(opsText().indexOf('職員の手続き：利用の停止（契約の終わりの日（' + until + '））') >= 0, '操作記録にない');
     g.state.now = null;
+    // 職員の画面で契約の終わりの日を今日にしたときは、利用は毎晩の自動処理が止めるが、共有はその場で外す
+    t.fresh();
+    const r1 = r1Pdf();
+    g.as(USERS.leader);
+    g.api('export.open', { id: R.R1, kind: 'pdf' });
+    assert(peekShares(r1.url).some(x => x.email === USERS.leader));
+    g.as(USERS.admin);
+    g.api('master.user', { item: { email: USERS.leader, name: '主任 美香', role: 'leader', facilityId: f1, classIds: risu, leftAt: C().U.today() } });
+    assert(!peekShares(r1.url).some(x => x.email === USERS.leader), '契約の終わりの日を今日にしても共有が残った');
+    assert.strictEqual(rowsOf(USERS.leader, r1.fid)[0].state, 'revoked');
   });
 
   test('退職（leave 今日）：利用を止め、名前はAIに送る前の置き換えに使い続ける（職員の行は消さない）。再開は管理者だけ', () => {

@@ -160,6 +160,18 @@ var Shares = {
     }
     var expiresAt = Shares.stamp(untilMs);
     var by = Shares.lower(meta.by) || Auth.email();
+    try {
+      return Shares.write_(fileId, em, role, kind, name, meta, res, expiresAt, by);
+    } catch (eL) {
+      // 台帳に書けなかった（ほかの人が保存中で BUSY など）：台帳にない共有を残さないように、いま付けた共有を外してから断る。
+      // 前から台帳にある共有（開き直し）は、台帳の前の期限で外れるので、そのままにする
+      if (!prev) Shares.removeOne({ fileId: fileId, email: em, role: role, permissionId: res.permissionId });
+      throw eL;
+    }
+  },
+
+  /** grant の台帳を書く（短いロック。ドライブは呼ばない）→ 台帳の行 */
+  write_: function (fileId, em, role, kind, name, meta, res, expiresAt, by) {
     return Db.withLock(function () {
       var cur = Shares.liveRow(fileId, em);   // ロックの中で読み直す（同時に2回開いても1行に）
       var at = U.now();
