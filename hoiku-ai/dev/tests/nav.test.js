@@ -6,14 +6,219 @@
  */
 'use strict';
 module.exports = function (t) {
-  const { test, assert, g, USERS, usagi, throwsCode } = t;
+  const { test, assert, g, USERS, usagi, risu, f1, f2, R, throwsCode, tryCode, fresh } = t;
+  const C = () => g.context;
+  const today = () => C().U.today();
+  const counts = (who) => { g.as(USERS[who] || who); return g.api('home.counts', {}); };
+  /** 記録の行に直接書く（WS-E の保存が書類の枠を書くのと同じ形にする・試験の準備用） */
+  const patchRecord = (id, patch) => { C().Db.reset(); C().Db.update('records', id, patch); C().Db.reset(); };
 
-  test('今の入口：records.find は {}、ホームの件数の形はそのまま、引き継ぎ・意見はまだ使えない', () => {
+  /* ---------- records.find（spec 3.3・N3） ---------- */
+
+  test('同じ書類を探す（records.find）：同じクラス・同じ日の日誌があれば、その記録と作った人を返す', () => {
+    fresh();
     g.as(USERS.staff);
-    assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-12-01' }), {});
-    const c = g.api('home.counts', {});
+    const d = today();
+    assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: d }), {}, 'まだないのに見つかった');
+    const id = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: d }) }).id;
+    // 同じ園の主任が探す：作った人の名前・クラスの名前つきで見つかる
+    g.as(USERS.leader);
+    const m = g.api('records.find', { docType: 'diary', classId: usagi, date: d }).match;
+    assert(m, '見つからない');
+    assert.strictEqual(m.id, id);
+    assert.strictEqual(m.byName, '先生 一郎');
+    assert.strictEqual(m.className, 'うさぎ組');
+    assert.strictEqual(m.status, 'draft');
+    assert.strictEqual(m.mine, false);
+    ['id', 'docType', 'facilityId', 'classId', 'className', 'date', 'title', 'status', 'byName', 'mine', 'updatedAt'].forEach(k => assert(k in m, k + ' がない'));
+    assert(!('content' in m) && !('approvals' in m), '内容・確認の生のデータを返した');
+    // 作った本人には mine
+    g.as(USERS.staff);
+    assert.strictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: d }).match.mine, true);
+    // ちがうクラス・ちがう日・枠のない種類・クラスなしは見つからない
+    assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: risu, date: d }), {});
+    assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: C().U.addDays(d, 1) }), {});
+    assert.deepStrictEqual(g.api('records.find', { docType: 'incident', classId: usagi, date: d }), {});
+    assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: '', date: d }), {});
+    assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: 'きょう' }), {});
+    assert.deepStrictEqual(g.api('records.find', {}), {});
+  });
+
+  test('同じ書類を探す：見られない記録・削除した記録・別保存は「ない」のと同じ。元の記録を返す', () => {
+    fresh();
+    g.as(USERS.staff);
+    const d = today();
+    const id = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: d }) }).id;
+    // ほかの園の人には見えない（あるかどうかも分からない）
+    g.as(USERS.staff2);
+    assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: d }), {});
+    // 別保存（同じ枠の2つ目）は元の記録にはならない：古いほうの元の記録を返す
+    g.as(USERS.staff);
+    const copy = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: d, children: '別の内容' }) }).id;
+    patchRecord(copy, { conflictOf: id });
+    assert.strictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: d }).match.id, id);
+    // 元の記録を削除すると、見つからない（別保存だけが残っても、それは元の記録ではない）
+    patchRecord(id, { deleted: true });
+    assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: d }), {});
+  });
+
+  test('同じ書類を探す：週案は週のはじめ（月曜）、月案は月で探す', () => {
+    fresh();
+    g.as(USERS.staff);
+    // R6：今週の週案（weekStart は月曜）。同じ週の水曜でも見つかる
+    const r6 = g.api('records.get', { id: R.R6 });
+    const ws = r6.date;
+    assert.strictEqual(g.api('records.find', { docType: 'weekly', classId: usagi, date: C().U.addDays(ws, 2) }).match.id, R.R6);
+    assert.deepStrictEqual(g.api('records.find', { docType: 'weekly', classId: usagi, date: C().U.addDays(ws, 7) }), {});
+    const month = today().slice(0, 7);
+    const mid = g.api('records.save', { docType: 'monthly', facilityId: f1, classId: usagi, content: t.fullContent('monthly', { month }) }).id;
+    assert.strictEqual(g.api('records.find', { docType: 'monthly', classId: usagi, date: month }).match.id, mid);
+    assert.strictEqual(g.api('records.find', { docType: 'monthly', classId: usagi, date: month + '-15' }).match.id, mid);
+  });
+
+  test('同じ書類を探す：記録をまるごと読まない（書類の枠の列・日付の列を TextFinder で探す）', () => {
+    fresh();
+    t.seedBulk(3000, 0);
+    g.as(USERS.staff);
+    const d = today();
+    const id = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: d }) }).id;
+    // WS-E の保存が書く書類の枠（slotKey）があれば、その列で見つける
+    patchRecord(id, { slotKey: C().RecordSave.slotKey({ docType: 'diary', classId: usagi, date: d }) });
+    const run = (p) => { C().Db.reset(); C().Auth.reset(); g.resetIo(); const r = g.api('records.find', p); return { r, io: g.io('記録') }; };
+    let x = run({ docType: 'diary', classId: usagi, date: d });
+    assert.strictEqual(x.r.match.id, id);
+    assert.strictEqual(x.io.fullReads, 0, '記録をまるごと読んだ: ' + JSON.stringify(x.io));
+    assert(x.io.rowReads <= 3, '読んだ行が多い: ' + JSON.stringify(x.io));
+    // 書類の枠がまだない行（v6 の保存より前の行）も、日付の列で見つける
+    patchRecord(id, { slotKey: '' });
+    x = run({ docType: 'diary', classId: usagi, date: d });
+    assert.strictEqual(x.r.match.id, id);
+    assert.strictEqual(x.io.fullReads, 0, '記録をまるごと読んだ: ' + JSON.stringify(x.io));
+  });
+
+  /* ---------- home.counts の自分の分（counts.mine・作れる書類・時計） ---------- */
+
+  test('ホームの件数（counts.mine）：書類ごとの60日の数・前回の日付・下書き、よく作る書類は4つまで', () => {
+    fresh();
+    let c = counts('staff');
+    // 今までの形はそのまま
     ['todayDiary', 'review', 'drafts', 'returned', 'mySubmittedThisMonth'].forEach(k => assert(k in c, k + ' がない'));
-    ['handover.list', 'feedback.add'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
+    assert.strictEqual(c.mine.days, 60);
+    assert(Array.isArray(c.mine.top) && c.mine.top.length <= 4);
+    const diary = c.mine.types.diary;
+    assert(diary && typeof diary.n60 === 'number' && typeof diary.drafts === 'number' && /^\d{4}-\d{2}-\d{2}$/.test(diary.last), JSON.stringify(c.mine));
+    // お試しデータの先生は日誌をいちばん多く作っている
+    assert.strictEqual(c.mine.top[0], 'diary');
+    // ほかの人の書類は数えない（主任の下書き R2 は入らない）
+    assert.strictEqual(c.mine.types.diary.n60, 6, JSON.stringify(c.mine.types.diary));
+    // 下書きを1つ足すと、日誌の下書きが1つ増え、前回の日付は新しいほうになる
+    const d = C().U.addDays(today(), 3);
+    g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: d }) });
+    const c2 = counts('staff');
+    assert.strictEqual(c2.mine.types.diary.drafts, diary.drafts + 1);
+    assert.strictEqual(c2.mine.types.diary.n60, diary.n60 + 1);
+    assert.strictEqual(c2.mine.types.diary.last, d);
+    assert.strictEqual(c2.drafts, c.drafts + 1);
+    // 60日より前に作ったものは、よく作る書類に数えない（前回の日付には入る）
+    g.as(USERS.staff);
+    const old = g.api('records.save', { docType: 'notice', facilityId: f1, content: t.fullContent('notice', { date: '2026-01-10' }) }).id;
+    patchRecord(old, { createdAt: '2026-01-10T10:00:00' });
+    const c3 = counts('staff');
+    assert.strictEqual(c3.mine.types.notice.n60, 0);
+    assert.strictEqual(c3.mine.types.notice.last, '2026-01-10');
+    assert(c3.mine.top.indexOf('notice') < 0, 'よく作る書類に60日より前の書類が入った');
+  });
+
+  test('ホームの件数（counts.mine）：独自の書式は書式ごとに数え、別保存は「作った数」に入れない', () => {
+    fresh();
+    g.as(USERS.leader);
+    const tpl = g.api('templates.save', { template: { docType: 'custom', facilityId: f1, name: '保健日誌', fields: [{ key: 'subject', label: '件名', type: 'text' }, { key: 'body', label: '内容', type: 'textarea' }] } });
+    g.as(USERS.staff);
+    const a = g.api('records.save', { docType: 'custom', facilityId: f1, templateId: tpl.id, content: { subject: '12月の保健', body: '手洗い' } }).id;
+    const b = g.api('records.save', { docType: 'custom', facilityId: f1, templateId: tpl.id, content: { subject: '12月の保健2', body: 'うがい' } }).id;
+    patchRecord(b, { conflictOf: a });
+    const c = counts('staff');
+    const k = 'custom:' + tpl.id;
+    assert(c.mine.types[k], JSON.stringify(Object.keys(c.mine.types)));
+    assert.strictEqual(c.mine.types[k].n60, 1, '別保存を数えた');
+    assert.strictEqual(c.mine.types[k].drafts, 2, '別保存の下書きも、続きを書くものとして数える');
+    assert(!c.mine.types.custom, '書式つきの記録を「その他の書類」に数えた');
+  });
+
+  test('作れる書類（counts.make）：保育者は担当クラスの書類を作れ、担当クラスのない看護師はクラスの書類が灰色になる', () => {
+    fresh();
+    let m = counts('staff').make;
+    assert.deepStrictEqual(m.types, {}, JSON.stringify(m));
+    assert.strictEqual(m.hq, '');
+    m = counts('staffNurse').make;
+    ['diary', 'weekly', 'monthly'].forEach(k => assert.strictEqual(m.types[k], 'クラスの書類は、担当クラスがある人が作ります', k));
+    ['incident', 'notice', 'newsletter', 'event', 'minutes', 'custom'].forEach(k => assert(!m.types[k], k + ' が灰色'));
+    // すべてのクラスの人（フリー・延長保育）は作れる
+    assert.deepStrictEqual(counts('staffAll').make.types, {});
+    // クラスで見る独自の書式は、看護師には灰色。園全体の独自の書式は作れる
+    g.as(USERS.leader);
+    const cls = g.api('templates.save', { template: { docType: 'custom', facilityId: f1, name: 'クラスの記録', fields: [] } });
+    const fac = g.api('templates.save', { template: { docType: 'custom', facilityId: f1, name: '保健日誌', fields: [] } });
+    C().Db.reset(); C().Db.update('templates', cls.id, { view: 'class' }); C().Db.reset();
+    m = counts('staffNurse').make;
+    assert.strictEqual(m.templates[cls.id], 'クラスの書類は、担当クラスがある人が作ります');
+    assert(!m.templates[fac.id], '園全体の書式が灰色');
+    // ほかの園の人には、その園の書式は出ない（灰色にもしない）
+    m = counts('staff2').make;
+    assert(!(cls.id in m.templates) && !(fac.id in m.templates));
+  });
+
+  test('作れる書類（counts.make）：本部は hqEdit がオフなら園の書類が灰色、本部の書類は作れる。IT担当の管理者は担当範囲なし', () => {
+    fresh();
+    let m = counts('hq').make;
+    Object.keys(C().DOC_TYPES).forEach(k => assert.strictEqual(m.types[k], '本部の方は、園の書類は見ることだけできます', k));
+    assert.strictEqual(m.hq, '', '本部の書類が作れない');
+    // 担当1園の本部（ALL を持たない）は、本部の書類も作れない
+    m = counts('hqF1').make;
+    assert.strictEqual(m.hq, '記録を扱う担当範囲がありません');
+    // 設定で「本部・経営の人が園の記録を直せる」にすると、園の書類も作れる
+    g.as(USERS.admin);
+    g.api('settings.save', { values: { hqEdit: 'TRUE' } });
+    m = counts('hq').make;
+    assert.deepStrictEqual(m.types, {});
+    g.as(USERS.admin);
+    g.api('settings.save', { values: { hqEdit: 'FALSE' } });
+    // IT担当だけの管理者（担当範囲が空欄）：すべて灰色で、理由は「記録を扱う担当範囲がありません」
+    m = counts('itAdmin').make;
+    Object.keys(C().DOC_TYPES).forEach(k => assert.strictEqual(m.types[k], '記録を扱う担当範囲がありません', k));
+    assert.strictEqual(m.hq, '記録を扱う担当範囲がありません');
+    // 担当範囲が「すべて」の管理者は、園の書類も本部の書類も作れる
+    m = counts('admin').make;
+    assert.deepStrictEqual(m.types, {});
+    assert.strictEqual(m.hq, '');
+    // 園長・主任は本部の書類の行を持たない（灰色にもしない）
+    assert.strictEqual(counts('director').make.hq, '');
+  });
+
+  test('作れる書類（counts.make）：Access.canCreate がどこにも作れないと言う書類は灰色（WS-B の決まりに合わせる）', () => {
+    fresh();
+    const A = C().Access, orig = A.canCreate;
+    A.canCreate = function (ctx, fid, docType, classId) { return docType !== 'event' && orig.call(A, ctx, fid, docType, classId); };
+    try {
+      const m = counts('staff').make;
+      assert.strictEqual(m.types.event, 'この書類は、あなたの役割では作れません');
+      assert(!m.types.diary);
+    } finally { A.canCreate = orig; }
+    // 決まりが例外を投げても、件数は返す（その書類は灰色）
+    A.canCreate = function () { throw new Error('boom'); };
+    try {
+      const c = counts('staff');
+      assert(c.make.types.diary && typeof c.review === 'number');
+    } finally { A.canCreate = orig; }
+  });
+
+  test('時計：ホームの件数にサーバーの今日と時刻（長く開いた画面の日付の変わり目のため）', () => {
+    g.state.now = '2026-12-07T09:00:00+09:00';
+    try {
+      const c = counts('staff');
+      assert.strictEqual(c.today, '2026-12-07');
+      assert.strictEqual(new Date(c.nowMs).toISOString(), '2026-12-07T00:00:00.000Z');
+    } finally { g.state.now = null; }
   });
 
   test('時計（道具）：g.state.now でサーバーの今日が変わる', () => {
@@ -23,6 +228,46 @@ module.exports = function (t) {
       g.as(USERS.staff);
       const b = g.api('boot', {});
       assert.strictEqual(new Date(b.nowMs).toISOString(), '2026-12-07T00:00:00.000Z');
+      assert.strictEqual(b.counts.today, '2026-12-07');
     } finally { g.state.now = null; }
+  });
+
+  /* ---------- こまったこと・ほしいこと（feedback.*：サーバーは WS-B。spec V8・N6） ---------- */
+
+  test('こまったこと・ほしいこと：送った声は、画面の場所つきで本部・管理者の一覧に出る（WS-B のサーバーを取りこんだら確かめる）', () => {
+    fresh();
+    g.as(USERS.staff);
+    const sent = { text: '日誌の出欠を毎日書くのが手間です', route: '/make/diary', device: 'iPhone・390px' };
+    if (tryCode(() => g.api('feedback.add', sent)) === 'NOT_READY') {
+      console.log('    （feedback.add はまだ NOT_READY：意見の保存は WS-B。取りこんだあとにこのテストが中身を確かめます）');
+      return;
+    }
+    // 保育者は一覧を見られない
+    throwsCode(() => g.api('feedback.list', {}), 'FORBIDDEN');
+    g.as(USERS.admin);
+    const res = g.api('feedback.list', {});
+    const items = Array.isArray(res) ? res : (res.items || []);
+    const it = items.find(x => x.text === sent.text);
+    assert(it, '一覧に出ない: ' + JSON.stringify(res).slice(0, 300));
+    assert.strictEqual(it.route, '/make/diary');
+    // 場所を送らないとき（チェックを外したとき）は route が空
+    g.as(USERS.staff);
+    g.api('feedback.add', { text: '場所なし', route: '', device: 'PC' });
+    g.as(USERS.admin);
+    const r2 = g.api('feedback.list', {});
+    const it2 = (Array.isArray(r2) ? r2 : (r2.items || [])).find(x => x.text === '場所なし');
+    assert(it2 && !it2.route, '場所を送っていないのに route がある');
+  });
+
+  test('引き継ぎ（handover.list）：今の入口（WS-B を取りこむまでは NOT_READY。画面は「まだありません」を出す）', () => {
+    fresh();
+    g.as(USERS.staff);
+    const code = tryCode(() => g.api('handover.list', {}));
+    if (code === 'NOT_READY') return;
+    const h = g.api('handover.list', {});
+    assert(Array.isArray(h.items), '引き継ぎの形: ' + JSON.stringify(h).slice(0, 200));
+    assert('prevDay' in h);
+    h.items.forEach(x => ['classId', 'className', 'date', 'text', 'by', 'at', 'kind'].forEach(k => assert(k in x, k + ' がない')));
+    void f2;
   });
 };

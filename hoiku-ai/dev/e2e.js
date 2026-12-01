@@ -78,6 +78,8 @@ async function noOverflow(page, name, widths) {
 /**
  * スクリーンショット。そのときの幅ではみ出していないかと、o.widths（ふだんは 390）の幅でもはみ出していないかを確かめる。
  * 印刷（print_〜）は紙の幅なので確かめない。o.widths = [] でそのときの幅だけ
+ * 画面の出だしの動き（.content > * のぴょんと出る pop-in など）の途中を写さないよう、写すときだけ動きを終わらせる
+ * （Playwright の animations: 'disabled'。終わりのある動きは最後の形に、くり返す動きははじめの形で写し、写したあとはまた動く。使う人の画面は変えない）
  */
 async function shot(page, name, o) {
   o = o || {};
@@ -85,7 +87,7 @@ async function shot(page, name, o) {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (over > 1 && !/^print/.test(name)) errors.push(`横にはみ出している（${over}px）: ${name}`);
   const file = path.join(OUT, String(step).padStart(2, '0') + '_' + name + '.png');
-  await page.screenshot({ path: file, fullPage: true });
+  await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
   console.log('📸', path.basename(file));
   const widths = o.widths || [390];
   if (!/^print/.test(name) && widths.length) await noOverflow(page, name, widths);

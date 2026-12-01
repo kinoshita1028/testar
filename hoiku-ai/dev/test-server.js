@@ -1722,7 +1722,9 @@ test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中�
   ['records.reopen', 'records.check', 'records.alert', 'records.version', 'handover.list', 'handover.add', 'handover.delete', 'master.transition',
     'access.preview', 'shares.list', 'shares.revoke', 'shares.step', 'shares.scan', 'jobs.install', 'jobs.uninstall', 'jobs.status',
     'feedback.add', 'feedback.list', 'dash.trial'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
-  assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' }), {});
+  // records.find は WS-D が入れた（中身は dev/tests/nav.test.js）。上のテストで作った 11/7 のうさぎ組の日誌が見つかる
+  const found = g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' });
+  assert(found.match && found.match.classId === usagi && found.match.date === '2026-11-07', JSON.stringify(found));
 });
 
 test('サーバーのファイルが欠けたら、開く前にファイルの名前と、版をそろえる直し方を出す', () => {

@@ -37,6 +37,8 @@ const GUARDS = {
       'Oversight.gs:incidentRows', 'Oversight.gs:list', 'Oversight.gs:overview',
       'RecordLife.gs:applyCopy', 'RecordLife.gs:body', 'RecordLife.gs:mutate', 'RecordLife.gs:remove', 'RecordLife.gs:restoreFields',
       'RecordLife.gs:review', 'RecordLife.gs:setStatus', 'RecordLife.gs:undelete', 'RecordLife.gs:writeContent',
+      // records.find（WS-D）：書類の枠・日付の列を TextFinder で探し、当たった行だけを Access.canView で絞る
+      'RecordFind.gs:find',
       'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:list', 'RecordRead.gs:suggestRefs'
     ],
     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'

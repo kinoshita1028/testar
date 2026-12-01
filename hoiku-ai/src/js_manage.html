@@ -6,7 +6,7 @@ route('/templates', '書式の登録', async (el) => {
   if (!can('manageTemplates')) { el.innerHTML = '<div class="notice warn">書式の登録は主任・園長・本部が使えます。</div>'; return; }
   const list = await call('templates.list', {});
   S.boot.templates = list.map(t => Object.assign({}, S.boot.templates.find(x => x.id === t.id) || {}, t));
-  const types = Object.keys(S.boot.docTypes);
+  const types = docTypeOrder(); // 書類の順番は「書類をつくる」と同じ（js_core の DOC_GROUPS。WS-D）
   el.innerHTML = `
     <div class="notice" style="margin-bottom:14px">${icon('layout')}<div>今使っている週案簿・日誌などの用紙に合わせて、<b>項目の名前</b>と<b>印刷する枠の位置</b>を登録できます。用紙の写真を撮れば、AIが読み取って案を作ります。<br><span class="small">「必須」の項目は法人として必ず記録する項目です。名前は変えられますが、消すことはできません。</span></div></div>
     <div class="btn-row" style="margin-bottom:14px"><button class="btn btn-primary" id="tp-new">${icon('plus')}新しい書式を作る</button></div>
