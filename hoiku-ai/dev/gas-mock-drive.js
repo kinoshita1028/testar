@@ -467,6 +467,16 @@ function createDriveDocs(state) {
 
   /* ---------- Utilities ---------- */
   const pad = n => String(n).padStart(2, '0');
+  // 本物の DigestAlgorithm（dev/gas-api.json）→ Node の名前（MD2 は Node にないので、使うとエラー）
+  const DIGEST_NODE = { MD5: 'md5', SHA_1: 'sha1', SHA_256: 'sha256', SHA_384: 'sha384', SHA_512: 'sha512' };
+  const signed = buf => Array.from(buf).map(x => (x > 127 ? x - 256 : x));
+  /** 文字（文字コードを指定できる）か、バイトの配列を Buffer に */
+  const bytesOf = (v, charset) => {
+    if (typeof v === 'string') return Buffer.from(v, charset && String(charset) === 'US_ASCII' ? 'latin1' : 'utf8');
+    if (Array.isArray(v)) return Buffer.from(v.map(x => (x < 0 ? x + 256 : x)));
+    if (Buffer.isBuffer(v)) return v;
+    throw new Error('Invalid argument: value');
+  };
   const Utilities = strict('Utilities', methodsOf('Utilities', 'Utilities'), {
     formatDate(d, tz, fmt) {
       const t = new Date(d.getTime() + 9 * 3600 * 1000);
@@ -499,7 +509,19 @@ function createDriveDocs(state) {
       return JSON.parse(s.slice(4)).map(e => newBlob(Buffer.from(e.data, 'base64'), e.type, e.name));
     },
     parseCsv(s) { return String(s).split(/\r?\n/).filter(Boolean).map(l => l.split(',')); },
-    Charset: { UTF_8: 'UTF_8', US_ASCII: 'US_ASCII' }, DigestAlgorithm: {}, MacAlgorithm: {}, RsaAlgorithm: {}
+    /** 本物と同じく、Java の符号つきバイト（-128〜127）の配列を返す */
+    computeDigest(alg, value, charset) {
+      const name = DIGEST_NODE[alg && alg.__enum === 'DigestAlgorithm' ? alg.name : ''];
+      if (!name) throw new Error('Invalid argument: algorithm（Utilities.DigestAlgorithm.〜 を渡してください）');
+      return signed(crypto.createHash(name).update(bytesOf(value, charset)).digest());
+    },
+    computeHmacSha256Signature(value, key, charset) {
+      if (value === undefined || key === undefined) throw new Error('Invalid argument');
+      return signed(crypto.createHmac('sha256', bytesOf(key, charset)).update(bytesOf(value, charset)).digest());
+    },
+    Charset: strictEnum('Charset', API.UtilitiesEnums.Charset),
+    DigestAlgorithm: strictEnum('DigestAlgorithm', API.UtilitiesEnums.DigestAlgorithm),
+    MacAlgorithm: strictEnum('MacAlgorithm', API.UtilitiesEnums.MacAlgorithm), RsaAlgorithm: {}
   });
 
   const MimeType = strict('MimeType', API.MimeType, Object.assign({}, ...API.MimeType.map(k => ({ [k]: MIME_VALUES[k] || 'application/x-mock-' + k.toLowerCase() }))));

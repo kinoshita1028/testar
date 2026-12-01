@@ -42,10 +42,11 @@ var Restore = (function () {
 
   function assertEntity(entity, id, ctx) {
     var row = Db.get(entity, id);
+    // 記録は、見られないときも「見つからない」と同じにする
+    if (entity === 'records') return Access.assertView(ctx, row);
     if (!row) throw new AppError('対象が見つかりません。', 'NOT_FOUND');
     var fid = entity === 'facilities' ? row.id : row.facilityId;
-    if (entity === 'records') Auth.assert(Auth.canView(ctx, row), 'この記録を見る権限がありません。');
-    else if (entity === 'threads') Auth.assert(row.email === ctx.email);
+    if (entity === 'threads') Auth.assert(row.email === ctx.email);
     else if (fid === 'ALL') Auth.assert(ctx.can.manageCorp || entity === 'materials');
     else if (entity === 'users') Auth.assert(ctx.can.manageUsers && (ctx.role === 'admin' || ctx.facilities.indexOf(fid) >= 0));
     else Auth.assert(ctx.facilities.indexOf(fid) >= 0 || ctx.role === 'admin');
@@ -295,7 +296,7 @@ var Audit = (function () {
     sh.getRange(1, 1, values.length, cols.length).setNumberFormat('@').setValues(values);
     sh.setFrozenRows(1);
     Exporter.moveToFolder(DriveApp.getFileById(ss.getId()), Folders.get(['利用記録の書き出し']));
-    Exporter.share(ss.getId(), ctx.email, 'reader');
+    Shares.grant(ss.getId(), ctx.email, 'reader', { kind: 'audit', reason: '利用記録を書き出し' });
     Logs.op(ctx, '利用記録を書き出し', ss.getId(), kind + '／' + res.rows.length + '件');
     return { url: ss.getUrl(), count: res.rows.length };
   }
@@ -316,6 +317,7 @@ var Dashboard = (function () {
     var facs = Db.all('facilities').filter(function (f) { return !f.deleted && ctx.facilities.indexOf(f.id) >= 0; })
       .sort(function (a, b) { return (a.order || 999) - (b.order || 999); });
     var classes = Db.all('classes').filter(function (c) { return !c.deleted && c.active !== false; });
+    // 園ごとの数だけを返す（中身は出さない）ので、園長・本部・管理者は担当する園の記録をすべて数える（spec 1.2）
     var recs = Db.all('records').filter(function (r) { return !r.deleted && ctx.facilities.indexOf(r.facilityId) >= 0; });
     // 平日（月〜金）の数（今月は今日まで）
     var days = 0;
@@ -338,8 +340,8 @@ var Dashboard = (function () {
         classes: diaryClasses.length,
         diaryExpected: diaryClasses.length * days,
         diaryCount: diaries.length,
-        diaryDone: diaries.filter(function (r) { return r.status === 'submitted' || r.status === 'approved'; }).length,
-        waiting: mine.filter(function (r) { return r.status === 'submitted'; }).length,
+        diaryDone: diaries.filter(function (r) { return STATUS_WAITING.indexOf(r.status) >= 0 || r.status === 'approved'; }).length,
+        waiting: mine.filter(function (r) { return STATUS_WAITING.indexOf(r.status) >= 0; }).length,
         returned: mine.filter(function (r) { return r.status === 'returned'; }).length,
         incidents: inMonth.filter(function (r) { return r.docType === 'incident'; }).length,
         incidentsPrev: mine.filter(function (r) { return !r.conflictOf && r.docType === 'incident' && r.date >= prevFrom && r.date < from; }).length,
@@ -353,8 +355,8 @@ var Dashboard = (function () {
   function incidentRows(p, ctx) {
     var to = p.to || U.today();
     var from = p.from || U.addDays(to, -90);
-    return Db.all('records').filter(function (r) {
-      return !r.deleted && !r.conflictOf && r.docType === 'incident' && ctx.facilities.indexOf(r.facilityId) >= 0 &&
+    return Access.filter(ctx, Db.all('records')).filter(function (r) {
+      return !r.deleted && !r.conflictOf && r.docType === 'incident' &&
         (!p.facilityId || r.facilityId === p.facilityId) && r.date >= from && r.date <= to;
     });
   }
@@ -395,7 +397,7 @@ var Dashboard = (function () {
     Auth.assert(ctx.can.dashboard || ctx.can.approve);
     var rows = incidentRows(p, ctx).sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, 60);
     if (!rows.length) throw new AppError('この期間のヒヤリハット報告がありません。');
-    var text = Records.asText(rows.map(function (r) { return r.id; }), ctx, 600);
+    var text = Records.asText(ctx, rows.map(function (r) { return r.id; }), 600).text;
     var facIds = {};
     rows.forEach(function (r) { facIds[r.facilityId] = true; });
     var mask = Mask.build(Object.keys(facIds));
@@ -425,3 +427,24 @@ var Dashboard = (function () {
 
   return { overview: overview, incidents: incidents, analyze: analyze };
 })();
+
+/** お試し運用の数字（本部が見る）と、「こまったこと・ほしいこと」（spec 1.6・V8） */
+var Trial = {
+  /** お試しの園の数字（dash.trial） */
+  measures: function (p, ctx) {
+    // WS-B fills this in
+    return U.notReady();
+  },
+
+  /** 「こまったこと・ほしいこと」を送る（feedback.add） */
+  feedbackAdd: function (p, ctx) {
+    // WS-B fills this in（「意見」シート）
+    return U.notReady();
+  },
+
+  /** 届いた意見の一覧（feedback.list） */
+  feedbackList: function (p, ctx) {
+    // WS-B fills this in
+    return U.notReady();
+  }
+};

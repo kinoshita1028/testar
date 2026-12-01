@@ -386,18 +386,29 @@ hoiku-ai/
 │  ├─ appsscript.json      … マニフェスト（権限・Webアプリの設定・Drive 高度なサービス）
 │  ├─ Config.gs            … 役割・書類の種類と標準項目・シート定義・設定の初期値
 │  ├─ Util.gs / Db.gs      … 共通の道具、スプレッドシートの読み書き（見出しで列を探す・自動で列追加・ロック）
-│  ├─ Auth.gs              … 利用者・役割・担当範囲の判定
+│  ├─ Auth.gs              … 利用者・役割・担当範囲の判定（記録を見られるか・確認できるかは Access・Approval に任せる）
+│  ├─ Access.gs            … だれがどの記録を見られるか・直せるか（決まりはここだけ。見られない記録は「見つからない」）
+│  ├─ Approval.gs          … 確認（承認）のしくみ：だれが確認できるか・確認の流れ・確認印・封印
 │  ├─ Log.gs               … AI利用記録・操作記録・変更履歴・ドライブのフォルダ
 │  ├─ Models.gs            … AIの会社・モデルの一覧（2026年11月30日時点）、機能ごとのおすすめ、設定の移行
 │  ├─ Ai.gs                … GPT・Gemini の呼び出し（再試行・非対応の指定の除去・代わりのモデル・エラーの日本語化）、名前の置き換え
-│  ├─ Records.gs           … 書類の保存・提出・確認・削除・項目単位の復元・参考資料の候補
+│  ├─ Records.gs           … 書類・記録の入口（中身は Record*.gs。どの関数も呼ばれたときに中身を参照する）
+│  ├─ RecordLife.gs        … 保存・提出・確認・差し戻し・削除・元に戻す・別保存の反映、書きかえの入口（mutate：ロックの中で読み直す）
+│  ├─ RecordRead.gs        … 一覧・1件を開く・AIに渡す参考資料の候補・ホームの件数のもと
+│  ├─ RecordSave.gs        … 内容を書式に合わせて整える・タイトル・新しい記録を作る（ロックの中）
+│  ├─ RecordFind.gs        … 同じ書類を探す・自分の書類の件数
 │  ├─ Generate.gs          … 下書き・文章の整え・翻訳・文字起こし・ファイルの読み取り
 │  ├─ Templates.gs         … 書式（項目・印刷枠）、標準項目の保護、用紙の写真からの読み取り
 │  ├─ Consult.gs           … AI に相談（スレッド）
-│  ├─ Master.gs            … 園・クラス・職員・園児・資料、AI でまとめて登録、利用申請
-│  ├─ Oversight.gs         … 復元・削除したもの、利用記録の確認、園の状況
-│  ├─ Export.gs            … 印刷・保存（PDF・Word・ドキュメント・ドライブ保管・まとめて・ZIP・Excel/CSV）、自動保管、メール通知
-│  ├─ Code.gs              … doGet・api（画面からの呼び出しの入口）・印刷画面・設定
+│  ├─ Master.gs            … 園・クラス・職員・園児、AI でまとめて登録、利用申請
+│  ├─ Materials.gs         … 園の資料（方針・年間計画・マニュアルなど）
+│  ├─ Oversight.gs         … 復元・削除したもの、利用記録の確認、園の状況、お試しの数字と意見
+│  ├─ Export.gs            … 印刷・保存（PDF・Word・ドキュメント・ドライブ保管・まとめて・ZIP・Excel/CSV）、自動保管
+│  ├─ Notify.gs            … メールでのお知らせ（提出・差し戻し・利用の申請）
+│  ├─ Shares.gs            … ドライブの共有（共有はすべて Shares.grant を通す）
+│  ├─ Jobs.gs              … 毎晩の自動処理（共有の期限切れ・一時ファイルの片づけ など）
+│  ├─ SelfTest.gs          … 動作の点検（指紋・封印の計算と、各ファイルの点検をまとめて動かす）
+│  ├─ Code.gs              … doGet・api（画面からの呼び出しの入口）・サーバーのファイルの点検・印刷画面・設定
 │  ├─ Setup.gs             … 初期設定・メニュー
 │  └─ *.html               … 画面（index + styles + sprite + js_*）と印刷画面（print）
 │                             styles＝クレヨンの見た目と3つのテーマ、sprite＝なかまたち・シール・はんこの SVG
@@ -427,4 +438,6 @@ npm run dev
 
 モックは、本物の Apps Script にないメソッド（例：`Paragraph.setForegroundColor`）を呼ぶとその場でエラーにします。Apps Script の型定義が新しくなったら、作業用のフォルダで `npm install @types/google-apps-script` してから `node dev/tools/gas-whitelist.js <そのフォルダ>/node_modules/@types/google-apps-script` で一覧を作り直します。
 
-画面からサーバーへの呼び出しは、すべて `api(action, payload)` を通り、ここで利用者の確認・権限・エラーの形をそろえています。新しい機能は `Code.gs` の `Handlers_()` に追加します。
+画面からサーバーへの呼び出しは、すべて `api(action, payload)` を通り、ここで利用者の確認・権限・エラーの形をそろえています。返事は `{ ok: true, data, v }` か `{ ok: false, error, code, detail, v }` です（`v` はサーバーの版 `APP_VERSION`、`detail` は画面が続きの案内に使う情報）。新しい機能は `Code.gs` の `Handlers_()` に、中身のファイルを呼ぶ短い関数として追加します。新しい `.gs` ファイルを作ったら、`Code.gs` の `GS_FILES`（ファイルが欠けていないかの点検）とこの一覧にも足します。
+
+Apps Script はファイルを並び順に読み込みます（貼り付け直すと順番が変わることもあります）。そのため、ほかのファイルの変数や関数は、ファイルの一番外側では使わず、関数の中（呼ばれたとき）でだけ参照します。

@@ -71,7 +71,7 @@ var Generate = (function () {
       var t = '';
       if (r.kind === 'record') {
         var ids = (r.ids || (r.id ? [r.id] : [])).slice(0, 40);
-        t = Records.asText(ids, ctx, ids.length > 10 ? 700 : 3000);
+        t = Records.asText(ctx, ids, ids.length > 10 ? 700 : 3000).text;
       } else if (r.kind === 'material') {
         (r.ids || [r.id]).forEach(function (id) {
           var m = Db.get('materials', id);

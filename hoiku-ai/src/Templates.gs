@@ -14,7 +14,7 @@ var Templates = (function () {
     return {
       id: 'builtin-' + docType, facilityId: 'ALL', docType: docType, name: dt.label + '（標準）',
       fields: JSON.parse(JSON.stringify(dt.fields)), print: normalizePrint(DEFAULT_PRINT[docType] || {}),
-      isDefault: true, builtin: true, version: 0
+      isDefault: true, builtin: true, version: 0, view: dt.view || 'facility'
     };
   }
 
@@ -50,6 +50,8 @@ var Templates = (function () {
 
   function withDefaults(t) {
     var o = slim(t);
+    // v6：見られる範囲（独自の書式だけ書式ごとに変えられる。ほかは書類の種類で決まる）
+    o.view = (t.docType === 'custom' && (t.view === 'class' || t.view === 'facility')) ? t.view : ((DOC_TYPES[t.docType] || {}).view || 'facility');
     o.fields = ensureLocked(t.docType, normalizeFields(t.fields || [])).fields;
     o.print = normalizePrint(t.print || {});
     return o;
@@ -67,10 +69,14 @@ var Templates = (function () {
       if (f.locked) o.locked = true;
       if (f.hint) o.hint = U.str(f.hint);
       if (f.aiHint) o.aiHint = U.str(f.aiHint);
+      if (f.stage === 'review') o.stage = 'review';
+      if (f.handover) o.handover = true;
       if (type === 'select') o.options = U.list(Array.isArray(f.options) ? f.options : U.str(f.options).split(/[,、\n]/)).map(String);
       if (type === 'table') {
         var cols = (f.columns || []).map(function (c, j) {
-          return { key: U.str(c.key).replace(/[^A-Za-z0-9_]/g, '') || 'c' + (j + 1), label: U.str(c.label) || '列' + (j + 1) };
+          var col = { key: U.str(c.key).replace(/[^A-Za-z0-9_]/g, '') || 'c' + (j + 1), label: U.str(c.label) || '列' + (j + 1) };
+          if (c.stage === 'review') col.stage = 'review';
+          return col;
         });
         o.columns = cols.length ? cols : [{ key: 'c1', label: '内容' }];
         if (f.rows && f.rows.length) o.rows = U.list(f.rows).map(String);
@@ -79,14 +85,30 @@ var Templates = (function () {
     });
   }
 
-  /** 標準項目が消えていたら戻す */
+  /**
+   * 標準項目が消えていたら戻す。
+   * v6：標準項目の印（stage＝振り返りで書く項目・handover＝引き継ぎに出す項目）を、保存済みの書式にも読むたびに写す。
+   * 表の列は、v6 で足した「振り返りで書く列」（stage: 'review'）だけを足す（園が消した、もとからある列は戻さない）
+   */
   function ensureLocked(docType, fields) {
     var dt = DOC_TYPES[docType];
     var added = [];
     if (!dt) return { fields: fields, added: added };
     dt.fields.forEach(function (std) {
+      var same = fields.filter(function (x) { return x.key === std.key; })[0];
+      if (same) {
+        if (std.stage && !same.stage) same.stage = std.stage;
+        if (std.handover) same.handover = true;
+        if (std.type === 'table' && same.type === 'table' && same.columns) {
+          (std.columns || []).forEach(function (c) {
+            var col = same.columns.filter(function (x) { return x.key === c.key; })[0];
+            if (col && c.stage && !col.stage) col.stage = c.stage;
+            if (!col && c.stage === 'review') same.columns.push(JSON.parse(JSON.stringify(c)));
+          });
+        }
+      }
       if (!std.locked) return;
-      var f = fields.filter(function (x) { return x.key === std.key; })[0];
+      var f = same;
       if (!f) {
         fields.push(JSON.parse(JSON.stringify(std)));
         added.push(std.label);

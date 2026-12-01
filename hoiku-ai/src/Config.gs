@@ -6,7 +6,7 @@
  */
 
 var APP_NAME = 'ほいくAI';
-var APP_VERSION = '1.0.0';
+var APP_VERSION = '6.0.0';
 
 /** 役割 */
 var ROLE_DEFS = {
@@ -21,8 +21,35 @@ var ROLE_DEFS = {
 var STATUS_DEFS = {
   draft:     { label: '下書き' },
   submitted: { label: '確認待ち' },
+  recheck:   { label: '再確認待ち' },
   approved:  { label: '確認済み' },
   returned:  { label: '差し戻し' }
+};
+
+/** 確認を待っている状態（確認待ち・再確認待ちは、待ち行列・件数・園の状況で同じに扱う） */
+var STATUS_WAITING = ['submitted', 'recheck'];
+
+/**
+ * 画面に出すエラーの文（コード → 文）。同じ意味のエラーは同じ言葉で伝える（spec 3.1）。
+ * 使う側は new AppError(ERROR_TEXT.NOT_FOUND, 'NOT_FOUND') のように、関数の中で参照する。
+ * 各ストリームが足すときは、このファイルの最後の自分のブロックに ERROR_TEXT.〜 = '…'; と書く
+ */
+var ERROR_TEXT = {
+  NEEDS_CHECK: 'まだ確かめていないところがあります。',
+  SELF_APPROVE: '自分で作った書類は、自分では確認できません。',
+  INVALID_STATE: 'この書類の状態が変わっています。画面を開き直してください。',
+  STALE_CLIENT: '画面が古いままです。開き直してください。',
+  CHANGED: '確認しているあいだに内容が直されました。もう一度開いて、新しい内容を確かめてから確認してください。',
+  REOPEN_REQUIRED: '確認済みの書類です。直すときは「直す（確認をやり直す）」を押してください。',
+  REASON_REQUIRED: '理由を4文字以上で書いてください。',
+  EDITED_BY_APPROVER: 'あなたが直した内容は、ほかの確認者の確認が必要です。',
+  COPY: '別保存のままでは提出できません。『見くらべる』から元の記録に反映してください。',
+  CLASS_NOT_MINE: '担当していないクラスの書類は作れません。クラスを選び直してください。',
+  NEEDS_CONSENT: 'AIに送ってよいか、確かめてから進めてください。',
+  NOT_FOUND: 'この記録は見つからないか、見る権限がありません。',
+  MAINTENANCE: 'アプリを更新しています（数分）。読むことはできます。書いている内容は、この端末に残ります。',
+  OLD_CLIENT: '新しい版になりました。保存してから『開き直す』を押してください。',
+  NOT_READY: 'まだ使えません'
 };
 
 /** 職員の状態（シートには日本語で保存） */
@@ -63,13 +90,32 @@ var SETTING_DEFS = [
   ['corpName', '法人名', ''],
   ['aiDepth', 'AIの考える深さ（fast＝速さ優先 / auto＝おすすめ / deep＝じっくり）', 'auto'],
   ['maskNames', 'AIに送る前に子どもと職員の名前を記号に置き換える', 'TRUE'],
-  ['useAudioAI', '録音した音声をAIで文字起こしする', 'TRUE'],
+  ['useAudioAI', '録音をAIで文字にする（音声はそのままAIの会社に送られます）', 'TRUE'],
   ['notifyIncident', 'ヒヤリハットが提出されたら園長・主任にメールで知らせる', 'TRUE'],
   ['notifySubmit', '書類が提出されたら園長・主任にメールで知らせる', 'FALSE'],
   ['approveFlow', '確認の完了（any＝主任か園長が確認したら完了 / director＝園長が確認したら完了）', 'any'],
   ['autoPdf', '確認済みになった書類をPDFでドライブに保管する', 'FALSE'],
   ['consultNotice', '相談画面の注意書き', '相談の内容は、法人が指名した管理者が確認できます。文章の中の登録された名前は記号に置き換えて送りますが、それ以外の個人を特定できる情報（住所・電話番号など）は入力しないでください。'],
-  ['aiPolicy', 'AIの利用ルール（「使い方」の画面に表示）', '']
+  ['aiPolicy', 'AIの利用ルール（「使い方」の画面に表示）', ''],
+  // v6（spec 2.6）。確認の流れ（approveRoute.〜）と直せる人（reopenBy.〜）は、書類の種類ごとに DOC_TYPES のあとで足す
+  ['staffView', '保育者が見られる記録の範囲（class＝担当クラスの書類と園全体の書類 / facility＝園のすべての記録）', 'class'],
+  ['hqEdit', '本部・経営の人が園の記録を直せる', 'FALSE'],
+  ['directorDocCheck', '園長が作った書類を確認する人（leader＝主任 / hq＝本部の担当者）', 'leader'],
+  ['approverEdit', '確認する人が内容を直したとき（notice / strict）', 'notice'],
+  ['notifyReturn', '差し戻したら、作成した人に知らせる', 'TRUE'],
+  ['notifyEdited', '確認する人が直したら、作成した人に知らせる', 'TRUE'],
+  ['notifyIncludeComment', 'メールにコメントの文章も入れる（名前が入ることがあります）', 'FALSE'],
+  ['aiFiles', '写真・PDFの読み取り（ask / drive）', 'ask'],
+  ['aiSummary', '資料をAIで要約できる', 'TRUE'],
+  ['aiRoster', '名簿をAIで読み取れる', 'TRUE'],
+  ['shareDays', 'ドライブのファイルを開けるようにしておく日数（保管したファイルを開くとき）', '7'],
+  ['docShareDays', 'ドライブのファイルを開けるようにしておく日数（編集用のGoogleドキュメント）', '30'],
+  ['auditExportDays', 'ドライブのファイルを開けるようにしておく日数（利用記録の書き出し）', '30'],
+  ['shareNoCopy', '保管したPDFを、見る人がコピー・ダウンロードできないようにする', 'FALSE'],
+  ['keepShares', '残す共有（メールアドレス）', ''],
+  ['localDrafts', '書きかけをこの端末に一時保存する', 'TRUE'],
+  ['closedDates', '休園日（1行に1日）', ''],
+  ['memoKeepDays', '引き継ぎメモを残す日数', '60']
 ].concat(AI_FEATURES.map(function (f) {
   return ['model.' + f.key, 'AIのモデル：' + f.label + '（「会社:モデル名」。会社は openai か gemini）', AI_DEFAULT_PROVIDER + ':' + f.rec[AI_DEFAULT_PROVIDER]];
 }));
@@ -100,19 +146,28 @@ var TABLES = {
   facilities: { sheet: '園', key: 'id', cols: [
     ['id', '園ID'], ['name', '園名'], ['kind', '種別'], ['address', '住所'], ['tel', '電話番号'],
     ['director', '園長名'], ['policy', '保育方針・大切にしていること'], ['order', '並び順', 'num'],
-    ['active', '利用中', 'bool'], ['deleted', '削除', 'bool'], ['updatedAt', '更新日時'], ['updatedBy', '更新者']
+    ['active', '利用中', 'bool'], ['deleted', '削除', 'bool'], ['updatedAt', '更新日時'], ['updatedBy', '更新者'],
+    // v6：開いている曜日（空欄は DEFAULT_OPEN_DAYS）
+    ['openDays', '開いている曜日']
   ]},
   classes: { sheet: 'クラス', key: 'id', cols: [
     ['id', 'クラスID'], ['facilityId', '園ID'], ['name', 'クラス名'], ['age', '年齢'], ['teachers', '担任'],
     ['count', '人数', 'num'], ['order', '並び順', 'num'], ['active', '利用中', 'bool'], ['deleted', '削除', 'bool'],
-    ['updatedAt', '更新日時'], ['updatedBy', '更新者']
+    ['updatedAt', '更新日時'], ['updatedBy', '更新者'],
+    // v6：進級先のクラス（クラスIDのカンマ区切り）
+    ['promotesTo', '進級先のクラス']
   ]},
   users: { sheet: '職員', key: 'email', cols: [
     ['email', 'メールアドレス'], ['name', '氏名'], ['facilityId', '所属園ID'], ['role', '役割'],
     ['classIds', '担当クラスID'], ['scope', '担当する園（本部用・園IDをカンマ区切り / * はすべて）'],
     ['auditor', '利用記録を確認できる', 'bool'], ['auditScope', '利用記録を確認できる園（園ID / *）'],
     ['status', '状態'], ['note', '申請メモ'], ['prefs', '表示設定', 'json'], ['deleted', '削除', 'bool'],
-    ['createdAt', '登録日時'], ['updatedAt', '更新日時'], ['updatedBy', '更新者']
+    ['createdAt', '登録日時'], ['updatedAt', '更新日時'], ['updatedBy', '更新者'],
+    // v6（spec 2.4）
+    ['approveScope', '確認できる園（本部・管理者が代理で確認するとき。園ID / ALL / *）'],
+    ['title', '役職の呼び名（印に出ます）'], ['shared', '共有アカウント（クラスのiPadなど）', 'bool'],
+    ['away', '不在のあいだ確認を任せる', 'json'], ['pastClasses', '前に担当したクラス', 'json'],
+    ['pastFacilityIds', '前に所属した園ID'], ['movedAt', '異動した日'], ['leftAt', '退職する日']
   ]},
   children: { sheet: '園児', key: 'id', cols: [
     ['id', '園児ID'], ['facilityId', '園ID'], ['classId', 'クラスID'], ['name', '氏名'], ['kana', 'ふりがな'],
@@ -123,7 +178,9 @@ var TABLES = {
     ['id', '書式ID'], ['facilityId', '園ID（ALL＝法人共通）'], ['docType', '書類の種類'], ['name', '書式の名前'],
     ['fields', '項目', 'json'], ['print', '印刷の設定', 'json'], ['isDefault', 'いつも使う', 'bool'],
     ['note', 'メモ'], ['version', '版', 'num'], ['deleted', '削除', 'bool'], ['updatedAt', '更新日時'], ['updatedBy', '更新者'],
-    ['conflictOf', '別保存の元の書式ID']
+    ['conflictOf', '別保存の元の書式ID'],
+    // v6：独自の書式だけの「確認の流れ」（空欄は法人の決まり）と「見られる範囲」（class / facility）
+    ['route', '確認の流れ'], ['view', '見られる範囲']
   ]},
   records: { sheet: '記録', key: 'id', cols: [
     ['id', '記録ID'], ['facilityId', '園ID'], ['classId', 'クラスID'], ['docType', '書類の種類'], ['templateId', '書式ID'],
@@ -131,15 +188,27 @@ var TABLES = {
     ['approvals', '確認・差し戻し', 'json'], ['docUrl', 'ドキュメント'], ['pdfUrl', 'PDF'],
     ['createdBy', '作成者'], ['createdByName', '作成者名'], ['createdAt', '作成日時'],
     ['updatedBy', '更新者'], ['updatedAt', '更新日時'], ['deleted', '削除', 'bool'], ['version', '版', 'num'],
-    ['submittedAt', '提出日時'], ['contentBy', '内容の更新者'], ['contentAt', '内容の更新日時'], ['conflictOf', '別保存の元の記録ID']
+    ['submittedAt', '提出日時'], ['contentBy', '内容の更新者'], ['contentAt', '内容の更新日時'], ['conflictOf', '別保存の元の記録ID'],
+    // v6（spec 2.1）：一覧で毎回読むので、短い値だけ
+    ['cycle', '提出の回数', 'num'], ['stage', '段階'], ['approvedVersion', '確認した版', 'num'], ['approvedAt', '確認日時'],
+    ['approvedBy', '確認した人'], ['sealState', '封印の状態'], ['slotKey', '書類の枠'], ['reopened', '開き直し'],
+    ['openChecks', '確かめること（残り）', 'num'], ['editedUnseen', '直されたことを未確認', 'bool'], ['escalatedAt', '第一報の日時'],
+    ['writerName', '記入者'], ['deleteReason', '削除の理由'], ['lastSaveId', '最後の保存ID'], ['lastSaveBy', '保存した人'],
+    ['clientKey', '作成の識別子'], ['schemaV', 'データの版', 'num']
   ]},
   bodies: { sheet: '記録の内容', key: 'id', cols: [
-    ['id', '記録ID'], ['content', '内容', 'json']
+    ['id', '記録ID'], ['content', '内容', 'json'],
+    // v6（spec 2.2）：重い値はこちら
+    ['bodyVersion', '内容の版', 'num'], ['contentHash', '内容の指紋'], ['bodySaveId', '保存ID'], ['approvedSeal', '確認の封印'],
+    ['planSeal', '計画の確認', 'json'], ['checks', '確かめること', 'json'], ['cycleEditors', '今回直した人', 'json'],
+    ['files', '前に保管したファイル', 'json']
   ]},
   materials: { sheet: '資料', key: 'id', cols: [
     ['id', '資料ID'], ['facilityId', '園ID（ALL＝法人共通）'], ['category', '分類'], ['title', 'タイトル'],
     ['text', '本文'], ['summary', '要約'], ['fileUrl', 'ファイル'], ['tags', 'タグ'],
-    ['createdBy', '登録者'], ['createdAt', '登録日時'], ['updatedBy', '更新者'], ['updatedAt', '更新日時'], ['deleted', '削除', 'bool']
+    ['createdBy', '登録者'], ['createdAt', '登録日時'], ['updatedBy', '更新者'], ['updatedAt', '更新日時'], ['deleted', '削除', 'bool'],
+    // v6：要約の作り方（ai＝AIで要約 / text＝本文の先頭 / user＝手で入力）
+    ['summaryBy', '要約の作り方']
   ]},
   threads: { sheet: '相談', key: 'id', cols: [
     ['id', '相談ID'], ['facilityId', '園ID'], ['email', '相談者'], ['name', '相談者名'], ['title', 'タイトル'],
@@ -156,13 +225,49 @@ var TABLES = {
     ['id', 'ID'], ['at', '日時'], ['email', '利用者'], ['name', '氏名'], ['role', '役割'], ['facilityId', '園ID'],
     ['feature', '機能'], ['instruction', 'AIへの指示'], ['input', '入力・相談の内容'], ['output', 'AIの回答'],
     ['model', 'モデル'], ['tokens', 'トークン数', 'num'], ['masked', '名前の置き換え数', 'num'], ['refId', '関連ID'], ['ok', '成功', 'bool'],
-    ['provider', 'AIの会社'], ['error', 'エラー']
+    ['provider', 'AIの会社'], ['error', 'エラー'],
+    // v6（spec 2.4）：実際にAIの会社へ送ったもの
+    ['sent', 'AIに送った内容'], ['sentHash', '送った内容の指紋'], ['sentChars', '送った文字数', 'num'], ['files', '送ったファイル', 'json'],
+    ['consent', '送る前の確かめ'], ['maskOn', '名前の置き換えをしたか', 'bool'], ['refs', '参考にした記録', 'json'], ['facilityIds', '関係する園']
   ]},
   opLog: { sheet: '操作記録', key: 'id', part: 'month', cols: [
     ['id', 'ID'], ['at', '日時'], ['email', '操作した人'], ['name', '氏名'], ['facilityId', '園ID'],
     ['action', '操作'], ['target', '対象'], ['detail', '内容']
+  ]},
+  // ===== v6 の新しいシート（spec 2.3） =====
+  /** 確認した版：確認が終わったときの内容をそのまま残す（書き換えない） */
+  approvedVersions: { sheet: '確認した版', key: 'id', part: 'year', cols: [
+    ['id', 'ID'], ['recordId', '記録ID'], ['facilityId', '園ID'], ['docType', '書類の種類'], ['stage', '段階'],
+    ['version', '版', 'num'], ['cycle', '提出の回数', 'num'], ['seal', '確認の封印'], ['keyId', '鍵ID'], ['at', '確認日時'],
+    ['approvers', '確認した人', 'json'], ['meta', '記録の情報', 'json'], ['content', '内容', 'json'], ['template', '書式', 'json'],
+    ['rowSeal', '行の封印']
+  ]},
+  /** ドライブの共有の台帳 */
+  shares: { sheet: 'ドライブの共有', key: 'id', cols: [
+    ['id', 'ID'], ['fileId', 'ファイルID'], ['fileName', 'ファイル名'], ['kind', '種類'], ['recordId', '記録ID'], ['facilityId', '園ID'],
+    ['email', '共有した相手'], ['role', '権限'], ['permissionId', '共有のID'], ['grantedAt', '共有した日時'], ['grantedBy', '共有した人'],
+    ['reason', '理由'], ['expiresAt', '期限'], ['driveExpiry', 'ドライブの期限つき', 'bool'], ['lastUsedAt', '最後に使った日時'],
+    ['state', '状態'], ['revokedAt', '外した日時'], ['revokedBy', '外した人'], ['revokeReason', '外した理由'], ['error', 'エラー']
+  ]},
+  /** 通知（メール）の記録 */
+  notices: { sheet: '通知', key: 'id', part: 'month', cols: [
+    ['id', 'ID'], ['at', '日時'], ['kind', '種類'], ['facilityId', '園ID'], ['recordId', '記録ID'], ['to', '宛先'], ['channel', '送り方'],
+    ['subject', '件名'], ['dedupeKey', '重なり防止のキー'], ['status', '結果'], ['error', 'エラー']
+  ]},
+  /** メモ（P0 は引き継ぎメモだけ） */
+  memos: { sheet: 'メモ', key: 'id', part: 'month', cols: [
+    ['id', 'ID'], ['facilityId', '園ID'], ['classId', 'クラスID'], ['date', '日付'], ['at', '日時'], ['email', '書いた人'], ['name', '氏名'],
+    ['text', '内容'], ['kind', '種類'], ['deleted', '削除', 'bool']
+  ]},
+  /** 意見（こまったこと・ほしいこと） */
+  feedback: { sheet: '意見', key: 'id', cols: [
+    ['id', 'ID'], ['at', '日時'], ['email', '送った人'], ['name', '氏名'], ['facilityId', '園ID'], ['role', '役割'], ['route', '画面'],
+    ['device', '端末'], ['text', '内容'], ['state', '状態'], ['note', 'メモ']
   ]}
 };
+
+/** 園の「開いている曜日」が空欄のとき */
+var DEFAULT_OPEN_DAYS = '月火水木金';
 
 /** 用紙サイズ（mm） */
 var PAPERS = {
@@ -179,10 +284,14 @@ var WEEK_ROWS = ['月', '火', '水', '木', '金', '土'];
  * 書類の種類と標準項目
  * type: text / textarea / date / datetime / month / time / number / select / table
  * locked: 法人の標準項目（削除不可） required: 記入が必要な項目
+ * view: 見られる範囲（class＝担当クラスの書類 / facility＝園全体の書類）
+ * audience: 'parents' は保護者に渡す書類（確認印の欄を印刷しない）
+ * stages: 計画 → 振り返り の2段階で確認する書類。stage: 'review' の項目・表の列は「振り返りで書く項目」
+ * handover: 次の保育日の「今日の引き継ぎ」に出す項目
  */
 var DOC_TYPES = {
   diary: {
-    label: '保育日誌', perClass: true, dateKey: 'date', approvable: true, printStyle: 'form',
+    label: '保育日誌', perClass: true, dateKey: 'date', approvable: true, printStyle: 'form', view: 'class', audience: 'staff',
     fields: [
       { key: 'date', label: '日付', type: 'date', required: true, locked: true },
       { key: 'weather', label: '天気', type: 'text' },
@@ -193,7 +302,7 @@ var DOC_TYPES = {
       { key: 'support', label: '保育者の援助・配慮', type: 'textarea', required: true },
       { key: 'health', label: '健康・安全（体調・けが）', type: 'textarea', required: true, locked: true, hint: '特になければ「特になし」' },
       { key: 'reflection', label: '評価・反省', type: 'textarea', required: true, locked: true },
-      { key: 'contact', label: '連絡・引き継ぎ', type: 'textarea' },
+      { key: 'contact', label: '連絡・引き継ぎ', type: 'textarea', handover: true },
       { key: 'individual', label: '個別の記録', type: 'table', columns: [{ key: 'child', label: '子ども' }, { key: 'note', label: '様子・配慮' }] }
     ],
     guide: [
@@ -206,7 +315,8 @@ var DOC_TYPES = {
     ].join('\n')
   },
   weekly: {
-    label: '週案', perClass: true, dateKey: 'weekStart', approvable: true, printStyle: 'form',
+    label: '週案', perClass: true, dateKey: 'weekStart', approvable: true, printStyle: 'form', view: 'class', audience: 'staff',
+    stages: ['plan', 'review'],
     fields: [
       { key: 'weekStart', label: '週のはじめの日', type: 'date', required: true, locked: true },
       { key: 'aim', label: '今週のねらい', type: 'textarea', required: true, locked: true },
@@ -215,9 +325,9 @@ var DOC_TYPES = {
       { key: 'expected', label: '予想される子どもの姿', type: 'textarea' },
       { key: 'support', label: '保育者の援助・配慮', type: 'textarea', required: true, locked: true },
       { key: 'days', label: '日ごとの活動', type: 'table', required: true, locked: true, rows: WEEK_ROWS,
-        columns: [{ key: 'activity', label: '活動・行事' }, { key: 'note', label: '準備・配慮' }] },
+        columns: [{ key: 'activity', label: '活動・行事' }, { key: 'note', label: '準備・配慮' }, { key: 'actual', label: '実際・変更', stage: 'review' }] },
       { key: 'family', label: '家庭との連携', type: 'textarea' },
-      { key: 'reflection', label: '評価・反省（週の終わりに）', type: 'textarea', required: true, locked: true, hint: '週の終わりに書きます' }
+      { key: 'reflection', label: '評価・反省（週の終わりに）', type: 'textarea', required: true, locked: true, hint: '週の終わりに書きます', stage: 'review' }
     ],
     guide: [
       '週案は、前週の子どもの姿をふまえて、1週間の保育のねらい・内容・環境・援助を計画するものです。',
@@ -228,7 +338,8 @@ var DOC_TYPES = {
     ].join('\n')
   },
   monthly: {
-    label: '月案', perClass: true, dateKey: 'month', approvable: true, printStyle: 'form',
+    label: '月案', perClass: true, dateKey: 'month', approvable: true, printStyle: 'form', view: 'class', audience: 'staff',
+    stages: ['plan', 'review'],
     fields: [
       { key: 'month', label: '対象の月', type: 'month', required: true, locked: true },
       { key: 'lastMonth', label: '前月の子どもの姿', type: 'textarea', required: true },
@@ -240,7 +351,7 @@ var DOC_TYPES = {
       { key: 'health', label: '健康・安全', type: 'textarea', required: true },
       { key: 'family', label: '家庭・地域との連携', type: 'textarea' },
       { key: 'events', label: '行事', type: 'textarea' },
-      { key: 'reflection', label: '評価・反省', type: 'textarea', required: true, locked: true }
+      { key: 'reflection', label: '評価・反省', type: 'textarea', required: true, locked: true, stage: 'review' }
     ],
     guide: [
       '月案は、前月の子どもの姿をふまえて、その月の保育を計画するものです。',
@@ -250,7 +361,7 @@ var DOC_TYPES = {
     ].join('\n')
   },
   notice: {
-    label: '保護者への連絡', perClass: false, dateKey: 'date', approvable: true, printStyle: 'letter',
+    label: '保護者への連絡', perClass: false, dateKey: 'date', approvable: true, printStyle: 'letter', view: 'facility', audience: 'parents',
     fields: [
       { key: 'kind', label: '種類', type: 'select', options: ['お知らせ', 'お願い', '行事のご案内', '持ち物のお願い', '体調・感染症のお知らせ', 'お詫び・ご報告', 'その他'] },
       { key: 'audience', label: '宛先', type: 'text', required: true, hint: '例：ひよこ組の保護者の皆さま' },
@@ -269,7 +380,7 @@ var DOC_TYPES = {
     ].join('\n')
   },
   newsletter: {
-    label: '園だより', perClass: false, dateKey: 'issueDate', approvable: true, printStyle: 'newsletter',
+    label: '園だより', perClass: false, dateKey: 'issueDate', approvable: true, printStyle: 'newsletter', view: 'facility', audience: 'parents',
     fields: [
       { key: 'issueDate', label: '発行日', type: 'date', required: true, locked: true },
       { key: 'volume', label: '号', type: 'text', hint: '例：12月号' },
@@ -291,7 +402,8 @@ var DOC_TYPES = {
     ].join('\n')
   },
   event: {
-    label: '行事の書類', perClass: false, dateKey: 'date', approvable: true, printStyle: 'form',
+    label: '行事の書類', perClass: false, dateKey: 'date', approvable: true, printStyle: 'form', view: 'facility', audience: 'staff',
+    stages: ['plan', 'review'],
     fields: [
       { key: 'eventName', label: '行事名', type: 'text', required: true, locked: true },
       { key: 'date', label: '実施日', type: 'date', required: true, locked: true },
@@ -306,7 +418,8 @@ var DOC_TYPES = {
       { key: 'safety', label: '安全対策・緊急時の対応', type: 'textarea', required: true, locked: true },
       { key: 'rain', label: '雨天時の対応', type: 'textarea' },
       { key: 'parentNote', label: '保護者へのお知らせ事項', type: 'textarea' },
-      { key: 'review', label: '振り返り（実施後）', type: 'textarea' }
+      { key: 'review', label: '振り返り（実施後）', type: 'textarea', stage: 'review' },
+      { key: 'changes', label: '当日の変更', type: 'textarea', stage: 'review' }
     ],
     guide: [
       '行事の計画書（職員向け）です。',
@@ -317,7 +430,7 @@ var DOC_TYPES = {
     ].join('\n')
   },
   incident: {
-    label: 'ヒヤリハット報告', perClass: false, dateKey: 'occurredAt', approvable: true, printStyle: 'form',
+    label: 'ヒヤリハット報告', perClass: false, dateKey: 'occurredAt', approvable: true, printStyle: 'form', view: 'facility', audience: 'staff',
     fields: [
       { key: 'occurredAt', label: '発生日時', type: 'datetime', required: true, locked: true },
       { key: 'place', label: '場所', type: 'select', options: INCIDENT_PLACES, required: true, locked: true },
@@ -328,7 +441,8 @@ var DOC_TYPES = {
       { key: 'response', label: 'その場の対応', type: 'textarea', required: true, locked: true },
       { key: 'cause', label: '要因（人・物・環境・しくみ）', type: 'textarea', required: true, locked: true },
       { key: 'prevention', label: '再発防止策', type: 'textarea', required: true, locked: true },
-      { key: 'parentContact', label: '保護者への連絡', type: 'textarea', required: true, hint: '誰が・いつ・どのように伝えたか' }
+      { key: 'parentContact', label: '保護者への連絡', type: 'textarea', required: true, hint: '誰が・いつ・どのように伝えたか' },
+      { key: 'reporter', label: '記入者', type: 'text' }
     ],
     guide: [
       'ヒヤリハット・事故の報告書です。目的は個人の責任を問うことではなく、再発を防ぐことです。',
@@ -339,7 +453,7 @@ var DOC_TYPES = {
     ].join('\n')
   },
   minutes: {
-    label: '会議・研修の記録', perClass: false, dateKey: 'date', approvable: true, printStyle: 'form',
+    label: '会議・研修の記録', perClass: false, dateKey: 'date', approvable: true, printStyle: 'form', view: 'facility', audience: 'staff',
     fields: [
       { key: 'date', label: '日付', type: 'date', required: true, locked: true },
       { key: 'kind', label: '種類', type: 'select', options: ['職員会議', 'クラス会議', '園内研修', '外部研修', '安全会議', 'その他'] },
@@ -358,9 +472,10 @@ var DOC_TYPES = {
     ].join('\n')
   },
   custom: {
-    label: 'その他の書類', perClass: false, dateKey: 'date', approvable: true, printStyle: 'form',
+    label: 'その他の書類', perClass: false, dateKey: 'date', approvable: true, printStyle: 'form', view: 'facility', audience: 'staff',
     fields: [
       { key: 'date', label: '日付', type: 'date', required: true, locked: true },
+      { key: 'subject', label: '件名', type: 'text', required: true },
       { key: 'body', label: '内容', type: 'textarea', required: true }
     ],
     guide: '園独自の書類です。各項目の名前と説明に沿って、入力内容を整理してください。'
@@ -389,3 +504,33 @@ var DEFAULT_PRINT = {
     ]
   }
 };
+
+/**
+ * 書類の種類ごとの設定（spec 2.6）。DOC_TYPES のあとで足す（同じファイルの中だけで完結させる）
+ *  approveRoute.〜：確認の流れ（any＝主任か園長のどちらか / director＝園長 / both＝主任と園長の両方）
+ *  reopenBy.〜：確認済みの書類を直せる人（creator＝作った人も / approver＝確認する人だけ）
+ */
+var APPROVE_ROUTE_PRESET = { incident: 'director', notice: 'director', newsletter: 'director' };
+var REOPEN_BY_PRESET = { incident: 'approver', notice: 'approver', newsletter: 'approver' };
+Object.keys(DOC_TYPES).forEach(function (k) {
+  SETTING_DEFS.push(['approveRoute.' + k, '確認の流れ：' + DOC_TYPES[k].label + '（any / director / both）', APPROVE_ROUTE_PRESET[k] || 'any']);
+});
+Object.keys(DOC_TYPES).forEach(function (k) {
+  SETTING_DEFS.push(['reopenBy.' + k, '確認済みの書類を直せる人：' + DOC_TYPES[k].label + '（creator＝作った人も / approver＝確認する人だけ）', REOPEN_BY_PRESET[k] || 'creator']);
+});
+
+/*
+ * ここから下は、流れ（ストリーム）ごとの定数を置く場所です。
+ * 各ストリームは自分のブロックの中にだけ定数を足します（ほかのブロックは触りません）。
+ * AI_POLICY_DEFAULT・BASE_RULES・書き方の案内の「要確認」の言い回しを変えてよいのは C だけです。
+ */
+
+// ==== WS-A ====
+
+// ==== WS-B ====
+
+// ==== WS-C ====
+
+// ==== WS-D ====
+
+// ==== WS-E ====

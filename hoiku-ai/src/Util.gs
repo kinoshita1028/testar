@@ -2,11 +2,15 @@
  * ほいくAI — 共通の道具
  */
 
-/** 利用者にそのまま見せてよいエラー */
-function AppError(message, code) {
+/**
+ * 利用者にそのまま見せてよいエラー
+ * detail：画面が続きの案内に使う情報（例：まだ確かめていない項目の一覧）。api() がそのまま画面に返す
+ */
+function AppError(message, code, detail) {
   this.name = 'AppError';
   this.message = message;
   this.code = code || 'ERROR';
+  if (detail !== undefined) this.detail = detail;
   this.stack = (new Error(message)).stack;
 }
 AppError.prototype = Object.create(Error.prototype);
@@ -132,6 +136,54 @@ var U = {
     if (v === null || v === undefined) return '';
     if (typeof v === 'object') return JSON.stringify(v);
     return String(v);
+  },
+  /**
+   * 指紋・封印に使う、いつも同じ形の JSON（spec 1.1-6）
+   * ・オブジェクトのキーは、どの深さでも並べかえる（文字コードの順）
+   * ・文字はキーも値も NFC にそろえる（「が」と「か＋゛」を同じにする）
+   * ・数は JSON と同じ書き方（スプレッドシートから読んだ値のまま）。undefined のキーは JSON と同じく入れない
+   */
+  canonicalJson: function (v) {
+    var nfc = function (s) { return typeof s.normalize === 'function' ? s.normalize('NFC') : s; };
+    var walk = function (x) {
+      if (x === null || x === undefined || typeof x === 'function') return 'null';
+      if (typeof x === 'string') return JSON.stringify(nfc(x));
+      if (typeof x === 'number') return isFinite(x) ? JSON.stringify(x) : 'null';
+      if (typeof x === 'boolean') return x ? 'true' : 'false';
+      if (x instanceof Date) return JSON.stringify(x.toISOString());
+      if (Array.isArray(x)) return '[' + x.map(walk).join(',') + ']';
+      var keys = Object.keys(x).filter(function (k) { return x[k] !== undefined && typeof x[k] !== 'function'; });
+      var pairs = keys.map(function (k) { return [nfc(k), x[k]]; });
+      pairs.sort(function (a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });
+      return '{' + pairs.map(function (p) { return JSON.stringify(p[0]) + ':' + walk(p[1]); }).join(',') + '}';
+    };
+    return walk(v);
+  },
+  /** バイト列（Apps Script は -128〜127 の数）を 16進の文字に */
+  hex: function (bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) {
+      var b = bytes[i] < 0 ? bytes[i] + 256 : bytes[i];
+      out += (b < 16 ? '0' : '') + b.toString(16);
+    }
+    return out;
+  },
+  /** SHA-256（UTF-8）の16進 */
+  sha256Hex: function (text) {
+    return U.hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, U.str(text), Utilities.Charset.UTF_8));
+  },
+  /** HMAC-SHA-256（UTF-8）の16進 */
+  hmacHex: function (text, key) {
+    return U.hex(Utilities.computeHmacSha256Signature(U.str(text), U.str(key), Utilities.Charset.UTF_8));
+  },
+  /** 日本時間の今日（'yyyy-MM-dd'）。nowMs を渡すとその時刻の日付（画面の時計との比べっこ用） */
+  jstToday: function (nowMs) {
+    var ms = typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now();
+    return U.isoUtc(new Date(ms + 9 * 3600 * 1000));
+  },
+  /** まだ作っていない機能（後のストリームが中身を作る） */
+  notReady: function () {
+    throw new AppError(ERROR_TEXT.NOT_READY, 'NOT_READY');
   }
 };
 

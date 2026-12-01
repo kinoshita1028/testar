@@ -47,6 +47,24 @@ var Auth = (function () {
     return U.list(s).filter(function (id) { return allIds.indexOf(id) >= 0; });
   }
 
+  /**
+   * 代理で確認できる園（本部・管理者の approveScope）。* はすべての園と本部（ALL）、ALL は本部の書類だけ、ほかは園IDのカンマ区切り。
+   * 空欄は「なし」（管理者でも、指名されていなければ確認しない）
+   */
+  function parseApproveScope(v, allIds) {
+    var out = [];
+    U.list(U.str(v).trim()).forEach(function (t) {
+      var ids = t === '*' || t === 'すべて' ? allIds.concat(['ALL']) : (t === 'ALL' ? ['ALL'] : (allIds.indexOf(t) >= 0 ? [t] : []));
+      ids.forEach(function (id) { if (out.indexOf(id) < 0) out.push(id); });
+    });
+    return out;
+  }
+
+  function jsonList(v) {
+    var x = U.parseJson(v, []);
+    return Array.isArray(x) ? x : [];
+  }
+
   function build(u) {
     var role = roleKey(u.role);
     var allIds = activeFacilityIds();
@@ -61,6 +79,13 @@ var Auth = (function () {
     var auditFacilities = role === 'admin' ? allIds.slice() : (auditor ? parseScope(u.auditScope, allIds) : []);
     var auditAll = role === 'admin' || U.str(u.auditScope).trim() === '*';
     var is = function (list) { return list.indexOf(role) >= 0; };
+    var shared = U.bool(u.shared);
+    // 確認できる園：主任・園長は所属する園。本部・管理者は approveScope で指名された園だけ（v6：管理者でも一律には確認しない）。
+    // 共有アカウント（クラスのiPadなど）は確認しない
+    var approveFacilities = [];
+    if (shared) approveFacilities = [];
+    else if (role === 'leader' || role === 'director') approveFacilities = facilities.slice(0, 1);
+    else if (role === 'hq' || role === 'admin') approveFacilities = parseApproveScope(u.approveScope, allIds);
     return {
       email: U.str(u.email).toLowerCase(),
       name: u.name || u.email,
@@ -74,8 +99,16 @@ var Auth = (function () {
       auditAll: auditAll,
       scopeAll: role === 'admin' || (role === 'hq' && isAllScope(u.scope)),
       prefs: u.prefs || {},
+      // v6（spec 3.5）。F0 では、見られる園・記録を扱う範囲は今までと同じ（facilities）。B が細かくする
+      approveFacilities: approveFacilities,
+      title: U.str(u.title).trim(),
+      shared: shared,
+      pastClasses: jsonList(u.pastClasses),
+      away: jsonList(u.away),
+      readFacilities: facilities.slice(),
+      recordScope: facilities.slice(),
       can: {
-        approve: is(['leader', 'director', 'admin']),
+        approve: approveFacilities.length > 0,
         manageClasses: is(['leader', 'director', 'hq', 'admin']),
         manageChildren: is(['leader', 'director', 'admin']),
         manageUsers: is(['director', 'hq', 'admin']),
@@ -112,22 +145,19 @@ var Auth = (function () {
     if (!cond) throw new AppError(msg || 'この操作を行う権限がありません。', 'FORBIDDEN');
   }
 
-  /** 記録を見られるか */
+  /** 記録を見られるか（決まりは Access.gs に1つだけ） */
   function canView(ctx, rec) {
-    return rec && ctx.facilities.indexOf(rec.facilityId) >= 0;
+    return Access.canView(ctx, rec);
   }
 
-  /** 記録を書き換えられるか */
+  /** 記録を書き換えられるか（Access.gs） */
   function canEdit(ctx, rec) {
-    if (!canView(ctx, rec)) return false;
-    if (rec.createdBy === ctx.email) return true;
-    if (ctx.can.editOthers) return true;
-    if (rec.classId && ctx.classIds.indexOf(rec.classId) >= 0) return true;
-    return false;
+    return Access.canEdit(ctx, rec);
   }
 
+  /** 記録を確認（承認）できるか（Approval.gs） */
   function canApprove(ctx, rec) {
-    return canView(ctx, rec) && ctx.can.approve;
+    return Approval.canApprove(ctx, rec);
   }
 
   return {

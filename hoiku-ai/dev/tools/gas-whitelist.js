@@ -94,6 +94,8 @@ const api = {
   Drive: pick('google-apps-script.drive.d.ts', ['DriveApp', 'File', 'Folder', 'FileIterator', 'FolderIterator']),
   Base: pick('google-apps-script.base.d.ts', ['Blob']),
   Utilities: pick('google-apps-script.utilities.d.ts', ['Utilities']),
+  // computeDigest・computeHmacSha256Signature の引数（Utilities.DigestAlgorithm.SHA_256・Utilities.Charset.UTF_8 など）
+  UtilitiesEnums: enums('google-apps-script.utilities.d.ts', ['Charset', 'DigestAlgorithm', 'MacAlgorithm']),
   DriveV3: pick('apis/drive_v3.d.ts', ['FilesCollection', 'PermissionsCollection'])
 };
 const outFile = path.join(__dirname, '..', 'gas-api.json');

@@ -228,7 +228,7 @@ function createGas(opts) {
     call(fn, ...args) { return context[fn](...args); },
     api(action, payload) {
       const r = JSON.parse(context.api(action, payload || {}));
-      if (!r.ok) { const e = new Error(r.error); e.code = r.code; throw e; }
+      if (!r.ok) { const e = new Error(r.error); e.code = r.code; e.detail = r.detail; throw e; }
       return r.data;
     },
     db() { return spreadsheets[state.props.DB_ID]; },

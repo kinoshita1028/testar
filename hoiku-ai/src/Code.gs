@@ -6,6 +6,8 @@
 function doGet(e) {
   var p = (e && e.parameter) || {};
   try {
+    var lost = missingGsFiles_();
+    if (lost.length) throw gsFilesError_(lost);
     Db.reset(); Auth.reset(); Settings.reset(); Models.reset(); Ai.reset();
     if (typeof Parts !== 'undefined') Parts.reset();
     if (p.page === 'print') return Print.page(p);
@@ -17,7 +19,8 @@ function doGet(e) {
 
 /**
  * 画面からの呼び出しはすべてここを通ります（権限の確認と、エラーのそろえ方を一か所に）
- * 返り値は JSON 文字列：{ ok: true, data } または { ok: false, error, code }
+ * 返り値は JSON 文字列：{ ok: true, data, v } または { ok: false, error, code, detail, v }
+ * v はサーバーの版（APP_VERSION）。画面は自分の版とくらべて、古い画面のままかを知ります
  */
 function api(action, payload) {
   var started = Date.now();
@@ -27,6 +30,7 @@ function api(action, payload) {
     if (action === 'register.request') return ok_(Master.requestAccess(payload));
     if (action === 'register.facilities') return ok_(Page.publicFacilities());
     var ctx = Auth.context();
+    // TODO(F0 Ops)：ここに MAINTENANCE の関門を入れる（更新中は書きこむ操作を断り、読む操作だけ通す。spec 1.6）
     var h = Handlers_()[action];
     if (!h) throw new AppError('この操作は見つかりませんでした（' + action + '）。アプリを開き直してください。');
     return ok_(h(payload, ctx));
@@ -35,7 +39,9 @@ function api(action, payload) {
     if (!isApp) console.error(action + ': ' + (e && e.stack || e));
     return JSON.stringify({
       ok: false, code: isApp ? e.code : 'ERROR',
-      error: isApp ? e.message : '思わぬエラーが起きました。少し待ってからもう一度お試しください。（' + (e && e.message || e) + '）'
+      error: isApp ? e.message : '思わぬエラーが起きました。少し待ってからもう一度お試しください。（' + (e && e.message || e) + '）',
+      detail: isApp && e.detail !== undefined ? e.detail : null,
+      v: APP_VERSION
     });
   } finally {
     if (Date.now() - started > 20000) console.warn('slow api ' + action + ' ' + (Date.now() - started) + 'ms');
@@ -43,87 +49,172 @@ function api(action, payload) {
 }
 
 function ok_(data) {
-  return JSON.stringify({ ok: true, data: data === undefined ? null : data });
+  return JSON.stringify({ ok: true, data: data === undefined ? null : data, v: APP_VERSION });
 }
 
+/**
+ * 画面からの操作の一覧（操作の名前 → 中身の関数）。
+ * どれも呼ばれたときに中身のファイルを参照する短い関数です（ファイルを読み込む順番に関係しないように）。
+ * まだ中身のない操作（v6 で足すもの）は、中身のファイルが「まだ使えません（NOT_READY）」を返します。
+ */
 function Handlers_() {
   return {
-    'boot': function (p, ctx) { return Page.boot(ctx); },
-    'home.counts': function (p, ctx) { return Records.counts(ctx); },
-    'prefs.save': Master.savePrefs,
+    'boot': function (p, c) { return Page.boot(c); },
+    'home.counts': function (p, c) { return Records.counts(c); },
+    'prefs.save': function (p, c) { return Master.savePrefs(p, c); },
 
-    'records.list': Records.list,
-    'records.get': Records.get,
-    'records.save': Records.save,
-    'records.status': Records.setStatus,
-    'records.applyCopy': Records.applyCopy,
-    'records.delete': Records.remove,
-    'records.review': Records.review,
-    'records.refs': Records.suggestRefs,
-    'records.doc': Exporter.toDoc,
-    'records.pdf': Exporter.toPdf,
-    'export.record': Exporter.record,
-    'export.open': Exporter.openSaved,
-    'export.bulk': Exporter.bulk,
-    'export.list': Exporter.list,
-    'export.issues': Exporter.issues,
-    'export.issues.clear': Exporter.clearIssues,
+    'records.list': function (p, c) { return Records.list(p, c); },
+    'records.get': function (p, c) { return Records.get(p, c); },
+    'records.save': function (p, c) { return Records.save(p, c); },
+    'records.status': function (p, c) { return Records.setStatus(p, c); },
+    'records.applyCopy': function (p, c) { return Records.applyCopy(p, c); },
+    'records.delete': function (p, c) { return Records.remove(p, c); },
+    'records.review': function (p, c) { return Records.review(p, c); },
+    'records.refs': function (p, c) { return Records.suggestRefs(p, c); },
+    'records.reopen': function (p, c) { return Records.reopen(p, c); },
+    'records.check': function (p, c) { return Records.check(p, c); },
+    'records.alert': function (p, c) { return Records.alert(p, c); },
+    'records.version': function (p, c) { return Records.version(p, c); },
+    'records.find': function (p, c) { return Records.find(p, c); },
+    'records.doc': function (p, c) { return Exporter.toDoc(p, c); },
+    'records.pdf': function (p, c) { return Exporter.toPdf(p, c); },
 
-    'ai.draft': Generate.draft,
-    'ai.refine': Generate.refine,
-    'ai.transcribe': Generate.transcribe,
-    'ai.extract': Generate.extract,
+    'handover.list': function (p, c) { return Records.handover(p, c); },
+    'handover.add': function (p, c) { return Records.handoverAdd(p, c); },
+    'handover.delete': function (p, c) { return Records.handoverDelete(p, c); },
 
-    'consult.list': Consult.list,
-    'consult.get': Consult.get,
-    'consult.send': Consult.send,
-    'consult.rename': Consult.rename,
-    'consult.delete': Consult.remove,
+    'export.record': function (p, c) { return Exporter.record(p, c); },
+    'export.open': function (p, c) { return Exporter.openSaved(p, c); },
+    'export.bulk': function (p, c) { return Exporter.bulk(p, c); },
+    'export.list': function (p, c) { return Exporter.list(p, c); },
+    'export.issues': function (p, c) { return Exporter.issues(p, c); },
+    'export.issues.clear': function (p, c) { return Exporter.clearIssues(p, c); },
 
-    'templates.list': Templates.list,
-    'templates.get': Templates.get,
-    'templates.save': Templates.save,
-    'templates.default': Templates.setDefault,
-    'templates.duplicate': Templates.duplicate,
-    'templates.delete': Templates.remove,
-    'templates.boxes': Templates.saveBoxes,
-    'templates.bg.save': Templates.saveBackground,
-    'templates.bg': Templates.background,
-    'templates.ai': Templates.aiPropose,
+    'ai.draft': function (p, c) { return Generate.draft(p, c); },
+    'ai.refine': function (p, c) { return Generate.refine(p, c); },
+    'ai.transcribe': function (p, c) { return Generate.transcribe(p, c); },
+    'ai.extract': function (p, c) { return Generate.extract(p, c); },
 
-    'materials.list': Materials.list,
-    'materials.get': Materials.get,
-    'materials.save': Materials.save,
-    'materials.delete': Materials.remove,
+    'consult.list': function (p, c) { return Consult.list(p, c); },
+    'consult.get': function (p, c) { return Consult.get(p, c); },
+    'consult.send': function (p, c) { return Consult.send(p, c); },
+    'consult.rename': function (p, c) { return Consult.rename(p, c); },
+    'consult.delete': function (p, c) { return Consult.remove(p, c); },
 
-    'master.load': Master.load,
-    'master.facility': Master.saveFacility,
-    'master.class': Master.saveClass,
-    'master.child': Master.saveChild,
-    'master.user': Master.saveUser,
-    'master.delete': Master.remove,
-    'master.ai': Master.aiImport,
-    'master.bulk': Master.bulkSave,
+    'templates.list': function (p, c) { return Templates.list(p, c); },
+    'templates.get': function (p, c) { return Templates.get(p, c); },
+    'templates.save': function (p, c) { return Templates.save(p, c); },
+    'templates.default': function (p, c) { return Templates.setDefault(p, c); },
+    'templates.duplicate': function (p, c) { return Templates.duplicate(p, c); },
+    'templates.delete': function (p, c) { return Templates.remove(p, c); },
+    'templates.boxes': function (p, c) { return Templates.saveBoxes(p, c); },
+    'templates.bg.save': function (p, c) { return Templates.saveBackground(p, c); },
+    'templates.bg': function (p, c) { return Templates.background(p, c); },
+    'templates.ai': function (p, c) { return Templates.aiPropose(p, c); },
 
-    'history.list': Restore.list,
-    'history.restore': Restore.apply,
-    'trash.list': Restore.trash,
-    'trash.restore': Restore.undelete,
+    'materials.list': function (p, c) { return Materials.list(p, c); },
+    'materials.get': function (p, c) { return Materials.get(p, c); },
+    'materials.save': function (p, c) { return Materials.save(p, c); },
+    'materials.delete': function (p, c) { return Materials.remove(p, c); },
 
-    'audit.search': Audit.search,
-    'audit.detail': Audit.detail,
-    'audit.export': Audit.exportSheet,
+    'master.load': function (p, c) { return Master.load(p, c); },
+    'master.facility': function (p, c) { return Master.saveFacility(p, c); },
+    'master.class': function (p, c) { return Master.saveClass(p, c); },
+    'master.child': function (p, c) { return Master.saveChild(p, c); },
+    'master.user': function (p, c) { return Master.saveUser(p, c); },
+    'master.delete': function (p, c) { return Master.remove(p, c); },
+    'master.ai': function (p, c) { return Master.aiImport(p, c); },
+    'master.bulk': function (p, c) { return Master.bulkSave(p, c); },
+    'master.transition': function (p, c) { return Master.transition(p, c); },
 
-    'dash.overview': Dashboard.overview,
-    'dash.incidents': Dashboard.incidents,
-    'dash.analyze': Dashboard.analyze,
+    'access.preview': function (p, c) { return Access.preview(p, c); },
 
-    'settings.get': AppSettings.get,
-    'settings.save': AppSettings.save,
-    'settings.key': AppSettings.setKey,
-    'settings.test': AppSettings.test,
-    'settings.models': AppSettings.refreshModels
+    'shares.list': function (p, c) { return Shares.list(p, c); },
+    'shares.revoke': function (p, c) { return Shares.revoke(p, c); },
+    'shares.step': function (p, c) { return Shares.step(p, c); },
+    'shares.scan': function (p, c) { return Shares.scan(p, c); },
+
+    'jobs.install': function (p, c) { return Jobs.install(p, c); },
+    'jobs.uninstall': function (p, c) { return Jobs.uninstall(p, c); },
+    'jobs.status': function (p, c) { return Jobs.status(p, c); },
+
+    'feedback.add': function (p, c) { return Trial.feedbackAdd(p, c); },
+    'feedback.list': function (p, c) { return Trial.feedbackList(p, c); },
+
+    'history.list': function (p, c) { return Restore.list(p, c); },
+    'history.restore': function (p, c) { return Restore.apply(p, c); },
+    'trash.list': function (p, c) { return Restore.trash(p, c); },
+    'trash.restore': function (p, c) { return Restore.undelete(p, c); },
+
+    'audit.search': function (p, c) { return Audit.search(p, c); },
+    'audit.detail': function (p, c) { return Audit.detail(p, c); },
+    'audit.export': function (p, c) { return Audit.exportSheet(p, c); },
+
+    'dash.overview': function (p, c) { return Dashboard.overview(p, c); },
+    'dash.incidents': function (p, c) { return Dashboard.incidents(p, c); },
+    'dash.analyze': function (p, c) { return Dashboard.analyze(p, c); },
+    'dash.trial': function (p, c) { return Trial.measures(p, c); },
+
+    'settings.get': function (p, c) { return AppSettings.get(p, c); },
+    'settings.save': function (p, c) { return AppSettings.save(p, c); },
+    'settings.key': function (p, c) { return AppSettings.setKey(p, c); },
+    'settings.test': function (p, c) { return AppSettings.test(p, c); },
+    'settings.models': function (p, c) { return AppSettings.refreshModels(p, c); }
   };
+}
+
+/**
+ * サーバーのファイル（.gs）の点検。Apps Script エディタへの貼り付けでファイルが欠けると
+ * 「〜 is not defined」になって画面が開かないので、開く前にどのファイルかを伝えます。
+ * ok は呼ばれたときに中身を参照します（読み込む順番に関係しないように）。
+ */
+var GS_FILES = [
+  { file: 'Config', ok: function () { return typeof APP_VERSION !== 'undefined' && typeof TABLES !== 'undefined'; } },
+  { file: 'Util', ok: function () { return typeof U !== 'undefined' && typeof Parts !== 'undefined'; } },
+  { file: 'Db', ok: function () { return typeof Db !== 'undefined' && typeof Settings !== 'undefined'; } },
+  { file: 'Auth', ok: function () { return typeof Auth !== 'undefined'; } },
+  { file: 'Access', ok: function () { return typeof Access !== 'undefined'; } },
+  { file: 'Approval', ok: function () { return typeof Approval !== 'undefined'; } },
+  { file: 'Log', ok: function () { return typeof Logs !== 'undefined' && typeof History !== 'undefined'; } },
+  { file: 'Models', ok: function () { return typeof Models !== 'undefined'; } },
+  { file: 'Ai', ok: function () { return typeof Ai !== 'undefined'; } },
+  { file: 'Records', ok: function () { return typeof Records !== 'undefined'; } },
+  { file: 'RecordLife', ok: function () { return typeof RecordLife !== 'undefined'; } },
+  { file: 'RecordRead', ok: function () { return typeof RecordRead !== 'undefined'; } },
+  { file: 'RecordSave', ok: function () { return typeof RecordSave !== 'undefined'; } },
+  { file: 'RecordFind', ok: function () { return typeof RecordFind !== 'undefined'; } },
+  { file: 'Generate', ok: function () { return typeof Generate !== 'undefined'; } },
+  { file: 'Templates', ok: function () { return typeof Templates !== 'undefined'; } },
+  { file: 'Consult', ok: function () { return typeof Consult !== 'undefined'; } },
+  { file: 'Master', ok: function () { return typeof Master !== 'undefined'; } },
+  { file: 'Materials', ok: function () { return typeof Materials !== 'undefined'; } },
+  { file: 'Oversight', ok: function () { return typeof Restore !== 'undefined' && typeof Dashboard !== 'undefined' && typeof Trial !== 'undefined'; } },
+  { file: 'Export', ok: function () { return typeof Exporter !== 'undefined'; } },
+  { file: 'Notify', ok: function () { return typeof Notify !== 'undefined'; } },
+  { file: 'Shares', ok: function () { return typeof Shares !== 'undefined'; } },
+  { file: 'Jobs', ok: function () { return typeof Jobs !== 'undefined'; } },
+  { file: 'SelfTest', ok: function () { return typeof SelfTest !== 'undefined'; } },
+  { file: 'Setup', ok: function () { return typeof setup === 'function'; } }
+];
+
+/** サーバーのファイルが欠けているときに画面に出すエラー（Page.error が項目ごとに表示する） */
+function gsFilesError_(lost) {
+  var e = new AppError('アプリのファイル（.gs）が足りないか、前の版のままです。\n' + lost.map(function (n) { return '・' + n + '.gs'; }).join('\n'), 'PARTS');
+  e.lead = 'アプリのファイル（.gs）が足りないか、前の版のままです。';
+  e.items = lost.map(function (n) {
+    return { head: n + '.gs', text: 'このファイルがないか、中身が前の版です。Apps Script に「' + n + '」という名前のスクリプトを作り、配布されたファイルの中身を最初の行から最後の行まで貼り付けてください' };
+  });
+  e.hint = '管理者でない方は、この画面を管理者にお知らせください。\n' +
+    '管理者の方へ：配布されたファイルをすべて同じ版にそろえて貼り付け直してください。' +
+    'そのあと「デプロイ」→「デプロイを管理」→ 編集（鉛筆）→ バージョン「新バージョン」→「デプロイ」で更新します。';
+  return e;
+}
+
+/** 欠けている・前の版のままのサーバーのファイル（名前の一覧） */
+function missingGsFiles_() {
+  return GS_FILES.filter(function (f) {
+    try { return !f.ok(); } catch (e) { return true; }
+  }).map(function (f) { return f.file; });
 }
 
 /** 画面の組み立て */
@@ -155,7 +246,8 @@ var Page = (function () {
     var docTypes = {};
     Object.keys(DOC_TYPES).forEach(function (k) {
       var d = DOC_TYPES[k];
-      docTypes[k] = { label: d.label, perClass: d.perClass, dateKey: d.dateKey, printStyle: d.printStyle, fields: d.fields };
+      docTypes[k] = { label: d.label, perClass: d.perClass, dateKey: d.dateKey, printStyle: d.printStyle, fields: d.fields,
+        view: d.view || 'facility', audience: d.audience || 'staff', stages: d.stages || [] };
     });
     var s = Settings.all();
     return {
@@ -183,7 +275,9 @@ var Page = (function () {
       counts: Records.counts(ctx),
       exportIssues: Exporter.issueCount(ctx),
       setup: ctx.role === 'admin' ? AppSettings.checklist() : null,
-      today: U.today()
+      today: U.today(),
+      // サーバーの時刻（画面の時計がずれていないか・日付が変わったかを、画面で確かめるため）
+      nowMs: Date.now()
     };
   }
 

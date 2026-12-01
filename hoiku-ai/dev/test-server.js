@@ -50,7 +50,8 @@ test('閲覧の範囲：ほかの園の記録は開けない・一覧に出な�
   g.as(USERS.staff2);
   const other = g.api('records.list', {}).items;
   assert(other.every(r => r.facilityId === f2));
-  throwsCode(() => g.api('records.get', { id: mine[0].id }), 'FORBIDDEN');
+  // v6：IDで開こうとしても、見られない記録は「見つからない」と同じ（あるかどうかを探られない）
+  throwsCode(() => g.api('records.get', { id: mine[0].id }), 'NOT_FOUND');
   throwsCode(() => g.api('ai.draft', { docType: 'diary', facilityId: f1, input: 'x' }), 'FORBIDDEN');
 });
 
@@ -768,9 +769,10 @@ test('書き出し：見られない記録は書き出せない（1件・まと�
   g.as(USERS.staff);
   const mine = g.api('records.list', { docType: 'diary' }).items;
   g.as(USERS.staff2);
-  ['pdf', 'docx', 'gdoc', 'drive'].forEach(format => throwsCode(() => g.api('export.record', { id: mine[0].id, format }), 'FORBIDDEN'));
+  // v6：見られない記録は「見つからない」と同じ。担当外の園を指定したまとめ（下）は役割での断りなので FORBIDDEN のまま
+  ['pdf', 'docx', 'gdoc', 'drive'].forEach(format => throwsCode(() => g.api('export.record', { id: mine[0].id, format }), 'NOT_FOUND'));
   const own = g.api('records.list', {}).items;
-  throwsCode(() => g.api('export.bulk', { ids: [own[0].id, mine[0].id], format: 'pdf' }), 'FORBIDDEN');
+  throwsCode(() => g.api('export.bulk', { ids: [own[0].id, mine[0].id], format: 'pdf' }), 'NOT_FOUND');
   throwsCode(() => g.api('export.bulk', { preset: 'monthDiary', facilityId: f1, format: 'pdf' }), 'FORBIDDEN');
   // 本部でも担当外の園は入らない
   g.as(USERS.admin);
@@ -1552,6 +1554,184 @@ test('画面の部品：ファイルの版がまざって「〜 is not defined�
   assert(/前の版のまま/.test(out) && /同じ版にそろえて/.test(out), out.slice(-500));
   const other = g.context.Page.error(new Error('なにかのエラー')).getContent();
   assert(/しばらくしてから開き直してください/.test(other));
+});
+
+/* ===== v6 の土台（F0） ===== */
+
+test('指紋・封印の道具：並べかえた JSON・SHA-256・HMAC が既知の値と合う（日本語・絵文字・= も）', () => {
+  const U = g.context.U;
+  assert.strictEqual(U.canonicalJson({ b: 1, a: { d: [3, { z: 1, y: '2' }], c: null } }), '{"a":{"c":null,"d":[3,{"y":"2","z":1}]},"b":1}');
+  assert.strictEqual(U.canonicalJson({ 'が': 'ぱ' }), '{"が":"ぱ"}', 'NFC にそろっていない');
+  assert.strictEqual(U.canonicalJson({ a: undefined, b: 'x' }), '{"b":"x"}');
+  assert.strictEqual(U.sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  assert.strictEqual(U.sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  const nodeCrypto = require('crypto');
+  const text = 'はなちゃん🌸ＡＢＣ１２３=SUM(A1)\'先頭';
+  assert.strictEqual(U.sha256Hex(text), nodeCrypto.createHash('sha256').update(text, 'utf8').digest('hex'));
+  assert.strictEqual(U.hmacHex('The quick brown fox jumps over the lazy dog', 'key'), 'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8');
+  const json = U.canonicalJson({ content: { children: text }, id: 'R-1' });
+  assert.strictEqual(U.hmacHex(json, '鍵🔑'), nodeCrypto.createHmac('sha256', '鍵🔑').update(json, 'utf8').digest('hex'));
+  // 本物と同じく、Apps Script のバイト列は -128〜127
+  const bytes = g.context.Utilities.computeDigest(g.context.Utilities.DigestAlgorithm.SHA_256, 'abc', g.context.Utilities.Charset.UTF_8);
+  assert(bytes.length === 32 && bytes.some(b => b < 0) && bytes.every(b => b >= -128 && b <= 127));
+  // 日本時間の日付（UTC 15時は日本の翌日0時）
+  assert.strictEqual(U.jstToday(Date.UTC(2026, 11, 31, 14, 59, 59)), '2026-12-31');
+  assert.strictEqual(U.jstToday(Date.UTC(2026, 11, 31, 15, 0, 0)), '2027-01-01');
+  const st = g.context.SelfTest.run();
+  assert(st.ok && st.items.some(i => i.key === 'crypto') && st.items.every(i => i.ok), JSON.stringify(st.items));
+});
+
+test('画面への返事：いつもサーバーの版（v）を付け、エラーには code と detail を付ける', () => {
+  g.as(USERS.staff);
+  const ok = JSON.parse(g.context.api('home.counts', {}));
+  assert.strictEqual(ok.v, '6.0.0');
+  assert.strictEqual(g.api('boot', {}).app.version, '6.0.0');
+  assert.strictEqual(typeof g.api('boot', {}).nowMs, 'number');
+  const ng = JSON.parse(g.context.api('records.get', { id: 'R-ない' }));
+  assert(!ng.ok && ng.code === 'NOT_FOUND' && ng.v === '6.0.0' && 'detail' in ng);
+  const R = g.context.Records, orig = R.find;
+  R.find = () => { throw new g.context.AppError('テストのエラー', 'TEST', { items: [{ key: 'a' }] }); };
+  try {
+    let err = null;
+    try { g.api('records.find', {}); } catch (e) { err = e; }
+    assert(err && err.code === 'TEST' && err.detail.items[0].key === 'a', 'detail が画面に届かない');
+  } finally { R.find = orig; }
+});
+
+test('確認：管理者は「確認できる園」の指名がなければ確認しない（主任・園長は今までどおり）', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-06', children: 'a', activities: 'b' } });
+  g.as(USERS.admin);
+  assert.strictEqual(g.api('boot', {}).user.can.approve, false);
+  assert.strictEqual(g.api('records.get', { id: r.id }).canApprove, false);
+  assert(!g.api('records.review', {}).items.some(x => x.id === r.id));
+  throwsCode(() => g.api('records.status', { id: r.id, action: 'approve' }), 'FORBIDDEN');
+  g.as(USERS.leader);
+  assert.strictEqual(g.api('boot', {}).user.can.approve, true);
+  // 本部・管理者は approveScope で指名された園だけ代理で確認できる
+  g.context.Db.update('users', USERS.admin, { approveScope: f2 });
+  try {
+    g.as(USERS.admin);
+    assert.strictEqual(g.api('boot', {}).user.can.approve, true);
+    assert.strictEqual(g.api('records.get', { id: r.id }).canApprove, false, '指名されていない園の書類を確認できる');
+    g.context.Db.update('users', USERS.admin, { approveScope: f1 });
+    assert(g.api('records.review', {}).items.some(x => x.id === r.id));
+    assert.strictEqual(g.api('records.status', { id: r.id, action: 'approve' }).status, 'approved');
+  } finally { g.context.Db.update('users', USERS.admin, { approveScope: '' }); }
+});
+
+test('再確認待ち：確認待ちと同じに、確認の一覧・件数・園の状況に入る', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: { date: '2026-11-07', children: 'a', activities: 'b' } });
+  g.as(USERS.director);
+  const waitBefore = g.api('dash.overview', {}).facilities.find(f => f.id === f1).waiting;
+  g.as(USERS.leader);
+  const countBefore = g.api('home.counts', {}).review;
+  g.context.Db.update('records', r.id, { status: 'recheck' });
+  assert.strictEqual(g.api('records.get', { id: r.id }).canApprove, true);
+  assert(g.api('records.review', {}).items.some(x => x.id === r.id && x.status === 'recheck'), '確認の一覧に出ない');
+  assert.strictEqual(g.api('home.counts', {}).review, countBefore, '件数が変わった');
+  assert(g.api('records.list', { status: 'recheck' }).items.some(x => x.id === r.id));
+  assert.strictEqual(g.api('boot', {}).statuses.recheck.label, '再確認待ち');
+  g.as(USERS.director);
+  assert.strictEqual(g.api('dash.overview', {}).facilities.find(f => f.id === f1).waiting, waitBefore, '園の状況の確認待ちに入らない');
+  g.as(USERS.leader);
+  assert.strictEqual(g.api('records.status', { id: r.id, action: 'approve' }).status, 'approved');
+});
+
+test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中身のないものは「まだ使えません」', () => {
+  const names = Object.keys(g.context.Handlers_());
+  const p0 = ['records.save', 'records.status', 'records.get', 'records.list', 'records.review', 'records.delete', 'records.applyCopy', 'history.restore',
+    'home.counts', 'materials.save', 'ai.extract', 'ai.transcribe', 'master.ai', 'ai.draft', 'master.user', 'master.class', 'export.record', 'export.open',
+    'settings.get', 'settings.save', 'records.reopen', 'records.check', 'records.alert', 'records.version', 'records.find', 'handover.list', 'handover.add',
+    'handover.delete', 'master.transition', 'access.preview', 'shares.list', 'shares.revoke', 'shares.step', 'shares.scan', 'jobs.install', 'jobs.uninstall',
+    'jobs.status', 'feedback.add', 'feedback.list', 'dash.trial'];
+  p0.forEach(a => assert(names.includes(a), a + ' が登録されていない'));
+  g.as(USERS.admin);
+  ['records.reopen', 'records.check', 'records.alert', 'records.version', 'handover.list', 'handover.add', 'handover.delete', 'master.transition',
+    'access.preview', 'shares.list', 'shares.revoke', 'shares.step', 'shares.scan', 'jobs.install', 'jobs.uninstall', 'jobs.status',
+    'feedback.add', 'feedback.list', 'dash.trial'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
+  assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' }), {});
+});
+
+test('サーバーのファイルが欠けたら、開く前にファイルの名前と、版をそろえる直し方を出す', () => {
+  g.as(USERS.staff);
+  assert(/window\.BOOT = /.test(g.call('doGet', { parameter: {} }).getContent()), 'そろっているのに開けない');
+  const keep = g.context.Access;
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    g.context.Access = undefined;
+    const html = g.call('doGet', { parameter: {} }).getContent();
+    assert(/Access\.gs/.test(html) && /同じ版にそろえて/.test(html) && !/window\.BOOT = /.test(html), html.slice(-800));
+    const st = g.context.SelfTest.run();
+    assert.strictEqual(st.ok, true, 'Access は点検の対象ではない');
+    const keepA = g.context.Approval;
+    g.context.Approval = undefined;
+    try {
+      const st2 = g.context.SelfTest.run();
+      assert(!st2.ok && st2.items.some(i => i.key === 'Approval' && !i.ok), '欠けたファイルを点検で見つけない');
+    } finally { g.context.Approval = keepA; }
+  } finally { g.context.Access = keep; console.error = quiet; }
+});
+
+test('記録の書きかえの入口（mutate）：ロックの中で読み直し、中にいるあいだだけ印が立つ。新しい記録もロックの中で作る', () => {
+  const C = g.context;
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-08', children: 'a' } });
+  const LS = C.LockService, origLock = LS.getScriptLock, origInsert = C.Db.insert;
+  let held = false, locks = 0;
+  const insertsWithoutLock = [];
+  LS.getScriptLock = () => ({ tryLock: () => { held = true; locks++; return true; }, waitLock: () => {}, releaseLock: () => { held = false; } });
+  C.Db.insert = function (table) { if ((table === 'records' || table === 'bodies') && !held) insertsWithoutLock.push(table); return origInsert.apply(this, arguments); };
+  try {
+    const ctx = C.Auth.build(C.Db.get('users', USERS.staff));
+    // 外で読んだあとに、ほかの人が書いた → mutate の中では新しい内容が見える
+    C.Db.update('records', r.id, { title: 'ほかの人が直したタイトル' });
+    let sawTitle = '', inside = false, during = 0;
+    const out = C.Records.mutate(r.id, ctx, (rec, tx) => {
+      inside = C.RecordLife.inMutate();
+      during = held;
+      sawTitle = rec.title;
+      assert.strictEqual(tx.content().children, 'a');
+      tx.saveRecord({ summary: 'mutate で書いた' });
+      return rec.summary;
+    });
+    assert(inside && during && !held, 'ロックの中で呼ばれていない');
+    assert.strictEqual(C.RecordLife.inMutate(), false);
+    assert.strictEqual(sawTitle, 'ほかの人が直したタイトル', 'ロックの中で読み直していない');
+    assert.strictEqual(out, 'mutate で書いた');
+    assert.strictEqual(C.Db.get('records', r.id).summary, 'mutate で書いた');
+    let missing = null;
+    try { C.Records.mutate('R-ない', ctx, () => 1); } catch (e) { missing = e.code; }
+    assert.strictEqual(missing, 'NOT_FOUND');
+    // 新しい記録（作成・別保存）は、記録と記録の内容をロックの中で書く
+    locks = 0;
+    g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-09', children: 'b' } });
+    assert.deepStrictEqual(insertsWithoutLock, [], 'ロックの外で記録を作った');
+    assert(locks >= 1);
+  } finally { LS.getScriptLock = origLock; C.Db.insert = origInsert; }
+});
+
+test('書式：振り返りで書く項目・引き継ぎの印・見られる範囲が、保存済みの書式にも付く（v6 の書類の種類）', () => {
+  g.as(USERS.leader);
+  const t = g.api('templates.save', { template: { docType: 'weekly', facilityId: f1, name: '園の週案（v5）', fields: [
+    { key: 'weekStart', label: '週', type: 'date' },
+    { key: 'days', label: '日ごと', type: 'table', rows: ['月', '火'], columns: [{ key: 'activity', label: '活動' }] },
+    { key: 'reflection', label: '反省', type: 'textarea' }
+  ] } });
+  const days = t.fields.find(f => f.key === 'days');
+  assert.deepStrictEqual(days.columns.map(c => c.key), ['activity', 'actual'], '振り返りの列が足されていない');
+  assert.strictEqual(days.columns.find(c => c.key === 'actual').stage, 'review');
+  assert.strictEqual(t.fields.find(f => f.key === 'reflection').stage, 'review');
+  assert.strictEqual(t.view, 'class');
+  const boot = g.api('boot', {});
+  assert.deepStrictEqual(boot.docTypes.weekly.stages, ['plan', 'review']);
+  assert.strictEqual(boot.docTypes.notice.audience, 'parents');
+  assert.strictEqual(boot.docTypes.incident.view, 'facility');
+  assert(boot.docTypes.diary.fields.find(f => f.key === 'contact').handover);
+  assert(boot.docTypes.incident.fields.some(f => f.key === 'reporter'));
+  assert(boot.docTypes.custom.fields.find(f => f.key === 'subject').required);
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

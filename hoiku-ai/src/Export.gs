@@ -1,5 +1,5 @@
 /**
- * ほいくAI — 印刷・保存（PDF・Word・Googleドキュメント・ZIP・Excel・CSV）、メール通知
+ * ほいくAI — 印刷・保存（PDF・Word・Googleドキュメント・ZIP・Excel・CSV）
  *
  * ・ファイルはいったん Googleドキュメントに書いてから変換します（一時ドキュメントは必ずゴミ箱へ）。
  * ・小さなファイルはそのまま画面に渡してダウンロード。大きいとき・スマホで保存できないときは
@@ -33,40 +33,7 @@ var Exporter = (function () {
   };
 
   /* ---------- 共有・フォルダ・名前 ---------- */
-
-  function ownerEmail() {
-    try { return U.str(Session.getEffectiveUser().getEmail()).toLowerCase(); } catch (e) { return ''; }
-  }
-
-  /** ファイルを1人に共有（reader＝閲覧 / writer＝編集）。通知メールは送らない */
-  function share(fileId, email, role) {
-    if (!email || U.str(email).toLowerCase() === ownerEmail()) return;
-    role = role === 'reader' ? 'reader' : 'writer';
-    // すでに編集できる人に「閲覧」を付けると、Drive では編集の権限が閲覧に下がってしまうことがあるので、先に確かめる
-    if (hasEditAccess(fileId, email)) return;
-    try {
-      if (typeof Drive !== 'undefined' && Drive && Drive.Permissions) {
-        Drive.Permissions.create({ role: role, type: 'user', emailAddress: email }, fileId, { sendNotificationEmail: false, supportsAllDrives: true });
-        return;
-      }
-    } catch (e) { /* 次の方法で */ }
-    try {
-      var f = DriveApp.getFileById(fileId);
-      if (role === 'reader') f.addViewer(email); else f.addEditor(email);
-    } catch (e2) { console.error('共有できませんでした: ' + e2); }
-  }
-
-  /** その人がすでにファイルを編集できるか（わからないときは false） */
-  function hasEditAccess(fileId, email) {
-    var em = U.str(email).toLowerCase();
-    try {
-      var eds = DriveApp.getFileById(fileId).getEditors();
-      for (var i = 0; i < eds.length; i++) {
-        if (U.str(eds[i].getEmail()).toLowerCase() === em) return true;
-      }
-    } catch (e) { /* 確かめられないときは、そのまま共有する */ }
-    return false;
-  }
+  // ファイルの共有は Shares.grant（Shares.gs）だけを通す
 
   function moveToFolder(file, folder) {
     try { file.moveTo(folder); } catch (e) {
@@ -324,7 +291,7 @@ var Exporter = (function () {
     var folder = tempFolder();
     blob.setName(uniqueName(folder, blob.getName()));
     var file = folder.createFile(blob);
-    share(file.getId(), ctx.email, 'reader');
+    Shares.grant(file.getId(), ctx.email, 'reader', { kind: 'temp', reason: 'ダウンロード用（一時）' });
     return file;
   }
 
@@ -363,7 +330,7 @@ var Exporter = (function () {
     var doc = buildDoc([rec], uniqueName(folder, baseName(rec)));
     var file = DriveApp.getFileById(doc.getId());
     moveToFolder(file, folder);
-    share(doc.getId(), ctx.email, 'writer');
+    Shares.grant(doc.getId(), ctx.email, 'writer', { kind: 'doc', recordId: rec.id, facilityId: rec.facilityId, reason: 'ドキュメントに書き出し' });
     Db.update('records', rec.id, { docUrl: doc.getUrl() });
     Logs.op(ctx, 'ドキュメントに書き出し', rec.id, rec.title, rec.facilityId);
     return { url: doc.getUrl(), name: file.getName(), place: placeOf(rec) };
@@ -380,8 +347,9 @@ var Exporter = (function () {
     var name = uniqueName(folder, baseName(rec) + '.pdf');
     var blob = withTempDoc([rec], name, function (id) { return pdfBlob(id, name); });
     var file = folder.createFile(blob);
-    share(file.getId(), ctx.email, 'reader');
-    if (auto && rec.createdBy && rec.createdBy !== ctx.email) share(file.getId(), rec.createdBy, 'reader');
+    var meta = { kind: 'archive', recordId: rec.id, facilityId: rec.facilityId, reason: auto ? 'PDFを自動で保管' : 'PDFで保管' };
+    Shares.grant(file.getId(), ctx.email, 'reader', meta);
+    if (auto && rec.createdBy && rec.createdBy !== ctx.email) Shares.grant(file.getId(), rec.createdBy, 'reader', meta);
     Db.update('records', rec.id, { pdfUrl: file.getUrl() });
     Logs.op(ctx, auto ? 'PDFを自動で保管' : 'PDFで保管', rec.id, rec.title + '（' + file.getName() + '）', rec.facilityId);
     return { url: file.getUrl(), name: file.getName(), place: placeOf(rec) };
@@ -397,16 +365,14 @@ var Exporter = (function () {
    * （ファイルは作った人にしか共有されていないので、ほかの人がURLを直接開くと「アクセス権が必要です」になるため）
    */
   function openSaved(p, ctx) {
-    var r = Db.get('records', p.id);
-    if (!r) throw new AppError('記録が見つかりませんでした。', 'NOT_FOUND');
-    Auth.assert(Auth.canView(ctx, r), 'この記録を見る権限がありません。');
+    var r = Access.assertView(ctx, Db.get('records', p.id));
     var kind = p.kind === 'doc' ? 'doc' : 'pdf';
     var id = fileIdOf(kind === 'doc' ? r.docUrl : r.pdfUrl);
     if (!id) throw new AppError(kind === 'doc' ? 'この記録のドキュメントはまだ作られていません。' : 'この記録のPDFはまだ保管されていません。', 'NOT_FOUND');
     var file = null;
     try { file = DriveApp.getFileById(id); if (file.isTrashed()) file = null; } catch (e) { file = null; }
     if (!file) throw new AppError('ファイルが見つかりませんでした。ドライブで削除されたかもしれません。「印刷・保存」からもう一度作ってください。', 'NOT_FOUND');
-    share(id, ctx.email, 'reader');
+    Shares.grant(id, ctx.email, 'reader', { kind: 'open', recordId: r.id, facilityId: r.facilityId, reason: kind === 'doc' ? '保存したドキュメントを開く' : '保管したPDFを開く' });
     Logs.op(ctx, kind === 'doc' ? '保存したドキュメントを開く' : '保管したPDFを開く', r.id, r.title + '（' + file.getName() + '）', r.facilityId);
     return { url: file.getUrl(), name: file.getName() };
   }
@@ -443,7 +409,7 @@ var Exporter = (function () {
       if (p.facilityId) Auth.assertFacility(ctx, p.facilityId);
       range = rangeOf(ps, p.date);
       rows = Db.all('records').filter(function (r) {
-        return !r.deleted && r.docType === ps.docType && Auth.canView(ctx, r) && r.date >= range.from && r.date <= range.to &&
+        return !r.deleted && r.docType === ps.docType && Access.canView(ctx, r) && r.date >= range.from && r.date <= range.to &&
           (!p.facilityId || r.facilityId === p.facilityId) && (!p.classId || r.classId === p.classId);
       });
       title = ps.label;
@@ -455,8 +421,8 @@ var Exporter = (function () {
       rows = [];
       ids.forEach(function (id) {
         var r = got[id];
-        if (!r) throw new AppError('見つからない記録が含まれています。一覧を読み込み直してください。', 'NOT_FOUND');
-        Auth.assert(Auth.canView(ctx, r), '見る権限のない記録が含まれています。');
+        // 見られない記録は「見つからない」と同じに扱う（あるかどうかを探られないように）
+        if (!r || !Access.canView(ctx, r)) throw new AppError('見つからない記録が含まれています。一覧を読み込み直してください。', 'NOT_FOUND');
         if (!r.deleted && rows.indexOf(r) < 0) rows.push(r);
       });
     }
@@ -646,51 +612,7 @@ var Exporter = (function () {
   return {
     toDoc: toDoc, toPdf: toPdf, record: record, openSaved: openSaved, bulk: bulk, list: list, autoArchive: autoArchive,
     issues: issues, clearIssues: clearIssues, issueCount: issueCount,
-    share: share, moveToFolder: moveToFolder, baseName: baseName, uniqueName: uniqueName, csvText: csvText,
+    moveToFolder: moveToFolder, baseName: baseName, uniqueName: uniqueName, csvText: csvText,
     PRESETS: PRESETS, LIMITS: LIM
   };
-})();
-
-/** メールでのお知らせ（設定で切り替え） */
-var Notify = (function () {
-  function approvers(facilityId) {
-    return Db.all('users').filter(function (u) {
-      var r = Auth.roleKey(u.role);
-      return !u.deleted && Auth.statusKey(u.status) === 'active' && u.facilityId === facilityId && (r === 'leader' || r === 'director');
-    }).map(function (u) { return u.email; });
-  }
-
-  function appUrl() {
-    try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; }
-  }
-
-  function send(to, subject, body) {
-    if (!to || !to.length) return;
-    try {
-      MailApp.sendEmail({ to: to.join(','), subject: '【' + APP_NAME + '】' + subject, body: body + '\n\n' + appUrl(), name: APP_NAME });
-    } catch (e) { console.error('メールを送れませんでした: ' + e); }
-  }
-
-  function submitted(rec, ctx) {
-    var isIncident = rec.docType === 'incident';
-    if (isIncident ? !Settings.bool('notifyIncident') : !Settings.bool('notifySubmit')) return;
-    var to = approvers(rec.facilityId).filter(function (e) { return e !== ctx.email; });
-    send(to, (isIncident ? 'ヒヤリハット報告が提出されました：' : '書類が提出されました：') + rec.title,
-      ctx.name + 'さんが「' + rec.title + '」を提出しました。アプリの「確認・承認」から内容を確認してください。');
-  }
-
-  function returned(rec, ctx, comment) {
-    if (!Settings.bool('notifySubmit')) return;
-    send([rec.createdBy], '書類が差し戻されました：' + rec.title, ctx.name + 'さんから「' + rec.title + '」が差し戻されました。\n理由：' + comment);
-  }
-
-  function request(user) {
-    var to = Db.all('users').filter(function (u) {
-      var r = Auth.roleKey(u.role);
-      return !u.deleted && Auth.statusKey(u.status) === 'active' && (r === 'admin' || (r === 'director' && u.facilityId === user.facilityId));
-    }).map(function (u) { return u.email; });
-    send(to, '利用の申請がありました：' + user.name, user.name + '（' + user.email + '）さんから利用の申請がありました。アプリの「クラス・職員」→「職員」で承認してください。');
-  }
-
-  return { submitted: submitted, returned: returned, request: request };
 })();
