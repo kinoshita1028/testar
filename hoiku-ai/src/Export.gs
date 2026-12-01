@@ -322,13 +322,26 @@ var Exporter = (function () {
 
   /* ---------- 1件の記録 ---------- */
 
-  /** Googleドキュメントで開く（編集できるコピーを作って、開いた人に編集で共有） */
+  /**
+   * 編集用のコピーの印（spec 1.4）：編集する人がほかの人に共有できないようにし、ファイルの説明に「もとにした記録の版」を書く。
+   * 文書の本文には何も足さない（保護者へのおたよりなどを、このコピーから作るため）
+   */
+  function editCopy(file, rec) {
+    var final = rec.status === 'approved' && (!rec.approvedVersion || Number(rec.approvedVersion) === Number(rec.version));
+    try { file.setShareableByEditors(false); } catch (e) { console.warn('編集用のコピーの再共有を止められませんでした: ' + e); }
+    try {
+      file.setDescription('ほいくAIの記録（版' + (Number(rec.version) || 1) + '・' + (final ? '確認済み' : '確認前') + '）をもとにした編集用のコピーです。正式な記録はアプリの中にあります。');
+    } catch (e2) { /* 説明を書けなくてもコピーは使える */ }
+    return file;
+  }
+
+  /** Googleドキュメントで開く（編集できるコピーを作って、開いた人に編集で共有。名前は「編集用_」から） */
   function toDoc(p, ctx) {
     var rec = Records.get({ id: p.id }, ctx);
     assertLive(rec);
     var folder = folderFor(rec);
-    var doc = buildDoc([rec], uniqueName(folder, baseName(rec)));
-    var file = DriveApp.getFileById(doc.getId());
+    var doc = buildDoc([rec], uniqueName(folder, '編集用_' + baseName(rec)));
+    var file = editCopy(DriveApp.getFileById(doc.getId()), rec);
     moveToFolder(file, folder);
     Shares.grant(doc.getId(), ctx.email, 'writer', { kind: 'doc', recordId: rec.id, facilityId: rec.facilityId, reason: 'ドキュメントに書き出し' });
     Db.update('records', rec.id, { docUrl: doc.getUrl() });
@@ -619,7 +632,7 @@ var Exporter = (function () {
     toDoc: toDoc, toPdf: toPdf, record: record, openSaved: openSaved, bulk: bulk, list: list, autoArchive: autoArchive,
     issues: issues, clearIssues: clearIssues, issueCount: issueCount,
     moveToFolder: moveToFolder, baseName: baseName, uniqueName: uniqueName, csvText: csvText,
-    PRESETS: PRESETS, LIMITS: LIM
+    PRESETS: PRESETS, LIMITS: LIM, TEMP_FOLDER: TEMP_FOLDER, TEMP_DAYS: TEMP_DAYS
   };
 })();
 

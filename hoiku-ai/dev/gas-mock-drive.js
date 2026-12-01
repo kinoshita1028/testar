@@ -624,7 +624,7 @@ function createDriveDocs(state, opts) {
       kind: 'drive#file', id: f.id, name: f.name, mimeType: f.mime, parents: f.parents.slice(), trashed: f.trashed, description: f.description || '',
       createdTime: f.created.toISOString(), modifiedTime: (f.updated || f.created).toISOString(), owners: f.owner ? [{ emailAddress: f.owner }] : [],
       permissions: permissionsOf(f), size: f.blob ? String(f.blob.__bytes.length) : undefined,
-      webViewLink: fileApi(f).getUrl(), writersCanShare: f.shareableByEditors !== false
+      webViewLink: fileApi(f).getUrl(), writersCanShare: f.shareableByEditors !== false, copyRequiresWriterPermission: !!f.copyRequiresWriterPermission
     };
   }
   function checkExpiry(method, t) {
@@ -720,6 +720,7 @@ function createDriveDocs(state, opts) {
         res = res || {};
         if (res.name !== undefined) f.name = String(res.name);
         if (res.description !== undefined) f.description = String(res.description);
+        if (res.copyRequiresWriterPermission !== undefined) f.copyRequiresWriterPermission = !!res.copyRequiresWriterPermission;
         if (res.trashed !== undefined) { log(res.trashed ? 'trash' : 'untrash', id); f.trashed = !!res.trashed; }
         o = o || {};
         if (o.addParents) String(o.addParents).split(',').forEach(x => { if (f.parents.indexOf(x) < 0) f.parents.push(x); });

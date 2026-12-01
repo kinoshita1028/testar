@@ -277,7 +277,10 @@ module.exports = function (t) {
     g.as(USERS.staff);
     const before = g.api('records.get', { id: R.R1 });
     const saveR1 = () => g.api('records.save', { id: R.R1, docType: 'diary', baseVersion: before.version, content: Object.assign({}, before.content, { children: '更新中に書いた' }) });
+    // 更新中の印は 20 秒キャッシュに覚える（Setup.maintenanceRaw。WS-B）。手で書きかえたあとは、キャッシュが切れたことにする
+    const cacheGone = () => C.CacheService.getScriptCache().remove(C.Setup.MAINT_CACHE_KEY);
     g.state.props.MAINTENANCE = JSON.stringify({ since: '2026-12-01T20:00:00', by: USERS.admin, job: 'migrate', label: 'v6への更新', step: '記録', done: 30, total: 120 });
+    cacheGone();
     try {
       const e = throwsCode(saveR1, 'MAINTENANCE');
       assert.strictEqual(e.message, C.ERROR_TEXT.MAINTENANCE);
@@ -304,9 +307,10 @@ module.exports = function (t) {
       });
       // 手で「1」を入れても更新中として扱う（進み具合は 0 / 0）
       g.state.props.MAINTENANCE = '1';
+      cacheGone();
       g.as(USERS.staff);
       assert.deepStrictEqual(throwsCode(saveR1, 'MAINTENANCE').detail, { done: 0, total: 0 });
-    } finally { delete g.state.props.MAINTENANCE; }
+    } finally { delete g.state.props.MAINTENANCE; cacheGone(); }
     // 終われば保存できる
     g.as(USERS.staff);
     assert.strictEqual(saveR1().content.children, '更新中に書いた');

@@ -294,7 +294,7 @@ var Master = (function () {
         (item.scope !== undefined && U.str(live.scope) !== item.scope) || (U.bool(live.auditor) && item.auditor === false) ||
         (Auth.statusKey(live.status) === 'active' && status !== 'active');
       if (changed) {
-        try { Shares.revalidate(email, '職員の情報の変更'); } catch (e) { console.error('共有の見直し: ' + e); }
+        try { Shares.revalidate(email, '職員の情報の変更', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
       }
     }
     return email;
@@ -344,7 +344,7 @@ var Master = (function () {
     History.add(ctx, kind, id, row.facilityId || row.id, '削除', { deleted: false }, { deleted: true }, ['deleted']);
     Logs.op(ctx, KIND_DEFS[kind].label + 'を削除', id, row.name || id, row.facilityId || row.id);
     if (kind === 'users') {
-      try { Shares.revalidate(row.email || id, '職員の削除'); } catch (e) { console.error('共有の見直し: ' + e); }
+      try { Shares.revalidate(row.email || id, '職員の削除', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
     }
     return true;
   }
@@ -454,10 +454,111 @@ var Master = (function () {
     return prefs;
   }
 
-  /** 異動・停止・退職・再開（master.transition。共有を外す・引き継ぎ） */
+  var TRANSITION_KINDS = { move: '異動', stop: '利用の停止', leave: '退職', resume: '利用の再開' };
+
+  /**
+   * 異動・停止・退職・再開（master.transition。spec 3.3・4.3・V6）
+   *  move  ：ほかの園へ（facilityId・classIds）。前の園は pastFacilityIds に、外したクラスは前のクラス（pastClasses）に残す
+   *  stop  ：利用を止める（休職など）
+   *  leave ：退職。leftAt が先の日付なら、その日に毎晩の自動処理が止める。今日までなら、すぐ止める。行は消さない
+   *          （名前は過去の記録に残るので、AIに送る前の置き換えに使い続ける）
+   *  resume：利用を再開（管理者だけ）
+   * 決まりは職員の画面（saveUser）と同じ（園長は自分の園の保育者・主任、本部は担当する園の園長まで、自分の手続きはできない）。
+   * dryRun：何も変えずに、画面の確かめの文（preview）と外す共有の数（shares）を返す。
+   * 職員の行はロックの中で書き（短く）、共有はロックの外で 20 秒まで外す。のこりは shares.step と毎晩の自動処理
+   * → { kind, revoked, remaining, failed, preview, toast, status }
+   */
   function transition(p, ctx) {
-    // WS-B fills this in（spec 3.3・V6）
-    return U.notReady();
+    var kind = U.str(p.kind);
+    if (!TRANSITION_KINDS[kind]) throw new AppError('手続きの種類（異動・利用の停止・退職・再開）を選んでください。');
+    Auth.assert(ctx.can.manageUsers, '職員の手続きができるのは園長・本部・管理者です。');
+    var email = U.str(p.email).trim().toLowerCase();
+    if (email && email === ctx.email) throw new AppError('自分自身の手続きはできません。ほかの管理者に頼んでください。', 'FORBIDDEN');
+    var u = email ? Db.get('users', email) : null;
+    // いない人・担当していない園の人は、同じ答え（ほかの園の職員がいるかを探られないように）
+    var mine = !!u && !u.deleted && (ctx.role === 'admin' || ctx.facilities.indexOf(u.facilityId) >= 0);
+    if (!mine) throw new AppError('職員が見つかりません。', 'NOT_FOUND');
+    var role = Auth.roleKey(u.role);
+    if (ctx.role !== 'admin') {
+      if (['admin', 'hq'].indexOf(role) >= 0) Auth.assert(false, 'この職員の手続きができるのは管理者です。');
+      if (assignableRoles(ctx).indexOf(role) < 0) Auth.assert(false, 'この職員（' + ROLE_DEFS[role].label + '）の手続きができるのは本部・管理者です。');
+    }
+    var st = Auth.statusKey(u.status);
+    var today = U.today();
+    var facName = function (id) { var f = id ? Db.get('facilities', id) : null; return f ? f.name : '前の園'; };
+    var patch = {}, preview = [];
+    if (kind === 'resume') {
+      Auth.assert(ctx.role === 'admin', '利用を再開できるのは管理者です。');
+      if (st === 'active') throw new AppError('この職員は、いま利用中です。', 'INVALID_STATE');
+      patch.status = USER_STATUS.active;
+      if (U.str(u.leftAt) && U.str(u.leftAt) <= today) patch.leftAt = '';   // 退職の日が過ぎたままだと、毎晩また止まるので消す
+      preview.push('利用を再開すると、この人はまたアプリを使えます。ドライブの共有は、記録を開いたときに必要な分だけ付けなおします。');
+    } else if (kind === 'move') {
+      var to = U.str(p.facilityId);
+      if (role === 'hq' || role === 'admin') throw new AppError('本部・管理者の担当する園は、職員の画面の「担当する園」で変えます。');
+      var toFac = to && to !== 'ALL' ? Db.get('facilities', to) : null;
+      if (!toFac || toFac.deleted) throw new AppError('異動先の園を選んでください。');
+      if (to === U.str(u.facilityId)) throw new AppError('いまと同じ園です。異動先の園を選び直してください。');
+      Auth.assertFacility(ctx, to);
+      if (st !== 'active') throw new AppError('利用を止めている職員は、再開してから異動してください。', 'INVALID_STATE');
+      var classes = U.list(p.classIds);
+      if (classes.indexOf('*') >= 0) classes = ['*'];
+      else if (classes.length) {
+        var inFac = Db.all('classes').filter(function (c) { return !c.deleted && c.facilityId === to; }).map(function (c) { return c.id; });
+        if (classes.some(function (id) { return inFac.indexOf(id) < 0; })) throw new AppError('担当クラスは、異動先の園のクラスから選んでください。');
+        classes = classes.filter(function (id, i) { return classes.indexOf(id) === i; });
+      }
+      var pastFac = U.list(u.pastFacilityIds);
+      if (u.facilityId && pastFac.indexOf(u.facilityId) < 0) pastFac.push(u.facilityId);
+      var past = U.parseJson(u.pastClasses, []);
+      if (!Array.isArray(past)) past = [];
+      U.list(u.classIds).forEach(function (id) {
+        past = past.filter(function (pc) { return !(pc && pc.classId === id && U.str(pc.facilityId) === U.str(u.facilityId)); });
+        past.push({ classId: id, until: today, facilityId: U.str(u.facilityId) });
+      });
+      patch = { facilityId: to, classIds: classes.join(','), pastFacilityIds: pastFac.join(','), movedAt: today, pastClasses: past.slice(-40) };
+      preview.push(facName(u.facilityId) + 'の記録は見られなくなります（担任だった期間の記録は、前のクラスとして残ります）。');
+    } else if (kind === 'stop') {
+      if (st === 'stopped') throw new AppError('この職員の利用は、もう止まっています。', 'INVALID_STATE');
+      patch.status = USER_STATUS.stopped;
+    } else {
+      var la = U.str(p.leftAt).trim();
+      if (la && !/^\d{4}-\d{2}-\d{2}$/.test(la)) throw new AppError('退職の日（契約の終わりの日）を正しく入れてください。');
+      if (!la) la = today;
+      patch.leftAt = la;
+      if (la <= today) patch.status = USER_STATUS.stopped;
+      else preview.push(U.dateJa(la) + 'になると、毎晩の自動処理がこの人の利用を止めて、ドライブの共有を外します。');
+    }
+    // 外す共有の数：変えたあとの職員で、いまの共有を見直す（退職の日が先なら、その日まではまだ外さない）
+    var after = clean(u);
+    Object.keys(patch).forEach(function (k) { after[k] = patch[k]; });
+    var bad = kind === 'resume' ? [] : Shares.unjustified(Shares.liveRowsFor(email), after);
+    var stopping = !!patch.status && patch.status === USER_STATUS.stopped;
+    if (stopping) preview.unshift('利用を止めると、この人に共有していたドライブのファイル（' + bad.length + '件）も見られなくなります。');
+    else if (kind === 'move') preview.push(bad.length ? 'ドライブで共有しているファイル ' + bad.length + '件の共有を外します。' : 'ドライブで共有しているファイルで、外すものはありません。');
+    if (kind === 'leave') preview.push('名前は、過去の記録に残るため、AIに送る前の置き換えに引き続き使います。');
+    if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: bad.length, revoked: 0, remaining: 0 };
+
+    // 職員の行（ロックの中で短く）。変更の記録には、変えた項目だけを残す
+    var before = {};
+    Object.keys(patch).forEach(function (k) { before[k] = u[k] === undefined ? '' : u[k]; });
+    patch.updatedAt = now();
+    patch.updatedBy = ctx.email;
+    Db.update('users', email, patch);
+    var fields = History.diff(before, patch).filter(function (k) { return ['updatedAt', 'updatedBy'].indexOf(k) < 0; });
+    var action = TRANSITION_KINDS[kind] + (p.note ? '（' + U.truncate(p.note, 40) + '）' : '');
+    History.add(ctx, 'users', email, patch.facilityId || u.facilityId, action, before, patch, fields);
+    Logs.op(ctx, '職員の手続き：' + action, email, (u.name || email) + '：' + fields.join(','), u.facilityId);
+    // 共有を外す（ロックの外。20秒まで。のこりは shares.step と毎晩の自動処理）
+    var r = { revoked: 0, remaining: 0, failed: 0 };
+    if (bad.length) r = Shares.revalidate(email, TRANSITION_KINDS[kind], { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS, user: after });
+    var toast;
+    if (stopping) toast = (kind === 'stop' ? '利用を止めました。' : '退職の手続きをしました。') + '共有していたファイル ' + r.revoked + '件の共有を外しました。';
+    else if (kind === 'leave') toast = U.dateJa(patch.leftAt) + 'に利用を止めます。';
+    else if (kind === 'move') toast = facName(patch.facilityId) + 'に異動しました。' + (r.revoked ? '共有していたファイル ' + r.revoked + '件の共有を外しました。' : '');
+    else toast = '利用を再開しました。';
+    if (r.remaining) toast += 'のこり ' + r.remaining + '件は、このあと外します。';
+    return { kind: kind, revoked: r.revoked, remaining: r.remaining, failed: r.failed, preview: preview, toast: toast, status: Auth.statusKey(patch.status || u.status) };
   }
 
   return {

@@ -33,15 +33,19 @@ const GUARDS = {
     files: /\.gs$/,
     re: /\bDb\.(all|get|getMany|search|whereEquals)\(\s*['"](records|bodies)['"]/g,
     // WS-B が足したもの：Access.gs:original（別保存の元を見る判定）・Access.gs:preview（この人に見える範囲。Access.filter で数える）、
-    // RecordRead.gs:handover・handoverCount（今日の引き継ぎ：引き継ぎの文は同じ園の人に見せ、記録のIDは Access.canView のときだけ。spec V2）
+    // RecordRead.gs:handover・handoverCount（今日の引き継ぎ：引き継ぎの文は同じ園の人に見せ、記録のIDは Access.canView のときだけ。spec V2）、
+    // Oversight.gs:measures（試行のようす：Access.filter で見られる記録だけを数える。spec V8）、
+    // Shares.gs:unjustified・fileRecords・revokeForRecord（ドライブの共有を残してよいかを Access の決まりで確かめる・消した記録のファイルの共有を外す。
+    // 画面には記録を出さない。spec 1.4）
     allow: [
       'Access.gs:original', 'Access.gs:preview',
       'Export.gs:autoArchive', 'Export.gs:collect', 'Export.gs:listRows', 'Export.gs:openSaved',
-      'Oversight.gs:incidentRows', 'Oversight.gs:overview',
+      'Oversight.gs:incidentRows', 'Oversight.gs:measures', 'Oversight.gs:overview',
       'RecordLife.gs:applyCopy', 'RecordLife.gs:body', 'RecordLife.gs:mutate', 'RecordLife.gs:remove', 'RecordLife.gs:restoreFields',
       'RecordLife.gs:review', 'RecordLife.gs:setStatus', 'RecordLife.gs:undelete', 'RecordLife.gs:writeContent',
       'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:handover', 'RecordRead.gs:handoverCount',
-      'RecordRead.gs:list', 'RecordRead.gs:suggestRefs'
+      'RecordRead.gs:list', 'RecordRead.gs:suggestRefs',
+      'Shares.gs:fileRecords', 'Shares.gs:revokeForRecord', 'Shares.gs:unjustified'
     ],
     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'
   },

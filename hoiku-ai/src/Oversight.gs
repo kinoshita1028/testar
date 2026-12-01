@@ -446,23 +446,172 @@ var Dashboard = (function () {
 })();
 
 /** お試し運用の数字（本部が見る）と、「こまったこと・ほしいこと」（spec 1.6・V8） */
+/**
+ * 試行のようす（dash.trial）と、職員からの声（feedback.*）。spec 1.6・V8（WS-B）
+ * 1園・1クラスの試行で、本部が「使える」と決めるための数字：書きはじめから提出まで・提出から確認まで（どちらも中央値）・差し戻し・
+ * 確かめた要確認と確認中・AIの使われ方（機能ごと）・職員からの声の数
+ */
 var Trial = {
-  /** お試しの園の数字（dash.trial） */
+  STATES: { 'new': '新しい', seen: '見た', done: '対応した' },
+
+  /** 見られる園（本部・管理者は記録を扱う範囲、園長は自分の園）。p.facilityId があればその園だけ */
+  facilities_: function (p, ctx) {
+    Auth.assert(['hq', 'admin', 'director'].indexOf(ctx.role) >= 0, '試行のようすを見られるのは、本部・管理者と園長です。');
+    var scope = ctx.role === 'director' ? [ctx.facilityId] : Access.recordScope(ctx).filter(function (id) { return id !== 'ALL'; });
+    var fid = U.str(p.facilityId);
+    if (fid && scope.indexOf(fid) < 0) throw new AppError('この園の情報を扱う権限がありません。', 'FORBIDDEN');
+    var facs = fid ? [fid] : scope;
+    if (!facs.length) throw new AppError('担当する園が決まっていません。管理者に担当範囲を設定してもらってください。', 'FORBIDDEN');
+    return facs;
+  },
+
+  /** 期間（既定は今日までの30日）→ { from, to } */
+  range_: function (p) {
+    var ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(U.str(d)); };
+    var to = ok(p.to) ? p.to : U.today();
+    var from = ok(p.from) ? p.from : U.addDays(to, -29);
+    if (from > to) { var x = from; from = to; to = x; }
+    return { from: from, to: to };
+  },
+
+  /** 中央値（時間。小数1けた）と件数 */
+  median_: function (hours) {
+    var a = hours.filter(function (h) { return h >= 0 && isFinite(h); }).sort(function (x, y) { return x - y; });
+    if (!a.length) return { hours: null, n: 0 };
+    var m = a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2;
+    return { hours: Math.round(m * 10) / 10, n: a.length };
+  },
+
+  /**
+   * 試行のようす（dash.trial { facilityId, from, to }）。本部・管理者（担当する園）、園長（自分の園）。
+   * 記録は Access の決まりで見られるものだけ数える（日付が期間の中の記録）
+   */
   measures: function (p, ctx) {
-    // WS-B fills this in
-    return U.notReady();
+    p = p || {};
+    var facs = Trial.facilities_(p, ctx);
+    var r = Trial.range_(p);
+    var ms = function (s) { return Shares.msOf(U.str(s).slice(0, 19)); };
+    var recs = Access.filter(ctx, Db.all('records').filter(function (x) {
+      return !x.deleted && facs.indexOf(x.facilityId) >= 0 && U.str(x.date) >= r.from && U.str(x.date) <= r.to;
+    }));
+    var toSubmit = [], toApprove = [], returns = 0, returned = 0, byStatus = {}, byType = {};
+    recs.forEach(function (x) {
+      byStatus[x.status] = (byStatus[x.status] || 0) + 1;
+      byType[x.docType] = (byType[x.docType] || 0) + 1;
+      var sub = ms(x.submittedAt), made = ms(x.createdAt);
+      if (sub && made && sub >= made) toSubmit.push((sub - made) / 3600000);
+      var aps = (x.approvals || []).filter(function (a) { return a && a.type === 'approve'; });
+      var appr = ms(x.approvedAt || (aps.length ? aps[aps.length - 1].at : ''));
+      if (x.status === 'approved' && sub && appr && appr >= sub) toApprove.push((appr - sub) / 3600000);
+      var n = (x.approvals || []).filter(function (a) { return a && a.type === 'return'; }).length;
+      returns += n;
+      if (n) returned++;
+    });
+    // 要確認・確認中（記録の内容の checks。見られる記録の行だけを読む）
+    var checks = { resolved: 0, pending: 0, open: 0 };
+    var bodies = recs.length ? Db.rowsById('bodies', recs.map(function (x) { return x.id; })) : {};
+    Object.keys(bodies).forEach(function (id) {
+      var list = bodies[id].obj.checks;
+      (Array.isArray(list) ? list : []).forEach(function (c) {
+        if (!c) return;
+        if (c.done) checks.resolved++;
+        else if (c.source === 'pending') checks.pending++;
+        else checks.open++;
+      });
+    });
+    // AIの使われ方（機能ごと）
+    var ai = {}, aiTotal = 0;
+    U.monthsBetween(r.from, r.to).forEach(function (m) {
+      Db.all('aiLog', Db.partName('aiLog', m)).forEach(function (l) {
+        var d = U.str(l.at).slice(0, 10);
+        if (d < r.from || d > r.to || facs.indexOf(l.facilityId) < 0) return;
+        var k = U.str(l.feature) || 'その他';
+        ai[k] = (ai[k] || 0) + 1;
+        aiTotal++;
+      });
+    });
+    var fb = Db.all('feedback').filter(function (f) {
+      var d = U.str(f.at).slice(0, 10);
+      return d >= r.from && d <= r.to && facs.indexOf(f.facilityId) >= 0;
+    });
+    var facName = {};
+    Db.all('facilities').forEach(function (f) { facName[f.id] = f.name; });
+    return {
+      from: r.from, to: r.to, facilityId: U.str(p.facilityId),
+      facilities: facs.map(function (id) { return { id: id, name: facName[id] || id }; }),
+      records: {
+        total: recs.length, byStatus: byStatus,
+        byType: Object.keys(byType).map(function (k) { return { docType: k, label: (DOC_TYPES[k] || {}).label || k, count: byType[k] }; })
+      },
+      createToSubmit: Trial.median_(toSubmit),
+      submitToApprove: Trial.median_(toApprove),
+      returns: { count: returns, records: returned },
+      checks: checks,
+      ai: { total: aiTotal, features: Object.keys(ai).map(function (k) { return { feature: k, count: ai[k] }; }).sort(function (a, b) { return b.count - a.count; }) },
+      feedback: { count: fb.length, 'new': fb.filter(function (f) { return U.str(f.state || 'new') === 'new'; }).length }
+    };
   },
 
-  /** 「こまったこと・ほしいこと」を送る（feedback.add） */
+  /** 「こまったこと・ほしいこと」を送る（feedback.add。利用中の人ならだれでも）。書いた文はそのまま残す（入力を止めたり変えたりしない） */
   feedbackAdd: function (p, ctx) {
-    // WS-B fills this in（「意見」シート）
-    return U.notReady();
+    p = p || {};
+    var text = U.str(p.text).trim();
+    if (!text) throw new AppError('こまったこと・ほしいことを書いてください。');
+    if (text.length > 2000) throw new AppError('長すぎます（2000字まで）。分けて送ってください。');
+    // たくさん続けて送られたとき（まちがいで何回も押したなど）は、少し待ってもらう
+    try {
+      var cache = CacheService.getScriptCache(), key = 'feedback:' + ctx.email;
+      var n = Number(cache.get(key)) || 0;
+      if (n >= 30) throw new AppError('続けてたくさん送られました。少し時間をおいてから送ってください。', 'BUSY');
+      cache.put(key, String(n + 1), 3600);
+    } catch (e) { if (e && e.code === 'BUSY') throw e; }
+    var row = {
+      id: U.id('FB'), at: U.now(), email: ctx.email, name: ctx.name, facilityId: ctx.facilityId || '本部', role: ctx.role,
+      route: U.truncate(U.str(p.route), 100), device: U.truncate(U.str(p.device), 200), text: text, state: 'new', note: ''
+    };
+    Db.insert('feedback', row);
+    return { id: row.id, ok: true };
   },
 
-  /** 届いた意見の一覧（feedback.list） */
+  /** 届いた声の一覧（feedback.list { state, facilityId, from, to }。管理者はすべて、本部は担当する園と本部）→ { items, counts } */
   feedbackList: function (p, ctx) {
-    // WS-B fills this in
-    return U.notReady();
+    p = p || {};
+    Auth.assert(ctx.role === 'admin' || ctx.role === 'hq', '職員からの声を見られるのは、本部・管理者です。');
+    var scope = ctx.role === 'admin' ? null : Access.recordScope(ctx).concat(['本部']);
+    var ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(U.str(d)); };
+    var facName = { '本部': '本部' };
+    Db.all('facilities').forEach(function (f) { facName[f.id] = f.name; });
+    var all = Db.all('feedback').filter(function (f) { return !scope || scope.indexOf(U.str(f.facilityId)) >= 0; });
+    var counts = { 'new': 0, seen: 0, done: 0 };
+    all.forEach(function (f) { var s = Trial.STATES[f.state] ? f.state : 'new'; counts[s]++; });
+    var items = all.filter(function (f) {
+      var d = U.str(f.at).slice(0, 10);
+      if (p.state && (Trial.STATES[f.state] ? f.state : 'new') !== p.state) return false;
+      if (p.facilityId && f.facilityId !== p.facilityId) return false;
+      if (ok(p.from) && d < p.from) return false;
+      if (ok(p.to) && d > p.to) return false;
+      return true;
+    }).sort(function (a, b) { return U.str(a.at) < U.str(b.at) ? 1 : -1; }).slice(0, 300).map(function (f) {
+      var s = Trial.STATES[f.state] ? f.state : 'new';
+      return { id: f.id, at: f.at, name: f.name, email: f.email, facilityId: f.facilityId, facilityName: facName[f.facilityId] || f.facilityId,
+        role: f.role, roleLabel: (ROLE_DEFS[f.role] || {}).label || '', route: U.str(f.route), device: U.str(f.device), text: U.str(f.text),
+        state: s, stateLabel: Trial.STATES[s], note: U.str(f.note) };
+    });
+    return { items: items, counts: counts, states: Trial.STATES };
+  },
+
+  /** 声の状態を変える（feedback.mark { id, state: new|seen|done, note }。本部・管理者。見つからない・担当外は同じ答え） */
+  feedbackMark: function (p, ctx) {
+    Auth.assert(ctx.role === 'admin' || ctx.role === 'hq', '職員からの声を扱えるのは、本部・管理者です。');
+    if (!Trial.STATES[p.state]) throw new AppError('状態（新しい・見た・対応した）を選んでください。');
+    var f = p.id ? Db.get('feedback', p.id) : null;
+    var scope = ctx.role === 'admin' ? null : Access.recordScope(ctx).concat(['本部']);
+    if (!f || (scope && scope.indexOf(U.str(f.facilityId)) < 0)) throw new AppError('見つかりません。', 'NOT_FOUND');
+    var patch = { state: p.state };
+    if (p.note !== undefined) patch.note = U.truncate(U.str(p.note), 500);
+    Db.update('feedback', f.id, patch);
+    Logs.op(ctx, '職員からの声：' + Trial.STATES[p.state], f.id, U.str(patch.note || ''), f.facilityId);
+    return { id: f.id, state: p.state, stateLabel: Trial.STATES[p.state], note: patch.note !== undefined ? patch.note : U.str(f.note) };
   }
 };
 

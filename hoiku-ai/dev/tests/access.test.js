@@ -527,11 +527,13 @@ module.exports = function (t) {
     assert.strictEqual(ops.filter(o => /利用記録の確認を外す/.test(o.action)).length, 1);
     // 管理者のホームのお知らせ（boot.banners）。「わかった」（prefs.banners）を押すと出ない
     h.as(USERS.admin);
-    const b1 = h.api('boot', {}).banners;
+    // 毎晩の自動処理のお知らせ（jobsStale。消せない）は dev/tests/shares.test.js で確かめる
+    const once = (list) => list.filter(x => x.key !== 'jobsStale');
+    const b1 = once(h.api('boot', {}).banners);
     assert.deepStrictEqual(b1.map(x => x.key).sort(), ['auditorCleared', 'staffView']);
     assert(b1.find(x => x.key === 'staffView').text.indexOf('担当クラスの書類と園全体の書類') >= 0);
     h.api('prefs.save', { prefs: { banners: { staffView: b1.find(x => x.key === 'staffView').at } } });
-    assert.deepStrictEqual(h.api('boot', {}).banners.map(x => x.key), ['auditorCleared']);
+    assert.deepStrictEqual(once(h.api('boot', {}).banners).map(x => x.key), ['auditorCleared']);
     h.as(USERS.staff);
     assert.deepStrictEqual(h.api('boot', {}).banners, []);
     // IT担当の管理者（画面で「担当する園なし」）を作ってから、もう一度更新しても広がらない

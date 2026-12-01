@@ -146,6 +146,8 @@ const server = http.createServer((req, res) => {
           if (KEY_PROP.test(k)) throw new Error(k + ' はここでは変えられません');
           if (o.props[k] === null) delete g.state.props[k]; else g.state.props[k] = String(o.props[k]);
         });
+        // プロパティを変えたら、アプリが覚えている分（更新中の印など。CacheService）も忘れる（すぐ効くように）
+        if (o.props && Object.keys(o.props).length) g.state.cache.script = {};
         sendJson(res, stateInfo());
       } catch (e) { sendJson(res, { error: String(e.message || e) }, 400); }
     });

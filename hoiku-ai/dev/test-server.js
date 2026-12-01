@@ -1733,10 +1733,8 @@ test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中�
     'jobs.status', 'feedback.add', 'feedback.list', 'dash.trial'];
   p0.forEach(a => assert(names.includes(a), a + ' が登録されていない'));
   g.as(USERS.admin);
-  // 引き継ぎ（handover.*）と見える範囲（access.preview）は WS-B が作った
-  ['records.reopen', 'records.check', 'records.alert', 'records.version', 'master.transition',
-    'shares.list', 'shares.revoke', 'shares.step', 'shares.scan', 'jobs.install', 'jobs.uninstall', 'jobs.status',
-    'feedback.add', 'feedback.list', 'dash.trial'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
+  // 引き継ぎ（handover.*）・見える範囲（access.preview）・職員の手続き・ドライブの共有・毎晩の自動処理・試行のようす・職員からの声は WS-B が作った
+  ['records.reopen', 'records.check', 'records.alert', 'records.version'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
   assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' }), {});
 });
 
