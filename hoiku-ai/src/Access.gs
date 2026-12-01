@@ -53,10 +53,13 @@ var Access = {
     return (ctx && (ctx.readFacilities || ctx.facilities)) || [];
   },
 
-  /** v6 への更新（職員の担当範囲など）。spec 2.7-3 */
-  migrate: function () {
-    // WS-B fills this in
-    return { done: 0, changed: 0 };
+  /**
+   * v6 への更新：職員1人分（spec 2.7-3）。Setup.migrateV6 がロックの中で1行ずつ呼ぶ（Setup.rowStep の説明を見てください）。
+   * → 職員の行に書く patch か null。お知らせの印は tx.banner(key, value)
+   */
+  migrate: function (user, tx) {
+    // WS-B fills this in（担当範囲が空欄の管理者 → *・主任と保育者の auditor を外す（操作記録とお知らせ））
+    return null;
   },
 
   /** 「この人に見える範囲」（access.preview） */

@@ -134,8 +134,17 @@ var Db = (function () {
     return o;
   }
 
+  /**
+   * 読んだままの値を書き戻すとき（書きかえない列）も、「=」「+」「@」で始まる文字は数式にならないように「'」を付ける
+   * （encodeValue と同じ決まり。シートに入るのは「'」のない文字のまま）
+   */
+  function keepRaw(v) {
+    if (typeof v !== 'string') return v;
+    return /^[=+@]/.test(v) || (/^-/.test(v) && !/^-?\d/.test(v)) ? "'" + v : v;
+  }
+
   function encodeRow(d, h, obj, base) {
-    var row = base ? base.slice() : [];
+    var row = base ? base.map(keepRaw) : [];
     while (row.length < h.width) row.push('');
     d.cols.forEach(function (c) {
       if (obj[c[0]] === undefined) return;
@@ -333,10 +342,148 @@ var Db = (function () {
     return out;
   }
 
+  /* ---------- 行の位置で少しずつ読み書きする（v6 への更新など、たくさんの行を区切って進める処理用。spec 1.6） ---------- */
+
+  /** データの行の数（見出しを除く） */
+  function count(table, sheetName) {
+    var d = def(table);
+    var s = sheet(table, sheetName || d.sheet, !d.part);
+    return s ? Math.max(s.getLastRow() - 1, 0) : 0;
+  }
+
+  /**
+   * 並び順で from 番目（0から）から最大 max 行を、1回で読む
+   * → { total（データの行の数）, rows: [{ row（シートの行番号）, raw（シートの値そのまま）, obj（読んだ形） }] }
+   */
+  function slice(table, from, max, sheetName) {
+    var d = def(table);
+    var s = sheet(table, sheetName || d.sheet, !d.part);
+    if (!s) return { total: 0, rows: [] };
+    var h = header(table, s);
+    var total = Math.max(s.getLastRow() - 1, 0);
+    var n = Math.min(max, total - from);
+    if (n <= 0) return { total: total, rows: [] };
+    var values = s.getRange(2 + from, 1, n, h.width).getValues();
+    return {
+      total: total,
+      rows: values.map(function (v, i) {
+        var o = decodeRow(d, h, v);
+        o._row = 2 + from + i;
+        return { row: 2 + from + i, raw: v, obj: o };
+      })
+    };
+  }
+
+  /**
+   * いくつかのIDの行を探して読む（IDの列だけを1回読んでから、続いている行はまとめて読む）
+   * → { ID: { row, raw, obj } }
+   */
+  function rowsById(table, ids, sheetName) {
+    var d = def(table);
+    var out = {};
+    var s = sheet(table, sheetName || d.sheet, !d.part);
+    if (!s || !ids || !ids.length) return out;
+    var h = header(table, s);
+    var last = s.getLastRow();
+    if (last < 2) return out;
+    var want = {};
+    ids.forEach(function (id) { if (id !== '' && id !== null && id !== undefined) want[String(id)] = true; });
+    var keys = s.getRange(2, h.map[d.key] + 1, last - 1, 1).getValues();
+    var rows = [];
+    var at = {};
+    keys.forEach(function (k, i) {
+      var id = String(k[0]);
+      if (want[id] && !at[id]) { at[id] = i + 2; rows.push(i + 2); }
+    });
+    rows.sort(function (a, b) { return a - b; });
+    // 近い行（あいだが20行まで）は1回で読む
+    var i = 0;
+    while (i < rows.length) {
+      var j = i;
+      while (j + 1 < rows.length && rows[j + 1] - rows[j] <= 20) j++;
+      var first = rows[i], n = rows[j] - first + 1;
+      var values = s.getRange(first, 1, n, h.width).getValues();
+      for (var k = i; k <= j; k++) {
+        var v = values[rows[k] - first];
+        var o = decodeRow(d, h, v);
+        o._row = rows[k];
+        out[String(o[d.key])] = { row: rows[k], raw: v, obj: o };
+      }
+      i = j + 1;
+    }
+    return out;
+  }
+
+  /**
+   * 動作の点検：文字をシートに書いて読み戻す（Db と同じ書き方・読み方。一時的なシートを作って、終わったら消す）。
+   * 1列目に書いたあと、2列目だけを書きかえる（1列目は読んだ値のまま書き戻す。Db.update と同じ）ので、
+   * 「=」で始まる文字が数式にならないかも確かめられる。→ 読み戻した文字の配列
+   */
+  function roundTrip(texts) {
+    var book = ss();
+    var s = book.insertSheet('動作の点検_' + U.id('T'));
+    try {
+      var n = texts.length;
+      var range = s.getRange(1, 1, n, 2);
+      range.setNumberFormat('@');
+      range.setValues(texts.map(function (t) { return [encodeValue(t, ''), 'a']; }));
+      try { SpreadsheetApp.flush(); } catch (e) { /* なし */ }
+      var raw = s.getRange(1, 1, n, 2).getValues();
+      s.getRange(1, 1, n, 2).setValues(raw.map(function (r) { return [keepRaw(r[0]), 'b']; }));
+      try { SpreadsheetApp.flush(); } catch (e2) { /* なし */ }
+      return s.getRange(1, 1, n, 1).getValues().map(function (r) { return decodeValue(r[0], ''); });
+    } finally {
+      try { book.deleteSheet(s); } catch (e3) { console.warn('点検用のシートを消せませんでした: ' + e3); }
+    }
+  }
+
+  /** patch のうち、今の値（obj）とちがう項目だけ（シートに書く形でくらべる）。同じなら null */
+  function diff(table, obj, patch) {
+    var d = def(table);
+    var out = null;
+    Object.keys(patch || {}).forEach(function (k) {
+      if (k.charAt(0) === '_' || patch[k] === undefined) return;
+      var t = colType(d, k);
+      var a = obj ? obj[k] : undefined;
+      var same;
+      try { same = encodeValue(a === undefined ? '' : a, t) === encodeValue(patch[k], t); } catch (e) { same = false; }
+      if (!same) { out = out || {}; out[k] = patch[k]; }
+    });
+    return out;
+  }
+
+  /**
+   * slice・rowsById で読んだ行に patch を当てて書く（ほかの列は読んだ値のまま）。続いている行は1回でまとめて書く。
+   * items：[{ row, raw, patch }]。ロックの中で呼びます
+   */
+  function writeRows(table, items, sheetName) {
+    if (!items || !items.length) return 0;
+    var d = def(table);
+    var s = sheet(table, sheetName || d.sheet, !d.part);
+    var h = header(table, s);
+    var list = items.slice().sort(function (a, b) { return a.row - b.row; });
+    var i = 0;
+    while (i < list.length) {
+      var j = i;
+      while (j + 1 < list.length && list[j + 1].row === list[j].row + 1) j++;
+      var block = [];
+      for (var k = i; k <= j; k++) {
+        var row = encodeRow(d, h, list[k].patch, list[k].raw);
+        while (row.length < h.width) row.push('');
+        block.push(row.slice(0, h.width));
+      }
+      s.getRange(list[i].row, 1, block.length, h.width).setValues(block);
+      i = j + 1;
+    }
+    invalidate(s.getName());
+    return list.length;
+  }
+
   return {
     ss: ss, sheet: sheet, header: header, all: all, get: get, getMany: getMany, insert: insert, update: update,
     upsert: upsert, parts: parts, partName: partName, search: search, whereEquals: whereEquals,
     withLock: withLock, invalidate: invalidate, forget: forget, createSheet: createSheet, CELL_LIMIT: CELL_LIMIT,
+    count: count, slice: slice, rowsById: rowsById, diff: diff, writeRows: writeRows, roundTrip: roundTrip,
     reset: function () { memo = { ss: null, headers: {}, tables: {} }; }
   };
 })();

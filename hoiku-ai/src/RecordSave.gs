@@ -187,16 +187,27 @@ var RecordSave = (function () {
     return rec.docType + '|' + U.str(rec.classId) + '|' + U.str(rec.date);
   }
 
-  /** v6 への更新：slotKey・bodyVersion・contentHash を足す（spec 2.7） */
-  function backfill() {
-    // WS-E fills this in
-    return { done: 0, changed: 0 };
+  /**
+   * v6 への更新：記録1件分（spec 2.7）。Setup.migrateV6 がロックの中で、Approval.migrate のあとに呼ぶ。
+   * 書類の枠（slotKey）・内容の版（bodyVersion = version）・内容の指紋（contentHash）を足し、最後に schemaV = 6（この行の更新が終わった印）。
+   * → 記録の行に書く patch。同じ記録に2回呼ばれても同じ結果になる（Setup が、今の値と同じものは書かない）
+   */
+  function backfill(rec, tx) {
+    // WS-E は、slotKey の決まりを変えるときにここも合わせる（いまは slotKey() の決まりのまま）
+    var body = tx && tx.body ? tx.body() : null;
+    if (body) {
+      tx.saveBody({
+        bodyVersion: Number(rec.version) || 1,
+        contentHash: U.sha256Hex(U.canonicalJson(body.content || {}))
+      });
+    }
+    return { slotKey: slotKey(rec), schemaV: 6 };
   }
 
-  /** 動作の点検（SelfTest.run から呼ぶ） */
+  /** 動作の点検（SelfTest.run から呼ぶ）→ [{ key, label, ok, warn, detail }] */
   function selfCheck() {
     // WS-E fills this in（TextFinder で slotKey を探せるか）
-    return [{ key: 'recordSave', label: '記録の保存', ok: true, detail: 'まだ点検する項目はありません' }];
+    return [];
   }
 
   return {

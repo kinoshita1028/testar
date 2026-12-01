@@ -65,7 +65,7 @@ var Notify = (function () {
   /** 動作の点検（SelfTest.run から呼ぶ） */
   function selfCheck() {
     // WS-A fills this in（メールの残り回数）
-    return [{ key: 'notify', label: 'メールのお知らせ', ok: true, detail: 'まだ点検する項目はありません' }];
+    return [];
   }
 
   return {

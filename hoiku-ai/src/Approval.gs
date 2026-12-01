@@ -78,13 +78,16 @@ var Approval = {
    */
   stamps: function (rec, body) {
     // WS-A fills this in（版にしばった印・確認コード・代理・修正して確認）
-    if (!rec) return { final: false, code: '', items: [], creator: null };
+    if (!rec) return { final: false, note: '', code: '', items: [], creator: null };
     var items = (rec.approvals || []).filter(function (a) { return a.type === 'approve'; }).map(function (a) {
       return { role: a.role || '', roleLabel: a.roleLabel || '', title: a.title || '', name: a.name || '', at: a.at || '', comment: a.comment || '', step: a.step || '' };
     });
     var sent = STATUS_WAITING.indexOf(rec.status) >= 0 || rec.status === 'approved';
+    // v6 への更新がまだの行（schemaV が 6 でない）は、前の決まりの印のまま final:false（spec 1.6）
+    var legacy = rec.status === 'approved' && !(Number(rec.schemaV) >= 6);
     return {
-      final: rec.status === 'approved',
+      final: rec.status === 'approved' && !legacy,
+      note: legacy ? '更新中のため確認コードはまだありません' : '',
       code: '',
       items: items,
       creator: sent && rec.createdByName ? { label: rec.classId ? '担任' : '作成', name: rec.createdByName, at: rec.submittedAt || rec.updatedAt || '' } : null
@@ -103,21 +106,27 @@ var Approval = {
     return null;
   },
 
-  /** v6 への更新（確認済みの記録）。spec 2.7-4 */
-  migrate: function () {
-    // WS-A fills this in
-    return { done: 0, changed: 0 };
+  /**
+   * v6 への更新：記録1件分（spec 2.7-4）。Setup.migrateV6 がロックの中で1行ずつ呼ぶ（Setup.rowStep の説明を見てください）。
+   * → 記録の行に書く patch か null。記録の内容は tx.body() / tx.saveBody(patch)。同じ記録に2回呼ばれても同じ結果にする
+   */
+  migrate: function (rec, tx) {
+    // WS-A fills this in（自分で確認・管理者だけの確認 → recheck、確認のあとに直していない → 封印して確認した版、cycle・stage・planSeal）
+    return null;
   },
 
-  /** v6 の更新を元に戻す（再確認待ち → 確認待ち など）。spec 1.6 */
-  unmigrate: function () {
-    // WS-A fills this in
-    return { done: 0, changed: 0 };
+  /**
+   * v6 の更新を元に戻す：記録1件分（spec 1.6）。「再確認待ち → 確認待ち」は Setup.unmigrateV6 がこの前に行う。
+   * → 記録の行に書く patch か null
+   */
+  unmigrate: function (rec, tx) {
+    // WS-A fills this in（ほかに前の版へ戻すものがあれば）
+    return null;
   },
 
-  /** 動作の点検（SelfTest.run から呼ぶ） */
+  /** 動作の点検（SelfTest.run から呼ぶ）→ [{ key, label, ok, warn, detail }] */
   selfCheck: function () {
     // WS-A fills this in（封印の既知の値・確認した版の行の封印）
-    return [{ key: 'approval', label: '確認のしくみ', ok: true, detail: 'まだ点検する項目はありません' }];
+    return [];
   }
 };

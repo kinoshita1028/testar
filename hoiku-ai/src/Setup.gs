@@ -6,7 +6,9 @@
  *  B. Apps Script エディタで setup を選んで実行
  *
  * やること：データ用のシートを作る／ドライブにフォルダを作る／法人共通の標準書式を登録／
- *           実行した人を「管理者」として登録
+ *           実行した人を「管理者」として登録／アプリの持ち主（OWNER_EMAIL）と確認の封印の鍵（INTEGRITY_KEY）を用意
+ *
+ * このファイルの後半は「v6 への更新」です（Setup.migrateV6 / unmigrateV6 と、少しずつ進めるしくみ Setup.runMaintenance）。
  */
 
 function onOpen() {
@@ -17,6 +19,10 @@ function onOpen() {
       .addItem('アプリのURLを表示する', 'menuShowUrl')
       .addSeparator()
       .addItem('お試し用のデータを入れる', 'setupSampleData')
+      .addSeparator()
+      .addItem('v6への更新を始める', 'menuMigrateV6')
+      .addItem('v6の更新を元に戻す', 'menuUnmigrateV6')
+      .addItem('動作の点検', 'selfTest')
       .addToUi();
   } catch (e) { /* エディタから実行した場合など */ }
 }
@@ -55,9 +61,14 @@ function setup() {
   try { Models.migrate(null); } catch (e) { console.warn('AIの設定の移行: ' + e); }
   Db.all('settings').forEach(function (r) { existing[r.key] = true; });
   SETTING_DEFS.forEach(function (d) {
-    if (!existing[d[0]]) Db.insert('settings', { key: d[0], value: d[2], note: d[1] });
+    if (existing[d[0]]) return;
+    // 確認の流れは、前の版の approveFlow が director なら、すべての書類を「園長」にする（v6への更新と同じ決まり）
+    var v = d[0].indexOf('approveRoute.') === 0 ? Setup.routeDefault(d[0].slice('approveRoute.'.length)) : d[2];
+    Db.insert('settings', { key: d[0], value: v, note: d[1] });
   });
   Settings.reset();
+  // アプリの持ち主（毎晩の自動処理・更新のトリガーを持つ人）と、確認の封印の鍵（スクリプトのプロパティ。どこにも表示しない）
+  Setup.ensureKeys();
 
   // 法人共通の標準書式
   var tpls = Db.all('templates');
@@ -94,7 +105,7 @@ function guardOwner_() {
   if (active && me && active.toLowerCase() !== me.toLowerCase()) {
     var u = null;
     try { u = Db.get('users', active.toLowerCase()); } catch (e2) { u = null; }
-    if (!u || Auth.roleKey(u.role) !== 'admin') throw new AppError('初期設定はスクリプトの持ち主（管理者）だけが実行できます。');
+    if (!u || Auth.roleKey(u.role) !== 'admin') throw new AppError('初期設定・更新・点検は、スクリプトの持ち主（管理者）だけが実行できます。', 'FORBIDDEN');
   }
 }
 
@@ -177,3 +188,425 @@ function setupSampleData() {
   if (u && !u.facilityId) Db.update('users', me, { facilityId: fid });
   return 'お試し用の園とクラスを登録しました。';
 }
+
+/* =====================================================================
+ * v6 への更新（spec 1.6・2.7）
+ *  - 更新のあいだは「更新中」（スクリプトのプロパティ MAINTENANCE = { since, by, step, done, total }）。
+ *    api() は書く操作を MAINTENANCE で断り、読む操作だけ通す（Code.gs の MAINTENANCE_OPEN）。
+ *  - 少しずつ進める：1回のロックは3秒まで（約200行）。ロックを外すたびに、待っている保存に先をゆずる。
+ *  - どこまで進んだか（MIGRATED_V6）を残し、1分後の1回だけのトリガー（migrateStep）で続きを進める。
+ *    メニューからもう一度押しても、続きから進む。何回動かしても同じ結果になる（2回目は何も変わらない）。
+ *  - 画面を開いたとき（boot）には動かさない。
+ * ===================================================================== */
+
+/** メニュー「v6への更新を始める」 */
+function menuMigrateV6() {
+  guardOwner_();
+  var ui = SpreadsheetApp.getUi();
+  var cur = Setup.migrationState();
+  var q;
+  if (cur && cur.state === 'running') q = '「' + Setup.jobLabel(cur.job) + '」が途中です。続きを今すぐ進めますか？';
+  else if (cur && cur.state === 'stopped' && cur.job === 'migrate') q = 'v6への更新は、エラーが続いたため止まっています。\nエラー：' + U.str(cur.lastError) + '\n\n原因を直したら、止まったところから続けますか？';
+  else if (Setup.migrated()) q = 'v6への更新は ' + U.str(cur.doneAt).slice(0, 16).replace('T', ' ') + ' に終わっています。\nもう一度確かめますか？（終わっているところは変わりません）';
+  else {
+    q = 'v6への更新を始めます。\n\n' +
+      '・更新のあいだ（記録の数によって数分〜）、アプリは「読むだけ」になります。書いている内容は、それぞれの端末に残ります。\n' +
+      '・1分ごとに自動で続きを進めます。このスプレッドシートは閉じてかまいません。\n' +
+      '・先に「動作の点検」をして、すべて「よい」になっていることを確かめてください。\n\n始めますか？';
+  }
+  if (ui.alert('v6への更新', q, ui.ButtonSet.YES_NO) !== ui.Button.YES) return null;
+  var r;
+  try { r = Setup.migrateV6(); } catch (e) { ui.alert('v6への更新', U.str(e && e.message || e), ui.ButtonSet.OK); return null; }
+  ui.alert('v6への更新', Setup.resultText(r), ui.ButtonSet.OK);
+  return r;
+}
+
+/** メニュー「v6の更新を元に戻す」（前の版 v5 に戻すときだけ） */
+function menuUnmigrateV6() {
+  guardOwner_();
+  var ui = SpreadsheetApp.getUi();
+  var q = 'v6の更新を元に戻します（前の版 v5 に戻すときだけ使います）。\n\n' +
+    '・「再確認待ち」の書類は「確認待ち」に戻ります。\n' +
+    '・確認の完了は、すべての書類の確認の流れが「園長」なら「園長が確認したら完了」、それ以外は「主任か園長が確認したら完了」になります。\n' +
+    '・v6 で足した列はそのまま残ります（前の版は使いません）。\n' +
+    '・終わったら、前の版のファイルを貼り付けて、デプロイを更新してください。\n\n元に戻しますか？';
+  if (ui.alert('v6の更新を元に戻す', q, ui.ButtonSet.YES_NO) !== ui.Button.YES) return null;
+  var r;
+  try { r = Setup.unmigrateV6(); } catch (e) { ui.alert('v6の更新を元に戻す', U.str(e && e.message || e), ui.ButtonSet.OK); return null; }
+  ui.alert('v6の更新を元に戻す', Setup.resultText(r), ui.ButtonSet.OK);
+  return r;
+}
+
+/** 1回だけのトリガーから：途中の更新（v6への更新・元に戻す）の続きを進める（spec 3.3 の内部の入口） */
+function migrateStep_() {
+  var cur = Setup.migrationState();
+  if (!cur || cur.state !== 'running') { Setup.dropTriggers(); return { state: 'idle' }; }
+  return cur.job === 'unmigrate' ? Setup.unmigrateV6() : Setup.migrateV6();
+}
+
+/**
+ * トリガーが呼ぶ名前。Apps Script は名前が「_」で終わる関数をエディタの一覧やトリガーから見つけられないことがあるため、
+ * 「_」のない名前から呼ぶ（Webアプリの画面から直接は呼べないように、持ち主・管理者かを確かめる）
+ */
+function migrateStep() {
+  guardOwner_();
+  return migrateStep_();
+}
+
+var Setup = {
+  /** 1回のロックで処理する行の上限と時間（ほかの人の保存を待たせないように。spec 1.6：3秒まで・約200行） */
+  BATCH_ROWS: 200,
+  BATCH_MS: 2500,
+  /** 1回の実行で進める時間（Apps Script の上限 6 分より短く）。のこりは NEXT_MS 後のトリガーで */
+  RUN_MS: 4 * 60 * 1000,
+  NEXT_MS: 60 * 1000,
+  /** ロックを外したあと、待っている保存に先をゆずる時間 */
+  PAUSE_MS: 200,
+  /** 続きを進めるトリガーの関数の名前 */
+  TRIGGER: 'migrateStep',
+  /** どこまで進んだかを残すスクリプトのプロパティ */
+  CURSOR: 'MIGRATED_V6',
+  JOBS: { migrate: 'v6への更新', unmigrate: 'v6の更新を元に戻す' },
+
+  jobLabel: function (job) { return Setup.JOBS[job] || U.str(job); },
+
+  /** 更新のときの「だれが」（操作記録・変更履歴に残す名前） */
+  ctx: function () {
+    var me = '';
+    try { me = Session.getEffectiveUser().getEmail(); } catch (e) { me = ''; }
+    return { email: U.str(me).toLowerCase(), name: 'v6への更新（自動）', role: 'admin', roleLabel: '管理者', facilityId: '本部', facilities: [], classIds: [], can: {} };
+  },
+
+  /**
+   * 更新中か → { since, by, step, label, job, done, total } / null。
+   * forClient=true なら、画面に渡してよいものだけ（メールアドレスを除く）
+   */
+  maintenance: function (forClient) {
+    var v = Props.get('MAINTENANCE');
+    if (!v) return null;
+    var m = U.parseJson(v, null);
+    // 手で「1」などを入れたときも「更新中」として扱う
+    if (!m || typeof m !== 'object') m = { since: '', by: '', step: '', label: '', job: '', done: 0, total: 0 };
+    if (!forClient) return m;
+    return { since: U.str(m.since), step: U.str(m.step), label: U.str(m.label), done: Number(m.done) || 0, total: Number(m.total) || 0 };
+  },
+
+  /** どこまで進んだか（MIGRATED_V6）→ { job, state: 'running'|'done'|'stopped', step, from, startedAt, doneAt, changed, … } / null */
+  migrationState: function () {
+    var c = U.parseJson(Props.get(Setup.CURSOR), null);
+    return c && typeof c === 'object' ? c : null;
+  },
+
+  /** v6 への更新が終わっているか */
+  migrated: function () {
+    var c = Setup.migrationState();
+    return !!c && c.job === 'migrate' && c.state === 'done';
+  },
+
+  /** 確認の封印の鍵 { id, key }（スクリプトのプロパティ INTEGRITY_KEY）。画面・記録・書き出しには決して出さない */
+  integrityKey: function () {
+    var k = U.parseJson(Props.get('INTEGRITY_KEY'), null);
+    return k && typeof k === 'object' && k.id && k.key ? k : null;
+  },
+
+  /** 鍵（INTEGRITY_KEY）とアプリの持ち主（OWNER_EMAIL）がなければ作る → 作った数 */
+  ensureKeys: function () {
+    var n = 0;
+    if (!Setup.integrityKey()) {
+      var id = 'k' + U.today().replace(/-/g, '');
+      var key = U.sha256Hex(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid() + Date.now());
+      Props.set('INTEGRITY_KEY', JSON.stringify({ id: id, key: key }));
+      n++;
+    }
+    if (!Props.get('OWNER_EMAIL')) {
+      var me = Setup.ctx().email;
+      if (me) { Props.set('OWNER_EMAIL', me); n++; }
+    }
+    return n;
+  },
+
+  /** 管理者のホームに1回だけ出すお知らせの印（スクリプトのプロパティ V6_BANNERS。表示は画面の側） */
+  banner: function (key, value) {
+    var b = Setup.banners();
+    b[key] = value === undefined ? U.now() : value;
+    Props.set('V6_BANNERS', JSON.stringify(b));
+  },
+  banners: function () {
+    var b = U.parseJson(Props.get('V6_BANNERS'), null);
+    return b && typeof b === 'object' ? b : {};
+  },
+
+  /** 確認の流れ（approveRoute.〜）がまだ決まっていないときの値：前の版の approveFlow が director ならすべて「園長」、ほかは標準 */
+  routeDefault: function (docType) {
+    if (U.str(Settings.get('approveFlow')) === 'director') return 'director';
+    var def = SETTING_DEFS.filter(function (d) { return d[0] === 'approveRoute.' + docType; })[0];
+    return def ? def[2] : 'any';
+  },
+
+  /* ---------- 手順の組み立て ---------- */
+
+  /** v6 への更新の手順（spec 2.7）。呼ばれたときに組み立てる（ほかのファイルの関数は呼ばれたときに参照する） */
+  v6Steps: function () {
+    return [
+      { key: 'keys', label: '確認の封印の鍵とアプリの持ち主', once: function () { return Setup.ensureKeys(); } },
+      { key: 'settings', label: '設定（確認の流れ・見られる範囲）', tables: ['settings'], once: function () { return Setup.migrateSettings(); } },
+      Setup.rowStep('users', 'users', '職員（担当範囲・利用記録の確認）', function (u, tx) { return Access.migrate(u, tx); }),
+      // 記録は1行ずつ、確認のしるし（Approval.migrate）→ v6 の列（RecordSave.backfill。最後に schemaV=6）の順に。
+      // schemaV が 6 でない行は、まだ更新していない行（確認印は前の決まりで出し、final:false）
+      Setup.rowStep('records', 'records', '記録（確認のしるし・v6 の列）', [
+        function (rec, tx) { return Approval.migrate(rec, tx); },
+        function (rec, tx) { return RecordSave.backfill(rec, tx); }
+      ], { bodies: true })
+      // WS-A：シートの保護（警告だけ。spec 2.7-5）の手順は、ここに足す
+    ];
+  },
+
+  /** v6 の更新を元に戻す手順（spec 1.6）。v6 で足した列は残す（前の版は使わない） */
+  unmigrateSteps: function () {
+    return [
+      Setup.rowStep('records', 'records', '記録（再確認待ち → 確認待ち）', [
+        function (rec) { return rec.status === 'recheck' ? { status: 'submitted' } : null; },
+        function (rec, tx) { return Approval.unmigrate(rec, tx); }
+      ]),
+      { key: 'settings', label: '設定（確認の完了 approveFlow）', tables: ['settings'], once: function () { return Setup.unmigrateSettings(); } }
+    ];
+  },
+
+  /** 設定：確認の流れ（approveRoute.〜）と、保育者が見られる範囲（staffView）。spec 2.7-2 */
+  migrateSettings: function () {
+    Settings.reset();
+    var n = 0;
+    Object.keys(DOC_TYPES).forEach(function (k) {
+      var key = 'approveRoute.' + k;
+      if (Settings.stored(key) === undefined) { Settings.set(key, Setup.routeDefault(k)); n++; }
+    });
+    // approveFlow は消さない（元に戻すときに使う）
+    if (Settings.stored('staffView') === undefined) {
+      Settings.set('staffView', 'class');
+      Setup.banner('staffView');
+      n++;
+    }
+    return n;
+  },
+
+  /** 元に戻す：approveFlow を approveRoute.〜 から（すべて director なら director、ほかは any） */
+  unmigrateSettings: function () {
+    Settings.reset();
+    var all = Object.keys(DOC_TYPES).every(function (k) { return U.str(Settings.get('approveRoute.' + k)) === 'director'; });
+    var v = all ? 'director' : 'any';
+    if (U.str(Settings.stored('approveFlow')) === v) return 0;
+    Settings.set('approveFlow', v);
+    return 1;
+  },
+
+  /**
+   * 表を1行ずつ進める手順を作る。fns は1つか配列で、どれも fn(row, tx) → その行に書く patch か null。
+   * 配列なら順に呼び、あとの関数には前の関数の patch を当てた行を渡す。
+   *   tx.ctx        … 更新のときの「だれが」（操作記録・変更履歴用）
+   *   tx.body()     … opts.bodies のとき、その記録の「記録の内容」の行（saveBody の分を当てたもの。なければ null）
+   *   tx.saveBody(p) … 「記録の内容」の行に書く patch
+   *   tx.banner(k, v) … 管理者に1回だけ出すお知らせの印（Setup.banner）
+   * ロックの中で呼ばれる。ほかの表に行を足すとき（変更履歴・確認した版など）は Db.insert をそのまま使ってよい（同じロックの中）。
+   * 今の値と同じ patch は書かない（何回動かしても同じ結果）
+   */
+  rowStep: function (key, table, label, fns, opts) {
+    opts = opts || {};
+    fns = [].concat(fns);
+    return {
+      key: key, label: label, tables: opts.bodies ? [table, 'bodies'] : [table],
+      total: function () { return Db.count(table); },
+      run: function (from, max, until) {
+        var idKey = TABLES[table].key;
+        var ctx = Setup.ctx();
+        var b = Db.slice(table, from, max);
+        var bodies = opts.bodies ? Db.rowsById('bodies', b.rows.map(function (it) { return it.obj[idKey]; })) : {};
+        var writes = [], bodyWrites = [], changed = 0, n = 0;
+        for (var i = 0; i < b.rows.length; i++) {
+          if (n > 0 && Date.now() > until) break;
+          n++;
+          var it = b.rows[i];
+          var id = it.obj[idKey];
+          if (id === '' || id === null || id === undefined) continue;
+          var body = opts.bodies ? bodies[String(id)] || null : null;
+          var r = Setup.applyRow(table, it, body, fns, ctx);
+          if (r.patch) writes.push({ row: it.row, raw: it.raw, patch: r.patch });
+          if (r.bodyPatch) bodyWrites.push({ row: body.row, raw: body.raw, patch: r.bodyPatch });
+          if (r.patch || r.bodyPatch) changed++;
+        }
+        Db.writeRows(table, writes);
+        Db.writeRows('bodies', bodyWrites);
+        return { next: from + n, total: b.total, changed: changed };
+      }
+    };
+  },
+
+  /** 1行に手順の関数を当てる → { patch, bodyPatch }（今の値とちがう項目だけ。なければ null） */
+  applyRow: function (table, it, body, fns, ctx) {
+    var patch = {}, bodyPatch = {};
+    var merge = function (to, p) { Object.keys(p || {}).forEach(function (k) { if (p[k] !== undefined) to[k] = p[k]; }); return to; };
+    var tx = {
+      ctx: ctx,
+      body: function () { return body ? merge(merge({}, body.obj), bodyPatch) : null; },
+      saveBody: function (p) { if (!body) return false; merge(bodyPatch, p); return true; },
+      banner: function (k, v) { Setup.banner(k, v); }
+    };
+    fns.forEach(function (fn) {
+      var p = fn(merge(merge({}, it.obj), patch), tx);
+      if (p && typeof p === 'object') merge(patch, p);
+    });
+    return { patch: Db.diff(table, it.obj, patch), bodyPatch: body ? Db.diff('bodies', body.obj, bodyPatch) : null };
+  },
+
+  /* ---------- 少しずつ進めるしくみ ---------- */
+
+  /**
+   * 更新の手順を、少しずつ進める（spec 1.6）。続きがあれば NEXT_MS 後の1回だけのトリガーで、また呼ばれる。
+   *  steps：[{ key, label, tables（ロックの中で読み直す表）, total() → 数, run(from, max, until) → { next, total, changed } }]
+   *         1回で終わる手順は { key, label, tables, once() → 変えた数 }
+   *  opts ：{ job: 'migrate' | 'unmigrate', label }
+   * → { job, label, state: 'done' | 'running' | 'waiting' | 'stopped', done, total, step, scheduled, changed, error }
+   */
+  runMaintenance: function (steps, opts) {
+    opts = opts || {};
+    var job = opts.job || 'maintenance';
+    var label = opts.label || Setup.jobLabel(job);
+    var started = Date.now();
+    Db.reset(); Settings.reset();
+    var ctx = Setup.ctx();
+    var cur = Setup.migrationState();
+    // 元に戻す（unmigrate）は、いつでも始められる（途中の更新より優先）
+    if (cur && cur.state === 'running' && cur.job !== job && job !== 'unmigrate') {
+      throw new AppError('「' + Setup.jobLabel(cur.job) + '」が途中です。終わるのを待ってから始めてください。');
+    }
+    if (cur && cur.state === 'stopped' && cur.job === job) {
+      cur.state = 'running'; cur.errors = 0;   // 止まったところから続ける
+    } else if (!cur || cur.state !== 'running' || cur.job !== job) {
+      cur = { job: job, state: 'running', step: 0, from: 0, startedAt: U.now(), by: ctx.email, errors: 0, changed: {} };
+      Logs.op(ctx, label + 'を始めました', '更新', '手順：' + steps.map(function (s) { return s.label; }).join('・'));
+    }
+    cur.changed = cur.changed || {};
+    var totals = steps.map(function (s) {
+      if (s.once) return 1;
+      try { return Math.max(Number(s.total()) || 0, 0); } catch (e) { return 0; }
+    });
+    var progress = function () {
+      var done = 0, total = 0;
+      totals.forEach(function (t, i) { total += t; if (i < cur.step) done += t; });
+      if (cur.step < steps.length) done += Math.min(cur.from, totals[cur.step]);
+      return { since: cur.startedAt, by: cur.by, job: job, label: label, step: cur.step < steps.length ? steps[cur.step].label : '', done: done, total: total };
+    };
+    var save = function (maint) {
+      Props.set(Setup.CURSOR, JSON.stringify(cur));
+      if (maint) Props.set('MAINTENANCE', JSON.stringify(progress()));
+    };
+    var result = function (state, extra) {
+      var p = progress();
+      return Object.assign({ job: job, label: label, state: state, done: p.done, total: p.total, step: p.step, changed: cur.changed }, extra || {});
+    };
+    Setup.dropTriggers();
+    save(true);
+
+    var batches = 0, stop = '';
+    while (cur.step < steps.length) {
+      if (batches > 0 && Date.now() - started > Setup.RUN_MS) break;
+      var st = steps[cur.step];
+      var r;
+      try {
+        r = Db.withLock(function () {
+          if (st.once) return { next: 1, total: 1, changed: Number(st.once()) || 0 };
+          return st.run(cur.from, Setup.BATCH_ROWS, Date.now() + Setup.BATCH_MS);
+        }, st.tables || []);
+      } catch (e) {
+        if (e && e.code === 'BUSY') { stop = 'waiting'; break; }   // ほかの人が保存中。1分後に続ける
+        cur.errors = (Number(cur.errors) || 0) + 1;
+        cur.lastError = U.truncate(U.str(e && e.message || e), 300);
+        console.error(label + '（' + st.label + '）: ' + (e && e.stack || e));
+        if (cur.errors >= 3) {
+          // くり返しエラーになるときは止めて、アプリをふだんどおり使えるようにする（メニューからまた始めると、ここから続ける）
+          cur.state = 'stopped';
+          Props.set(Setup.CURSOR, JSON.stringify(cur));
+          Props.del('MAINTENANCE');
+          Setup.dropTriggers();
+          Logs.op(ctx, label + 'が止まりました', '更新', '手順：' + st.label + '・エラー：' + cur.lastError);
+          return result('stopped', { error: cur.lastError });
+        }
+        stop = 'error';
+        break;
+      }
+      batches++;
+      cur.errors = 0;
+      cur.changed[st.key] = (Number(cur.changed[st.key]) || 0) + (Number(r.changed) || 0);
+      var total = st.once ? 1 : Math.max(Number(r.total) || 0, 0);
+      totals[cur.step] = total;
+      if (r.next >= total) { cur.step++; cur.from = 0; }
+      else cur.from = Math.max(Number(r.next) || 0, cur.from + 1);
+      save(true);
+      if (cur.step < steps.length) Utilities.sleep(Setup.PAUSE_MS);
+    }
+
+    if (cur.step >= steps.length) {
+      cur.state = 'done';
+      cur.doneAt = U.now();
+      cur.step = steps.length; cur.from = 0;
+      delete cur.lastError;
+      Props.set(Setup.CURSOR, JSON.stringify(cur));
+      Props.del('MAINTENANCE');
+      Setup.dropTriggers();
+      Logs.op(ctx, label + 'が終わりました', '更新', '変えたもの：' + JSON.stringify(cur.changed));
+      return result('done');
+    }
+    save(true);
+    var scheduled = Setup.schedule();
+    return result(stop === 'waiting' ? 'waiting' : 'running', { scheduled: scheduled, error: stop === 'error' ? cur.lastError : '' });
+  },
+
+  /** 続きを NEXT_MS 後に1回だけ動かす（作れなかったら false） */
+  schedule: function () {
+    try {
+      ScriptApp.newTrigger(Setup.TRIGGER).timeBased().after(Setup.NEXT_MS).create();
+      return true;
+    } catch (e) {
+      console.warn('続きのトリガーを作れませんでした: ' + e);
+      return false;
+    }
+  },
+
+  /** 続きのトリガーを消す（動いたあとのものも残るので、毎回消してから作り直す） */
+  dropTriggers: function () {
+    try {
+      ScriptApp.getProjectTriggers().forEach(function (t) {
+        if (t.getHandlerFunction() === Setup.TRIGGER) ScriptApp.deleteTrigger(t);
+      });
+    } catch (e) { console.warn('トリガーを確かめられませんでした: ' + e); }
+  },
+
+  /** v6 への更新（spec 2.7）。始めるときも、続きを進めるときも、これを呼ぶ */
+  migrateV6: function () {
+    return Setup.runMaintenance(Setup.v6Steps(), { job: 'migrate', label: Setup.JOBS.migrate });
+  },
+
+  /** v6 の更新を元に戻す（spec 1.6）。staging で練習してから本番で */
+  unmigrateV6: function () {
+    return Setup.runMaintenance(Setup.unmigrateSteps(), { job: 'unmigrate', label: Setup.JOBS.unmigrate });
+  },
+
+  /** 結果をメニューの知らせの文に */
+  resultText: function (r) {
+    if (!r) return '';
+    var pct = r.total ? '（' + r.done + ' / ' + r.total + '）' : '';
+    if (r.state === 'done') return r.label + 'が終わりました。アプリはふだんどおり使えます。';
+    if (r.state === 'stopped') {
+      return r.label + 'は、エラーが続いたため止めました' + pct + '。\nエラー：' + U.str(r.error) +
+        '\n\nアプリはふだんどおり使えます。原因を直してから、もう一度メニューから始めてください（止まったところから続けます）。';
+    }
+    var t = r.label + 'を途中まで進めました' + pct + '。' +
+      (r.state === 'waiting' ? 'ほかの人が保存中だったので、' : '') +
+      '続きは1分ごとに自動で進みます。このスプレッドシートは閉じてかまいません。\n終わるまで、アプリは「読むだけ」になります。';
+    if (r.error) t += '\n\n（エラーがありました：' + r.error + '。1分後にもう一度試します）';
+    if (r.scheduled === false) {
+      t += '\n\nただし、続きを自動で進める準備（トリガー）ができませんでした。Apps Script のエディタで authorize を実行して権限を許可してから、' +
+        'メニューの「' + r.label + '」をもう一度押してください（続きから進みます）。';
+    }
+    return t;
+  }
+};

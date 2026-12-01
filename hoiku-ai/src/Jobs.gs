@@ -30,6 +30,6 @@ var Jobs = {
   /** 動作の点検（SelfTest.run から呼ぶ） */
   selfCheck: function () {
     // WS-B fills this in（トリガーを作って消せるか）
-    return [{ key: 'jobs', label: '毎晩の自動処理', ok: true, detail: 'まだ点検する項目はありません' }];
+    return [];
   }
 };

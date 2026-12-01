@@ -27,10 +27,11 @@ function api(action, payload) {
   try {
     Db.reset(); Auth.reset(); Settings.reset(); Models.reset(); Ai.reset();
     payload = payload || {};
-    if (action === 'register.request') return ok_(Master.requestAccess(payload));
     if (action === 'register.facilities') return ok_(Page.publicFacilities());
+    // 更新中（v6への更新など）は、書く操作を断り、読む操作だけ通す（spec 1.6）
+    maintenanceGate_(action);
+    if (action === 'register.request') return ok_(Master.requestAccess(payload));
     var ctx = Auth.context();
-    // TODO(F0 Ops)：ここに MAINTENANCE の関門を入れる（更新中は書きこむ操作を断り、読む操作だけ通す。spec 1.6）
     var h = Handlers_()[action];
     if (!h) throw new AppError('この操作は見つかりませんでした（' + action + '）。アプリを開き直してください。');
     return ok_(h(payload, ctx));
@@ -51,6 +52,84 @@ function api(action, payload) {
 function ok_(data) {
   return JSON.stringify({ ok: true, data: data === undefined ? null : data, v: APP_VERSION });
 }
+
+/**
+ * 更新中（スクリプトのプロパティ MAINTENANCE があるあいだ）も使える操作。ここにない操作は、更新中は MAINTENANCE で断ります。
+ * 入れてよいのは、記録・職員・設定などの表に書かない操作だけです（操作記録・AI利用記録に1行残すものは入れてよい）。
+ * AIの下書き・整え・文字起こし・読み取りは記録に書かないので使えます（書いた内容は端末に残り、更新のあとに保存できる）。
+ * 新しい「読むだけ」の操作を Handlers_ に足したら、ここにも足します（dev/tests/ops.test.js が一覧を確かめます）。
+ */
+var MAINTENANCE_OPEN = [
+  'boot', 'home.counts',
+  'records.list', 'records.get', 'records.review', 'records.refs', 'records.version', 'records.find',
+  'handover.list',
+  'export.list', 'export.issues',
+  'ai.draft', 'ai.refine', 'ai.transcribe', 'ai.extract',
+  'consult.list', 'consult.get',
+  'templates.list', 'templates.get', 'templates.bg',
+  'materials.list', 'materials.get',
+  'master.load', 'access.preview',
+  'shares.list', 'jobs.status', 'feedback.list',
+  'history.list', 'trash.list',
+  'audit.search', 'audit.detail',
+  'dash.overview', 'dash.incidents', 'dash.trial',
+  'settings.get'
+];
+
+/** 更新中なら、MAINTENANCE_OPEN にない操作を断る（進み具合 { done, total } を detail に入れる） */
+function maintenanceGate_(action) {
+  var m = Setup.maintenance();
+  if (!m || MAINTENANCE_OPEN.indexOf(action) >= 0) return;
+  throw new AppError(ERROR_TEXT.MAINTENANCE, 'MAINTENANCE', { done: Number(m.done) || 0, total: Number(m.total) || 0 });
+}
+
+/**
+ * Apps Script のエディタから1回実行する：v6 で増えた権限（トリガー＝script.scriptapp など）を許可する（デプロイの手順の2つめ）。
+ * 使うサービスに1回ずつさわって、使えるかを返します（実行ログにも出ます）。メールは送りません。
+ */
+function authorize_() {
+  guardOwner_();
+  var lines = [];
+  var t = function (label, fn) {
+    try { fn(); lines.push('○ ' + label); } catch (e) { lines.push('× ' + label + '：' + U.str(e && e.message || e)); }
+  };
+  t('利用者（メールアドレス）', function () { Session.getEffectiveUser().getEmail(); });
+  t('スクリプトのプロパティ', function () { Props.get('DB_ID'); });
+  t('スプレッドシート（データ）', function () { Db.ss().getName(); });
+  t('ドライブ', function () { DriveApp.getRootFolder().getName(); });
+  t('ドライブ（共有の操作）', function () { Drive.Files.list({ pageSize: 1, fields: 'files(id)' }); });
+  t('トリガー（毎晩の自動処理・更新の続き）', function () { ScriptApp.getProjectTriggers(); });
+  t('メール（今日の残り）', function () { MailApp.getRemainingDailyQuota(); });
+  t('ロック', function () { var l = LockService.getScriptLock(); if (l.tryLock(10000)) l.releaseLock(); });
+  t('キャッシュ', function () { CacheService.getScriptCache().get('authorize'); });
+  t('計算（指紋・封印）', function () { U.sha256Hex('authorize'); });
+  var ok = lines.every(function (x) { return x.charAt(0) === '○'; });
+  var text = (ok ? '権限の確認：すべて使えます。次に selfTest（動作の点検）を実行してください。' : '権限の確認：使えないものがあります。') + '\n' + lines.join('\n');
+  var me = '';
+  try { me = Session.getEffectiveUser().getEmail(); } catch (e) { me = ''; }
+  Logs.op({ email: U.str(me).toLowerCase(), name: '権限の確認', facilityId: '本部' }, '権限の確認（authorize）', '設定', lines.join(' '));
+  console.log(text);
+  return { ok: ok, items: lines, text: text };
+}
+
+/** Apps Script のエディタ・メニューから：動作の点検（デプロイの手順の3つめ。ステージングでも本番でも）。結果は SelfTest.run が残す */
+function selfTest_() {
+  guardOwner_();
+  Db.reset(); Settings.reset();
+  var r = SelfTest.run();
+  var text = SelfTest.text(r);
+  console.log(text);
+  try { SpreadsheetApp.getUi().alert('動作の点検', text, SpreadsheetApp.getUi().ButtonSet.OK); } catch (e) { /* エディタから実行したとき */ }
+  return r;
+}
+
+/*
+ * Apps Script は、名前が「_」で終わる関数をエディタの「実行」の一覧に出しません。
+ * そのため、エディタ・メニューからはこの名前（authorize・selfTest）で実行します。中身は上の関数と同じです。
+ * （Webアプリの画面から直接は呼べないように、どちらも持ち主・管理者かを確かめます）
+ */
+function authorize() { return authorize_(); }
+function selfTest() { return selfTest_(); }
 
 /**
  * 画面からの操作の一覧（操作の名前 → 中身の関数）。
@@ -194,7 +273,7 @@ var GS_FILES = [
   { file: 'Shares', ok: function () { return typeof Shares !== 'undefined'; } },
   { file: 'Jobs', ok: function () { return typeof Jobs !== 'undefined'; } },
   { file: 'SelfTest', ok: function () { return typeof SelfTest !== 'undefined'; } },
-  { file: 'Setup', ok: function () { return typeof setup === 'function'; } }
+  { file: 'Setup', ok: function () { return typeof setup === 'function' && typeof Setup !== 'undefined'; } }
 ];
 
 /** サーバーのファイルが欠けているときに画面に出すエラー（Page.error が項目ごとに表示する） */
@@ -277,7 +356,9 @@ var Page = (function () {
       setup: ctx.role === 'admin' ? AppSettings.checklist() : null,
       today: U.today(),
       // サーバーの時刻（画面の時計がずれていないか・日付が変わったかを、画面で確かめるため）
-      nowMs: Date.now()
+      nowMs: Date.now(),
+      // 更新中（v6への更新など）の進み具合。画面は「読むだけ」の知らせを出す（なければ null）
+      maintenance: Setup.maintenance(true)
     };
   }
 
@@ -392,6 +473,10 @@ var AppSettings = (function () {
     try { out.folderUrl = Folders.root().getUrl(); } catch (e2) { /* なし */ }
     out.checklist = checklist();
     out.aiPolicyDefault = AI_POLICY_DEFAULT;
+    // 運用（spec 1.6）：動作の点検の最後の結果・v6への更新の進み具合・更新中か（画面のカードは WS-B が作る）
+    out.selfTest = SelfTest.last();
+    out.migration = Setup.migrationState();
+    out.maintenance = Setup.maintenance(true);
     return out;
   }
 

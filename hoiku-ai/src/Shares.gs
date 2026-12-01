@@ -90,6 +90,6 @@ var Shares = {
   /** 動作の点検（SelfTest.run から呼ぶ） */
   selfCheck: function () {
     // WS-B fills this in（一時ファイルで共有・期限・外す・ゴミ箱）
-    return [{ key: 'shares', label: 'ドライブの共有', ok: true, detail: 'まだ点検する項目はありません' }];
+    return [];
   }
 };

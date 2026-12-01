@@ -1,9 +1,11 @@
 /**
  * 運用のテスト — 担当：F0（spec 6.4.11：更新中の関門・移行・元に戻す・動作の点検・速さ・静的な確かめ）
  *
- * いまは土台の確かめです：静的な確かめ（dev/tools/static-checks.js）・版を上げる道具（dev/tools/bump-version.js）と、
- * テストの道具（時計・ロック・読み書きの数・途中で止まる保存・メール・トリガー・キャッシュ・どこから動かしたか・写して戻す・たくさんの記録）。
- * 更新中の関門（MAINTENANCE）・移行（migrateV6 / unmigrateV6）・selfTest_ のテストは、運用の手順を入れるときにここへ足します。
+ * 静的な確かめ（dev/tools/static-checks.js）・版を上げる道具（dev/tools/bump-version.js）、
+ * テストの道具（時計・ロック・読み書きの数・途中で止まる保存・メール・トリガー・キャッシュ・どこから動かしたか・写して戻す・たくさんの記録）と、
+ * 運用（spec 1.6・2.7）：更新中の関門（MAINTENANCE）・v6への更新（migrateV6 → もう一度 → unmigrateV6 → もう一度）・
+ * 区切り（ロック3秒まで・区切りのあいだの保存・途中の確認済み）・動作の点検（selfTest_・authorize_）。
+ * 速さのテスト（seedBulk(20000, 60000) で読む数を数える）は、各流れが一覧・件数・保存を直すときに足します。
  *
  * このファイルは、お試しデータを入れた直後の状態から始まります。
  */
@@ -199,5 +201,369 @@ module.exports = function (t) {
     assert(list.total > 2000, '一覧にたくさんの記録が入っていない: ' + list.total);
     assert(g.io('記録').fullReads >= 1);
     t.fresh();
+  });
+
+  /* ===== 運用（spec 6.4.11） ===== */
+
+  test('更新中の関門：MAINTENANCE のあいだ、書く操作は MAINTENANCE（進み具合つき）で断り、読む操作は使える', () => {
+    const C = g.context;
+    const names = Object.keys(C.Handlers_());
+    C.MAINTENANCE_OPEN.forEach(a => assert(names.indexOf(a) >= 0, '更新中も使える操作の一覧に、ない操作があります: ' + a));
+    g.as(USERS.staff);
+    const before = g.api('records.get', { id: R.R1 });
+    const saveR1 = () => g.api('records.save', { id: R.R1, docType: 'diary', baseVersion: before.version, content: Object.assign({}, before.content, { children: '更新中に書いた' }) });
+    g.state.props.MAINTENANCE = JSON.stringify({ since: '2026-12-01T20:00:00', by: USERS.admin, job: 'migrate', label: 'v6への更新', step: '記録', done: 30, total: 120 });
+    try {
+      const e = throwsCode(saveR1, 'MAINTENANCE');
+      assert.strictEqual(e.message, C.ERROR_TEXT.MAINTENANCE);
+      assert.deepStrictEqual(e.detail, { done: 30, total: 120 });
+      throwsCode(() => g.api('records.status', { id: R.R1, action: 'withdraw' }), 'MAINTENANCE');
+      throwsCode(() => g.api('register.request', { name: 'あたらしい 人', facilityId: f1, role: 'staff' }), 'MAINTENANCE');
+      // 読む操作は使える（書いた内容は変わっていない）
+      assert.strictEqual(g.api('records.get', { id: R.R1 }).content.children, before.content.children);
+      assert(g.api('records.list', {}).items.length > 0);
+      assert(g.api('home.counts', {}));
+      assert(Array.isArray(g.api('register.facilities', {})));
+      // 画面には進み具合だけを渡す（メールアドレスは入れない）
+      const boot = g.api('boot', {});
+      assert.deepStrictEqual(boot.maintenance, { since: '2026-12-01T20:00:00', step: '記録', label: 'v6への更新', done: 30, total: 120 });
+      // すべての操作：一覧にあるものは断らず、ないものは MAINTENANCE で断る（管理者でも）
+      const quiet = console.error;
+      console.error = () => {};   // 中身のない payload で動かすので、思わぬエラーの記録は出さない
+      let sweep;
+      try { sweep = t.sweepHandlers(USERS.admin, { '*': {} }, []); } finally { console.error = quiet; }
+      assert.strictEqual(sweep.length, names.length);
+      sweep.forEach(r => {
+        if (C.MAINTENANCE_OPEN.indexOf(r.action) >= 0) assert.notStrictEqual(r.code, 'MAINTENANCE', r.action + ' は読むだけの操作なのに断られた');
+        else assert.strictEqual(r.code, 'MAINTENANCE', r.action + ' が更新中に断られない（' + r.code + '）');
+      });
+      // 手で「1」を入れても更新中として扱う（進み具合は 0 / 0）
+      g.state.props.MAINTENANCE = '1';
+      g.as(USERS.staff);
+      assert.deepStrictEqual(throwsCode(saveR1, 'MAINTENANCE').detail, { done: 0, total: 0 });
+    } finally { delete g.state.props.MAINTENANCE; }
+    // 終われば保存できる
+    g.as(USERS.staff);
+    assert.strictEqual(saveR1().content.children, '更新中に書いた');
+    assert.strictEqual(g.api('boot', {}).maintenance, null);
+    t.fresh();
+  });
+
+  /** 前の版（v5）のデータを入れた、新しいモック。over(sheets) でデータを変えられる。鍵と持ち主は、前の版にはまだない */
+  function v5Gas(over) {
+    const sheets = JSON.parse(JSON.stringify(require('../fixtures/v5-snapshot.json').sheets));
+    if (over) over(sheets);
+    const h = createGas({ owner: USERS.admin });
+    h.as(USERS.admin);
+    const quiet = console.log;
+    console.log = () => {};
+    try { h.call('setup'); } finally { console.log = quiet; }
+    t.loadSheets(h, sheets);
+    ['INTEGRITY_KEY', 'OWNER_EMAIL'].forEach(k => { delete h.state.props[k]; });
+    return h;
+  }
+  /** シートの行を、見出し → 値 の形で */
+  function sheetRows(h, name) {
+    const data = h.db().getSheetByName(name).data;
+    const head = data[0];
+    return data.slice(1).filter(r => r && r.some(v => v !== '' && v !== undefined && v !== null))
+      .map(r => { const o = {}; head.forEach((k, i) => { o[k] = r[i] === undefined ? '' : r[i]; }); return o; });
+  }
+  const asMenu = (h, fn) => h.withContext({ call: 'menu', user: USERS.admin }, () => { h.state.uiResponses = [{ button: 'YES' }]; return fn(); });
+  /** 更新が終わるまで、1分ずつ時計を進めてトリガーを動かす → 動かした回数 */
+  function runUntilDone(h, max) {
+    let runs = 0;
+    while (h.state.props.MAINTENANCE && runs < (max || 30)) {
+      h.state.now = h.now() + 61 * 1000;
+      const res = h.runTriggers();
+      assert(res.length === 1 && res[0].ok && res[0].handler === 'migrateStep', JSON.stringify(res));
+      runs++;
+    }
+    assert(!h.state.props.MAINTENANCE, '更新が終わらない');
+    return runs;
+  }
+
+  test('v6への更新：v5 のデータ → 更新（メニューと1分ごとのトリガー）→ もう一度（何も変わらない）→ 元に戻す → もう一度更新', () => {
+    const crypto = require('crypto');
+    const V5 = require('../fixtures/v5-snapshot.json');
+    const h = v5Gas();
+    const C = h.context;
+    C.Setup.BATCH_ROWS = 4;   // 記録10件を3回に分ける
+    C.Setup.RUN_MS = 0;       // 1回の実行で1区切りだけ（続きはトリガー）
+    const r = asMenu(h, () => h.call('menuMigrateV6'));
+    assert.strictEqual(r.state, 'running');
+    assert(/途中まで進めました/.test(h.state.ui[h.state.ui.length - 1].prompt), JSON.stringify(h.state.ui.slice(-1)));
+    const m = JSON.parse(h.state.props.MAINTENANCE);
+    assert(m.total >= 10 && m.done >= 1 && m.done < m.total && m.by === USERS.admin && m.label === 'v6への更新', JSON.stringify(m));
+    assert.deepStrictEqual(h.state.triggers.map(x => x.handler), ['migrateStep']);
+    // 更新中：書く操作は断られ、読む操作は使える
+    h.as('sensei@example-hoiku.jp');
+    t.throwsCode(() => h.api('records.save', { docType: 'diary', facilityId: 'F-v5-sakura', classId: 'K-v5-usagi', content: fullDiary({ date: '2026-10-20' }) }), 'MAINTENANCE');
+    assert.strictEqual(h.api('records.get', { id: 'R-v5-legacy' }).status, 'approved');
+    // 1分ごとのトリガーで続きを進める（進み具合は増えていく）
+    const runs = runUntilDone(h);
+    assert(runs >= 4, '区切って進めていない: ' + runs);
+    assert.deepStrictEqual(h.state.triggers, [], '続きのトリガーが残っている');
+    const cur = JSON.parse(h.state.props.MIGRATED_V6);
+    assert.strictEqual(cur.job, 'migrate');
+    assert.strictEqual(cur.state, 'done');
+    assert(C.Setup.migrated());
+    // 鍵と持ち主
+    const key = JSON.parse(h.state.props.INTEGRITY_KEY);
+    assert(/^k\d{8}$/.test(key.id) && /^[0-9a-f]{64}$/.test(key.key), JSON.stringify(Object.keys(key)));
+    assert.strictEqual(h.state.props.OWNER_EMAIL, USERS.admin);
+    // 設定：確認の流れ（approveFlow any → 標準）・見られる範囲（class とお知らせの印）。approveFlow は残す
+    C.Settings.reset();
+    assert.strictEqual(C.Settings.stored('approveRoute.incident'), 'director');
+    assert.strictEqual(C.Settings.stored('approveRoute.notice'), 'director');
+    assert.strictEqual(C.Settings.stored('approveRoute.diary'), 'any');
+    assert.strictEqual(C.Settings.stored('staffView'), 'class');
+    assert.strictEqual(C.Settings.stored('approveFlow'), 'any');
+    assert(JSON.parse(h.state.props.V6_BANNERS).staffView, '見られる範囲のお知らせの印がない');
+    // 記録：書類の枠・データの版。記録の内容：内容の版（= 版）・内容の指紋（並べかえた JSON の SHA-256）
+    C.Db.reset();
+    const recs = C.Db.all('records');
+    assert.strictEqual(recs.length, 10);
+    recs.forEach(x => assert.strictEqual(x.schemaV, 6, x.id + ' の schemaV'));
+    const byId = {};
+    recs.forEach(x => { byId[x.id] = x; });
+    assert.strictEqual(byId['R-v5-legacy'].slotKey, 'diary|K-v5-usagi|2026-10-01');
+    assert.strictEqual(byId['R-v5-weekly'].slotKey, 'weekly|K-v5-usagi|2026-10-05');
+    assert.strictEqual(byId['R-v5-incident'].slotKey, '');
+    C.Db.all('bodies').forEach(b => {
+      assert.strictEqual(b.bodyVersion, byId[b.id].version, b.id + ' の内容の版');
+      const want = crypto.createHash('sha256').update(C.U.canonicalJson(b.content), 'utf8').digest('hex');
+      assert.strictEqual(b.contentHash, want, b.id + ' の内容の指紋');
+    });
+    assert.strictEqual(C.Db.get('bodies', 'R-v5-edited').bodyVersion, 2);
+    // 操作記録
+    const ops = C.Db.all('opLog', C.Db.partName('opLog', C.U.month())).map(o => o.action);
+    assert(ops.indexOf('v6への更新を始めました') >= 0 && ops.indexOf('v6への更新が終わりました') >= 0, ops.join(' / '));
+    // 更新のあとは書ける
+    h.as('sensei@example-hoiku.jp');
+    const added = h.api('records.save', { docType: 'diary', facilityId: 'F-v5-sakura', classId: 'K-v5-usagi', content: fullDiary({ date: '2026-10-20' }) });
+
+    // もう一度：何も変わらない（鍵も同じ）
+    const dump = () => ['記録', '記録の内容', '設定', '職員'].map(n => JSON.stringify(h.db().getSheetByName(n).data)).join('\n');
+    C.Setup.RUN_MS = 4 * 60 * 1000;
+    // 更新のあとに保存した記録は、まだ v6 の列がない（保存のときに書くのは各流れ。もう一度動かすと埋まる）
+    const snapKey = h.state.props.INTEGRITY_KEY;
+    const r2 = asMenu(h, () => C.Setup.migrateV6());
+    assert.strictEqual(r2.state, 'done');
+    const once = dump();
+    const r3 = asMenu(h, () => C.Setup.migrateV6());
+    assert.strictEqual(r3.state, 'done');
+    assert.strictEqual(dump(), once, 'もう一度動かしたら変わった');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(r3.changed)), { keys: 0, settings: 0, users: 0, records: 0 });
+    assert.strictEqual(h.state.props.INTEGRITY_KEY, snapKey, '鍵が作り直された');
+    C.Db.reset();
+    assert.strictEqual(C.Db.get('records', added.id).schemaV, 6);
+
+    // 元に戻す（A の移行が作る「再確認待ち」は、ここでは手で作る）
+    ['R-v5-admin-self', 'R-v5-admin-only'].forEach(id => C.Db.update('records', id, { status: 'recheck' }));
+    const u = asMenu(h, () => h.call('menuUnmigrateV6'));
+    assert.strictEqual(u.state, 'done');
+    assert(/元に戻すが終わりました/.test(h.state.ui[h.state.ui.length - 1].prompt));
+    C.Db.reset(); C.Settings.reset();
+    assert(!C.Db.all('records').some(x => x.status === 'recheck'), '再確認待ちが残っている');
+    assert.strictEqual(C.Settings.stored('approveFlow'), 'any', '書類ごとの流れがまちまちなら any');
+    assert.strictEqual(JSON.parse(h.state.props.MIGRATED_V6).job, 'unmigrate');
+    assert(!C.Setup.migrated());
+    // 前の版の列は、そのまま（状態だけ「確認待ち」に）
+    const head5 = V5.sheets['記録'][0];
+    const now = {};
+    sheetRows(h, '記録').forEach(x => { now[x['記録ID']] = x; });
+    V5.sheets['記録'].slice(1).forEach(row => {
+      head5.forEach((k, i) => {
+        let want = String(row[i]);
+        if (k === '状態' && (row[0] === 'R-v5-admin-self' || row[0] === 'R-v5-admin-only')) want = 'submitted';
+        assert.strictEqual(String(now[row[0]][k]), want, row[0] + ' の「' + k + '」');
+      });
+    });
+    const body5 = {};
+    V5.sheets['記録の内容'].slice(1).forEach(row => { body5[row[0]] = row[1]; });
+    sheetRows(h, '記録の内容').forEach(x => { if (body5[x['記録ID']] !== undefined) assert.deepStrictEqual(JSON.parse(x['内容']), JSON.parse(body5[x['記録ID']])); });
+    // 前の版の読み方でも10件＋あとで作った1件
+    h.as(USERS.admin);
+    assert.strictEqual(h.api('records.list', { limit: 999, from: '2020-01-01' }).total, 11);
+
+    // もう一度更新：v6 の列はそろったまま
+    const again = asMenu(h, () => C.Setup.migrateV6());
+    assert.strictEqual(again.state, 'done');
+    C.Db.reset();
+    assert(C.Db.all('records').every(x => x.schemaV === 6));
+    assert(C.Setup.migrated());
+  });
+
+  test('v6への更新：前の版で「園長が確認したら完了」なら、すべての書類の流れが「園長」に。元に戻すとまた director', () => {
+    const h = v5Gas(sheets => { sheets['設定'].find(r => r[0] === 'approveFlow')[1] = 'director'; });
+    const C = h.context;
+    assert.strictEqual(asMenu(h, () => C.Setup.migrateV6()).state, 'done');
+    C.Settings.reset();
+    Object.keys(C.DOC_TYPES).forEach(k => assert.strictEqual(C.Settings.stored('approveRoute.' + k), 'director', k));
+    assert.strictEqual(asMenu(h, () => C.Setup.unmigrateV6()).state, 'done');
+    C.Settings.reset();
+    assert.strictEqual(C.Settings.stored('approveFlow'), 'director');
+    // 1つでも「園長」でなければ any
+    C.Settings.set('approveRoute.minutes', 'any');
+    assert.strictEqual(asMenu(h, () => C.Setup.unmigrateV6()).state, 'done');
+    C.Settings.reset();
+    assert.strictEqual(C.Settings.stored('approveFlow'), 'any');
+    // 新しく初期設定をした法人（approveFlow が any）は、書類ごとの標準の流れが「設定」シートに入る
+    g.context.Settings.reset();
+    assert.strictEqual(g.context.Settings.stored('approveRoute.notice'), 'director');
+    assert.strictEqual(g.context.Settings.stored('approveRoute.diary'), 'any');
+  });
+
+  test('v6への更新の区切り：1回のロックは3秒まで・区切りのあいだの保存は通る・途中の確認済みは final:false（更新中）', () => {
+    const h = v5Gas();
+    const C = h.context;
+    C.Setup.RUN_MS = 0;
+    // 1件ごとに 0.7 秒かかる記録（3秒の前に区切る）
+    const orig = C.RecordSave.backfill;
+    C.RecordSave.backfill = function () { C.Utilities.sleep(700); return orig.apply(this, arguments); };
+    let slices = 0;
+    const slice = C.Db.slice;
+    C.Db.slice = function (table) { if (table === 'records') slices++; return slice.apply(this, arguments); };
+    // 区切りのあいだ（記録の手順の2回目のロックの直前）に、更新が始まる前に受け付けていた保存が届く
+    let fired = false, saved = null;
+    h.state.onLock = Array.from({ length: 300 }, () => () => {
+      if (fired) return;
+      const cur = C.Setup.migrationState();
+      if (!cur || cur.state !== 'running' || cur.step !== 3 || cur.from === 0) return;
+      fired = true;
+      C.Db.reset();
+      const ctx = C.Auth.build(C.Db.get('users', 'shunin@example-hoiku.jp'));
+      saved = C.Records.save({ id: 'R-v5-draft', docType: 'diary', baseVersion: 1, content: fullDiary({ date: '2026-10-07', children: '区切りのあいだに保存' }) }, ctx);
+    });
+    h.resetIo();
+    try {
+      asMenu(h, () => C.Setup.migrateV6());
+      // 記録の手順の途中まで進める
+      let guard = 0;
+      while (guard++ < 10) {
+        const cur = C.Setup.migrationState();
+        if (cur.step === 3 && cur.from > 0) break;
+        h.state.now = h.now() + 61 * 1000;
+        h.runTriggers();
+      }
+      // 途中：済んだ行は schemaV=6、まだの確認済みは final:false と「更新中」の知らせ
+      C.Db.reset();
+      const done = C.Db.get('records', 'R-v5-legacy'), todo = C.Db.get('records', 'R-v5-incident');
+      assert.strictEqual(done.schemaV, 6);
+      assert.strictEqual(todo.schemaV, null);
+      const sd = C.Approval.stamps(done), st = C.Approval.stamps(todo);
+      assert.strictEqual(sd.final, true);
+      assert.strictEqual(sd.note, '');
+      assert.strictEqual(st.final, false);
+      assert.strictEqual(st.note, '更新中のため確認コードはまだありません');
+      assert.strictEqual(st.items[0].name, '園長 花子', '前の決まりの確認印は出す');
+      runUntilDone(h);
+    } finally { h.state.onLock = []; C.RecordSave.backfill = orig; C.Db.slice = slice; }
+    assert(fired && saved, '区切りのあいだの保存が届いていない');
+    assert.strictEqual(saved.version, 2);
+    assert(!saved.conflict, '区切りのあいだの保存が別保存になった');
+    assert(slices >= 3, '記録を区切って読んでいない: ' + slices);
+    const held = h.state.lockLog.filter(l => !l.busy);
+    assert(held.length >= 6, 'ロックの記録が少ない: ' + held.length);
+    held.forEach(l => assert(l.heldMs <= 3000, 'ロックを ' + l.heldMs + ' ミリ秒持っていた'));
+    C.Db.reset();
+    const draft = C.Db.get('records', 'R-v5-draft');
+    assert.strictEqual(draft.version, 2);
+    assert.strictEqual(draft.schemaV, 6);
+    assert.strictEqual(C.Db.get('bodies', 'R-v5-draft').bodyVersion, 2, '区切りのあいだの保存のあとの版で埋める');
+  });
+
+  test('v6への更新：エラーが続くと止めてアプリを使えるようにし、メニューからまた始めると止まったところから続ける', () => {
+    const h = v5Gas();
+    const C = h.context;
+    const orig = C.RecordSave.backfill;
+    let fail = true;
+    C.RecordSave.backfill = function () { if (fail) throw new Error('テストのエラー'); return orig.apply(this, arguments); };
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+      let r = asMenu(h, () => C.Setup.migrateV6());
+      assert.strictEqual(r.state, 'running');
+      assert.strictEqual(r.error, 'テストのエラー');
+      assert(h.state.props.MAINTENANCE && h.state.triggers.length === 1, '1分後にもう一度試す');
+      h.state.now = h.now() + 61 * 1000; h.runTriggers();
+      h.state.now = h.now() + 61 * 1000; h.runTriggers();
+      const cur = C.Setup.migrationState();
+      assert.strictEqual(cur.state, 'stopped');
+      assert(!h.state.props.MAINTENANCE, '止めたのに更新中のまま');
+      assert.deepStrictEqual(h.state.triggers, []);
+      h.as('sensei@example-hoiku.jp');
+      assert(h.api('records.save', { docType: 'diary', facilityId: 'F-v5-sakura', classId: 'K-v5-usagi', content: fullDiary({ date: '2026-10-21' }) }).id, '止めたあとに保存できない');
+      fail = false;
+      r = asMenu(h, () => h.call('menuMigrateV6'));
+      assert.strictEqual(r.state, 'done');
+      assert.strictEqual(C.Setup.migrationState().changed.keys, 2, '止まったところから続けていない（鍵の手順をやり直した）');
+    } finally { console.error = quiet; C.RecordSave.backfill = orig; }
+  });
+
+  test('動作の点検（selfTest_）：モックではすべてよい。結果は操作記録と SELFTEST_LAST に残り、封印の鍵はどこにも出ない', () => {
+    const C = g.context;
+    g.as(USERS.admin);
+    const quiet = console.log;
+    console.log = () => {};
+    try { selfTestChecks(C); } finally { console.log = quiet; }
+    t.fresh();
+  });
+  function selfTestChecks(C) {
+    const r = g.call('selfTest_');
+    assert(r.ok, C.SelfTest.text(r));
+    const keys = r.items.map(i => i.key);
+    ['crypto', 'roundTrip', 'mail', 'lock'].forEach(k => assert(keys.indexOf(k) >= 0, k + ' の点検がない'));
+    assert(r.items.every(i => i.ok && !i.warn), C.SelfTest.text(r));
+    assert(/すべてよい/.test(C.SelfTest.text(r)));
+    const last = JSON.parse(g.state.props.SELFTEST_LAST);
+    assert.strictEqual(last.ok, true);
+    assert.strictEqual(last.items.length, r.items.length);
+    assert.strictEqual(last.version, C.APP_VERSION);
+    const ops = C.Db.all('opLog', C.Db.partName('opLog', C.U.month()));
+    assert(ops.some(o => o.action === '動作の点検' && /^よい/.test(o.detail)), '操作記録に残っていない');
+    assert(!g.db().getSheets().some(s => /^動作の点検_/.test(s.name)), '点検用のシートが残っている');
+    // 封印の鍵と持ち主は初期設定で作られ、保存したもの・点検の結果・設定の画面に出ない
+    const key = JSON.parse(g.state.props.INTEGRITY_KEY).key;
+    assert(/^[0-9a-f]{64}$/.test(key));
+    assert.strictEqual(g.state.props.OWNER_EMAIL, USERS.admin);
+    const settings = g.api('settings.get', {});
+    assert.strictEqual(settings.selfTest.ok, true);
+    assert.strictEqual(settings.maintenance, null);
+    [g.storedText(), g.state.props.SELFTEST_LAST, JSON.stringify(settings)].forEach(s => assert(s.indexOf(key) < 0, '封印の鍵が出ている'));
+    // メールの残りが少ないときは注意（だめにはしない）。ロックが取れないときは、だめ
+    g.state.mailQuota = 5;
+    try {
+      const r2 = g.call('selfTest_');
+      assert(r2.ok && r2.warn === 1 && r2.items.find(i => i.key === 'mail').warn, C.SelfTest.text(r2));
+      assert(/注意 1件/.test(C.SelfTest.text(r2)));
+    } finally { g.state.mailQuota = 100; }
+    g.state.lockBusy = 1;
+    try {
+      const r3 = g.call('selfTest_');
+      assert(!r3.ok && !r3.items.find(i => i.key === 'lock').ok, C.SelfTest.text(r3));
+      assert(!JSON.parse(g.state.props.SELFTEST_LAST).ok);
+    } finally { g.state.lockBusy = 0; }
+    // 権限の確認（authorize_）：使うサービスにさわって、すべて使える
+    const a = g.call('authorize_');
+    assert(a.ok, a.text);
+    assert(a.items.some(x => /トリガー/.test(x)) && a.items.some(x => /メール/.test(x)) && a.items.some(x => /ドライブ/.test(x)));
+    // エディタ・メニューの名前（selfTest・authorize・migrateStep）は、Webアプリの画面から職員が呼ぶと断る
+    g.as(USERS.staff);
+    ['selfTest', 'authorize', 'migrateStep', 'menuMigrateV6', 'menuUnmigrateV6'].forEach(fn => {
+      assert.throws(() => g.call(fn), /スクリプトの持ち主/, fn + ' を職員が呼べた');
+    });
+  }
+
+  test('マニフェスト：トリガーの権限（script.scriptapp）がある。メニューに更新・元に戻す・動作の点検', () => {
+    const man = JSON.parse(fs.readFileSync(path.join(SRC, 'appsscript.json'), 'utf8'));
+    assert(man.oauthScopes.indexOf('https://www.googleapis.com/auth/script.scriptapp') >= 0);
+    g.withContext({ call: 'menu', user: USERS.admin }, () => g.call('onOpen'));
+    const items = (g.state.menus['ほいくAI'] || []).map(i => i.caption + '→' + i.fn);
+    ['初期設定を行う→setup', 'v6への更新を始める→menuMigrateV6', 'v6の更新を元に戻す→menuUnmigrateV6', '動作の点検→selfTest'].forEach(x => assert(items.indexOf(x) >= 0, x + '：' + items.join(' / ')));
+    ['menuMigrateV6', 'menuUnmigrateV6', 'selfTest', 'migrateStep', 'authorize', 'setup'].forEach(fn => assert.strictEqual(typeof g.context[fn], 'function', fn));
+    const readme = fs.readFileSync(README, 'utf8');
+    ['authorize', 'selfTest', 'v6への更新を始める', 'v6の更新を元に戻す', 'script.scriptapp'].forEach(w => assert(readme.indexOf(w) >= 0, 'README に ' + w + ' がない'));
   });
 };
