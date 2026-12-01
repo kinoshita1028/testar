@@ -1664,6 +1664,33 @@ test('確認：管理者は「確認できる園」の指名がなければ確�
   } finally { g.context.Db.update('users', USERS.admin, { approveScope: '' }); }
 });
 
+test('提出中・確認済みを直したとき：管理者は今までどおり状態のまま。保育者・本部（指名なし）は「下書き」に戻る（WS-A が置きかえるまで）', () => {
+  g.as(USERS.staff);
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-05' }) });
+  const edit = (who, base, text) => { g.as(who); return g.api('records.save', { id: r.id, docType: 'diary', baseVersion: base.version, content: Object.assign({}, base.content, { children: text }) }); };
+  // 管理者が提出中を直す → 提出中のまま（v6 で管理者は確認しなくなったが、直したときの動きは変えない）
+  const a = edit(USERS.admin, r, '管理者が直した');
+  assert.strictEqual(a.status, 'submitted');
+  assert.strictEqual(a.reopened, false);
+  // 本部（確認できる園の指名なし）が直す → 下書きに戻る（前の版と同じ）
+  const h = edit(USERS.hq, a, '本部が直した');
+  assert.strictEqual(h.status, 'draft');
+  assert.strictEqual(h.reopened, true);
+  // 主任が確認したあとに管理者が直す → 確認済みのまま
+  g.as(USERS.staff);
+  g.api('records.status', { id: r.id, action: 'submit' });
+  g.as(USERS.leader);
+  const ok = g.api('records.status', { id: r.id, action: 'approve' });
+  assert.strictEqual(ok.status, 'approved');
+  const a2 = edit(USERS.admin, ok, '確認のあとに管理者が直した');
+  assert.strictEqual(a2.status, 'approved');
+  assert.strictEqual(a2.reopened, false);
+  // 保育者が直す → 下書きに戻る
+  const s2 = edit(USERS.staff, a2, '確認のあとに保育者が直した');
+  assert.strictEqual(s2.status, 'draft');
+  assert.strictEqual(s2.reopened, true);
+});
+
 test('再確認待ち：確認待ちと同じに、確認の一覧・件数・園の状況に入る', () => {
   g.as(USERS.staff);
   const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-07', children: 'a', activities: 'b' }) });
@@ -1717,6 +1744,66 @@ test('サーバーのファイルが欠けたら、開く前にファイルの�
       assert(!st2.ok && st2.items.some(i => i.key === 'Approval' && !i.ok), '欠けたファイルを点検で見つけない');
     } finally { g.context.Approval = keepA; }
   } finally { g.context.Access = keep; console.error = quiet; }
+});
+
+test('サーバーのファイル：前の版の .gs がまざったら、開く前にそのファイルを名指しする（Config.gs だけが古いときは Config だけ）', () => {
+  const C = g.context;
+  const keep = { APP_VERSION: C.APP_VERSION, GS_V_Records: C.GS_V_Records, GS_V_Generate: C.GS_V_Generate, GS_V_Config: C.GS_V_Config, GS_V_Auth: C.GS_V_Auth };
+  const open = () => { g.as(USERS.staff); return g.call('doGet', { parameter: {} }).getContent(); };
+  const missing = () => Array.from(C.missingGsFiles_());
+  try {
+    assert.deepStrictEqual(missing(), []);
+    // 前の版の Records.gs（版の行なし）と Generate.gs（版がちがう）
+    C.GS_V_Records = undefined;
+    C.GS_V_Generate = '5.9.0';
+    assert.deepStrictEqual(missing(), ['Records', 'Generate']);
+    const html = open();
+    assert(/Records\.gs/.test(html) && /Generate\.gs/.test(html) && /前の版のまま/.test(html) && !/window\.BOOT = /.test(html), html.slice(-800));
+    assert(!/Auth\.gs/.test(html), 'そろっているファイルまで名指しした');
+    Object.assign(C, keep);
+    // 前の版の Config.gs（APP_VERSION が古く、版の行もない）：ほかのファイルを「古い」と言わずに Config だけ
+    C.APP_VERSION = '1.0.0';
+    C.GS_V_Config = undefined;
+    assert.deepStrictEqual(missing(), ['Config']);
+    Object.assign(C, keep);
+    // 前の版の Auth.gs（中身の名前はあるが、版の行がない）
+    C.GS_V_Auth = undefined;
+    assert.deepStrictEqual(missing(), ['Auth']);
+  } finally { Object.assign(C, keep); }
+  assert.deepStrictEqual(missing(), []);
+  assert(/window\.BOOT = /.test(open()));
+});
+
+test('モジュールの約束（spec 3.5）：F0 で作る関数がそろう。Ai.chat は送ったもの（sent）を返し、Ai.trusted・Mask.stoplist は今までどおり', () => {
+  const C = g.context;
+  const want = {
+    RecordLife: 'mutate save writeContent setStatus reopen remove undelete restoreFields applyCopy review decorate countsApproval check alert version',
+    RecordRead: 'list get suggestRefs asText countsBase handover',
+    RecordSave: 'prepare cleanContent autoTitle insertNew sizeCheck sameSaver slotKey labelOf selfCheck',
+    RecordFind: 'find mineCounts',
+    Approval: 'route steps candidates canApprove eligible readiness scanMarkers normalizeMarkers seal verify stamps coverage snapshot migrate unmigrate selfCheck',
+    Access: 'canView assertView filter canEdit canCreate typeView readFacilities migrate preview',
+    Shares: 'grant revoke revalidate revokeForRecord step sweep scan selfCheck',
+    Notify: 'submitted returned edited stepDone firstReport send selfCheck',
+    Jobs: 'install uninstall status nightly_ selfCheck',
+    Ai: 'chat transcribe trusted',
+    Mask: 'build stoplist apply restore',
+    Materials: 'save list get remove',
+    SelfTest: 'run'
+  };
+  Object.keys(want).forEach(m => want[m].split(' ').forEach(f => assert.strictEqual(typeof C[m][f], 'function', m + '.' + f + ' がない')));
+  // Ai.chat(messages, { feature, send }) → { text, sent }（送った文と、ファイルは種類と名前だけ）
+  const mask = C.Mask.build([f1], {});
+  const res = C.Ai.chat([{ role: 'system', content: C.Ai.trusted('決まった文') }, { role: 'user', content: C.Ai.contentWithFiles('写真の説明', [{ dataUrl: 'data:image/png;base64,iVBORw0KGgo=', name: 'a.png' }]) }],
+    { feature: 'refine', send: { mask, facilityIds: [f1] } });
+  assert(res.text && res.sent, JSON.stringify(Object.keys(res)));
+  assert.strictEqual(res.sent.text, '決まった文\n\n写真の説明');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(res.sent.files)), [{ kind: 'file', mime: 'image/png', name: 'a.png' }]);
+  assert.strictEqual(res.sent.maskOn, true);
+  assert.deepStrictEqual(Array.from(res.sent.facilityIds), [f1]);
+  assert.strictEqual(C.Ai.chat([{ role: 'user', content: 'こんにちは' }], { feature: 'refine' }).sent.maskOn, false, 'send がないとき');
+  assert.strictEqual(C.Ai.trusted('そのまま'), 'そのまま');
+  assert.deepStrictEqual(Array.from(C.Mask.stoplist([f1])), []);
 });
 
 test('記録の書きかえの入口（mutate）：ロックの中で読み直し、中にいるあいだだけ印が立つ。新しい記録もロックの中で作る', () => {
@@ -1776,6 +1863,47 @@ test('書式：振り返りで書く項目・引き継ぎの印・見られる�
   assert(boot.docTypes.diary.fields.find(f => f.key === 'contact').handover);
   assert(boot.docTypes.incident.fields.some(f => f.key === 'reporter'));
   assert(boot.docTypes.custom.fields.find(f => f.key === 'subject').required);
+});
+
+test('書式の印刷の倍率（print.scale）：0.95〜1.05 におさめて保存し、ないときは 1。エラーの文（spec 3.1）がそろう', () => {
+  g.as(USERS.leader);
+  const save = (scale) => g.api('templates.save', { template: { docType: 'diary', facilityId: f1, name: '倍率 ' + scale, fields: [{ key: 'date', label: '日付', type: 'date' }],
+    print: { paper: 'A4', offsetX: 1.5, scale } } }).print;
+  assert.strictEqual(save(0.98).scale, 0.98);
+  assert.strictEqual(save(1.2).scale, 1.05);
+  assert.strictEqual(save('0.9').scale, 0.95);
+  assert.strictEqual(save('あ').scale, 1);
+  const p = save(undefined);
+  assert.strictEqual(p.scale, 1);
+  assert.strictEqual(p.offsetX, 1.5, 'ほかの調整が消えた');
+  assert.strictEqual(g.api('templates.get', { id: 'builtin-weekly' }).print.scale, 1);
+  const E = g.context.ERROR_TEXT;
+  ['NEEDS_CHECK', 'SELF_APPROVE', 'INVALID_STATE', 'STALE_CLIENT', 'CHANGED', 'REOPEN_REQUIRED', 'REASON_REQUIRED', 'EDITED_BY_APPROVER', 'COPY',
+    'CLASS_NOT_MINE', 'NEEDS_CONSENT', 'FILE_AI_OFF', 'ROSTER_AI_OFF', 'AUDIO_OFF', 'AI_SEND_UNDECLARED', 'TOO_LONG', 'NOT_FOUND', 'MAINTENANCE', 'OLD_CLIENT']
+    .forEach(k => assert(typeof E[k] === 'string' && E[k].length > 5, k + ' の文がない'));
+  assert(/法人の設定で止められています/.test(E.FILE_AI_OFF + E.ROSTER_AI_OFF + E.AUDIO_OFF));
+  assert(/書類全体で約4万5千字まで/.test(E.TOO_LONG) && /\{field\}/.test(E.TOO_LONG) && /\{chars\}/.test(E.TOO_LONG));
+  // 録音をAIで文字にしない設定のときは、AUDIO_OFF の文
+  g.as(USERS.admin);
+  g.api('settings.save', { values: { useAudioAI: 'FALSE' } });
+  try {
+    g.as(USERS.staff);
+    const e = throwsCode(() => g.api('ai.transcribe', { dataUrl: 'data:audio/webm;base64,AAAA', facilityId: f1 }), 'AUDIO_OFF');
+    assert.strictEqual(e.message, E.AUDIO_OFF);
+  } finally { g.as(USERS.admin); g.api('settings.save', { values: { useAudioAI: 'TRUE' } }); }
+});
+
+test('AIの下書き：振り返りで書く項目・列（実際・変更・当日の変更・評価・反省）は、入力になければ空欄にするよう伝える（項目を外すのは WS-C）', () => {
+  g.as(USERS.staff);
+  const n = H.aiMark();
+  g.api('ai.draft', { docType: 'weekly', facilityId: f1, classId: usagi, date: '2026-11-30', input: '来週は芋ほりの準備をする。' });
+  g.api('ai.draft', { docType: 'event', facilityId: f1, date: '2026-12-10', input: '生活発表会の計画。' });
+  const [weekly, event] = H.aiBodiesSince(n).map(x => x.text);
+  const hint = '振り返りで書く（実際にあったこと）。入力に情報がなければ空欄';
+  assert(weekly.indexOf('"actual": 実際・変更（' + hint + '）') >= 0, weekly.slice(0, 1500));
+  assert(/key: "reflection"[^\n]*振り返りで書く（実際にあったこと）/.test(weekly), '評価・反省に書き方がない');
+  assert(/key: "changes"[^\n]*振り返りで書く（実際にあったこと）/.test(event), '当日の変更に書き方がない');
+  assert(!/key: "aim"[^\n]*振り返りで書く/.test(weekly), '計画の項目にまで付いた');
 });
 
 test('職員の新しい項目：役職の呼び名・共有アカウント・退職する日を保存でき、代理で確認できる園は管理者だけが決める', () => {

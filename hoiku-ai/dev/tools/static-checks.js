@@ -10,10 +10,16 @@
  *  3. 部品の最後の行の目印と版（Config.gs の APP_VERSION）・index.html の読みこみの順番・README と Code.gs の一覧
  *  4. 決まった場所だけで行う処理（GUARDS）：記録の行を読む場所（records・bodies）、Exporter.share を使わない、など。
  *     まだ使わないもの（enabled: false）は、その流れ（WS-A・WS-C）を取りこんだときに true にします
+ *  5. サーバーのファイル（.gs）の最後の行が、そのファイルの版（var GS_V_<ファイル名> = '<APP_VERSION>';）。Code.gs の GS_FILES がそれを見る
+ *  6. 読みこむ順番：Apps Script は .gs を一覧の順に読みこみ、手で貼り付けると順番が変わる。そこで
+ *     ・どの .gs も1つだけで読みこめる（関数の外で、ほかのファイルの名前を使っていない。Apps Script のサービスはまねたものを置く）
+ *     ・同じ名前を2つ以上のファイルで作っていない（あとから読んだほうが勝ち、順番で動きが変わる）
+ *     ・すべてを、ふつうの順番でも逆の順番でも読みこめる
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 /**
  * 決まった場所だけで行う処理。allow は「ファイル名:関数名」（関数の外は「ファイル名:(top)」）。
@@ -240,6 +246,59 @@ function syntaxProblems(file, whole, chunk, offset) {
   return out;
 }
 
+/* ---------- 読みこむ順番（6） ---------- */
+/** Apps Script のサービスの名前（関数の外で使ってよい。読みこむときは、何をしても自分を返す「まねたもの」を置く） */
+const GAS_GLOBALS = ['SpreadsheetApp', 'PropertiesService', 'LockService', 'Session', 'Utilities', 'UrlFetchApp', 'DriveApp', 'DocumentApp',
+  'Drive', 'MailApp', 'GmailApp', 'ScriptApp', 'HtmlService', 'ContentService', 'MimeType', 'CacheService', 'Logger', 'XmlService',
+  'Charts', 'CalendarApp', 'FormApp', 'SlidesApp', 'Browser'];
+function gasStub() {
+  const p = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : p), apply: () => p, construct: () => p });
+  return p;
+}
+function gasSandbox() {
+  const quiet = () => {};
+  const sb = { console: { log: quiet, info: quiet, warn: quiet, error: quiet } };
+  GAS_GLOBALS.forEach(n => { sb[n] = gasStub(); });
+  return sb;
+}
+/** エラーの行番号（その .gs の中の行） */
+function errLine(e, f) {
+  const m = new RegExp(f.replace(/\./g, '\\.') + ':(\\d+)').exec(String(e && e.stack || ''));
+  return m ? ':' + m[1] : '';
+}
+function loadOrderProblems(read, gsFiles) {
+  const out = [];
+  const owners = {};
+  const runIn = (ctx, f) => vm.runInContext(read(f), ctx, { filename: f, timeout: 5000 });
+  gsFiles.forEach(f => {
+    const sb = gasSandbox();
+    const before = new Set(Object.keys(sb));
+    try { runIn(vm.createContext(sb), f); } catch (e) {
+      const m = e && e.name === 'ReferenceError' ? /^([\w$]+) is not defined/.exec(String(e.message)) : null;
+      if (m) {
+        out.push(f + errLine(e, f) + ' 関数の外で、ほかのファイルの名前「' + m[1] + '」を使っています。Apps Script は貼り付けた順にファイルを読みこむので、' +
+          '順番によっては「' + m[1] + ' is not defined」で止まります。関数の中（呼ばれたとき）で使ってください');
+      } else out.push(f + errLine(e, f) + ' このファイルだけで読みこむとエラーになります（' + String(e && e.message || e) + '）');
+      return;
+    }
+    Object.keys(sb).filter(k => !before.has(k)).forEach(k => { (owners[k] = owners[k] || []).push(f); });
+  });
+  Object.keys(owners).sort().forEach(k => {
+    if (owners[k].length > 1) out.push('同じ名前「' + k + '」を、2つ以上のファイル（' + owners[k].join('・') + '）で作っています。あとから読みこんだほうで上書きされ、貼り付けの順番で動きが変わります');
+  });
+  // すべてを1か所に、ふつうの順番と逆の順番で読みこむ（let・const の名前の重なりも、ここで見つかる）
+  [['ふつうの順番', gsFiles], ['逆の順番', gsFiles.slice().reverse()]].forEach(([label, order]) => {
+    const ctx = vm.createContext(gasSandbox());
+    for (const f of order) {
+      try { runIn(ctx, f); } catch (e) {
+        out.push(f + errLine(e, f) + ' すべての .gs を' + label + 'で読みこむと、ここでエラーになります（' + String(e && e.message || e) + '）');
+        break;
+      }
+    }
+  });
+  return out;
+}
+
 /* ---------- 部品・版・一覧 ---------- */
 function readParts(utilSrc) {
   const m = /var APP_PARTS = \[([\s\S]*?)\];/.exec(utilSrc);
@@ -309,11 +368,32 @@ function run(opts) {
   const codeGs = read('Code.gs');
   const listed = [];
   codeGs.replace(/\{\s*file:\s*'([^']+)'/g, (s, n) => { listed.push(n); return s; });
-  files.filter(f => /\.gs$/.test(f)).forEach(f => {
+  const gsFiles = files.filter(f => /\.gs$/.test(f));
+  gsFiles.forEach(f => {
     const n = f.replace(/\.gs$/, '');
-    if (n !== 'Code' && listed.indexOf(n) < 0) problems.push('Code.gs: ' + f + ' がファイルの点検の一覧（GS_FILES）にありません');
+    if (listed.indexOf(n) < 0) problems.push('Code.gs: ' + f + ' がファイルの点検の一覧（GS_FILES）にありません');
     if (readmeText && readmeText.indexOf(f) < 0) problems.push('README.md: ' + f + ' がファイルの一覧にありません');
+    // 5. 最後の行は、そのファイルの版
+    const text = read(f);
+    const want = "var GS_V_" + n + " = '" + ver + "';";
+    const lines = text.replace(/\s+$/, '').split('\n');
+    if (lines[lines.length - 1] !== want) {
+      problems.push(f + ': 最後の行が、このファイルの版の行ではありません。\n    いまの行：' + lines[lines.length - 1] + '\n    ほしい行：' + want);
+    }
+    const decl = (text.match(/\bvar GS_V_[\w$]+/g) || []);
+    if (decl.length !== 1) problems.push(f + ': 版の行（var GS_V_…）が ' + decl.length + ' 個あります（最後の行に1つだけ）');
   });
+  // GS_FILES の v は、そのファイルの版の名前を見ているか（写しまちがいを見つける）
+  codeGs.split('\n').forEach(line => {
+    const m = /^\s*\{\s*file:\s*'([^']+)'/.exec(line);
+    if (m && line.indexOf('typeof GS_V_' + m[1] + " === 'undefined' ? '' : GS_V_" + m[1] + ';') < 0) {
+      problems.push('Code.gs: GS_FILES の ' + m[1] + ' の v が、GS_V_' + m[1] + ' を返していません');
+    }
+  });
+  listed.forEach(n => { if (gsFiles.indexOf(n + '.gs') < 0) problems.push('Code.gs: GS_FILES にある ' + n + '.gs が、ありません'); });
+
+  // 6. 読みこむ順番
+  loadOrderProblems(read, gsFiles).forEach(p => problems.push(p));
 
   // 4. 決まった場所だけで行う処理
   Object.keys(GUARDS).forEach(key => {
@@ -360,7 +440,7 @@ function run(opts) {
   return { ok: problems.length === 0, problems, found, files: files.length };
 }
 
-module.exports = { run, lex, functionSpans, functionAt, GUARDS };
+module.exports = { run, lex, functionSpans, functionAt, loadOrderProblems, GUARDS };
 
 if (require.main === module) {
   const args = process.argv.slice(2);

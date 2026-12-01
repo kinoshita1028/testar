@@ -358,3 +358,5 @@ var Master = (function () {
     transition: transition, KIND_DEFS: KIND_DEFS
   };
 })();
+
+var GS_V_Master = '6.0.0';

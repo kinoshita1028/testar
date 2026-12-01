@@ -191,3 +191,5 @@ var RecordRead = (function () {
     slim: slim, className: className
   };
 })();
+
+var GS_V_RecordRead = '6.0.0';

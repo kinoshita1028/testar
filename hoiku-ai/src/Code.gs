@@ -243,37 +243,41 @@ function Handlers_() {
 }
 
 /**
- * サーバーのファイル（.gs）の点検。Apps Script エディタへの貼り付けでファイルが欠けると
- * 「〜 is not defined」になって画面が開かないので、開く前にどのファイルかを伝えます。
- * ok は呼ばれたときに中身を参照します（読み込む順番に関係しないように）。
+ * サーバーのファイル（.gs）の点検。Apps Script エディタへの貼り付けでファイルが欠けたり、前の版のファイルがまざったりすると
+ * 「〜 is not defined」や思わぬエラーになるので、開く前にどのファイルかを伝えます。
+ *  ok：そのファイルの中身（主な名前）があるか
+ *  v ：そのファイルの版。どの .gs も最後の行が var GS_V_<ファイル名> = '<版>'; です（dev/tools/bump-version.js が APP_VERSION とそろえて書きかえ、
+ *      dev/tools/static-checks.js が確かめます）。前の版のファイルには、この行がないか、版がちがいます
+ * どちらも呼ばれたときに中身を参照します（読み込む順番に関係しないように）。
  */
 var GS_FILES = [
-  { file: 'Config', ok: function () { return typeof APP_VERSION !== 'undefined' && typeof TABLES !== 'undefined'; } },
-  { file: 'Util', ok: function () { return typeof U !== 'undefined' && typeof Parts !== 'undefined'; } },
-  { file: 'Db', ok: function () { return typeof Db !== 'undefined' && typeof Settings !== 'undefined'; } },
-  { file: 'Auth', ok: function () { return typeof Auth !== 'undefined'; } },
-  { file: 'Access', ok: function () { return typeof Access !== 'undefined'; } },
-  { file: 'Approval', ok: function () { return typeof Approval !== 'undefined'; } },
-  { file: 'Log', ok: function () { return typeof Logs !== 'undefined' && typeof History !== 'undefined'; } },
-  { file: 'Models', ok: function () { return typeof Models !== 'undefined'; } },
-  { file: 'Ai', ok: function () { return typeof Ai !== 'undefined'; } },
-  { file: 'Records', ok: function () { return typeof Records !== 'undefined'; } },
-  { file: 'RecordLife', ok: function () { return typeof RecordLife !== 'undefined'; } },
-  { file: 'RecordRead', ok: function () { return typeof RecordRead !== 'undefined'; } },
-  { file: 'RecordSave', ok: function () { return typeof RecordSave !== 'undefined'; } },
-  { file: 'RecordFind', ok: function () { return typeof RecordFind !== 'undefined'; } },
-  { file: 'Generate', ok: function () { return typeof Generate !== 'undefined'; } },
-  { file: 'Templates', ok: function () { return typeof Templates !== 'undefined'; } },
-  { file: 'Consult', ok: function () { return typeof Consult !== 'undefined'; } },
-  { file: 'Master', ok: function () { return typeof Master !== 'undefined'; } },
-  { file: 'Materials', ok: function () { return typeof Materials !== 'undefined'; } },
-  { file: 'Oversight', ok: function () { return typeof Restore !== 'undefined' && typeof Dashboard !== 'undefined' && typeof Trial !== 'undefined'; } },
-  { file: 'Export', ok: function () { return typeof Exporter !== 'undefined'; } },
-  { file: 'Notify', ok: function () { return typeof Notify !== 'undefined'; } },
-  { file: 'Shares', ok: function () { return typeof Shares !== 'undefined'; } },
-  { file: 'Jobs', ok: function () { return typeof Jobs !== 'undefined'; } },
-  { file: 'SelfTest', ok: function () { return typeof SelfTest !== 'undefined'; } },
-  { file: 'Setup', ok: function () { return typeof setup === 'function' && typeof Setup !== 'undefined'; } }
+  { file: 'Config', ok: function () { return typeof APP_VERSION !== 'undefined' && typeof TABLES !== 'undefined'; }, v: function () { return typeof GS_V_Config === 'undefined' ? '' : GS_V_Config; } },
+  { file: 'Util', ok: function () { return typeof U !== 'undefined' && typeof Parts !== 'undefined'; }, v: function () { return typeof GS_V_Util === 'undefined' ? '' : GS_V_Util; } },
+  { file: 'Db', ok: function () { return typeof Db !== 'undefined' && typeof Settings !== 'undefined'; }, v: function () { return typeof GS_V_Db === 'undefined' ? '' : GS_V_Db; } },
+  { file: 'Auth', ok: function () { return typeof Auth !== 'undefined'; }, v: function () { return typeof GS_V_Auth === 'undefined' ? '' : GS_V_Auth; } },
+  { file: 'Access', ok: function () { return typeof Access !== 'undefined'; }, v: function () { return typeof GS_V_Access === 'undefined' ? '' : GS_V_Access; } },
+  { file: 'Approval', ok: function () { return typeof Approval !== 'undefined'; }, v: function () { return typeof GS_V_Approval === 'undefined' ? '' : GS_V_Approval; } },
+  { file: 'Log', ok: function () { return typeof Logs !== 'undefined' && typeof History !== 'undefined'; }, v: function () { return typeof GS_V_Log === 'undefined' ? '' : GS_V_Log; } },
+  { file: 'Models', ok: function () { return typeof Models !== 'undefined'; }, v: function () { return typeof GS_V_Models === 'undefined' ? '' : GS_V_Models; } },
+  { file: 'Ai', ok: function () { return typeof Ai !== 'undefined'; }, v: function () { return typeof GS_V_Ai === 'undefined' ? '' : GS_V_Ai; } },
+  { file: 'Records', ok: function () { return typeof Records !== 'undefined'; }, v: function () { return typeof GS_V_Records === 'undefined' ? '' : GS_V_Records; } },
+  { file: 'RecordLife', ok: function () { return typeof RecordLife !== 'undefined'; }, v: function () { return typeof GS_V_RecordLife === 'undefined' ? '' : GS_V_RecordLife; } },
+  { file: 'RecordRead', ok: function () { return typeof RecordRead !== 'undefined'; }, v: function () { return typeof GS_V_RecordRead === 'undefined' ? '' : GS_V_RecordRead; } },
+  { file: 'RecordSave', ok: function () { return typeof RecordSave !== 'undefined'; }, v: function () { return typeof GS_V_RecordSave === 'undefined' ? '' : GS_V_RecordSave; } },
+  { file: 'RecordFind', ok: function () { return typeof RecordFind !== 'undefined'; }, v: function () { return typeof GS_V_RecordFind === 'undefined' ? '' : GS_V_RecordFind; } },
+  { file: 'Generate', ok: function () { return typeof Generate !== 'undefined'; }, v: function () { return typeof GS_V_Generate === 'undefined' ? '' : GS_V_Generate; } },
+  { file: 'Templates', ok: function () { return typeof Templates !== 'undefined'; }, v: function () { return typeof GS_V_Templates === 'undefined' ? '' : GS_V_Templates; } },
+  { file: 'Consult', ok: function () { return typeof Consult !== 'undefined'; }, v: function () { return typeof GS_V_Consult === 'undefined' ? '' : GS_V_Consult; } },
+  { file: 'Master', ok: function () { return typeof Master !== 'undefined'; }, v: function () { return typeof GS_V_Master === 'undefined' ? '' : GS_V_Master; } },
+  { file: 'Materials', ok: function () { return typeof Materials !== 'undefined'; }, v: function () { return typeof GS_V_Materials === 'undefined' ? '' : GS_V_Materials; } },
+  { file: 'Oversight', ok: function () { return typeof Restore !== 'undefined' && typeof Dashboard !== 'undefined' && typeof Trial !== 'undefined'; }, v: function () { return typeof GS_V_Oversight === 'undefined' ? '' : GS_V_Oversight; } },
+  { file: 'Export', ok: function () { return typeof Exporter !== 'undefined'; }, v: function () { return typeof GS_V_Export === 'undefined' ? '' : GS_V_Export; } },
+  { file: 'Notify', ok: function () { return typeof Notify !== 'undefined'; }, v: function () { return typeof GS_V_Notify === 'undefined' ? '' : GS_V_Notify; } },
+  { file: 'Shares', ok: function () { return typeof Shares !== 'undefined'; }, v: function () { return typeof GS_V_Shares === 'undefined' ? '' : GS_V_Shares; } },
+  { file: 'Jobs', ok: function () { return typeof Jobs !== 'undefined'; }, v: function () { return typeof GS_V_Jobs === 'undefined' ? '' : GS_V_Jobs; } },
+  { file: 'SelfTest', ok: function () { return typeof SelfTest !== 'undefined'; }, v: function () { return typeof GS_V_SelfTest === 'undefined' ? '' : GS_V_SelfTest; } },
+  { file: 'Setup', ok: function () { return typeof setup === 'function' && typeof Setup !== 'undefined'; }, v: function () { return typeof GS_V_Setup === 'undefined' ? '' : GS_V_Setup; } },
+  { file: 'Code', ok: function () { return typeof doGet === 'function' && typeof api === 'function'; }, v: function () { return typeof GS_V_Code === 'undefined' ? '' : GS_V_Code; } }
 ];
 
 /** サーバーのファイルが欠けているときに画面に出すエラー（Page.error が項目ごとに表示する） */
@@ -289,11 +293,23 @@ function gsFilesError_(lost) {
   return e;
 }
 
-/** 欠けている・前の版のままのサーバーのファイル（名前の一覧） */
+/**
+ * 欠けている・前の版のままのサーバーのファイル（名前の一覧）。
+ * そろえる版は、いちばん多くのファイルがそろっている版（同じ数なら APP_VERSION）。
+ * Config.gs だけが前の版のとき、ほかのファイルをすべて「前の版」と言わずに Config だけを名指しするため
+ */
 function missingGsFiles_() {
-  return GS_FILES.filter(function (f) {
-    try { return !f.ok(); } catch (e) { return true; }
-  }).map(function (f) { return f.file; });
+  var vers = GS_FILES.map(function (f) {
+    try { return f.ok() ? String(f.v() || '') : ''; } catch (e) { return ''; }
+  });
+  var app = typeof APP_VERSION === 'undefined' ? '' : String(APP_VERSION);
+  var count = {};
+  vers.forEach(function (v) { if (v) count[v] = (count[v] || 0) + 1; });
+  var want = app;
+  Object.keys(count).forEach(function (v) { if (count[v] > (count[want] || 0)) want = v; });
+  var out = GS_FILES.filter(function (f, i) { return vers[i] !== want; }).map(function (f) { return f.file; });
+  if (app !== want && out.indexOf('Config') < 0) out.unshift('Config');
+  return out;
 }
 
 /** 画面の組み立て */
@@ -622,3 +638,5 @@ var AppSettings = (function () {
 
   return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist };
 })();
+
+var GS_V_Code = '6.0.0';

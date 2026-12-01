@@ -516,3 +516,5 @@ var Settings = (function () {
     reset: function () { cache = null; stored = null; }
   };
 })();
+
+var GS_V_Db = '6.0.0';

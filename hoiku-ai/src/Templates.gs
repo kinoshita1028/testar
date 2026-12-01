@@ -88,7 +88,9 @@ var Templates = (function () {
   /**
    * 標準項目が消えていたら戻す。
    * v6：標準項目の印（stage＝振り返りで書く項目・handover＝引き継ぎに出す項目）を、保存済みの書式にも読むたびに写す。
-   * 表の列は、v6 で足した「振り返りで書く列」（stage: 'review'）だけを足す（園が消した、もとからある列は戻さない）
+   * 表の列は、v6 で足した「振り返りで書く列」（stage: 'review'）だけを足す（園が消した、もとからある列は戻さない）。
+   * そのため、保存済みの週案の書式にも「実際・変更」の列が加わり、印刷（表ごと印刷する枠・一覧の印刷）にもその列が出る。
+   * 園の用紙の枠に合わせる（列の枠・倍率・試し刷り）のは WS-E（spec 5.4・H6）
    */
   function ensureLocked(docType, fields) {
     var dt = DOC_TYPES[docType];
@@ -129,6 +131,8 @@ var Templates = (function () {
       orientation: p.orientation === 'landscape' ? 'landscape' : 'portrait',
       offsetX: Number(p.offsetX) || 0,
       offsetY: Number(p.offsetY) || 0,
+      // v6（spec 2.4）：試し刷りで合わせた倍率（0.95〜1.05。ないときは 1）。印刷で使うのは WS-E（print.html）
+      scale: printScale(p.scale),
       fontMax: Number(p.fontMax) || 10.5,
       fontMin: Number(p.fontMin) || 6,
       frame: p.frame !== false,
@@ -146,6 +150,13 @@ var Templates = (function () {
   }
 
   function round(v) { return Math.round((Number(v) || 0) * 10) / 10; }
+
+  /** 印刷の倍率：0.95〜1.05 におさめる（小数第3位まで）。数でないときは 1 */
+  function printScale(v) {
+    var n = Number(v);
+    if (v === '' || v === null || v === undefined || !isFinite(n) || n <= 0) return 1;
+    return Math.round(Math.min(1.05, Math.max(0.95, n)) * 1000) / 1000;
+  }
 
   function canManage(ctx, facilityId) {
     if (facilityId === 'ALL') return ctx.can.manageCorp;
@@ -410,3 +421,5 @@ var Templates = (function () {
     withDefaults: withDefaults, normalizeFields: normalizeFields, ensureLocked: ensureLocked
   };
 })();
+
+var GS_V_Templates = '6.0.0';

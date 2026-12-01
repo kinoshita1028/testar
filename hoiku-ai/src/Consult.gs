@@ -130,3 +130,5 @@ var Consult = (function () {
 
   return { list: list, get: get, send: send, rename: rename, remove: remove, undelete: undelete };
 })();
+
+var GS_V_Consult = '6.0.0';

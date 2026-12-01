@@ -188,6 +188,7 @@ AI は **GPT（OpenAI）** と **Gemini（Google）** のどちらでも使え�
 ### 3-7. 新しい版（v6）への更新
 
 今のアプリ（v5）を使っている法人が v6 に上げるときの順番です。**本番の前に、かならず「3-8. 練習用のコピー（ステージング）」で同じことを練習してください。**
+（はじめて導入する法人は、この節は要りません。記録がまだないので、「3-2. 初期設定」のなかで v6への更新も済みます。）
 すべて、アプリを公開しているアカウント（アプリの持ち主）で行います。職員が少ない時間（夕方以降など）がおすすめです。
 
 1. **ファイルを貼り付ける**：配布されたファイルを、すべて同じ版にそろえて Apps Script に貼り付けます（`appsscript.json` も。上の「3-1」の4）。
@@ -514,8 +515,8 @@ hoiku-ai/
    ├─ gas-mock-drive.js    … ドライブ・ドキュメント・Blob・Utilities の「きびしい」モック（本物にないメソッドはエラー。共有・OCR・ゴミ箱も再現）
    ├─ gas-api.json         … 本物の Apps Script にあるメソッドの一覧（@types/google-apps-script から作成）
    ├─ tools/gas-whitelist.js … gas-api.json を作り直す道具
-   ├─ tools/static-checks.js … 静的な確かめ（書き方・部品の目印と版・記録を読む場所など。npm test のはじめに動く）
-   ├─ tools/bump-version.js  … アプリの版（APP_VERSION と部品の最後の行）をそろえて上げる
+   ├─ tools/static-checks.js … 静的な確かめ（書き方・部品と .gs の版・記録を読む場所・.gs を読みこむ順番など。npm test のはじめに動く）
+   ├─ tools/bump-version.js  … アプリの版（APP_VERSION と、部品・.gs の最後の行）をそろえて上げる
    ├─ fake-ai.js           … OpenAI・Gemini の「きびしい」偽物（モデルごとに受け付けない指定は 400、一覧・Files API・失敗の再現、要確認の印つきの下書き）
    ├─ seed.js              … 架空の法人・園（3つ）・職員・記録（R1〜R8）
    ├─ server.js            … モックの上で実際の画面を動かすサーバー（/__frame・/__clock・/__state はテスト用）
@@ -547,20 +548,23 @@ npm run dev
 
 モックは、本物の Apps Script にないメソッド（例：`Paragraph.setForegroundColor`）を呼ぶとその場でエラーにします。Apps Script の型定義が新しくなったら、作業用のフォルダで `npm install @types/google-apps-script` してから `node dev/tools/gas-whitelist.js <そのフォルダ>/node_modules/@types/google-apps-script` で一覧を作り直します。
 
-画面からサーバーへの呼び出しは、すべて `api(action, payload)` を通り、ここで利用者の確認・権限・エラーの形をそろえています。返事は `{ ok: true, data, v }` か `{ ok: false, error, code, detail, v }` です（`v` はサーバーの版 `APP_VERSION`、`detail` は画面が続きの案内に使う情報）。新しい機能は `Code.gs` の `Handlers_()` に、中身のファイルを呼ぶ短い関数として追加します。新しい `.gs` ファイルを作ったら、`Code.gs` の `GS_FILES`（ファイルが欠けていないかの点検）とこの一覧にも足します。
+画面からサーバーへの呼び出しは、すべて `api(action, payload)` を通り、ここで利用者の確認・権限・エラーの形をそろえています。返事は `{ ok: true, data, v }` か `{ ok: false, error, code, detail, v }` です（`v` はサーバーの版 `APP_VERSION`、`detail` は画面が続きの案内に使う情報）。新しい機能は `Code.gs` の `Handlers_()` に、中身のファイルを呼ぶ短い関数として追加します。新しい `.gs` ファイルを作ったら、`Code.gs` の `GS_FILES`（ファイルが欠けていないか・前の版のままでないかの点検）とこの一覧にも足し、ファイルの最後の行に版の行（例：`var GS_V_Records = '6.0.0';`）を書きます。開いたときに、版の行がない・版がそろっていない `.gs` を名指しします（いちばん多くのファイルがそろっている版とくらべるので、`Config.gs` だけが古いときは `Config.gs` だけを名指しします）。
 
 **更新中の関門と、データの更新の手順**（spec 1.6・2.7）：
 - スクリプト プロパティ `MAINTENANCE` があるあいだ、`api()` は `Code.gs` の `MAINTENANCE_OPEN` にない操作を `MAINTENANCE`（`detail: { done, total }`）で断ります。読むだけの操作を `Handlers_()` に足したら、`MAINTENANCE_OPEN` にも足します（`dev/tests/ops.test.js` が、すべての操作を1つずつ確かめます）。
 - データの形を変える手順は `Setup.v6Steps()` に足します。表を1行ずつ進める手順は `Setup.rowStep(key, 表, ラベル, fn)` で作り、`fn(行, tx)` は「その行に書く patch」を返します（`tx.body()` / `tx.saveBody(patch)` で記録の内容、`tx.banner(key)` で管理者へのお知らせ）。ロックの中で呼ばれ、今の値と同じ patch は書かないので、何回動かしても同じ結果になります。記録は `Approval.migrate`（WS-A）→ `RecordSave.backfill`（最後に `schemaV = 6`）の順、職員は `Access.migrate`（WS-B）。元に戻す手順は `Setup.unmigrateSteps()`（`Approval.unmigrate`）。
 - `Setup.runMaintenance(steps, { job, label })` が、3秒までのロックで少しずつ進め、`MIGRATED_V6` に進み具合を残し、続きを1分後の1回だけのトリガー（`migrateStep`）で動かします。`Setup.BATCH_ROWS`・`BATCH_MS`・`RUN_MS` はテストで小さくできます。
-- エディタ・メニュー・トリガーから動かす関数は、Apps Script が「`_`」で終わる名前を一覧に出さないため、`authorize`・`selfTest`・`migrateStep` の名前でも置いています（中身は `authorize_`・`selfTest_`・`migrateStep_`。Webアプリの画面から呼ばれても、持ち主・管理者でなければ断ります）。
+- エディタ・メニュー・トリガーから動かす関数は、Apps Script が「`_`」で終わる名前を一覧に出さないため、`authorize`・`selfTest`・`migrateStep` の名前でも置いています（中身は `authorize_`・`selfTest_`・`migrateStep_`）。Webアプリの画面から呼ばれても断るように、どの入口も `guardOwner_(e)` を通ります：動かしている人が分かるときは持ち主か「管理者」だけ、分からない（空の）ときは、このスクリプトのトリガーから動いたとき（イベントの `triggerUid` が今あるトリガーのもの）だけ通します。
+- 記録がまだない法人（新しく始める法人）は、初期設定（`setup`）のなかで v6への更新も済みます（`MIGRATED_V6` が「終わった」になる）。新しく作る記録は、はじめから `schemaV = 6` です（`RecordSave.insertNew`）。`schemaV` が 6 でない行だけが「更新中」の行です（確認印は `final:false`）。
 - 動作の点検に項目を足すときは、各ファイルの `selfCheck()` が `[{ key, label, ok, warn, detail }]` を返します（`ok: false` はだめ、`warn: true` は注意）。
 
-Apps Script はファイルを並び順に読み込みます（貼り付け直すと順番が変わることもあります）。そのため、ほかのファイルの変数や関数は、ファイルの一番外側では使わず、関数の中（呼ばれたとき）でだけ参照します。
+Apps Script はファイルを並び順に読み込みます（貼り付け直すと順番が変わることもあります）。そのため、ほかのファイルの変数や関数は、ファイルの一番外側では使わず、関数の中（呼ばれたとき）でだけ参照します。`npm test` の静的な確かめが、どの `.gs` も1つだけで読みこめるか（Apps Script のサービスはまねたものを置く）・同じ名前を2つ以上のファイルで作っていないか・すべてをふつうの順番でも逆の順番でも読みこめるかを確かめます。
+
+速さの決まり（spec 1.6）：記録2万件・変更履歴6万行で、一覧・ホームの件数・確認待ちは記録を1回だけ読み、記録の内容・変更履歴は読みません。1件を開くときは行だけを読み、保存のロックの中ではシートをまるごと読みません（書式・クラスはロックの前に `RecordSave.warm()` で読んでおきます）。`dev/tests/ops.test.js` が読み書きの数を数えるので、一覧・件数・保存を直したら、このテストが通ることを確かめます。
 
 画面の部品（`js_*.html`）も同じで、ほかのファイルの部品は使うときに探します。書類の画面は4つのファイルに分かれていて、骨組みの `js_editor.html` は `Editor.hooks`（`head`・`actions`・`gate` … js_review、`input` … js_input、`send` … js_savepath、`init` … 描いたあとの各ファイルの準備）を通して、ほかのファイルを呼びます。設定の画面（`SettingsCards`）と職員の画面（`UserFormFields`）は、流れごとの関数が返すカード・項目を並べて組み立てます。
 
-各部品の最後の行には、目印とファイルの版が1行で入っています（例：`(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_core = '6.0.0';`）。新しい部品を作ったら、`Util.gs` の `APP_PARTS`・`index.html` の読み込み（`js_core` のあと、起動の呼び出しの前）・この一覧に足します。版を上げるときは、`Config.gs` の `APP_VERSION` とすべての部品の最後の行をそろえます（ちがうと、開いたときに管理者へ「同じ版にそろえて」と知らせます）。
+各部品の最後の行には、目印とファイルの版が1行で入っています（例：`(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_core = '6.0.0';`）。新しい部品を作ったら、`Util.gs` の `APP_PARTS`・`index.html` の読み込み（`js_core` のあと、起動の呼び出しの前）・この一覧に足します。版を上げるときは、`Config.gs` の `APP_VERSION` とすべての部品・`.gs` の最後の行をそろえます（`node dev/tools/bump-version.js 6.0.1`。ちがうと、開いたときに管理者へ「同じ版にそろえて」と知らせます）。
 
 ---
 
@@ -571,17 +575,27 @@ v6 の新しい機能は、5つの流れ（WS-A〜E）に分けて作ってい�
 ### 11-A. 確認（承認）のしくみ（WS-A）
 （WS-A が書きます：確認の流れ・自分の書類は確認できない・版にしばった確認と確認コード・確認済みを直すとき・要確認の印・メールのお知らせ）
 
+F0 からの申し送り：v6 で管理者は（確認できる園の指名がなければ）確認しなくなりましたが、提出中・確認済みの書類を管理者が直したときは、今までどおり状態はそのままです（`RecordLife.keepsStatusOnEdit`。保育者と、指名のない本部が直すと「下書き」に戻ります）。spec 1.1 の表（確認済みは `REOPEN_REQUIRED`、提出中は状態のまま版だけ上がる）に置きかえるときに、ここと画面の確かめ（`js_review.html` の `gate`）を一緒に直します。
+
 ### 11-B. 見られる範囲・ドライブの共有・職員（WS-B）
 （WS-B が書きます：担当クラスと見られる範囲・前のクラス・本部の書類・異動と退職・ドライブの共有の期限と点検・毎晩の自動処理・試行のようす）
 
 ### 11-C. AI に送るもの・音声（WS-C）
 （WS-C が書きます：写真・PDF・録音を AI に送るかを選ぶ・名前の置き換えの範囲・AI利用記録に残るもの）
 
+F0 からの申し送り：`Ai.chat(messages, { feature, send })` は送った文を `sent` に入れて返し、`Ai.trusted(text)`・`Mask.build(facilityIds, opts)`・`Mask.stoplist(facilityIds)` は入れ物だけです（今までどおりの動き）。AI の下書きでは、振り返りで書く項目・列（評価・反省、週案の「実際・変更」、行事の「当日の変更」）に「入力に情報がなければ空欄」と書き方を付けています。記録の段階（計画／振り返り）に合わせて項目を外すのは WS-C です。
+
 ### 11-D. 画面の行き来・保育者の流れ（WS-D）
 （WS-D が書きます：書類をつくる入口・書きかけを端末に残す・引き継ぎ・時計と新しい版の知らせ・更新中の知らせ・こまったこと・ほしいこと）
 
 ### 11-E. 書類の種類・印刷（WS-E）
 （WS-E が書きます：書類の種類ごとの確かめ・同じ日の書類が2つできたとき・今の用紙に合わせた印刷）
+
+F0 からの申し送り：
+- 保存済みの週案の書式にも「実際・変更」の列が加わるので、週案の印刷（表の枠・一覧の印刷）にその列が出ます。試行の園の用紙に合わせる（列の枠・倍率・試し刷り）ときに確かめてください。
+- 書式の `print.scale`（0.95〜1.05、ないときは 1）は保存されます（`Templates.normalizePrint`）。印刷で使うのは WS-E です。
+- 「その他の書類」の標準書式に「件名」（必須）が加わったので、前からある「その他の書類」は、開くと件名が足りない項目として出ます（spec 2.5 のとおり）。
+- `ERROR_TEXT.TOO_LONG` の `{field}`・`{chars}` は、`RecordSave.sizeCheck` で埋めます（いまの保存は、前の版の `Db` のエラーの文のままです）。
 
 ### 11-F. 実際の端末・本物のアカウントでの確かめ（WS-E がまとめます）
 （WS-E が書きます：マイク・カメラ・iOS の印刷・用紙・メール・ドライブの期限つき共有・2つのブラウザで同時に保存 などの確かめの表と結果を書く欄。spec 5.8）

@@ -5,7 +5,7 @@
  * テストの道具（時計・ロック・読み書きの数・途中で止まる保存・メール・トリガー・キャッシュ・どこから動かしたか・写して戻す・たくさんの記録）と、
  * 運用（spec 1.6・2.7）：更新中の関門（MAINTENANCE）・v6への更新（migrateV6 → もう一度 → unmigrateV6 → もう一度）・
  * 区切り（ロック3秒まで・区切りのあいだの保存・途中の確認済み）・動作の点検（selfTest_・authorize_）。
- * 速さのテスト（seedBulk(20000, 60000) で読む数を数える）は、各流れが一覧・件数・保存を直すときに足します。
+ * 速さの決まり（seedBulk(20000, 60000) で読み書きの数を数える）。各流れは、一覧・件数・保存を直したら、このテストが通ることを確かめます。
  *
  * このファイルは、お試しデータを入れた直後の状態から始まります。
  */
@@ -44,6 +44,10 @@ module.exports = function (t) {
       add('RecordFind.gs', 'var RecordFind', "function peek_(id) { var a = x?.y; var b = a ?? 1; return Db.get('records', id); }\nvar RecordFind");
       add('js_savepath.html', '<script>\n', "<script>\nconst q1 = /(?<=a)b/; try { q1.test('x'); } catch { }\nclass Box { size = 1; }\nconst tag = '<?';\n");
       add('Export.gs', 'var Exporter', "function share_(f, e) { return Exporter.share(f, e); }\nvar Exporter");
+      // 読みこむ順番：関数の外でほかのファイルの名前を使う・同じ名前を2つのファイルで作る・版の行がない
+      add('Jobs.gs', 'var Jobs = {', "var JOBS_ROUTE = Approval.route('diary');\nvar Jobs = {");
+      add('Shares.gs', 'var Shares = {', "function guardOwner_() {}\nvar Shares = {");
+      add('Notify.gs', "var GS_V_Notify = '" + g.context.APP_VERSION + "';", '');
       const r = checks.run({ src: dir, readme: README });
       const has = (re) => assert(r.problems.some(p => re.test(p)), re + ' が見つからない:\n' + r.problems.join('\n'));
       has(/^RecordFind\.gs:\d+ 「\?\.」/);
@@ -54,19 +58,25 @@ module.exports = function (t) {
       has(/^js_savepath\.html:\d+ 「<」のすぐあとに「\?」/);
       has(/記録（records・bodies）の行を読む場所：決まった場所の外です → RecordFind\.gs:peek_/);
       has(/Exporter\.share.*決まった場所の外です → Export\.gs:share_/);
+      has(/^Jobs\.gs:\d+ 関数の外で、ほかのファイルの名前「Approval」を使っています/);
+      has(/^Jobs\.gs:\d+ すべての \.gs を逆の順番で読みこむと/);
+      has(/^同じ名前「guardOwner_」を、2つ以上のファイル（Setup\.gs・Shares\.gs）で作っています/);
+      has(/^Notify\.gs: 最後の行が、このファイルの版の行ではありません/);
       // コメント・文字列の中は数えない
       assert(!r.problems.some(p => /^(Code|Ai)\.gs/.test(p)), r.problems.join('\n'));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
-  test('版を上げる道具：APP_VERSION と、すべての部品の最後の行の版がそろう。1つだけちがうと見つかる', () => {
+  test('版を上げる道具：APP_VERSION と、すべての部品・.gs の最後の行の版がそろう。1つだけちがうと見つかる', () => {
     const dir = copySrc();
     try {
       const r = bump('6.0.1', { src: dir });
       assert.strictEqual(r.from, g.context.APP_VERSION);
       const parts = g.context.APP_PARTS.filter(p => p.mark).map(p => p.name + '.html');
-      assert.deepStrictEqual(r.files.slice().sort(), ['Config.gs'].concat(parts).sort());
+      const gs = fs.readdirSync(SRC).filter(f => /\.gs$/.test(f));
+      assert.deepStrictEqual(r.files.slice().sort(), [...parts, ...gs].sort());
       assert(/var APP_VERSION = '6\.0\.1';/.test(fs.readFileSync(path.join(dir, 'Config.gs'), 'utf8')));
+      assert(/\nvar GS_V_Records = '6\.0\.1';\n$/.test(fs.readFileSync(path.join(dir, 'Records.gs'), 'utf8')));
       const ok = checks.run({ src: dir, readme: README });
       assert(ok.ok, ok.problems.join('\n'));
       // 1つの部品だけ前の版のまま
@@ -74,7 +84,15 @@ module.exports = function (t) {
       fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(".js_review = '6.0.1';", ".js_review = '6.0.0';"));
       const ng = checks.run({ src: dir, readme: README });
       assert(ng.problems.length === 1 && /^js_review\.html: 最後の <\/script> の前の行が、目印と版（6\.0\.1）/.test(ng.problems[0]), ng.problems.join('\n'));
+      // 1つの .gs だけ前の版のまま
+      const q = path.join(dir, 'RecordFind.gs');
+      fs.writeFileSync(q, fs.readFileSync(q, 'utf8').replace("GS_V_RecordFind = '6.0.1';", "GS_V_RecordFind = '6.0.0';"));
+      const ng2 = checks.run({ src: dir, readme: README });
+      assert(ng2.problems.length === 2 && ng2.problems.some(x => /^RecordFind\.gs: 最後の行が、このファイルの版の行ではありません/.test(x)), ng2.problems.join('\n'));
       assert.throws(() => bump('v7', { src: dir }), /6\.0\.1 のように/);
+      // 版の行がない .gs があると、版を上げない
+      fs.writeFileSync(q, fs.readFileSync(q, 'utf8').replace("var GS_V_RecordFind = '6.0.0';", ''));
+      assert.throws(() => bump('6.0.2', { src: dir }), /RecordFind\.gs の版の行/);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -205,6 +223,51 @@ module.exports = function (t) {
 
   /* ===== 運用（spec 6.4.11） ===== */
 
+  test('速さの決まり（spec 1.6）：記録2万件・変更履歴6万行。一覧・件数・確認待ちは記録を1回だけ読み、変更履歴は読まない。開く・保存は行だけ', () => {
+    seedBulk(20000, 60000);
+    const C = g.context;
+    const big = ['記録', '記録の内容', '変更履歴'];
+    const isBig = (sheet) => big.some(b => sheet === b || sheet.indexOf(b + '_') === 0);
+    const run = (who, action, payload) => { g.as(who); C.Db.reset(); g.resetIo(); return g.api(action, payload); };
+    // 一覧・ホームの件数・確認待ち：記録を読むのは1回まで。記録の内容・変更履歴は読まない
+    [
+      [USERS.staff, 'records.list', { limit: 50 }], [USERS.leader, 'records.list', { limit: 50, status: 'submitted' }],
+      [USERS.director, 'records.list', { limit: 50, from: '2020-01-01' }], [USERS.hq, 'records.list', { limit: 50 }],
+      [USERS.staff, 'home.counts', {}], [USERS.leader, 'home.counts', {}], [USERS.director, 'home.counts', {}],
+      [USERS.leader, 'records.review', {}], [USERS.director, 'records.review', {}]
+    ].forEach(([who, action, payload]) => {
+      const res = run(who, action, payload);
+      const rec = g.io('記録'), label = action + '（' + who + '）';
+      assert(rec.fullReads <= 1 && rec.fullReads + rec.rowReads >= 1, label + ' の記録の読み方: ' + JSON.stringify(rec));
+      assert.strictEqual(g.io('記録の内容').reads, 0, label + ' が記録の内容を読んだ');
+      assert.strictEqual(g.io('変更履歴').reads, 0, label + ' が変更履歴を読んだ');
+      if (action === 'records.list') assert(res.total > 1000, label + ' の件数: ' + res.total);
+    });
+    // 1件を開く：記録の行は2回まで、記録の内容は1行だけ。まるごとは読まない
+    run(USERS.leader, 'records.get', { id: 'RB-000001' });
+    const getRec = g.io('記録'), getBody = g.io('記録の内容');
+    assert(getRec.fullReads === 0 && getRec.rowReads <= 2, '開く（記録）: ' + JSON.stringify(getRec));
+    assert(getBody.fullReads === 0 && getBody.rowReads === 1, '開く（記録の内容）: ' + JSON.stringify(getBody));
+    assert.strictEqual(g.io('変更履歴').reads, 0);
+    // 今ある記録の保存（直す）：ロックの中でシートをまるごと読まない・行を書くのは6行まで・ロックは1.5秒まで
+    const cur = run(USERS.staff, 'records.get', { id: 'RB-000001' });
+    run(USERS.staff, 'records.save', { id: cur.id, docType: cur.docType, baseVersion: cur.version, content: Object.assign({}, cur.content, { children: '2万件のなかで直した' }) });
+    const locks = g.state.lockLog.filter(l => !l.busy);
+    assert(locks.length >= 1, 'ロックを取っていない');
+    locks.forEach(l => {
+      const full = l.reads.filter(r => r.kind === 'full');
+      assert.deepStrictEqual(full.map(r => r.sheet), [], 'ロックの中でシートをまるごと読んだ');
+      assert(l.heldMs <= 1500, 'ロックを ' + l.heldMs + ' ミリ秒持っていた');
+    });
+    assert(g.io().rowWrites <= 6, '保存で書いた行: ' + g.io().rowWrites);
+    assert(locks.some(l => l.reads.some(r => isBig(r.sheet))), 'ロックの中で記録を読み直していない');
+    // 新しく作る保存も、ロックの中でシートをまるごと読まない
+    run(USERS.staff, 'records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-11-14' }) });
+    g.state.lockLog.filter(l => !l.busy).forEach(l => assert.deepStrictEqual(l.reads.filter(r => r.kind === 'full').map(r => r.sheet), [], '作る保存のロックの中でまるごと読んだ'));
+    assert(g.io().rowWrites <= 6, '作る保存で書いた行: ' + g.io().rowWrites);
+    t.fresh();
+  });
+
   test('更新中の関門：MAINTENANCE のあいだ、書く操作は MAINTENANCE（進み具合つき）で断り、読む操作は使える', () => {
     const C = g.context;
     const names = Object.keys(C.Handlers_());
@@ -249,7 +312,7 @@ module.exports = function (t) {
     t.fresh();
   });
 
-  /** 前の版（v5）のデータを入れた、新しいモック。over(sheets) でデータを変えられる。鍵と持ち主は、前の版にはまだない */
+  /** 前の版（v5）のデータを入れた、新しいモック。over(sheets) でデータを変えられる。鍵と持ち主・更新の進み具合は、前の版にはまだない */
   function v5Gas(over) {
     const sheets = JSON.parse(JSON.stringify(require('../fixtures/v5-snapshot.json').sheets));
     if (over) over(sheets);
@@ -259,7 +322,8 @@ module.exports = function (t) {
     console.log = () => {};
     try { h.call('setup'); } finally { console.log = quiet; }
     t.loadSheets(h, sheets);
-    ['INTEGRITY_KEY', 'OWNER_EMAIL'].forEach(k => { delete h.state.props[k]; });
+    ['INTEGRITY_KEY', 'OWNER_EMAIL', 'MIGRATED_V6', 'V6_BANNERS'].forEach(k => { delete h.state.props[k]; });
+    h.context.Setup.dropTriggers();
     return h;
   }
   /** シートの行を、見出し → 値 の形で */
@@ -342,11 +406,14 @@ module.exports = function (t) {
     // 更新のあとは書ける
     h.as('sensei@example-hoiku.jp');
     const added = h.api('records.save', { docType: 'diary', facilityId: 'F-v5-sakura', classId: 'K-v5-usagi', content: fullDiary({ date: '2026-10-20' }) });
+    C.Db.reset();
+    assert.strictEqual(C.Db.get('records', added.id).schemaV, 6, '新しく作った記録が v6 の行になっていない');
+    assert.strictEqual(C.Db.get('records', added.id).slotKey, '', '書類の枠は、まだ保存のときには書かない（WS-E）');
 
     // もう一度：何も変わらない（鍵も同じ）
     const dump = () => ['記録', '記録の内容', '設定', '職員'].map(n => JSON.stringify(h.db().getSheetByName(n).data)).join('\n');
     C.Setup.RUN_MS = 4 * 60 * 1000;
-    // 更新のあとに保存した記録は、まだ v6 の列がない（保存のときに書くのは各流れ。もう一度動かすと埋まる）
+    // 更新のあとに作った記録は、はじめから schemaV=6（書類の枠などを保存のときに書くのは WS-E。もう一度動かすと埋まる）
     const snapKey = h.state.props.INTEGRITY_KEY;
     const r2 = asMenu(h, () => C.Setup.migrateV6());
     assert.strictEqual(r2.state, 'done');
@@ -474,6 +541,56 @@ module.exports = function (t) {
     assert.strictEqual(C.Db.get('bodies', 'R-v5-draft').bodyVersion, 2, '区切りのあいだの保存のあとの版で埋める');
   });
 
+  test('新しく作った記録は v6 の行（schemaV=6）：確認すれば確認印は final:true（v6への更新の前も後も）。記録のない法人は初期設定で更新が済む', () => {
+    const quiet = console.log;
+    console.log = () => {};
+    // 新しく初期設定をした法人（記録がない）：初期設定のなかで v6への更新も終わる（「更新中」の印が残らない）
+    const fresh = createGas({ owner: USERS.admin });
+    fresh.as(USERS.admin);
+    try { fresh.call('setup'); } finally { console.log = quiet; }
+    assert(fresh.context.Setup.migrated(), '新しく始めた法人が、更新の済んでいない扱いのまま');
+    assert(!fresh.state.props.MAINTENANCE && fresh.state.triggers.length === 0, '初期設定のあとに更新中・トリガーが残っている');
+    assert(g.context.Setup.migrated(), 'お試しデータの法人（初期設定のあとに記録を入れた）');
+    // お試しデータの法人：作って・提出して・確認すると final:true
+    const C0 = g.context;
+    g.as(USERS.staff);
+    const mine = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-13' }) });
+    g.as(USERS.leader);
+    g.api('records.status', { id: mine.id, action: 'approve' });
+    C0.Db.reset();
+    const st0 = C0.Approval.stamps(C0.Db.get('records', mine.id));
+    assert.strictEqual(st0.final, true, JSON.stringify(st0));
+    assert.strictEqual(st0.note, '');
+
+    // 前の版（v5）のデータ：更新の前に作って確認したものも、更新の後に作って確認したものも final:true
+    const h = v5Gas();
+    const C = h.context;
+    const approveNew = (date) => {
+      h.as('sensei@example-hoiku.jp');
+      const r = h.api('records.save', { docType: 'diary', facilityId: 'F-v5-sakura', classId: 'K-v5-usagi', submit: true, content: fullDiary({ date }) });
+      h.as('shunin@example-hoiku.jp');
+      h.api('records.status', { id: r.id, action: 'approve' });
+      C.Db.reset();
+      return C.Db.get('records', r.id);
+    };
+    assert(!C.Setup.migrated());
+    const before = approveNew('2026-10-22');
+    assert.strictEqual(before.status, 'approved');
+    assert.strictEqual(before.schemaV, 6);
+    const sb = C.Approval.stamps(before);
+    assert.strictEqual(sb.final, true, '更新の前に v6 で作った書類が「更新中」に見える: ' + JSON.stringify(sb));
+    assert.strictEqual(sb.note, '');
+    // 前の版の確認済み（まだ更新していない行）は、前の決まりの印で final:false
+    assert.strictEqual(C.Approval.stamps(C.Db.get('records', 'R-v5-legacy')).final, false);
+    assert.strictEqual(asMenu(h, () => C.Setup.migrateV6()).state, 'done');
+    const after = approveNew('2026-10-23');
+    assert.strictEqual(C.Approval.stamps(after).final, true);
+    C.Db.reset();
+    assert.strictEqual(C.Approval.stamps(C.Db.get('records', before.id)).final, true);
+    assert.strictEqual(C.Approval.stamps(C.Db.get('records', 'R-v5-legacy')).final, true, '更新のあとは前の版の確認済みも final:true');
+    t.fresh();
+  });
+
   test('v6への更新：エラーが続くと止めてアプリを使えるようにし、メニューからまた始めると止まったところから続ける', () => {
     const h = v5Gas();
     const C = h.context;
@@ -510,6 +627,7 @@ module.exports = function (t) {
     try { selfTestChecks(C); } finally { console.log = quiet; }
     t.fresh();
   });
+  /** console.log を止めた中で呼ぶ（selfTest がメニュー用の文を出すため） */
   function selfTestChecks(C) {
     const r = g.call('selfTest_');
     assert(r.ok, C.SelfTest.text(r));
@@ -550,10 +668,32 @@ module.exports = function (t) {
     assert(a.ok, a.text);
     assert(a.items.some(x => /トリガー/.test(x)) && a.items.some(x => /メール/.test(x)) && a.items.some(x => /ドライブ/.test(x)));
     // エディタ・メニューの名前（selfTest・authorize・migrateStep）は、Webアプリの画面から職員が呼ぶと断る
+    const entries = ['setup', 'setupSampleData', 'menuSetApiKey', 'selfTest', 'authorize', 'migrateStep', 'menuMigrateV6', 'menuUnmigrateV6'];
     g.as(USERS.staff);
-    ['selfTest', 'authorize', 'migrateStep', 'menuMigrateV6', 'menuUnmigrateV6'].forEach(fn => {
+    entries.forEach(fn => {
       assert.throws(() => g.call(fn), /スクリプトの持ち主/, fn + ' を職員が呼べた');
     });
+    // 止めた管理者も断る（利用中の管理者は通る）
+    C.Db.insert('users', { email: 'kanri2@example-hoiku.jp', name: '管理 五郎', facilityId: '', role: '管理者', status: '停止', deleted: false });
+    g.as('kanri2@example-hoiku.jp');
+    assert.throws(() => g.call('selfTest'), /スクリプトの持ち主/, '止めた管理者が点検を動かせた');
+    C.Db.update('users', 'kanri2@example-hoiku.jp', { status: '利用中' });
+    assert(g.call('selfTest').items.length > 0, '利用中の管理者が点検を動かせない');
+    // 画面から呼ばれて、開いている人が分からない（空）ときも断る。トリガーのふりをしても、今あるトリガーの ID でなければ断る
+    g.as('');
+    entries.forEach(fn => {
+      assert.throws(() => g.call(fn), /スクリプトの持ち主/, fn + ' を、だれか分からない人が呼べた');
+    });
+    assert.throws(() => g.call('migrateStep', { triggerUid: 'trig_1', authMode: 'FULL' }), /スクリプトの持ち主/, 'トリガーのふりで更新を進められた');
+    // 本物のトリガー（持ち主が作ったもの）から動いたときは通る
+    C.ScriptApp.newTrigger('migrateStep').timeBased().after(60 * 1000).create();
+    g.state.now = g.now() + 61 * 1000;
+    try {
+      const res = g.runTriggers({ handler: 'migrateStep' });
+      assert.deepStrictEqual(res.map(x => x.ok), [true], JSON.stringify(res));
+    } finally { g.state.now = null; }
+    assert.deepStrictEqual(g.state.triggers.filter(x => x.handler === 'migrateStep'), [], '更新が終わっているのに、続きのトリガーが残っている');
+    g.as(USERS.admin);
   }
 
   test('マニフェスト：トリガーの権限（script.scriptapp）がある。メニューに更新・元に戻す・動作の点検', () => {

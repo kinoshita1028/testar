@@ -73,7 +73,8 @@ const Review = {
         if (!ok) return false;
       }
     }
-    if (E.rec && E.rec.status === 'approved' && !can('approve') && S.dirty) {
+    // 直すと「下書き」に戻る人だけに聞く（確認できる人と管理者は、今までどおり状態のまま。サーバーの RecordLife.keepsStatusOnEdit と同じ）
+    if (E.rec && E.rec.status === 'approved' && !can('approve') && user().role !== 'admin' && S.dirty) {
       const ok = await UI.confirm('確認済みの書類です', '内容を変えると「下書き」に戻り、もう一度提出が必要になります。保存しますか？', '保存する');
       if (!ok) return false;
     }

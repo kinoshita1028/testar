@@ -65,6 +65,15 @@ var RecordLife = (function () {
     return u && u.name ? u.name : email;
   }
 
+  /**
+   * 提出中・確認済みの書類の内容を直したとき、状態をそのままにする人か（そうでない人が直すと「下書き」に戻る）。
+   * 今までどおり、確認できる人（主任・園長・指名された本部）と管理者。v6 で管理者は確認しなくなったが、直したときの動きは変えない。
+   * WS-A fills this in（確認済みは REOPEN_REQUIRED、提出中は状態のまま版だけ上げる。spec 1.1 の表）
+   */
+  function keepsStatusOnEdit(ctx) {
+    return !!(ctx.can.approve || ctx.role === 'admin');
+  }
+
   /** 「12/05 14:30」の形 */
   function mdhm(at) {
     var s = U.str(at);
@@ -103,6 +112,7 @@ var RecordLife = (function () {
     if (!DOC_TYPES[p.docType]) throw new AppError('書類の種類が正しくありません。');
     var res;
     if (p.id) {
+      RecordSave.warm();
       res = Db.withLock(function () { return writeContent(p, ctx); }, ['records', 'bodies']);
     } else {
       res = { id: RecordSave.insertNew(RecordSave.prepare(p, ctx, null), ctx) };
@@ -163,7 +173,7 @@ var RecordLife = (function () {
     meta.version = cur + 1;
     meta.contentBy = ctx.email;
     meta.contentAt = d.now;
-    if ((existing.status === 'approved' || STATUS_WAITING.indexOf(existing.status) >= 0) && !ctx.can.approve) {
+    if ((existing.status === 'approved' || STATUS_WAITING.indexOf(existing.status) >= 0) && !keepsStatusOnEdit(ctx)) {
       meta.status = 'draft';
       reopened = true;
     }
@@ -202,7 +212,7 @@ var RecordLife = (function () {
         summary: RecordSave.summaryOf(tpl.fields, content), facets: RecordSave.facetsOf(tpl.fields, content),
         updatedBy: ctx.email, updatedAt: now, contentBy: ctx.email, contentAt: now, version: cur + 1
       };
-      if ((orig.status === 'approved' || STATUS_WAITING.indexOf(orig.status) >= 0) && !ctx.can.approve) meta.status = 'draft';
+      if ((orig.status === 'approved' || STATUS_WAITING.indexOf(orig.status) >= 0) && !keepsStatusOnEdit(ctx)) meta.status = 'draft';
       var before = RecordSave.flatten(orig, oldContent);
       var after = RecordSave.flatten(Object.assign({}, orig, meta), content);
       var changed = History.diff(before, after);
@@ -384,3 +394,5 @@ var RecordLife = (function () {
     missingRequired: missingRequired
   };
 })();
+
+var GS_V_RecordLife = '6.0.0';

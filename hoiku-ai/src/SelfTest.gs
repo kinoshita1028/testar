@@ -160,3 +160,5 @@ var SelfTest = {
     }).join('\n');
   }
 };
+
+var GS_V_SelfTest = '6.0.0';

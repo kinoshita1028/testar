@@ -29,3 +29,5 @@ var RecordFind = (function () {
 
   return { find: find, mineCounts: mineCounts };
 })();
+
+var GS_V_RecordFind = '6.0.0';

@@ -93,3 +93,5 @@ var Shares = {
     return [];
   }
 };
+
+var GS_V_Shares = '6.0.0';

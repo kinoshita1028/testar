@@ -33,3 +33,5 @@ var Jobs = {
     return [];
   }
 };
+
+var GS_V_Jobs = '6.0.0';

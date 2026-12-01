@@ -130,3 +130,5 @@ var Approval = {
     return [];
   }
 };
+
+var GS_V_Approval = '6.0.0';

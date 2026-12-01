@@ -448,3 +448,5 @@ var Trial = {
     return U.notReady();
   }
 };
+
+var GS_V_Oversight = '6.0.0';

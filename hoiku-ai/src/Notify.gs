@@ -77,3 +77,5 @@ var Notify = (function () {
     send: function (kind, rec, to, subject, body, dedupeKey) { return send(to, subject, body); }
   };
 })();
+
+var GS_V_Notify = '6.0.0';

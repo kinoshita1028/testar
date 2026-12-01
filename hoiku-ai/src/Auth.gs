@@ -166,3 +166,5 @@ var Auth = (function () {
     activeFacilityIds: activeFacilityIds, reset: function () { memo = null; }
   };
 })();
+
+var GS_V_Auth = '6.0.0';

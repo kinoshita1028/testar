@@ -162,3 +162,5 @@ var Folders = (function () {
   }
   return { root: root, get: get };
 })();
+
+var GS_V_Log = '6.0.0';

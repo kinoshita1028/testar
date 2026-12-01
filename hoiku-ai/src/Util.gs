@@ -375,3 +375,5 @@ var Parts = (function () {
 function include_(name) {
   return Parts.read(name);
 }
+
+var GS_V_Util = '6.0.0';

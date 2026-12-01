@@ -35,11 +35,20 @@ var Generate = (function () {
     return Math.max(10, Math.floor(perLine * lines * 0.85));
   }
 
+  /**
+   * 「振り返りで書く項目・列」（stage: 'review'）の書き方。計画の段階で、実際にあったことを作らないように（spec 1.1-11）。
+   * 段階（計画／振り返り）に合わせて項目を外すのは WS-C（記録の stage を見る）。F0 は、入力にないときは空欄にするよう伝えるだけ
+   * （前の版と同じく、週の終わりに入力があれば評価・反省も下書きできる）
+   */
+  var REVIEW_HINT = '振り返りで書く（実際にあったこと）。入力に情報がなければ空欄';
+
   function describeFields(tpl) {
     return tpl.fields.map(function (f) {
       var s = '- key: "' + f.key + '" ／ 名前: ' + f.label;
       if (f.type === 'table') {
-        s += ' ／ 形式: 表（配列）。各行は {' + (f.rows ? '"row": 行の見出し, ' : '') + f.columns.map(function (c) { return '"' + c.key + '": ' + c.label; }).join(', ') + '}';
+        s += ' ／ 形式: 表（配列）。各行は {' + (f.rows ? '"row": 行の見出し, ' : '') + f.columns.map(function (c) {
+          return '"' + c.key + '": ' + c.label + (c.stage === 'review' ? '（' + REVIEW_HINT + '）' : '');
+        }).join(', ') + '}';
         if (f.rows) s += ' ／ 行は「' + f.rows.join('・') + '」の順で ' + f.rows.length + '行';
       } else if (f.type === 'select') {
         s += ' ／ 形式: 次のどれか1つ（' + f.options.join('、') + '）';
@@ -57,6 +66,7 @@ var Generate = (function () {
       var cap = capacity(tpl, f.key);
       if (cap) s += ' ／ 目安: ' + cap + '字以内（印刷枠に入る量）';
       if (f.required) s += ' ／ 必須';
+      if (f.stage === 'review') s += ' ／ ' + REVIEW_HINT;
       if (f.hint) s += ' ／ 補足: ' + f.hint;
       if (f.aiHint) s += ' ／ 書き方: ' + f.aiHint;
       return s;
@@ -253,7 +263,7 @@ var Generate = (function () {
 
   /** 録音した音声を文字にする */
   function transcribe(p, ctx) {
-    if (!Settings.bool('useAudioAI')) throw new AppError('録音の文字起こしは、法人の設定で使えないようになっています。キーボードのマイクボタンをお使いください。', 'AUDIO_OFF');
+    if (!Settings.bool('useAudioAI')) throw new AppError(ERROR_TEXT.AUDIO_OFF, 'AUDIO_OFF');
     // ブラウザの録音は 'data:audio/webm;codecs=opus;base64,…' のように付け足しがつくので、それも読めるようにする
     var d = U.dataUrl(p.dataUrl);
     if (!d || !d.data) throw new AppError('音声を読み取れませんでした。もう一度録音してください。');
@@ -342,3 +352,5 @@ var Files = {
     }
   }
 };
+
+var GS_V_Generate = '6.0.0';

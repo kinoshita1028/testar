@@ -6,6 +6,9 @@
  * 部品の最後の行は、目印と版が1行に入っています：
  *   (window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_core = '6.0.0';
  * 版がアプリとちがう部品があると、開いたときに管理者へ「同じ版にそろえて」と知らせます（Parts の確かめ）。
+ * サーバーのファイル（.gs）の最後の行は、そのファイルの版です：
+ *   var GS_V_Records = '6.0.0';
+ * 版がそろっていない .gs があると、開く前に画面でそのファイルを名指しします（Code.gs の GS_FILES・missingGsFiles_）。
  */
 'use strict';
 const fs = require('fs');
@@ -41,6 +44,17 @@ function bump(version, opts) {
     const out = text.replace(re, (all, mark, nl) => { n++; return mark + ' (window.HOIKU_PV = window.HOIKU_PV || {}).' + name + " = '" + version + "';" + nl; });
     if (n !== 1) throw new Error(name + '.html の最後の行の目印が ' + n + ' 個あります（1つにしてから版を上げてください）');
     if (out !== text) { fs.writeFileSync(p, out); changed.push(name + '.html'); }
+  });
+  // サーバーのファイル（.gs）の版の行
+  fs.readdirSync(src).filter(f => /\.gs$/.test(f)).sort().forEach(f => {
+    const name = f.replace(/\.gs$/, '');
+    const p = file(f);
+    const text = fs.readFileSync(p, 'utf8');
+    const re = new RegExp("^var GS_V_" + name + " = '[^']*';", 'gm');
+    let n = 0;
+    const out = text.replace(re, () => { n++; return "var GS_V_" + name + " = '" + version + "';"; });
+    if (n !== 1) throw new Error(f + ' の版の行（var GS_V_' + name + " = '…';）が " + n + ' 個あります（最後の行に1つだけにしてから版を上げてください）');
+    if (out !== text) { fs.writeFileSync(p, out); if (changed.indexOf(f) < 0) changed.push(f); }
   });
   return { from: cur[1], to: String(version), files: changed };
 }

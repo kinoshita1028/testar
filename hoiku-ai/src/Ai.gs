@@ -1,7 +1,7 @@
 /**
  * ほいくAI — AI（GPT・Gemini）との通信と、名前の置き換え
  *
- * ・Ai.chat(messages, { feature }) / Ai.transcribe(blob)：機能（下書き・相談など）ごとに、設定で選んだ会社とモデルで呼びます。
+ * ・Ai.chat(messages, { feature, send }) → { text, sent } / Ai.transcribe(blob, { send })：機能（下書き・相談など）ごとに、設定で選んだ会社とモデルで呼びます。
  *   messages は { role: 'system' | 'user' | 'assistant', content: 文字 または Ai.contentWithFiles() の部品 } の並び。
  * ・GPT は OpenAI の Chat Completions と音声の文字起こし、Gemini は Google の generateContent（REST）を使います。
  * ・APIキーはスクリプトのプロパティ（OPENAI_API_KEY / GEMINI_API_KEY）にだけ保存し、画面・シート・記録・エラーには出しません。
@@ -480,8 +480,12 @@ var Ai = (function () {
   /**
    * 文章の生成
    * opts: { feature: 'draft' | 'refine' | 'consult' | 'vision' | 'template' | 'import' | 'summary' | 'analyze' | 'test',
+   *         send: { mask, facilityIds, files?: 'consented', audio?: 'consented', unmasked?: 'roster' | 'connection-test' }（何を送るか。spec 1.3）,
    *         json: bool, maxTokens, model: '会社:モデル'（接続テスト用）, level: 0〜3（接続テスト用） }
-   * 返り値：{ text, model, provider, feature, tokens, fallbackFrom? }
+   * 返り値：{ text, model, provider, feature, tokens, fallbackFrom?, sent }
+   *   sent：AIの会社に送ったもの { text, files: [{ kind, mime, name }], maskOn, facilityIds }（利用記録に残す）
+   * WS-C fills this in：send がないときの AI_SEND_UNDECLARED・send.mask での置き換えと戻し・Ai.trusted の部分は置き換えない・ファイルの指紋。
+   * F0 は今までどおり（呼ぶ側が置き換えた文をそのまま送る）で、送った文を sent に入れるだけ
    */
   function chat(messages, opts) {
     opts = opts || {};
@@ -489,7 +493,33 @@ var Ai = (function () {
     var rt = Models.route(fk, opts.model);
     if (opts.level !== undefined) rt.level = opts.level;
     var o = { json: !!opts.json, maxTokens: opts.maxTokens || 0, media: fk === 'vision' || fk === 'template' || fk === 'import', model: opts.model, noFallback: opts.noFallback };
-    return withFallback(rt, o, function (r) { return once(r, messages, o); });
+    var res = withFallback(rt, o, function (r) { return once(r, messages, o); });
+    res.sent = sentOf(messages, opts.send);
+    return res;
+  }
+
+  /** AIの会社に送ったもの（文は messages の文字そのまま。ファイルは中身を入れず、種類と名前だけ） */
+  function sentOf(messages, send) {
+    var text = [], files = [];
+    (messages || []).forEach(function (m) {
+      partsOf(m && m.content).forEach(function (x) {
+        if (x && x.type === 'text') text.push(U.str(x.text));
+        else if (x) files.push({ kind: U.str(x.type), mime: U.str(x.mime), name: U.str(x.name) });
+      });
+    });
+    return {
+      text: text.join('\n\n'), files: files,
+      maskOn: !!(send && send.mask && send.mask.enabled),
+      facilityIds: send && send.facilityIds ? [].concat(send.facilityIds) : []
+    };
+  }
+
+  /**
+   * 名前の置き換えをしない部分（決まった文・書類の説明・項目の名前など）の印。spec 1.3。
+   * WS-C fills this in（置き換えのときに、この部分を飛ばす）。F0 では文をそのまま返す
+   */
+  function trusted(text) {
+    return text;
   }
 
   /* ---------- 音声の文字起こし ---------- */
@@ -571,7 +601,10 @@ var Ai = (function () {
     }
   }
 
-  /** 音声の文字起こし。返り値：{ text, model, provider, tokens } */
+  /**
+   * 音声の文字起こし。opts.send = { audio: 'consented', facilityIds }（spec 1.3。WS-C fills this in）。
+   * 返り値：{ text, model, provider, tokens }
+   */
   function transcribe(blob, opts) {
     opts = opts || {};
     var rt = Models.route('transcribe', opts.model);
@@ -629,7 +662,7 @@ var Ai = (function () {
   }
 
   return {
-    chat: chat, transcribe: transcribe, hasKey: hasKey, contentWithFiles: contentWithFiles, checkModel: checkModel, listModels: listModels,
+    chat: chat, transcribe: transcribe, trusted: trusted, hasKey: hasKey, contentWithFiles: contentWithFiles, checkModel: checkModel, listModels: listModels,
     sanitize: sanitize, audioMime: audioMime, reset: reset,
     _classify: classify, _pickEffort: pickEffort, _geminiThinking: geminiThinking
   };
@@ -645,7 +678,11 @@ var Mask = (function () {
 
   function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
-  function build(facilityIds) {
+  /**
+   * 置き換える名前の一覧を作る。opts は WS-C が使う（spec 1.3：在籍していない子ども・止めた職員・本部の人まで広げる など）。
+   * F0 は今までどおり、その園の在籍している子どもと職員
+   */
+  function build(facilityIds, opts) {
     var m = { list: [], map: {}, count: 0, enabled: Settings.bool('maskNames') };
     if (!m.enabled) return m;
     var fset = {};
@@ -736,5 +773,15 @@ var Mask = (function () {
     return v;
   }
 
-  return { build: build, apply: apply, restore: restore, restoreDeep: restoreDeep };
+  /**
+   * 置き換えない名前（園・クラスの名前など）。子どもの名前が「さくら」でも「さくら保育園」「さくら組」を記号にしないため（spec 1.3）。
+   * WS-C fills this in（build と apply で使う）。F0 では何も守らない（今までどおり）
+   */
+  function stoplist(facilityIds) {
+    return [];
+  }
+
+  return { build: build, stoplist: stoplist, apply: apply, restore: restore, restoreDeep: restoreDeep };
 })();
+
+var GS_V_Ai = '6.0.0';

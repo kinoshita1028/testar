@@ -68,3 +68,5 @@ var Access = {
     return U.notReady();
   }
 };
+
+var GS_V_Access = '6.0.0';

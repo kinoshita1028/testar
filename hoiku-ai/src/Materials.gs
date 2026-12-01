@@ -95,3 +95,5 @@ var Materials = (function () {
 
   return { list: list, get: get, save: save, remove: remove, CATEGORIES: CATEGORIES, canEdit: canEdit };
 })();
+
+var GS_V_Materials = '6.0.0';

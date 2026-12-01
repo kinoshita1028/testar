@@ -58,3 +58,5 @@ var Records = {
   // ==== WS-E ====
   labelOf: function (k, tpl) { return RecordSave.labelOf(k, tpl); },
 };
+
+var GS_V_Records = '6.0.0';

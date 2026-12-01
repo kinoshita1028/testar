@@ -402,3 +402,5 @@ var Models = (function () {
     reset: function () { issuesCache = null; }
   };
 })();
+
+var GS_V_Models = '6.0.0';

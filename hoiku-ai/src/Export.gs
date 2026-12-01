@@ -616,3 +616,5 @@ var Exporter = (function () {
     PRESETS: PRESETS, LIMITS: LIM
   };
 })();
+
+var GS_V_Export = '6.0.0';

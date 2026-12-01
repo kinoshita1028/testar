@@ -90,6 +90,12 @@ function setup() {
     });
   }
   Folders.root();
+  // 記録がまだない（新しく始める法人）なら、v6への更新もここで済ませる（行はすべて v6 のコードが作るので、
+  // 更新中の印（MIGRATED_V6）を「終わった」にしておかないと、確認済みの書類がいつまでも「更新中」に見える。spec 1.6）。
+  // 記録がある（前の版のデータ・本番の写し）ときは、メニューの「v6への更新を始める」から
+  if (!Setup.migrationState() && Db.count('records') === 0) {
+    try { Setup.migrateV6(); } catch (e) { console.warn('v6への更新（初期設定）: ' + e); }
+  }
 
   var msg = '初期設定が終わりました。\n\n次に：\n1. Apps Script の「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」で公開します\n' +
     '   （実行するユーザー：自分／アクセスできるユーザー：組織内の全員）\n2. 公開したURLを開き、「アプリの設定」でAIのAPIキー（GPT か Gemini）と園を登録します\n3. Googleサイトに「埋め込む」→「URL」で貼り付けます';
@@ -97,16 +103,36 @@ function setup() {
   return msg;
 }
 
-function guardOwner_() {
-  // Webアプリ経由では呼べないように：管理者または未設定のときだけ
+/**
+ * 初期設定・更新・点検の入口の確かめ（Webアプリの画面から google.script.run で呼ばれても、持ち主・管理者でなければ断る）。
+ *  - 動かしている人（getActiveUser）が分かるとき：スクリプトの持ち主か、職員の表で「管理者」（利用中）の人だけ
+ *  - 分からないとき（空）：このスクリプトのトリガーから動いたとき（e.triggerUid が今あるトリガーのもの）だけ。
+ *    エディタ・メニューから持ち主が動かすときは、動かしている人が分かる。画面から呼ばれて分からないときは断る
+ * e：トリガーから呼ばれたときのイベント（migrateStep など）。ほかの入口は渡さない
+ */
+function guardOwner_(e) {
+  var deny = function () { return new AppError('初期設定・更新・点検は、スクリプトの持ち主（管理者）だけが実行できます。', 'FORBIDDEN'); };
   var active = '';
-  try { active = Session.getActiveUser().getEmail(); } catch (e) { active = ''; }
-  var me = Session.getEffectiveUser().getEmail();
-  if (active && me && active.toLowerCase() !== me.toLowerCase()) {
-    var u = null;
-    try { u = Db.get('users', active.toLowerCase()); } catch (e2) { u = null; }
-    if (!u || Auth.roleKey(u.role) !== 'admin') throw new AppError('初期設定・更新・点検は、スクリプトの持ち主（管理者）だけが実行できます。', 'FORBIDDEN');
+  try { active = U.str(Session.getActiveUser().getEmail()).toLowerCase(); } catch (e1) { active = ''; }
+  var me = '';
+  try { me = U.str(Session.getEffectiveUser().getEmail()).toLowerCase(); } catch (e2) { me = ''; }
+  if (!active) {
+    if (fromOwnTrigger_(e)) return;
+    throw deny();
   }
+  if (me && active === me) return;
+  var u = null;
+  try { u = Db.get('users', active); } catch (e3) { u = null; }
+  if (!u || u.deleted || Auth.roleKey(u.role) !== 'admin' || Auth.statusKey(u.status) !== 'active') throw deny();
+}
+
+/** このスクリプトのトリガーから動いたか（イベントの triggerUid が、今あるトリガーのどれかと同じ。画面から作った値では通らない） */
+function fromOwnTrigger_(e) {
+  var uid = e && typeof e === 'object' ? U.str(e.triggerUid) : '';
+  if (!uid) return false;
+  try {
+    return ScriptApp.getProjectTriggers().some(function (t) { return U.str(t.getUniqueId()) === uid; });
+  } catch (err) { return false; }
 }
 
 function writeGuideSheet_(db) {
@@ -248,8 +274,8 @@ function migrateStep_() {
  * トリガーが呼ぶ名前。Apps Script は名前が「_」で終わる関数をエディタの一覧やトリガーから見つけられないことがあるため、
  * 「_」のない名前から呼ぶ（Webアプリの画面から直接は呼べないように、持ち主・管理者かを確かめる）
  */
-function migrateStep() {
-  guardOwner_();
+function migrateStep(e) {
+  guardOwner_(e);
   return migrateStep_();
 }
 
@@ -610,3 +636,5 @@ var Setup = {
     return t;
   }
 };
+
+var GS_V_Setup = '6.0.0';

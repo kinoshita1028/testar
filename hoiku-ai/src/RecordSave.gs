@@ -129,6 +129,15 @@ var RecordSave = (function () {
   }
 
   /**
+   * prepare が使う小さな表（書式・クラス）を、ロックの前に読んでおく（この実行の中では Db が覚えている）。
+   * ロックの中でシートをまるごと読まないため（spec 1.6 の速さの決まり。dev/tests/ops.test.js が数える）
+   */
+  function warm() {
+    Db.all('templates');
+    Db.all('classes');
+  }
+
+  /**
    * 新しい記録として保存（opts.conflictOf があれば「別保存」）。
    * v6：ほかの保存と混ざらないように、記録・記録の内容のロックの中で書く（すでにロックの中なら、そのまま）
    */
@@ -148,6 +157,9 @@ var RecordSave = (function () {
       meta.contentBy = ctx.email;
       meta.contentAt = d.now;
       meta.conflictOf = opts.conflictOf || '';
+      // v6 のコードが作った行なので、はじめから v6 の行（Approval.stamps が「更新中」とみなさない。spec 1.6）。
+      // 書類の枠（slotKey）・内容の版・指紋を保存のときに書くのは WS-E（それまでは v6への更新を動かすと埋まる）
+      meta.schemaV = 6;
       Db.insert('bodies', { id: id, content: d.content });
       Db.insert('records', meta);
       var flatAfter = flatten(meta, d.content);
@@ -211,9 +223,11 @@ var RecordSave = (function () {
   }
 
   return {
-    prepare: prepare, cleanContent: cleanContent, autoTitle: autoTitle, insertNew: insertNew, labelOf: labelOf,
+    prepare: prepare, warm: warm, cleanContent: cleanContent, autoTitle: autoTitle, insertNew: insertNew, labelOf: labelOf,
     flatten: flatten, dateOf: dateOf, summaryOf: summaryOf, facetsOf: facetsOf,
     sizeCheck: sizeCheck, sameSaver: sameSaver, slotKey: slotKey, backfill: backfill, selfCheck: selfCheck,
     META_KEYS: META_KEYS, META_LABELS: META_LABELS
   };
 })();
+
+var GS_V_RecordSave = '6.0.0';
