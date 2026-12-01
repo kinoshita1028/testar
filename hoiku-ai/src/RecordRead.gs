@@ -13,7 +13,8 @@ var RecordRead = (function () {
       date: r.date, title: r.title, summary: r.summary, status: r.status, approvals: r.approvals || [],
       createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt, submittedAt: r.submittedAt || '',
       updatedBy: r.updatedBy, updatedAt: r.updatedAt, deleted: !!r.deleted, hasDoc: !!r.docUrl, hasPdf: !!r.pdfUrl,
-      facets: r.facets || {}, version: Number(r.version) || 1, conflictOf: r.conflictOf || ''
+      facets: r.facets || {}, version: Number(r.version) || 1, conflictOf: r.conflictOf || '',
+      writerName: r.writerName || ''   // WS-E：共有の端末で書いた人（記入者。印刷の「記入：」）
     };
   }
 

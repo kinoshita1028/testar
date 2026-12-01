@@ -115,12 +115,13 @@ var RecordLife = (function () {
       RecordSave.warm();
       res = Db.withLock(function () { return writeContent(p, ctx); }, ['records', 'bodies']);
     } else {
-      res = { id: RecordSave.insertNew(RecordSave.prepare(p, ctx, null), ctx) };
+      res = RecordSave.create(p, ctx);   // WS-E：作り直し（clientKey）・同じ日の書類（sameDay）・大きさの確かめ。spec 5.6
     }
     if (p.submit && !res.conflict) setStatus({ id: res.id, action: 'submit' }, ctx);
     var out = RecordRead.get({ id: res.id }, ctx);
     out.reopened = !!res.reopened;
     if (res.conflict) out.conflict = res.conflict;
+    RecordSave.annotate(out, p, res);   // WS-E：adjusted（週のはじめ）・retried・duplicateOf
     return out;
   }
 
@@ -130,6 +131,8 @@ var RecordLife = (function () {
     Auth.assertFacility(ctx, existing.facilityId);
     Auth.assert(Access.canEdit(ctx, existing), 'この記録を書き換える権限がありません。');
     if (p.untouched) return { id: existing.id, unchanged: true };
+    var again = RecordSave.repeated(existing, p, ctx);   // WS-E：同じ saveId のくり返しは今の記録を返す。spec 5.6
+    if (again) return again;
     var d = RecordSave.prepare(p, ctx, existing);
     var id = existing.id;
     if (existing.deleted) {
@@ -152,7 +155,7 @@ var RecordLife = (function () {
     if (!changed.length) return { id: id, unchanged: true };
     var cur = Number(existing.version) || 1;
     var base = p.baseVersion;
-    if (base !== undefined && base !== null && base !== '' && Number(base) !== cur) {
+    if (base !== undefined && base !== null && base !== '' && Number(base) !== cur && !RecordSave.sameSaver(existing, p, ctx)) {   // WS-E：prevSaveId
       // 開いたあとに、ほかの人が内容を保存していた → 上書きせずに別保存
       var savedBy = existing.contentBy || existing.updatedBy;
       var savedAt = existing.contentAt || existing.updatedAt;
@@ -239,6 +242,7 @@ var RecordLife = (function () {
     var label = '';
     if (p.action === 'submit') {
       Auth.assert(Access.canEdit(ctx, r));
+      RecordSave.assertNotCopy(r);   // WS-E：別保存は提出できない（COPY）。spec 5.6
       status = 'submitted';
       label = '提出';
     } else if (p.action === 'withdraw') {

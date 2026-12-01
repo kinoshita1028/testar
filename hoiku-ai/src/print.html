@@ -240,18 +240,35 @@ function val(f, v) {
   if (f.type === 'weekStart') return v;
   return String(v);
 }
-function weekLabel(v) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); if (!m) return v || ''; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); const e = new Date(d); e.setUTCDate(e.getUTCDate() + 5); return `${+m[2]}月${+m[3]}日（月）〜${e.getUTCMonth() + 1}月${e.getUTCDate()}日（土）`; }
+/** 週案の期間（WS-E）：はじめの日から、日ごとの表の行の数だけ。曜日はほんとうの曜日（例「11月30日（月）〜12月5日（土）」） */
+function weekLabel(v, rows) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || '');
+  if (!m) return v || '';
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  const e = new Date(d);
+  e.setUTCDate(e.getUTCDate() + Math.max(1, (rows && rows.length) || 6) - 1);
+  const md = x => `${x.getUTCMonth() + 1}月${x.getUTCDate()}日（${DOW[x.getUTCDay()]}）`;
+  return `${md(d)}〜${md(e)}`;
+}
+/** 日ごとの表（行の名前が決まっている表）の行 */
+function weekRows() { const t = (TPL.fields || []).find(x => x.type === 'table' && x.rows && x.rows.length); return t ? t.rows : null; }
 function fieldText(f, c) {
   const v = c[f.key];
-  if (f.key === 'weekStart') return weekLabel(v);
+  if (f.key === 'weekStart') return weekLabel(v, weekRows());
   return val(f, v);
+}
+/** 表の列（WS-E）：振り返りで書く列（週案の「実際・変更」など）は、書いてあるときか振り返りの段階のときだけ（計画の表がせまくならないように） */
+function tableColumns(f, rows) {
+  const review = !!(R && R.stage === 'review');
+  return (f.columns || []).filter(c => c.stage !== 'review' || review || (rows || []).some(r => String((r || {})[c.key] || '').trim()));
 }
 function innerTable(f, rows) {
   rows = Array.isArray(rows) ? rows : [];
   const fixed = !!(f.rows && f.rows.length);
   if (!rows.length && !fixed) return '';
   const data = fixed ? f.rows.map((r, i) => Object.assign({ row: r }, rows[i] || {})) : rows;
-  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${f.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${f.columns.map(c => `<td>${esc(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const cols = tableColumns(f, data);
+  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${cols.map(c => `<td>${esc(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 function paperSize(name, orientation) {
   const s = D.papers[name] || D.papers.A4;
@@ -292,6 +309,21 @@ function crayonTitle(s) {
   let n = 0;
   return Array.from(String(s)).map(ch => /\s/.test(ch) ? esc(ch) : `<span class="r${n++ % 6}">${esc(ch)}</span>`).join('');
 }
+/**
+ * 園だよりの「各クラスの様子」（WS-E）：表の1列目を見出し、2列目からを文章にする（園が列の名前・キーを変えても出る）
+ */
+function classSections(sec) {
+  const c = R.content || {};
+  const f = (TPL.fields || []).find(x => x.key === 'classes' && x.type === 'table');
+  const cols = (f && f.columns) || [];
+  if (!cols.length) return '';
+  const head = cols.length > 1 ? cols[0].key : '';
+  const body = cols.length > 1 ? cols.slice(1) : cols;
+  return (Array.isArray(c.classes) ? c.classes : []).map(r => {
+    const text = body.map(col => String((r || {})[col.key] || '').trim()).filter(Boolean).join('\n');
+    return text ? sec(head ? (r[head] || '') : f.label, `<div class="tx">${esc(text)}</div>`) : '';
+  }).join('');
+}
 function renderSheet() {
   const style = D.printStyle;
   const c = R.content || {};
@@ -327,13 +359,14 @@ function renderSheet() {
       </div>
       ${c.greeting ? `<div class="nl-sec"><div class="tx">${esc(c.greeting)}</div></div>` : ''}
       ${sec(lab('schedule'), innerTable(fields.find(f => f.key === 'schedule') || { columns: [{ key: 'date', label: '日にち' }, { key: 'event', label: '行事' }] }, c.schedule))}
-      <div class="nl-cols">${(Array.isArray(c.classes) ? c.classes : []).filter(r => r.text).map(r => sec(r.class, `<div class="tx">${esc(r.text)}</div>`)).join('')}
+      <div class="nl-cols">${classSections(sec)}
       ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => sec(f.label, f.type === 'table' ? innerTable(f, c[f.key]) : `<div class="tx">${esc(val(f, c[f.key]))}</div>`)).join('')}</div>
       ${c.closing ? `<div class="nl-sec" style="margin-top:4mm"><div class="tx">${esc(c.closing)}</div></div>` : ''}
       <svg class="nl-town" viewBox="0 0 1140 72" aria-hidden="true" focusable="false"><use href="#pr-town"/></svg></div>`;
   } else {
     const fac = D.facility || {};
-    const meta = [fac.name, D.className, R.createdByName ? '記入：' + R.createdByName : ''].filter(Boolean).join('　');
+    const writer = R.writerName || R.createdByName;
+    const meta = [fac.name, D.className, writer ? '記入：' + writer : ''].filter(Boolean).join('　');
     h = `<div class="doc-head"><div><h1>${esc(D.docLabel)}</h1><div class="doc-meta">${esc(R.title)}<br>${esc(meta)}</div></div>${stampsHtml()}</div>
       <table class="ft"><tbody>${fields.map(f => {
         if (f.type === 'table') return `<tr><th>${esc(f.label)}</th><td style="padding:1mm">${innerTable(f, c[f.key]) || ''}</td></tr>`;
@@ -402,19 +435,22 @@ function renderForm() {
 }
 
 /* ---------- 枠ごとに切り取って貼る ---------- */
+/** 切り取って貼る項目（WS-E）：どの項目も出す。日付・日時・月・選ぶ項目（場所・種類・けがの程度など）は、はじめはチェックなし */
+const PASTE_TYPED = ['date', 'datetime', 'month', 'select'];
 function pasteItems() {
   const items = [];
   TPL.fields.forEach(f => {
-    if (f.type === 'date' || f.type === 'datetime' || f.type === 'month' || f.type === 'select') return;
+    const typed = PASTE_TYPED.indexOf(f.type) >= 0;
+    const small = f.type === 'text' || typed;
     const box = (P.boxes || []).find(b => b.field === f.key && (b.row === null || b.row === undefined));
-    items.push({ key: f.key, f, w: box ? box.w : (f.type === 'table' ? 180 : f.type === 'text' ? 80 : 120), h: box ? box.h : (f.type === 'table' ? 80 : f.type === 'text' ? 10 : 40), hasBox: !!box });
+    items.push({ key: f.key, f, typed, w: box ? box.w : (f.type === 'table' ? 180 : small ? 80 : 120), h: box ? box.h : (f.type === 'table' ? 80 : small ? 10 : 40), hasBox: !!box });
   });
   return items;
 }
 function renderPasteList() {
   const c = R.content || {};
   const items = pasteItems();
-  if (!Object.keys(st.pasteSel).length) items.forEach(it => { const v = c[it.key]; st.pasteSel[it.key] = Array.isArray(v) ? v.some(r => Object.keys(r).some(k => k !== 'row' && r[k])) : !!String(v || '').trim(); });
+  if (!Object.keys(st.pasteSel).length) items.forEach(it => { const v = c[it.key]; st.pasteSel[it.key] = !it.typed && (Array.isArray(v) ? v.some(r => Object.keys(r).some(k => k !== 'row' && r[k])) : !!String(v || '').trim()); });
   items.forEach(it => { if (!st.pasteSize[it.key]) st.pasteSize[it.key] = { w: it.w, h: it.h }; });
   $('#paste-list').innerHTML = items.map(it => `<label><input type="checkbox" data-ps="${it.key}" ${st.pasteSel[it.key] ? 'checked' : ''}><b style="min-width:7em">${esc(it.f.label)}</b> <span class="ps-size">幅<input type="number" step="0.5" data-pw="${it.key}" value="${st.pasteSize[it.key].w}">×高さ<input type="number" step="0.5" data-ph="${it.key}" value="${st.pasteSize[it.key].h}">mm</span></label>`).join('');
   document.querySelectorAll('[data-ps]').forEach(x => x.onchange = () => { st.pasteSel[x.dataset.ps] = x.checked; renderPaste(); });

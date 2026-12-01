@@ -541,5 +541,7 @@ Object.keys(DOC_TYPES).forEach(function (k) {
 // ==== WS-D ====
 
 // ==== WS-E ====
+/** 共有の端末（クラスのiPadなど）で保存するときは、記入者（だれが書いたか）が要る（spec 3.2。RecordSave.prepare） */
+ERROR_TEXT.WRITER_REQUIRED = '共有の端末で書くときは「記入者（だれが書きましたか）」を選んでください。';
 
 var GS_V_Config = '6.0.0';

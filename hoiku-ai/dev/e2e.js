@@ -280,9 +280,10 @@ async function mainFlow(browser) {
     await waitIdle(page);
     await page.waitForSelector('.stamp');
     await shot(page, 'tablet_approved');
-    await page.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id }; });
+    // うさぎ組の今週の週案はお試しデータ（R6）にあるので、ぱんだ組で作る（同じ週の2つ目は「別保存」になる。WS-E）
+    await page.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'ぱんだ組') || {}).id }; });
     await nav(page, '/make/weekly');
-    await page.selectOption('#mk-class', { label: 'うさぎ組（2歳児）' });
+    await page.selectOption('#mk-class', { label: 'ぱんだ組（3歳児）' });
     await page.waitForTimeout(800);
     await page.fill('#mk-input', '来週は発表会の練習が中心。先週は友だちとの関わりが増えたので、ごっこ遊びを広げたい');
     await page.click('#mk-draft');
