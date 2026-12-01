@@ -469,11 +469,44 @@ async function nav(page, label) {
       if (/最初の行から最後の行まで/.test(t)) errors.push('部品B: 保育者に管理者向けの直し方が出た');
       await c.close();
     }
-    // C. 土台（js_core）が動かない → 飾りなしでも、ファイル名を伝える
-    {
-      const { c, pg } = await broken('admin', b => b.replace("'use strict';\nconst S = {", "'use strict';\nconst App = 1;\nconst S = {"));
+    // C. 土台（js_core）が動かない → 飾りなしでも、ファイル名（js_core だけ）を伝える。文法エラーでも、途中で止まっても
+    for (const [label, change] of [
+      ['文法エラー', b => b.replace("'use strict';\nconst S = {", "'use strict';\nconst App = 1;\nconst S = {")],
+      ['途中で止まる', b => b.replace("'use strict';\nconst S = {", "'use strict';\nnull.boom_core;\nconst S = {")]
+    ]) {
+      const { c, pg } = await broken('admin', change, phone);
       const t = await pg.locator('#app').innerText().catch(() => '');
-      if (!/アプリの一部が読み込めませんでした（js_core/.test(t)) errors.push('部品C: 土台が動かないときの知らせが出ない: ' + t);
+      if (!/アプリの一部が読み込めませんでした（js_core）/.test(t) || !/まず js_core を直してください/.test(t)) errors.push('部品C（' + label + '）: 土台が動かないときの知らせが出ない: ' + t);
+      const over = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (over > 0) errors.push('部品C: 横にはみ出す ' + over);
+      if (label === '途中で止まる') await shot(pg, 'phone_parts_core_fallback');
+      await c.close();
+    }
+    // D. 最後のファイル（js_admin）の </script> が欠けても、起動と知らせは動く
+    {
+      const { c, pg } = await broken('admin', b => b.replace("push('js_admin');\n</script>", "push('js_admin');\n"));
+      const t = await pg.locator('.modal').innerText().catch(() => '');
+      if (!/js_admin\.html/.test(t)) errors.push('部品D: 最後のファイルの閉じ忘れで、知らせが出ない: ' + t);
+      if (!(await pg.locator('#page-title').count())) errors.push('部品D: 画面の骨組みが出ない');
+      await c.close();
+    }
+    // E. js_export が動かない → ホームは英語のエラーではなく理由を出し、押しても同じになる「ホームに戻る」は出さない
+    {
+      const { c, pg } = await broken('staff', b => b.replace("/* ===== 印刷・保存：PDF", "null.boom_export;\n/* ===== 印刷・保存：PDF"));
+      await pg.keyboard.press('Escape');
+      await pg.locator('.modal [data-i]').first().click().catch(() => {});
+      await pg.waitForTimeout(300);
+      const v = await pg.locator('#view').innerText();
+      if (!/この画面を開けませんでした/.test(v) || !/js_export\.html/.test(v) || /is not defined/.test(v)) errors.push('部品E: ホームで理由が出ない: ' + v.slice(0, 160));
+      if (await pg.locator('#view .card button', { hasText: 'ホームに戻る' }).count()) errors.push('部品E: ホームで「ホームに戻る」が出ている');
+      await c.close();
+    }
+    // F. サーバーが見つけた「気になるところ」（2回貼ったなど）は、管理者にだけ知らせる
+    for (const who of ['admin', 'staff']) {
+      const { c, pg } = await broken(who, b => b.replace('window.HOIKU_WARN = [];', 'window.HOIKU_WARN = [{"name":"js_consult","problem":"中身が2回以上貼り付けられています（1回分にしてください）"}];'));
+      const t = await pg.locator('.modal').innerText().catch(() => '');
+      if (who === 'admin' && (!/アプリのファイルを確かめてください/.test(t) || !/js_consult\.html/.test(t) || !/2回以上/.test(t))) errors.push('部品F: 管理者に注意が出ない: ' + t);
+      if (who === 'staff' && t) errors.push('部品F: 保育者に管理者向けの注意が出た: ' + t);
       await c.close();
     }
   } catch (e) {

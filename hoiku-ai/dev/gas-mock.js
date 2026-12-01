@@ -162,6 +162,7 @@ function createGas(opts) {
     const ov = state.htmlOverride || {};
     if (Object.prototype.hasOwnProperty.call(ov, name)) {
       if (ov[name] === null) throw new Error('No HTML file named ' + name + ' was found.');
+      if (ov[name] instanceof Error) throw ov[name];
       return ov[name];
     }
     if (!fs.existsSync(path.join(SRC, name + '.html'))) throw new Error('No HTML file named ' + name + ' was found.');

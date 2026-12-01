@@ -6,7 +6,8 @@
 function doGet(e) {
   var p = (e && e.parameter) || {};
   try {
-    Db.reset(); Auth.reset(); Settings.reset(); Models.reset(); Ai.reset(); Parts.reset();
+    Db.reset(); Auth.reset(); Settings.reset(); Models.reset(); Ai.reset();
+    if (typeof Parts !== 'undefined') Parts.reset();
     if (p.page === 'print') return Print.page(p);
     return Page.app();
   } catch (err) {
@@ -202,12 +203,14 @@ var Page = (function () {
         throw e;
       }
     }
-    // 画面の部品が欠けていたら、開く前にどのファイルかを伝える（貼り付けで最後の行が欠けたときなど）
-    var bad = Parts.check();
-    if (bad.length) throw Parts.error(bad);
+    // 画面の部品を確かめる。ページがこわれるもの（タグの閉じ忘れなど）は開く前にファイル名を伝え、
+    // それ以外（目印がない・2回ある）は開いたうえで管理者に知らせる
+    var parts = typeof Parts !== 'undefined' ? Parts.check() : { fatal: [], warn: [] };
+    if (parts.fatal.length) throw Parts.error(parts.fatal);
     var t = HtmlService.createTemplateFromFile('index');
     t.bootJson = U.safeJsonForHtml(data);
-    t.partsJson = U.safeJsonForHtml(Parts.scriptNames());
+    t.partsJson = U.safeJsonForHtml(typeof Parts !== 'undefined' ? Parts.scriptNames() : []);
+    t.partsWarnJson = U.safeJsonForHtml(parts.warn);
     return output(t);
   }
 
@@ -217,7 +220,9 @@ var Page = (function () {
 
   function error(err) {
     var msg = err && err.message ? err.message : String(err);
-    var hint = (err && err.hint) || 'しばらくしてから開き直してください。続くときは、管理者にこの画面をお知らせください。';
+    var hint = (err && err.hint) || (/is not defined|が定義されていません/.test(msg)
+      ? 'アプリのファイルの一部が前の版のままかもしれません。管理者の方は、配布されたファイルをすべて同じ版にそろえて貼り付け直してください（管理者でない方は、この画面を管理者にお知らせください）。'
+      : 'しばらくしてから開き直してください。続くときは、管理者にこの画面をお知らせください。');
     var html_ = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>'); };
     console.error(err && err.stack || err);
     // アプリと同じ「クレヨンのノート」の見た目。ほかのファイルに頼らず、この画面だけで表示できるようにしている

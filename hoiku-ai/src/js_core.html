@@ -709,7 +709,10 @@ async function render(path) {
   try {
     await m.r.view(main, m.params);
   } catch (e) {
-    main.innerHTML = `<div class="card"><h2>${icon('alert')}開けませんでした</h2><p>${esc(e.message || e)}</p><button class="btn" onclick="go('/')">ホームに戻る</button></div>`;
+    // 部品が欠けているせいで動かない画面は、英語のエラーではなく理由を伝える
+    const miss = App.missingParts();
+    main.innerHTML = miss.length ? App.partsCard(miss)
+      : `<div class="card"><h2>${icon('alert')}開けませんでした</h2><p>${esc(e.message || e)}</p><button class="btn" onclick="go('/')">ホームに戻る</button></div>`;
     console.error(e);
   }
   $$('textarea', main).forEach(autosize);
@@ -878,30 +881,45 @@ const App = {
     try { return typeof window.hoikuMissingParts === 'function' ? window.hoikuMissingParts() : []; } catch (e) { return []; }
   },
   /** 部品が欠けているときの説明（管理者には直し方まで） */
-  partsHelp(miss) {
+  partsHelp(miss, admin) {
     const files = miss.map(p => `<b>${esc(p)}.html</b>`).join('・');
     const errs = (window.HOIKU_ERRORS || []).slice(0, 3);
-    const admin = can('settings');
-    return `<p style="margin-top:0">アプリのファイル ${files} がうまく読み込めなかったため、この部分の画面（${esc(App.partsPages(miss))}）が開けません。</p>` +
+    return `<p style="margin-top:0">アプリのファイル ${files} がうまく読み込めなかったため、${esc(App.partsPages(miss))}などの画面が開けません。</p>` +
       (admin
         ? `<p>Apps Script エディタで ${files} を開き、配布されたファイルの中身を<b>最初の行から最後の行まで</b>すべて選んで貼り付け直してください（最後の行は <code>&lt;/script&gt;</code> です）。そのあと「デプロイを管理」→ 編集 →「新バージョン」で更新します。</p>` +
           (errs.length ? `<p class="small muted">ブラウザのエラー：${errs.map(esc).join(' ／ ')}</p>` : '')
         : '<p>管理者に、この画面のファイル名をお知らせください。</p>');
   },
-  /** 部品ごとの、使えなくなる画面の名前 */
+  /** 部品ごとの、使えなくなる画面の名前（ほかのファイルから使われる部品は、その画面も） */
   partsPages(miss) {
-    const pages = { js_export: '印刷・保存', js_home: 'ホーム・記録をさがす・確認', js_editor: '書類をつくる', js_consult: 'AIに相談', js_manage: '書式の登録・クラスと職員・園の資料', js_admin: '園の状況・利用記録・設定' };
+    const pages = {
+      js_export: 'ホーム・印刷・保存', js_home: 'ホーム・記録をさがす・確認・園の状況・利用記録', js_editor: '書類をつくる・書類の履歴・書式の登録・クラスと職員',
+      js_consult: 'AIに相談', js_manage: '書式の登録・クラスと職員・園の資料', js_admin: '園の状況・利用記録・設定'
+    };
     return miss.map(p => pages[p] || p).join('、');
   },
   partsCard(miss) {
-    return `<div class="card"><h2>${icon('alert')}この画面を開けませんでした</h2>${App.partsHelp(miss)}<button class="btn" onclick="go('/')">ホームに戻る</button></div>`;
+    // ホームそのものが開けないときは「ホームに戻る」を出さない（押しても同じ画面になるため）
+    const homeOk = S.route !== '/' && miss.indexOf('js_home') < 0 && miss.indexOf('js_export') < 0;
+    return `<div class="card"><h2>${icon('alert')}この画面を開けませんでした</h2>${App.partsHelp(miss, can('settings'))}` +
+      (homeOk ? '<button class="btn" onclick="go(\'/\')">ホームに戻る</button>' : '<p class="small muted">ファイルを直したあと、アプリを開き直してください。</p>') + '</div>';
   },
-  /** 起動したときに部品がそろっているかを確かめ、欠けていれば知らせる */
+  /** 起動したときに部品がそろっているかを確かめ、欠けていれば知らせる（管理者には、ファイルの気になるところも） */
   checkParts() {
+    const st = S.boot.state;
+    if (st !== 'ok' && st !== 'setup') return; // 利用申請・ログインの画面は、これらの部品を使わない
+    const admin = st === 'setup' || can('settings'); // 初期設定の前に開くのは、入れた管理者だけ
     const miss = App.missingParts();
-    if (!miss.length) return;
-    console.error('ほいくAI: 読み込めなかった画面の部品: ' + miss.join(', '), window.HOIKU_ERRORS || []);
-    UI.alert('アプリの一部が読み込めませんでした', App.partsHelp(miss));
+    const warn = admin ? (window.HOIKU_WARN || []) : [];
+    if (miss.length) console.error('ほいくAI: 読み込めなかった画面の部品: ' + miss.join(', '), window.HOIKU_ERRORS || []);
+    if (!miss.length && !warn.length) return;
+    let html = miss.length ? App.partsHelp(miss, admin) : '';
+    if (warn.length) {
+      html += `<p${miss.length ? '' : ' style="margin-top:0"'}>ファイルに気になるところがあります（いまは動いていても、あとで困ることがあります）：</p><ul>` +
+        warn.map(w => `<li><b>${esc(w.name)}.html</b>：${esc(w.problem)}</li>`).join('') + '</ul>' +
+        (miss.length ? '' : '<p>Apps Script エディタで上のファイルを開き、配布されたファイルの中身を最初の行から最後の行まで貼り付け直してください。</p>');
+    }
+    UI.alert(miss.length ? 'アプリの一部が読み込めませんでした' : 'アプリのファイルを確かめてください', html);
   },
   /** 季節・時間帯・クラスの動物・きせかえ（見た目だけ。保存できない環境でも動く） */
   decorate() {

@@ -1388,54 +1388,105 @@ test('画面の部品：配布するファイルはそのまま通り、どの�
   const html = g.call('doGet', { parameter: {} }).getContent();
   assert(/window\.BOOT = /.test(html) && !/アプリのファイルが正しく入っていません/.test(html), '配布するファイルなのにエラーになった');
   assert(/window\.HOIKU_NEED = \["js_core","js_export","js_home","js_editor","js_consult","js_manage","js_admin"\]/.test(html), '確かめる部品の一覧が入っていない');
+  assert(/window\.HOIKU_WARN = \[\]/.test(html), '配布するファイルなのに注意が出る');
   g.context.APP_PARTS.forEach(p => {
     const text = fs.readFileSync(path.join(__dirname, '..', 'src', p.name + '.html'), 'utf8');
-    assert.strictEqual(g.context.Parts.problemOf(p), '', p.name + ' が確かめで引っかかる');
+    assert.strictEqual(g.context.Parts.problemOf(p), null, p.name + ' が確かめで引っかかる');
     if (p.mark) {
       assert.strictEqual(text.split("(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('" + p.name + "');").length - 1, 1, p.name + ' の目印が1つでない');
       assert(/\n<\/script>\n?$/.test(text), p.name + ' の最後の行が </script> でない');
     }
   });
-  // index.html が読み込む部品と、確かめる部品の一覧が同じ
+  // index.html が読み込む部品と、確かめる部品の一覧が同じ。起動はページの最後ではなく、最初に登録している
   const idx = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8');
   const inc = [...idx.matchAll(/include_\('([^']+)'\)/g)].map(m => m[1]);
   assert.deepStrictEqual(inc, JSON.parse(JSON.stringify(g.context.APP_PARTS.map(p => p.name))), 'index.html の読み込みと APP_PARTS がずれている');
+  assert(idx.indexOf('DOMContentLoaded') < idx.indexOf("include_('js_core')") && !/include_\('js_admin'\)[\s\S]*<script/.test(idx), '起動の処理が、あとのファイルの閉じ忘れに巻きこまれる位置にある');
 });
 
-test('画面の部品：貼り付けで最後の行が欠けた・ない・2回・ちがう中身・前の版のときは、開く前にファイル名と直し方を出す', () => {
+test('画面の部品：ページがこわれる欠け（閉じ忘れ・途中まで・ない・読めない）は、開く前にファイル名と直し方を出す', () => {
   const fs = require('fs'), path = require('path');
   const src = n => fs.readFileSync(path.join(__dirname, '..', 'src', n + '.html'), 'utf8');
   // 画面の文字だけにして確かめる（ファイル名と理由のあいだのタグは「 … 」に置きかえる）
-  const open = () => { g.as(USERS.staff); return g.call('doGet', { parameter: {} }).getContent().replace(/<\/b><br>/g, ' … ').replace(/<(?!\/?script)[^>]+>/g, ''); };
+  const open = (who) => { g.as(who || USERS.staff); return g.call('doGet', { parameter: {} }).getContent().replace(/<\/b><br>/g, ' … ').replace(/<(?!\/?script)[^>]+>/g, ''); };
   const consult = src('js_consult');
+  const quiet = console.error; console.error = () => {};
   try {
     // 最後の </script> が欠けた（ほかの画面まで動かなくなる、いちばん起きやすい貼り付けミス）
     g.state.htmlOverride = { js_consult: consult.replace(/<\/script>\s*$/, '') };
     let html = open();
     assert(/アプリのファイルが正しく入っていません/.test(html) && /js_consult\.html … 最後まで入っていません（最後の &lt;\/script&gt; がありません）/.test(html), html.slice(-900));
+    assert(/管理者でない方は、この画面を管理者にお知らせください/.test(html), '管理者でない人への一言がない');
     assert(/最初の行から最後の行まで/.test(html) && /新バージョン/.test(html), '直し方が出ていない');
     assert(!/window\.BOOT = /.test(html), 'こわれたまま画面を開いてしまった');
-    // 途中までしか入っていない
+    // 途中までしか入っていない・最初の行だけない
     g.state.htmlOverride = { js_consult: consult.slice(0, Math.floor(consult.length / 2)) };
     assert(/js_consult\.html … 最後まで入っていません/.test(open()));
-    // ファイルがない
+    g.state.htmlOverride = { js_consult: consult.replace(/^<script>\n/, '') };
+    assert(/js_consult\.html … 中身が入っていないか/.test(open()));
+    // ファイルがない・読めない（ほかのエラー）
     g.state.htmlOverride = { js_manage: null };
     assert(/js_manage\.html … ファイルがありません/.test(open()));
-    // 2回貼り付けた
-    g.state.htmlOverride = { js_consult: consult + '\n' + consult };
-    assert(/js_consult\.html … 中身が2回以上貼り付けられています/.test(open()));
-    // ちがうファイルの中身・前の版（目印がない）
-    g.state.htmlOverride = { js_consult: src('js_manage') };
-    assert(/js_consult\.html … 最後まで入っていないか、ちがうファイル・前の版の中身/.test(open()));
-    // 2つ同時：両方の名前が出る
+    g.state.htmlOverride = { js_manage: new Error('Malformed HTML content: <scr') };
+    html = open();
+    assert(/js_manage\.html … ファイルを読み込めませんでした（Malformed HTML content/.test(html) && !/ファイルがありません/.test(html), html.slice(-600));
+    // 2つ同時：両方の名前が出る。styles の閉じ忘れはページ全体が真っ白になるので止める
     g.state.htmlOverride = { js_consult: consult.replace(/<\/script>\s*$/, ''), styles: src('styles').replace(/<\/style>\s*$/, '') };
     html = open();
     assert(/styles\.html … 最後まで入っていません（最後の &lt;\/style&gt; がありません）/.test(html) && /js_consult\.html/.test(html));
-    // Apps Script の新規 HTML ファイルのひな形の中に貼っても、最後まで入っていれば開ける
-    g.state.htmlOverride = { js_consult: '<!DOCTYPE html>\n<html>\n  <head>\n    <base target="_top">\n  </head>\n  <body>\n' + consult + '\n  </body>\n</html>\n' };
-    assert(/window\.BOOT = /.test(open()), 'ひな形の中に貼っただけで止めてしまう');
-  } finally { g.state.htmlOverride = {}; }
+  } finally { g.state.htmlOverride = {}; console.error = quiet; }
   assert(/window\.BOOT = /.test(open()), '元に戻したのに開けない');
+});
+
+test('画面の部品：動くもの（2回貼った・前の版・書き方のちがい・ひな形の中）は止めずに開き、管理者に知らせる', () => {
+  const fs = require('fs'), path = require('path');
+  const src = n => fs.readFileSync(path.join(__dirname, '..', 'src', n + '.html'), 'utf8');
+  const open = (who) => { g.as(who || USERS.staff); return g.call('doGet', { parameter: {} }).getContent(); };
+  const warnOf = html => JSON.parse((/window\.HOIKU_WARN = (\[.*?\]);\n/.exec(html) || [])[1] || 'null');
+  const consult = src('js_consult');
+  try {
+    // 2回貼った → 開く。注意に出る
+    g.state.htmlOverride = { js_consult: consult + '\n' + consult };
+    let html = open();
+    assert(/window\.BOOT = /.test(html), '2回貼っただけで止めた');
+    let w = warnOf(html);
+    assert(w.length === 1 && w[0].name === 'js_consult' && /2回以上/.test(w[0].problem), JSON.stringify(w));
+    // 前の版・ちがう中身（目印がない）→ 開く。注意に出る
+    g.state.htmlOverride = { js_consult: src('js_manage') };
+    html = open();
+    assert(/window\.BOOT = /.test(html));
+    w = warnOf(html);
+    assert(w.length === 1 && /目印/.test(w[0].problem), JSON.stringify(w));
+    // 絵（sprite）の閉じ忘れ → 絵だけなので止めずに開き、注意に出す
+    g.state.htmlOverride = { sprite: src('sprite').replace(/<\/svg>\s*$/, '') };
+    html = open();
+    assert(/window\.BOOT = /.test(html), '絵が欠けただけで止めた');
+    w = warnOf(html);
+    assert(w.length === 1 && w[0].name === 'sprite' && /最後まで/.test(w[0].problem), JSON.stringify(w));
+    // 書き方のちがい：CRLF・大文字のタグ・</script >・目印の引用符や空白・BOM・後ろの空行 → 何も言わずに開く
+    const variants = {
+      crlf: consult.replace(/\n/g, '\r\n'),
+      upper: consult.replace('<script>', '<SCRIPT>').replace(/<\/script>\s*$/, '</SCRIPT>\n'),
+      spaced: consult.replace(/<\/script>\s*$/, '</script >\n'),
+      dq: consult.replace("push('js_consult');", 'push("js_consult")'),
+      nospace: consult.replace('(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push', '(window.HOIKU_PARTS=window.HOIKU_PARTS||[]).push'),
+      bom: '﻿' + consult + '\n\n  \n',
+      tpl: '<!DOCTYPE html>\n<html>\n  <head>\n    <base target="_top">\n  </head>\n  <body>\n' + consult + '\n  </body>\n</html>\n'
+    };
+    Object.keys(variants).forEach(k => {
+      g.state.htmlOverride = { js_consult: variants[k] };
+      const h = open();
+      assert(/window\.BOOT = /.test(h), k + ' で止めた');
+      assert.deepStrictEqual(warnOf(h), [], k + ' で注意が出た');
+    });
+  } finally { g.state.htmlOverride = {}; }
+});
+
+test('画面の部品：ファイルの版がまざって「〜 is not defined」になったときは、版をそろえるよう案内する', () => {
+  const out = g.context.Page.error(new Error('Parts is not defined')).getContent();
+  assert(/前の版のまま/.test(out) && /同じ版にそろえて/.test(out), out.slice(-500));
+  const other = g.context.Page.error(new Error('なにかのエラー')).getContent();
+  assert(/しばらくしてから開き直してください/.test(other));
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

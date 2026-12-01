@@ -25,9 +25,36 @@
 <div id="live" class="sr-only" aria-live="assertive"></div>
 <script>window.BOOT = <?!= bootJson ?>;
 /* 画面の部品がそろったかを確かめる（各ファイルの最後の行で HOIKU_PARTS に名前が入る） */
-window.HOIKU_NEED = <?!= partsJson ?>; window.HOIKU_PARTS = window.HOIKU_PARTS || []; window.HOIKU_ERRORS = [];
+window.HOIKU_NEED = <?!= typeof partsJson !== 'undefined' ? partsJson : '[]' ?>;
+window.HOIKU_WARN = <?!= typeof partsWarnJson !== 'undefined' ? partsWarnJson : '[]' ?>;
+window.HOIKU_PARTS = window.HOIKU_PARTS || []; window.HOIKU_ERRORS = [];
 window.addEventListener('error', function (e) { if (e && e.message && window.HOIKU_ERRORS.length < 5) window.HOIKU_ERRORS.push(String(e.message)); });
-window.hoikuMissingParts = function () { return window.HOIKU_NEED.filter(function (p) { return window.HOIKU_PARTS.indexOf(p) < 0; }); };</script>
+window.hoikuMissingParts = function () { return window.HOIKU_NEED.filter(function (p) { return window.HOIKU_PARTS.indexOf(p) < 0; }); };
+/* 土台（js_core）が動かないときは、飾りなしで伝える */
+window.hoikuCoreFallback = function () {
+  var miss = window.hoikuMissingParts(), core = miss.indexOf('js_core') >= 0, names = core ? ['js_core'] : miss;
+  var box = document.getElementById('app') || document.body;
+  box.innerHTML = '';
+  box.style.padding = '0 16px';
+  var card = document.createElement('div');
+  card.setAttribute('style', 'box-sizing:border-box;max-width:560px;margin:40px auto;padding:20px;border:2px solid #3B2A1F;border-radius:16px;background:#FFFDF8;color:#33251B;line-height:1.8;font-family:sans-serif;overflow-wrap:anywhere');
+  var line = function (text, small) { var p = document.createElement('p'); p.style.margin = '0 0 10px'; if (small) p.style.fontSize = '14px'; p.textContent = text; card.appendChild(p); };
+  line('アプリの一部が読み込めませんでした' + (names.length ? '（' + names.join('、') + '）' : '') + '。管理者でない方は、この画面を管理者にお知らせください。');
+  if (core && miss.length > 1) line('ほかの部品は、土台の js_core が動かないために止まっています。まず js_core を直してください。', true);
+  line('管理者の方へ：Apps Script エディタで ' + (names.length ? names.map(function (n) { return n + '.html'; }).join('・') : 'アプリのファイル') +
+    ' を開き、配布されたファイルの中身を最初の行から最後の行まで貼り付け直して、デプロイを更新してください。', true);
+  if (window.HOIKU_ERRORS.length) line('ブラウザのエラー：' + window.HOIKU_ERRORS.slice(0, 3).join(' ／ '), true);
+  box.appendChild(card);
+};
+/* 起動は、ページを最後まで読んだあとに行う（あとのファイルの閉じ忘れに巻きこまれないよう、ここで先に登録しておく） */
+document.addEventListener('DOMContentLoaded', function () {
+  var ok = window.HOIKU_PARTS.indexOf('js_core') >= 0; /* 土台の最後の行まで動いたときだけ App が使える */
+  if (ok) {
+    try { App.start(); } catch (e) { console.error(e); if (!document.getElementById('view') && !document.querySelector('#app *')) ok = false; }
+    try { if (ok) App.checkParts(); } catch (e) { console.error(e); }
+  }
+  if (!ok) window.hoikuCoreFallback();
+});</script>
 <?!= include_('js_core') ?>
 <?!= include_('js_export') ?>
 <?!= include_('js_home') ?>
@@ -35,15 +62,5 @@ window.hoikuMissingParts = function () { return window.HOIKU_NEED.filter(functio
 <?!= include_('js_consult') ?>
 <?!= include_('js_manage') ?>
 <?!= include_('js_admin') ?>
-<script>
-if (typeof App !== 'undefined' && window.HOIKU_PARTS.indexOf('js_core') >= 0) { App.start(); if (App.checkParts) App.checkParts(); }
-else {
-  /* 土台（js_core）が読み込めないときは、飾りなしで伝える */
-  var hoikuBox = document.getElementById('app');
-  hoikuBox.setAttribute('style', 'max-width:560px;margin:40px auto;padding:20px;border:2px solid #3B2A1F;border-radius:16px;background:#FFFDF8;color:#33251B;line-height:1.8;font-family:sans-serif');
-  hoikuBox.textContent = 'アプリの一部が読み込めませんでした（' + window.hoikuMissingParts().join('、') + '）。管理者に、この画面をお知らせください。' +
-    '（管理者の方へ：Apps Script エディタで上のファイル（.html）を開き、配布されたファイルの中身を最初の行から最後の行まで貼り付け直して、デプロイを更新してください）';
-}
-</script>
 </body>
 </html>
