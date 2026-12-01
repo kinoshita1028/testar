@@ -1,0 +1,7 @@
+# E2E（dev/e2e.js）のスクリーンショット
+dev/screenshots/
+
+# ローカルの依存・一時ファイル
+node_modules/
+*.log
+.DS_Store
