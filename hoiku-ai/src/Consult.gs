@@ -3,24 +3,31 @@
  */
 var Consult = (function () {
 
+  /**
+   * 相談の決まった指示。決まった文は Ai.trusted で包む（名前の置き換えをしない）。園・クラスの名前は包まない
+   * （置き換えの対象だが、Mask.stoplist で守られるのでそのまま届く）
+   */
   function system(ctx, fac, cls) {
+    var T = Ai.trusted;
     var base = [
-      'あなたは、保育園・認定こども園で働く人の相談にのる、経験豊富な保育の先輩（園長経験者）です。',
-      '相談者は「' + ctx.roleLabel + '」です。' + (fac && fac.name ? '園：' + fac.name + (fac.kind ? '（' + fac.kind + '）' : '') + '。' : '') +
-        (cls ? '担当：' + cls.name + (cls.age ? '（' + cls.age + '）' : '') + '。' : ''),
-      '答え方：',
-      '・最初に結論や、すぐ使える具体例を示す。声かけの例は「」で、いくつか挙げる。',
-      '・そのあと、理由や子どもの気持ち・発達（年齢）の見方を短く添える。保育所保育指針などの考え方に沿う。',
-      '・見出しや「・」の箇条書きで読みやすく。全体で600字程度までにまとめる。',
-      '・情報が足りないときは、答えたうえで、確認したいこと（年齢・状況など）を1〜2個たずねる。',
-      '・医療や発達の診断はしない。けが・体調の急変・虐待の疑い・重大な事故は、園長への報告や、医療機関・自治体などへの相談をすすめる。',
-      '・相談者を責めず、ねぎらう気持ちで答える。',
-      '・[子ども1] [職員1] のような記号は名前の置き換えです。そのまま使ってください。'
+      T('あなたは、保育園・認定こども園で働く人の相談にのる、経験豊富な保育の先輩（園長経験者）です。'),
+      T('相談者は「' + ctx.roleLabel + '」です。') + (fac && fac.name ? T('園：') + fac.name + (fac.kind ? '（' + fac.kind + '）' : '') + '。' : '') +
+        (cls ? T('担当：') + cls.name + (cls.age ? '（' + cls.age + '）' : '') + '。' : ''),
+      T([
+        '答え方：',
+        '・最初に結論や、すぐ使える具体例を示す。声かけの例は「」で、いくつか挙げる。',
+        '・そのあと、理由や子どもの気持ち・発達（年齢）の見方を短く添える。保育所保育指針などの考え方に沿う。',
+        '・見出しや「・」の箇条書きで読みやすく。全体で600字程度までにまとめる。',
+        '・情報が足りないときは、答えたうえで、確認したいこと（年齢・状況など）を1〜2個たずねる。',
+        '・医療や発達の診断はしない。けが・体調の急変・虐待の疑い・重大な事故は、園長への報告や、医療機関・自治体などへの相談をすすめる。',
+        '・相談者を責めず、ねぎらう気持ちで答える。',
+        '・[子ども1] [職員1] のような記号は名前の置き換えです。そのまま使ってください。'
+      ].join('\n'))
     ];
-    if (ctx.role === 'leader') base.push('・主任の立場の相談では、職員の育成やチームでの共有のしかたにもふれる。');
+    if (ctx.role === 'leader') base.push(T('・主任の立場の相談では、職員の育成やチームでの共有のしかたにもふれる。'));
     if (ctx.role === 'director' || ctx.role === 'hq' || ctx.role === 'admin') {
-      base.push('・園長・経営層の相談では、運営、職員の採用・定着、保護者対応、安全管理、運営指導（監査）への備えなどの視点で答える。');
-      base.push('・制度や法令は変わることがあるので、最新の情報は自治体や国の公式情報で確認するよう添える。');
+      base.push(T('・園長・経営層の相談では、運営、職員の採用・定着、保護者対応、安全管理、運営指導（監査）への備えなどの視点で答える。'));
+      base.push(T('・制度や法令は変わることがあるので、最新の情報は自治体や国の公式情報で確認するよう添える。'));
     }
     return base.join('\n');
   }
@@ -63,7 +70,6 @@ var Consult = (function () {
     }
     var fac = facilityId ? Db.get('facilities', facilityId) : null;
     var cls = ctx.classIds.length ? Db.all('classes').filter(function (c) { return c.id === ctx.classIds[0]; })[0] : null;
-    var mask = Mask.build(facilityId ? [facilityId] : []);
     var messages = [{ role: 'system', content: system(ctx, fac, cls) }];
     var recent = history.slice(-16);
     var budget = 0;
@@ -71,31 +77,34 @@ var Consult = (function () {
       budget += recent[i].content.length;
       if (budget > 16000) { recent = recent.slice(i + 1); break; }
     }
-    recent.forEach(function (m) { messages.push({ role: m.role, content: Mask.apply(m.content, mask) }); });
+    // 前のやり取り（AIの答えには、戻した名前が入っている）も、今回の相談も、Ai.chat の中で1つの mask で置き換える
+    recent.forEach(function (m) { messages.push({ role: m.role, content: m.content }); });
     var userContent = text;
     if (p.attachText) userContent += '\n\n【参考にしてほしい資料】\n' + U.truncate(p.attachText, 12000);
-    messages.push({ role: 'user', content: Mask.apply(userContent, mask) });
+    messages.push({ role: 'user', content: userContent });
+    // 相談は1つの記録に結びつかないので、その人が扱える園の名前すべて（なければ利用中のすべての園）を置き換える（spec 1.3）
+    var scope = Mask.scope(ctx, facilityId);
 
     var userMsg = { id: U.id('M'), threadId: t.id, at: now, role: '相談者', content: userContent };
     Db.insert('messages', userMsg);
     var res;
     try {
-      res = Ai.chat(messages, { feature: 'consult' });
+      res = Ai.chat(messages, { feature: 'consult', send: { mask: Mask.build(scope), facilityIds: scope } });
     } catch (e) {
       Logs.ai(ctx, { feature: 'AIに相談', facilityId: t.facilityId, instruction: text, input: userContent, err: e, refId: t.id });
       Db.update('threads', t.id, { count: (Number(t.count) || 0) + 1, updatedAt: U.now() });
       throw e;
     }
-    var answer = Mask.restore(res.text.trim(), mask);
+    var answer = res.text.trim();
     var aiMsg = { id: U.id('M'), threadId: t.id, at: U.now(), role: 'AI', content: answer };
     Db.insert('messages', aiMsg);
     Db.update('threads', t.id, { count: (Number(t.count) || 0) + 2, updatedAt: aiMsg.at });
     Logs.ai(ctx, {
       feature: 'AIに相談', facilityId: t.facilityId, instruction: text, input: userContent, output: answer,
-      res: res, masked: mask.count, refId: t.id
+      res: res, refId: t.id
     });
     return {
-      threadId: t.id, title: t.title,
+      threadId: t.id, title: t.title, maskOn: res.sent.maskOn,
       messages: [
         { id: userMsg.id, role: 'user', content: userMsg.content, at: userMsg.at },
         { id: aiMsg.id, role: 'assistant', content: answer, at: aiMsg.at }

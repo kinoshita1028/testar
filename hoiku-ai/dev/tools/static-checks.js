@@ -52,7 +52,7 @@ const GUARDS = {
   },
   /** AI に送るときは、何を送るか（send:）を必ず書く（WS-C。spec 6.4.7） */
   sendDeclared: {
-    enabled: false,   // WS-C を取りこんだら true に
+    enabled: true,    // WS-C：すべての呼び出しが send: を書く（Ai.gs の中は除く）
     label: 'Ai.chat・Ai.transcribe の send: の書き忘れ',
     files: /\.gs$/,
     calls: /\bAi\.(chat|transcribe)\(/g,
@@ -60,12 +60,12 @@ const GUARDS = {
     needs: /\bsend\s*:/,
     hint: 'Ai.chat(messages, { feature, send: … }) のように、送るもの（send）を書いてください'
   },
-  /** 名前の置き換えは Ai.gs の中だけで行う（WS-C。spec 6.4.7） */
+  /** 名前の置き換え（と戻し）は Ai.gs の中だけで行う（WS-C。spec 6.4.7。呼ぶ側は Mask.build で作って send.mask に渡すだけ） */
   maskOutsideAi: {
-    enabled: false,   // WS-C を取りこんだら true に
-    label: 'Ai.gs の外の Mask.apply(',
+    enabled: true,
+    label: 'Ai.gs の外の Mask.apply( / Mask.restore(',
     files: /\.gs$/,
-    re: /\bMask\.apply\(/g,
+    re: /\bMask\.(apply|restore|restoreDeep)\(/g,
     allow: [],
     exceptFiles: ['Ai.gs'],
     hint: '名前の置き換えは Ai.chat の中（Ai.gs）でだけ行います'

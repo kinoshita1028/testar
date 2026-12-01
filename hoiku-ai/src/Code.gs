@@ -363,9 +363,11 @@ var Page = (function () {
       papers: PAPERS,
       settings: {
         aiReady: Ai.hasKey(), useAudioAI: Settings.bool('useAudioAI'), maskNames: Settings.bool('maskNames'),
+        // AIに送るもの（WS-C。spec 1.3）：写真・PDFを「AIで読む」・資料の「AIで要約して保存」・名簿の読み取りを出すか
+        aiFiles: Ai.filesAllowed(), aiSummary: Settings.bool('aiSummary'), aiRoster: Settings.bool('aiRoster'),
         consultNotice: s.consultNotice || '',
         modelIssues: ctx.can.settings ? safe(function () { return Models.currentIssues().length; }, 0) : 0,
-        aiPolicy: U.str(s.aiPolicy).trim() || AI_POLICY_DEFAULT
+        aiPolicy: Ai.policyText()
       },
       counts: Records.counts(ctx),
       exportIssues: Exporter.issueCount(ctx),
@@ -577,7 +579,9 @@ var AppSettings = (function () {
           Ai.checkModel(g.provider, g.model);
           row.text = '使えます（音声は送っていません）';
         } else {
-          var res = Ai.chat([{ role: 'user', content: '「接続できました」とだけ返してください。' }], { feature: 'test', model: g.provider + ':' + g.model, level: 0, maxTokens: 2000 });
+          // 決まった文だけを送る（名前は入らない）。利用記録の送り方は「接続テスト」
+          var res = Ai.chat([{ role: 'user', content: '「接続できました」とだけ返してください。' }],
+            { feature: 'test', model: g.provider + ':' + g.model, level: 0, maxTokens: 2000, send: { unmasked: 'connection-test', facilityIds: [] } });
           row.text = U.truncate(res.text.trim(), 60);
           row.servedBy = res.model;
           Logs.ai(ctx, { feature: '接続テスト', instruction: '接続テスト（' + g.features.join('・') + '）', input: '', output: res.text, res: res });

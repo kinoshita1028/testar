@@ -342,11 +342,18 @@ var Templates = (function () {
 
   /**
    * AIで書式を読み取る：用紙の写真・PDF、または文章の説明から、項目と印刷枠の案を作る
+   * 写真・PDF はそのまま AI の会社に送るので（記入していない用紙のはず。名前の置き換えはできない）、
+   * 法人の設定 aiFiles が ask で、使う人がその場で選んだ（consent:true）ときだけ（spec 1.3）。説明の文は名前を置き換えて送る
    */
   function aiPropose(p, ctx) {
     var docType = DOC_TYPES[p.docType] ? p.docType : 'custom';
     var fid = p.facilityId || ctx.facilityId;
     Auth.assert(canManage(ctx, fid), fid === 'ALL' ? '法人共通の書式を作れるのは本部・管理者です。' : '書式を作れるのは主任・園長・本部です。');
+    var files = (p.files || []).filter(function (f) { return f && f.dataUrl; });
+    if (files.length) {
+      if (!Ai.filesAllowed()) throw new AppError(ERROR_TEXT.FILE_AI_OFF, 'FILE_AI_OFF');
+      if (p.consent !== true) throw new AppError(ERROR_TEXT.NEEDS_CONSENT, 'NEEDS_CONSENT', { kind: 'file' });
+    }
     var dt = DOC_TYPES[docType];
     var paper = PAPERS[p.paper] ? p.paper : 'A4';
     var orientation = p.orientation === 'landscape' ? 'landscape' : 'portrait';
@@ -357,34 +364,43 @@ var Templates = (function () {
       return '- key: ' + f.key + ' / 名前: ' + f.label + ' / 形式: ' + f.type + (f.locked ? ' / 必須' : '') +
         (f.rows ? ' / 行: ' + f.rows.join(',') : '') + (f.columns ? ' / 列: ' + f.columns.map(function (c) { return c.key + '(' + c.label + ')'; }).join(',') : '');
     }).join('\n');
+    // 決まった指示と標準項目は置き換えない。園からのメモ（p.text）は名前を置き換えて送る
+    var T = Ai.trusted;
     var prompt = [
-      'あなたは保育園の書類（週案簿・日誌・報告書など）の書式を読み取り、入力アプリの「項目」と「印刷する枠」に変換する担当です。',
-      'この書式は「' + dt.label + '」です。用紙は ' + paper + '・' + (orientation === 'landscape' ? '横向き' : '縦向き') + '（幅' + W + 'mm × 高さ' + H + 'mm）です。',
+      T([
+        'あなたは保育園の書類（週案簿・日誌・報告書など）の書式を読み取り、入力アプリの「項目」と「印刷する枠」に変換する担当です。',
+        'この書式は「' + dt.label + '」です。用紙は ' + paper + '・' + (orientation === 'landscape' ? '横向き' : '縦向き') + '（幅' + W + 'mm × 高さ' + H + 'mm）です。',
+        '',
+        '# アプリの標準項目',
+        std,
+        '',
+        '# やること',
+        '1. 用紙にある記入欄を、上から順に項目として並べる。標準項目と同じ意味の欄には同じ key を使い、名前（label）は用紙に書かれている言葉にする。',
+        '2. 標準項目にない欄は、新しい key（英小文字と数字）を作り、形式（text / textarea / date / select / table）を選ぶ。',
+        '3. 曜日ごとの表など、表になっている欄は table とし、rows（行の見出し）と columns（列の key と label）を書く。',
+        '4. 記入欄（文字を書く空白部分）の位置を、用紙の左上を原点として、用紙の幅・高さに対する割合（0〜100）で boxes に書く。見出しの文字の部分は含めない。',
+        '   表のセルごとに枠がある場合は、field に表の key、row に行番号（0から）、col に列の key を入れた枠を作る。表全体で1つの枠でもよい。',
+        '5. 読み取れなかった点や、確認してほしい点を notes に短く書く。'
+      ].join('\n')),
+      p.text ? T('\n# 書式についての説明（園からのメモ）') + '\n' + p.text : '',
       '',
-      '# アプリの標準項目',
-      std,
-      '',
-      '# やること',
-      '1. 用紙にある記入欄を、上から順に項目として並べる。標準項目と同じ意味の欄には同じ key を使い、名前（label）は用紙に書かれている言葉にする。',
-      '2. 標準項目にない欄は、新しい key（英小文字と数字）を作り、形式（text / textarea / date / select / table）を選ぶ。',
-      '3. 曜日ごとの表など、表になっている欄は table とし、rows（行の見出し）と columns（列の key と label）を書く。',
-      '4. 記入欄（文字を書く空白部分）の位置を、用紙の左上を原点として、用紙の幅・高さに対する割合（0〜100）で boxes に書く。見出しの文字の部分は含めない。',
-      '   表のセルごとに枠がある場合は、field に表の key、row に行番号（0から）、col に列の key を入れた枠を作る。表全体で1つの枠でもよい。',
-      '5. 読み取れなかった点や、確認してほしい点を notes に短く書く。',
-      p.text ? '\n# 書式についての説明（園からのメモ）\n' + p.text : '',
-      '',
-      '# 出力（JSONのみ）',
-      '{"name":"書式の名前","fields":[{"key":"","label":"","type":"","hint":"","rows":[],"columns":[{"key":"","label":""}],"options":[]}],',
-      ' "boxes":[{"field":"key","row":null,"col":null,"x":0,"y":0,"w":0,"h":0}],"notes":""}'
+      T([
+        '# 出力（JSONのみ）',
+        '{"name":"書式の名前","fields":[{"key":"","label":"","type":"","hint":"","rows":[],"columns":[{"key":"","label":""}],"options":[]}],',
+        ' "boxes":[{"field":"key","row":null,"col":null,"x":0,"y":0,"w":0,"h":0}],"notes":""}'
+      ].join('\n'))
     ].join('\n');
-    var files = (p.files || []).filter(function (f) { return f && f.dataUrl; });
     var messages = [{ role: 'user', content: files.length ? Ai.contentWithFiles(prompt, files) : prompt }];
+    // 1つの記録に結びつかないので、その人が扱える園の名前すべてを置き換える（法人共通の書式も同じ）
+    var scope = Mask.scope(ctx, fid === 'ALL' ? '' : fid);
+    var send = { mask: Mask.build(scope), facilityIds: scope };
+    if (files.length) send.files = 'consented';
     var res, data;
     try {
-      res = Ai.chat(messages, { feature: 'template', json: true });
+      res = Ai.chat(messages, { feature: 'template', json: true, send: send });
       data = U.extractJson(res.text);
     } catch (e) {
-      Logs.ai(ctx, { feature: '書式の読み取り', instruction: '用紙から書式を作る（' + dt.label + '）', input: p.text || '（画像・PDF ' + files.length + '件）', output: res ? res.text : undefined, res: res, err: e });
+      Logs.ai(ctx, { feature: '書式の読み取り', facilityId: fid === 'ALL' ? '本部' : fid, instruction: '用紙から書式を作る（' + dt.label + '）', input: p.text || '（画像・PDF ' + files.length + '件）', output: res ? res.text : undefined, res: res, err: e });
       throw e;
     }
     var fields = normalizeFields(data.fields || []);
@@ -399,7 +415,7 @@ var Templates = (function () {
       };
     });
     Logs.ai(ctx, {
-      feature: '書式の読み取り', instruction: '用紙から書式を作る（' + dt.label + '・' + paper + '）',
+      feature: '書式の読み取り', facilityId: fid === 'ALL' ? '本部' : fid, instruction: '用紙から書式を作る（' + dt.label + '・' + paper + '）',
       input: (p.text || '') + (files.length ? '\n（画像・PDF ' + files.length + '件）' : ''),
       output: res.text, res: res
     });

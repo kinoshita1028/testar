@@ -24,6 +24,8 @@ var Ai = (function () {
   var GEMINI_INLINE_MAX = 15 * MB;   // これより大きい音声は Files API で送る
   var GEMINI_FILE_MAX = 45 * MB;     // GAS の通信の上限（50MB）より少し小さく
   var VOCAB = '保育園での記録です。登園、降園、午睡、園庭、散歩、給食、おやつ、排泄、着脱、延長保育、ねらい、援助、環境構成、ヒヤリハットなどの言葉が出てきます。';
+  var fetched = 0;             // この実行で AIの会社に向けて送った回数（request の中で数える）
+  var NONCE = '';              // Ai.trusted の印の合言葉（実行ごとに作る。入力した文で印をまねできないように）
 
   function P(p) { return AI_PROVIDERS[p]; }
   function key(p) { return U.str(Props.get(P(p).prop)).trim(); }
@@ -207,6 +209,8 @@ var Ai = (function () {
     for (;;) {
       if (!canCall(0)) throw timeoutErr(p);
       var res, began = Date.now();
+      // 送った回数（失敗した呼び出しでも、AIの会社に届いたかもしれないものは利用記録に残す）
+      fetched++;
       try {
         res = UrlFetchApp.fetch(url, fo);
       } catch (e) {
@@ -477,49 +481,186 @@ var Ai = (function () {
     }
   }
 
-  /**
-   * 文章の生成
-   * opts: { feature: 'draft' | 'refine' | 'consult' | 'vision' | 'template' | 'import' | 'summary' | 'analyze' | 'test',
-   *         send: { mask, facilityIds, files?: 'consented', audio?: 'consented', unmasked?: 'roster' | 'connection-test' }（何を送るか。spec 1.3）,
-   *         json: bool, maxTokens, model: '会社:モデル'（接続テスト用）, level: 0〜3（接続テスト用） }
-   * 返り値：{ text, model, provider, feature, tokens, fallbackFrom?, sent }
-   *   sent：AIの会社に送ったもの { text, files: [{ kind, mime, name }], maskOn, facilityIds }（利用記録に残す）
-   * WS-C fills this in：send がないときの AI_SEND_UNDECLARED・send.mask での置き換えと戻し・Ai.trusted の部分は置き換えない・ファイルの指紋。
-   * F0 は今までどおり（呼ぶ側が置き換えた文をそのまま送る）で、送った文を sent に入れるだけ
+  /* ---------- 送るものの宣言（spec 1.3） ----------
+   * AIの会社に何かを送るのは Ai.chat と Ai.transcribe だけです。呼ぶ側は、何を送るかを opts.send で必ず書きます：
+   *   send: { mask, facilityIds, files?: 'consented', audio?: 'consented', unmasked?: 'roster' | 'connection-test' }
+   * ・mask：Mask.build(facilityIds) で1回だけ作ったもの。置き換え（Mask.apply）と戻し（Mask.restore）は、この中だけで行う
+   * ・文はすべて置き換える。置き換えないのは Ai.trusted(文) で包んだ部分（決まった指示・書類の説明・項目の名前・書き方）だけ
+   * ・写真・PDF は files:'consented'（使う人がその場で選んだ）と、法人の設定 aiFiles が ask のときだけ
+   * ・録音は audio:'consented' と useAudioAI。名簿（unmasked:'roster'）は aiRoster。接続テストは決まった文だけ
+   * send がない呼び出しは AI_SEND_UNDECLARED（アプリの作りのまちがい。静的な確かめでも見つける）
    */
-  function chat(messages, opts) {
-    opts = opts || {};
-    var fk = opts.feature === 'test' ? 'refine' : (opts.feature || 'draft');
-    var rt = Models.route(fk, opts.model);
-    if (opts.level !== undefined) rt.level = opts.level;
-    var o = { json: !!opts.json, maxTokens: opts.maxTokens || 0, media: fk === 'vision' || fk === 'template' || fk === 'import', model: opts.model, noFallback: opts.noFallback };
-    var res = withFallback(rt, o, function (r) { return once(r, messages, o); });
-    res.sent = sentOf(messages, opts.send);
-    return res;
+  /** 利用記録の「送る前の確かめ」（consent）の言葉 */
+  var CONSENT_LABELS = {
+    'masked-text': '文章（登録した名前は記号に置き換え）',
+    'ai-file': '写真・PDFをそのまま（使う人がその場で選んだ）',
+    audio: '録音をそのまま（使う人がその場で選んだ）',
+    roster: '名簿をそのまま（名前の置き換えなし・使う人がその場で選んだ）',
+    test: '接続テスト（決まった文だけ）'
+  };
+  function consentLabel(k) { return CONSENT_LABELS[k] || ''; }
+
+  /** 「AIの利用ルール」の文（設定 aiPolicy、空なら AI_POLICY_DEFAULT）。名前の置き換えをしない設定のときは、最初にそのことを書く */
+  function policyText() {
+    var t = U.str(Settings.get('aiPolicy')).trim() || AI_POLICY_DEFAULT;
+    return Settings.bool('maskNames') ? t : AI_MASK_OFF_POLICY + '\n' + t;
   }
 
-  /** AIの会社に送ったもの（文は messages の文字そのまま。ファイルは中身を入れず、種類と名前だけ） */
-  function sentOf(messages, send) {
-    var text = [], files = [];
-    (messages || []).forEach(function (m) {
-      partsOf(m && m.content).forEach(function (x) {
-        if (x && x.type === 'text') text.push(U.str(x.text));
-        else if (x) files.push({ kind: U.str(x.type), mime: U.str(x.mime), name: U.str(x.name) });
-      });
+  function undeclared() { return new AppError(ERROR_TEXT.AI_SEND_UNDECLARED, 'AI_SEND_UNDECLARED'); }
+  function needsConsent(kind) { return new AppError(ERROR_TEXT.NEEDS_CONSENT, 'NEEDS_CONSENT', { kind: kind }); }
+
+  /** 写真・PDFを「AIで読む」を使えるか（法人の設定 aiFiles が ask のときだけ。drive・空欄・ほかの値は「ドライブで読むだけ」） */
+  function filesAllowed() { return /^ask$/i.test(U.str(Settings.get('aiFiles')).trim()); }
+
+  /** send を確かめる（足りない・知らない書き方は、送る前に止める） */
+  function checkSend(send, feature) {
+    if (!send || typeof send !== 'object' || Array.isArray(send)) throw undeclared();
+    if (send.unmasked !== undefined && send.unmasked !== 'roster' && send.unmasked !== 'connection-test') throw undeclared();
+    // 置き換えをしない送り方は、決まった機能だけ（名簿の読み取り・接続テスト）
+    if (send.unmasked === 'roster' && feature !== 'import') throw undeclared();
+    if (send.unmasked === 'connection-test' && feature !== 'test') throw undeclared();
+    return send;
+  }
+
+  /* ---------- 置き換えない部分の印（Ai.trusted） ---------- */
+  var T_OPEN = '\uE000', T_MID = '\uE001', T_CLOSE = '\uE002', T_END = '\uE003';
+  var T_ANY = /[\uE000-\uE003]/g;
+  function nonce() {
+    if (!NONCE) NONCE = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+    return NONCE;
+  }
+  /**
+   * 名前の置き換えをしない部分（決まった指示・書類の説明・項目の名前・書き方）の印。spec 1.3。
+   * 印は実行ごとの合言葉つきなので、入力した文に同じ印を入れても「置き換えない部分」にはならない（印の文字は送る前に消す）。
+   * 文をつなげても印は残るので、プロンプトを組み立てるときに部分ごとに包めます
+   */
+  function trusted(text) {
+    var n = nonce();
+    return T_OPEN + n + T_MID + U.str(text).replace(T_ANY, '') + T_CLOSE + n + T_END;
+  }
+  /** 印の外の部分だけを置き換え（unmasked なら置き換えない）、印を外した文にする */
+  function maskText(text, mask, unmasked) {
+    text = U.str(text);
+    var n = nonce();
+    var re = new RegExp(T_OPEN + n + T_MID + '([\\s\\S]*?)' + T_CLOSE + n + T_END, 'g');
+    var plain = function (s) {
+      s = s.replace(T_ANY, '');
+      return unmasked ? s : Mask.apply(s, mask);
+    };
+    var out = '', last = 0, m;
+    while ((m = re.exec(text))) {
+      out += plain(text.slice(last, m.index)) + m[1];
+      last = re.lastIndex;
+    }
+    return out + plain(text.slice(last));
+  }
+
+  /* ---------- 送るもの（置き換えたあとの文・ファイルの指紋） ---------- */
+  function kindOfMime(mime) {
+    mime = U.str(mime);
+    if (/^image\//.test(mime)) return 'image';
+    if (mime === 'application/pdf') return 'pdf';
+    if (/^audio\//.test(mime)) return 'audio';
+    return 'file';
+  }
+  function sha256Bytes(bytes) {
+    return bytes && bytes.length ? U.hex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes)) : '';
+  }
+  /** 利用記録に残すファイルの情報（ファイルそのものは残さない） */
+  function fileInfo(mime, name, bytes) {
+    return { kind: kindOfMime(mime), name: U.truncate(U.str(name), 120), mime: U.str(mime), bytes: bytes ? bytes.length : 0, sha256: sha256Bytes(bytes) };
+  }
+
+  /**
+   * 送る形にする：文は置き換え（印の部分はそのまま）、ファイルは名前を「image」「file.pdf」にする（ファイル名に名前が入っていることがあるため）。
+   * 呼んだ側の messages は変えない
+   */
+  function prepare(messages, send, mask) {
+    var unmasked = !!send.unmasked;
+    var texts = [], files = [];
+    var out = (messages || []).map(function (m) {
+      var c = m && m.content;
+      if (!Array.isArray(c)) {
+        var t = maskText(c, mask, unmasked);
+        texts.push(t);
+        return { role: m.role, content: t };
+      }
+      return {
+        role: m.role,
+        content: c.map(function (x) {
+          if (!x) return x;
+          if (x.type === 'text') { var s = maskText(x.text, mask, unmasked); texts.push(s); return { type: 'text', text: s }; }
+          if (x.type === 'file') {
+            var bytes = [];
+            try { bytes = Utilities.base64Decode(U.str(x.data)); } catch (e) { bytes = []; }
+            files.push(fileInfo(x.mime, x.name, bytes));
+            return { type: 'file', mime: x.mime, data: x.data, name: kindOfMime(x.mime) === 'pdf' ? 'file.pdf' : 'image' };
+          }
+          return x;
+        })
+      };
     });
+    return { messages: out, text: texts.join('\n\n'), files: files };
+  }
+
+  /** 送り方（利用記録の consent） */
+  function consentOf(send, files, audio) {
+    if (send.unmasked === 'connection-test') return 'test';
+    if (send.unmasked === 'roster') return 'roster';
+    if (audio) return 'audio';
+    if (files.length) return 'ai-file';
+    return 'masked-text';
+  }
+
+  /**
+   * AIの会社に送ったもの（利用記録に残す。Logs.ai が res.sent・err.aiSent から入れる）
+   * { text（置き換えたあとの文）, chars, files: [{ kind, name, mime, bytes, sha256 }], consent, maskOn, masked, facilityIds }
+   */
+  function sentInfo(text, files, send, mask, audio) {
     return {
-      text: text.join('\n\n'), files: files,
-      maskOn: !!(send && send.mask && send.mask.enabled),
-      facilityIds: send && send.facilityIds ? [].concat(send.facilityIds) : []
+      text: text, chars: text.length, files: files, consent: consentOf(send, files, audio),
+      maskOn: !!(mask && mask.enabled), masked: mask ? mask.count : 0,
+      facilityIds: [].concat(send.facilityIds || (mask && mask.facilityIds) || [])
     };
   }
 
   /**
-   * 名前の置き換えをしない部分（決まった文・書類の説明・項目の名前など）の印。spec 1.3。
-   * WS-C fills this in（置き換えのときに、この部分を飛ばす）。F0 では文をそのまま返す
+   * 文章の生成
+   * opts: { feature: 'draft' | 'refine' | 'consult' | 'vision' | 'template' | 'import' | 'summary' | 'analyze' | 'test',
+   *         send: 上の「送るものの宣言」（必ず）,
+   *         json: bool, maxTokens, model: '会社:モデル'（接続テスト用）, level: 0〜3（接続テスト用） }
+   * 返り値：{ text（名前を戻した文。json のときは JSON の文字として戻す）, model, provider, feature, tokens, fallbackFrom?, sent }
+   * 失敗したときも、AIの会社に向けて送っていたら err.aiSent に送ったものを入れる
    */
-  function trusted(text) {
-    return text;
+  function chat(messages, opts) {
+    opts = opts || {};
+    var send = checkSend(opts.send, opts.feature);
+    var hasFiles = (messages || []).some(function (m) {
+      return m && Array.isArray(m.content) && m.content.some(function (x) { return x && (x.type === 'file' || x.type === 'fileUri'); });
+    });
+    if (send.unmasked === 'roster' && !Settings.bool('aiRoster')) throw new AppError(ERROR_TEXT.ROSTER_AI_OFF, 'ROSTER_AI_OFF');
+    if (hasFiles) {
+      if (send.unmasked !== 'roster' && !filesAllowed()) throw new AppError(ERROR_TEXT.FILE_AI_OFF, 'FILE_AI_OFF');
+      if (send.files !== 'consented' || send.unmasked === 'connection-test') throw needsConsent(send.unmasked === 'roster' ? 'roster' : 'file');
+    }
+    // 置き換えは、呼んだ側が作った1つの mask で（なければここで作る。名前が外に出ないほうに倒す）
+    var mask = send.unmasked ? null : (send.mask || Mask.build(send.facilityIds || []));
+    var prep = prepare(messages, send, mask);
+    var sent = sentInfo(prep.text, prep.files, send, mask, false);
+    var fk = opts.feature === 'test' ? 'refine' : (opts.feature || 'draft');
+    var rt = Models.route(fk, opts.model);
+    if (opts.level !== undefined) rt.level = opts.level;
+    var o = { json: !!opts.json, maxTokens: opts.maxTokens || 0, media: fk === 'vision' || fk === 'template' || fk === 'import', model: opts.model, noFallback: opts.noFallback };
+    var before = fetched, res;
+    try {
+      res = withFallback(rt, o, function (r) { return once(r, prep.messages, o); });
+    } catch (e) {
+      if (e && typeof e === 'object' && fetched > before) e.aiSent = sent;
+      throw e;
+    }
+    if (mask) res.text = Mask.restore(res.text, mask, { json: !!opts.json });
+    res.sent = sent;
+    return res;
   }
 
   /* ---------- 音声の文字起こし ---------- */
@@ -602,13 +743,26 @@ var Ai = (function () {
   }
 
   /**
-   * 音声の文字起こし。opts.send = { audio: 'consented', facilityIds }（spec 1.3。WS-C fills this in）。
-   * 返り値：{ text, model, provider, tokens }
+   * 音声の文字起こし。opts.send = { audio: 'consented', facilityIds }（spec 1.3）。
+   * 録音はそのまま送るので（名前の置き換えはできない）、使う人がその場で選んだこと（audio:'consented'）と、法人の設定 useAudioAI が要ります。
+   * 返り値：{ text, model, provider, tokens, sent }（sent.files に録音の種類・大きさ・指紋。録音そのものは残さない）
    */
   function transcribe(blob, opts) {
     opts = opts || {};
+    var send = checkSend(opts.send, 'transcribe');
+    if (!Settings.bool('useAudioAI')) throw new AppError(ERROR_TEXT.AUDIO_OFF, 'AUDIO_OFF');
+    if (send.audio !== 'consented' || send.unmasked) throw needsConsent('audio');
+    var sent = sentInfo('', [fileInfo(blob.getContentType(), blob.getName(), blob.getBytes())], send, null, true);
     var rt = Models.route('transcribe', opts.model);
-    return withFallback(rt, opts, function (r) { return r.provider === 'openai' ? openaiTranscribe(r, blob) : geminiTranscribe(r, blob); });
+    var before = fetched, res;
+    try {
+      res = withFallback(rt, opts, function (r) { return r.provider === 'openai' ? openaiTranscribe(r, blob) : geminiTranscribe(r, blob); });
+    } catch (e) {
+      if (e && typeof e === 'object' && fetched > before) e.aiSent = sent;
+      throw e;
+    }
+    res.sent = sent;
+    return res;
   }
 
   /* ---------- モデルの確認・一覧 ---------- */
@@ -663,7 +817,7 @@ var Ai = (function () {
 
   return {
     chat: chat, transcribe: transcribe, trusted: trusted, hasKey: hasKey, contentWithFiles: contentWithFiles, checkModel: checkModel, listModels: listModels,
-    sanitize: sanitize, audioMime: audioMime, reset: reset,
+    sanitize: sanitize, audioMime: audioMime, reset: reset, filesAllowed: filesAllowed, consentLabel: consentLabel, policyText: policyText,
     _classify: classify, _pickEffort: pickEffort, _geminiThinking: geminiThinking
   };
 })();
@@ -671,44 +825,84 @@ var Ai = (function () {
 /**
  * 名前の置き換え
  * AIに送る前に、登録された園児・職員の名前を [子ども1] [職員1] のような記号に置き換え、
- * 返ってきた文章で元の名前に戻します。
+ * 返ってきた文章で元の名前に戻します。置き換えと戻しは Ai.chat の中だけで行います（spec 1.3。呼ぶ側は Mask.build で作って渡すだけ）。
+ *
+ * 置き換える名前（spec 1.3「Wider mask」）：
+ *  ・その園の子ども（在籍していない子・削除した子も。前の記録や参考資料に名前が残るため）
+ *  ・その園の職員（止めた人・削除した人も）と、前にその園にいた職員（pastFacilityIds）
+ *  ・本部・管理者（園に関係なく、いつも）
+ * 置き換えない名前（Mask.stoplist）：法人の園とクラスの名前。子どもが「さくら」でも「さくら保育園」「さくら組」はそのまま
  */
 var Mask = (function () {
   var HONORIFIC = '(?=ちゃん|くん|君|さん|様|ちゃ|たん|先生)';
 
   function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
+  function uniq(list) {
+    var seen = {}, out = [];
+    (list || []).forEach(function (x) { x = U.str(x).trim(); if (x && !seen[x]) { seen[x] = true; out.push(x); } });
+    return out;
+  }
+
   /**
-   * 置き換える名前の一覧を作る。opts は WS-C が使う（spec 1.3：在籍していない子ども・止めた職員・本部の人まで広げる など）。
-   * F0 は今までどおり、その園の在籍している子どもと職員
+   * 1つの記録に結びつかない呼び出し（相談・文章を整える・書式の文・法人の資料など）の置き換えの範囲：
+   * その人が扱える園（ctx.facilities）。空なら利用中のすべての園（置き換えは名前を隠すだけで、見られる範囲は広げない）。
+   * first を渡すと、その園を先にする（記号の番号がその園の子どもから始まる）
+   */
+  function scope(ctx, first) {
+    var ids = uniq([first].concat((ctx && ctx.facilities) || []));
+    return ids.length ? ids : Auth.activeFacilityIds();
+  }
+
+  /**
+   * 置き換える名前の一覧を作る（1回の呼び出しで1つ。Ai.chat が使う）。
+   * facilityIds が空なら、利用中のすべての園。opts.stoplist：ほかに置き換えない言葉（なくてよい）
+   * → { list, map, count, enabled, facilityIds }
    */
   function build(facilityIds, opts) {
-    var m = { list: [], map: {}, count: 0, enabled: Settings.bool('maskNames') };
+    opts = opts || {};
+    var ids = uniq(facilityIds);
+    if (!ids.length) ids = Auth.activeFacilityIds();
+    var m = { list: [], map: {}, count: 0, enabled: Settings.bool('maskNames'), facilityIds: ids };
     if (!m.enabled) return m;
     var fset = {};
-    (facilityIds || []).forEach(function (f) { fset[f] = true; });
+    ids.forEach(function (f) { fset[f] = true; });
     var n = 0;
     Db.all('children').forEach(function (c) {
-      if (c.deleted || c.active === false || !fset[c.facilityId]) return;
+      // 在籍していない子・削除した子も置き換える（前の年度の記録・参考資料に名前が残る）
+      if (!fset[c.facilityId] || !U.str(c.name).trim()) return;
       n++;
       var token = '[子ども' + n + ']';
       variantsOf(c.name, c.kana, c.nickname).forEach(function (v) { m.list.push({ s: v.s, any: v.any, token: token }); });
     });
     var k = 0;
     Db.all('users').forEach(function (u) {
-      if (u.deleted || !fset[u.facilityId] || !u.name) return;
+      var name = U.str(u.name).trim();
+      if (!name) return;
+      var role = Auth.roleKey(u.role);
+      var past = U.list(u.pastFacilityIds).some(function (f) { return fset[f]; });
+      // 止めた人・削除した人も。本部・管理者は、どの園の文でも
+      if (!fset[u.facilityId] && !past && role !== 'hq' && role !== 'admin') return;
       k++;
       var token = '[職員' + k + ']';
-      var name = U.str(u.name).trim();
       m.list.push({ s: name.replace(/[\s　]+/g, ''), any: true, token: token });
       if (/[\s　]/.test(name)) {
         m.list.push({ s: name, any: true, token: token });
-        var family = name.split(/[\s　]+/)[0];
-        if (family.length >= 2) m.list.push({ s: family, any: false, token: token, onlyBefore: '先生' });
+        var parts = name.split(/[\s　]+/);
+        // 「田中先生」「田中さん」「美香先生」のように、名字・名前だけに呼び名がつくとき
+        if (parts[0].length >= 2) m.list.push({ s: parts[0], any: false, token: token });
+        if (parts[parts.length - 1].length >= 2) m.list.push({ s: parts[parts.length - 1], any: false, token: token });
       }
     });
     m.list = m.list.filter(function (v) { return v.s && v.s.length >= 2; });
-    m.list.sort(function (a, b) { return b.s.length - a.s.length; });
+    // 置き換えない言葉。人の呼び方とまったく同じ言葉は外す（名前が外に出ないほうに倒す。置き換えても戻すので文は変わらない）
+    var names = {};
+    m.list.forEach(function (v) { names[v.s] = true; });
+    stoplist(ids).concat(U.list(opts.stoplist)).forEach(function (s) {
+      if (s.length >= 2 && !names[s]) m.list.push({ s: s, stop: true });
+    });
+    // 長い順（同じ長さなら置き換えない言葉が先）。正規表現は左から順に試すので、その位置でいちばん長いものに当たる
+    m.list.sort(function (a, b) { return b.s.length - a.s.length || (b.stop ? 1 : 0) - (a.stop ? 1 : 0); });
     return m;
   }
 
@@ -732,14 +926,18 @@ var Mask = (function () {
     return out;
   }
 
-  /** 文の先頭から順に、その位置で一番長い名前を記号に置き換える（「山田はなちゃん」→「[子ども1]ちゃん」） */
+  /**
+   * 文の先頭から順に、その位置で一番長い名前を記号に置き換える（「山田はなちゃん」→「[子ども1]ちゃん」）。
+   * 置き換えない言葉（園・クラスの名前）に当たったら、そのまま残して先へ進む（「さくら保育園」の「さくら」は置き換えない）
+   */
   function apply(text, m) {
     text = U.str(text);
     if (!m || !m.enabled || !m.list.length || !text) return text;
     if (!m.re) {
       m.lookup = {};
       m.re = new RegExp(m.list.map(function (v) {
-        if (!(v.s in m.lookup)) m.lookup[v.s] = v.token;
+        if (!(v.s in m.lookup)) m.lookup[v.s] = v.stop ? '' : v.token;
+        if (v.stop) return escRe(v.s);
         return escRe(v.s) + (v.onlyBefore ? '(?=' + v.onlyBefore + ')' : (v.any ? '' : HONORIFIC));
       }).join('|'), 'g');
     }
@@ -752,12 +950,18 @@ var Mask = (function () {
     });
   }
 
-  function restore(text, m) {
+  /**
+   * 記号を元の名前に戻す。opts.json：JSON の文字の中に戻す（名前に「"」などがあっても JSON がこわれないように）
+   * 知らない記号（AIが作った [子ども9] など）はそのまま
+   */
+  function restore(text, m, opts) {
     text = U.str(text);
     if (!m || !m.enabled) return text;
+    var json = !!(opts && opts.json);
     return text.replace(/[\[［](子ども|職員)(\d+)[\]］]/g, function (all, kind, num) {
-      var token = '[' + kind + num + ']';
-      return m.map[token] || all;
+      var name = m.map['[' + kind + num + ']'];
+      if (!name) return all;
+      return json ? JSON.stringify(name).slice(1, -1) : name;
     });
   }
 
@@ -774,14 +978,33 @@ var Mask = (function () {
   }
 
   /**
-   * 置き換えない名前（園・クラスの名前など）。子どもの名前が「さくら」でも「さくら保育園」「さくら組」を記号にしないため（spec 1.3）。
-   * WS-C fills this in（build と apply で使う）。F0 では何も守らない（今までどおり）
+   * 置き換えない名前：法人の園とクラスの名前（削除したものも。前の記録に残るため）。
+   * 子どもの名前が「さくら」でも「さくら保育園」「さくら組」を記号にしないため（spec 1.3）。
+   * ほかの園の名前が文に出ることもあるので、facilityIds の園だけでなく法人のすべての園・クラスを守る（facilityIds の園を先に並べる）。
+   * 「さくら保育園」は「さくら園」も守る
    */
   function stoplist(facilityIds) {
-    return [];
+    var first = {};
+    (facilityIds || []).forEach(function (f) { first[f] = true; });
+    var out = [], seen = {};
+    var add = function (s) {
+      s = U.str(s).trim();
+      [s, s.replace(/[\s　]+/g, '')].forEach(function (x) {
+        if (x.length >= 2 && !seen[x]) { seen[x] = true; out.push(x); }
+      });
+      var short = /^(.+?)(保育園|保育所|こども園|子ども園|幼稚園|保育室)$/.exec(s);
+      if (short && short[1].length >= 1 && !seen[short[1] + '園']) { seen[short[1] + '園'] = true; out.push(short[1] + '園'); }
+    };
+    var facs = Db.all('facilities');
+    var classes = Db.all('classes');
+    [true, false].forEach(function (mine) {
+      facs.forEach(function (f) { if (!!first[f.id] === mine) add(f.name); });
+      classes.forEach(function (c) { if (!!first[c.facilityId] === mine) add(c.name); });
+    });
+    return out;
   }
 
-  return { build: build, stoplist: stoplist, apply: apply, restore: restore, restoreDeep: restoreDeep };
+  return { build: build, scope: scope, stoplist: stoplist, apply: apply, restore: restore, restoreDeep: restoreDeep };
 })();
 
 var GS_V_Ai = '6.0.0';

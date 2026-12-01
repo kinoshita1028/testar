@@ -23,8 +23,33 @@ var Logs = (function () {
   }
 
   /**
+   * 記録する園（サーバーで決める。spec 1.3）：画面から来た園は、その人が扱える園のときだけ使う（Auth.assertFacility）。
+   * '本部' はそのまま（いくつもの園にまたがる仕事・法人の資料）。ほかは、その人の園（なければ本部）
+   */
+  function aiFacility(ctx, fid) {
+    fid = U.str(fid);
+    if (fid === '本部') return fid;
+    if (!ctx) return fid || '本部';
+    if (fid) {
+      try { Auth.assertFacility(ctx, fid); return fid; } catch (x) { /* 扱えない園の名前では残さない */ }
+    }
+    return ctx.facilityId || '本部';
+  }
+
+  /** 参考にした記録・資料（利用記録に残す形）：{ records, materials, texts, dropped }（dropped＝見られないため外した数） */
+  function refsOf(r) {
+    if (!r || typeof r !== 'object') return undefined;
+    var ids = function (v) { return (Array.isArray(v) ? v : []).slice(0, 100).map(U.str); };
+    return { records: ids(r.records), materials: ids(r.materials), texts: Number(r.texts) || 0, dropped: Number(r.dropped) || 0 };
+  }
+
+  /**
    * AIの利用記録。entry.res（Ai.chat の返り値）や entry.err（失敗したときのエラー）を渡すと、
    * 会社・モデル・トークン数・エラーを自動で入れます。失敗も必ず記録します。
+   * v6（spec 1.3・2.4）：実際にAIの会社へ送ったもの（res.sent、失敗したときは err.aiSent）を、呼ぶ側にまかせずここで入れます。
+   *  sent（名前を置き換えたあとの文。長いときはドライブに全文）・sentHash（SHA-256）・sentChars・files（種類・名前・形式・大きさ・指紋。ファイルそのものは残さない）・
+   *  consent（送り方）・maskOn（名前を置き換えたか）・refs（entry.refs）・facilityIds
+   * input・instruction は今までどおり、使う人が書いたままの文（指名された人が確かめるため）
    */
   function ai(ctx, entry) {
     try {
@@ -37,17 +62,35 @@ var Logs = (function () {
       var provider = entry.provider || (res && res.provider) || (e && e.aiProvider) || '';
       var model = entry.model || (res && res.model) || (e && e.aiModel) || '';
       var note = res && res.fallbackFrom ? '選んだモデル（' + res.fallbackFrom + '）が使えなかったため、' + model + ' で作りました' : '';
-      Db.insert('aiLog', {
+      var sent = entry.sent || (res && res.sent) || (e && e.aiSent) || null;
+      var row = {
         id: U.id('AI'), at: U.now(),
         email: ctx ? ctx.email : Auth.email(), name: ctx ? ctx.name : '', role: ctx ? ctx.roleLabel : '',
-        facilityId: entry.facilityId || (ctx ? ctx.facilityId : '') || '本部',
+        facilityId: aiFacility(ctx, entry.facilityId),
         feature: entry.feature || '', instruction: fit(entry.instruction, 'instruction'),
         input: fit(entry.input, 'input'), output: fit(entry.output, 'output'),
-        model: model, tokens: entry.tokens || (res && res.tokens) || 0, masked: entry.masked || 0,
+        model: model, tokens: entry.tokens || (res && res.tokens) || 0, masked: entry.masked || (sent && sent.masked) || 0,
         refId: entry.refId || '', ok: entry.ok !== false,
         provider: provider ? (AI_PROVIDERS[provider] ? AI_PROVIDERS[provider].label : provider) : '',
         error: fit(entry.error || note, 'error')
-      });
+      };
+      if (sent) {
+        var text = U.str(sent.text);
+        row.sent = fit(text, 'sent');
+        row.sentHash = text ? U.sha256Hex(text) : '';
+        row.sentChars = text.length;
+        row.files = (sent.files || []).slice(0, 20).map(function (f) {
+          return { kind: U.str(f.kind), name: U.truncate(U.str(f.name), 120), mime: U.str(f.mime), bytes: Number(f.bytes) || 0, sha256: U.str(f.sha256) };
+        });
+        row.consent = U.str(sent.consent);
+        row.maskOn = !!sent.maskOn;
+      }
+      var refs = refsOf(entry.refs);
+      if (refs) row.refs = refs;
+      // 関係する園：呼んだ側が書いたもの（いくつもの園の分析など）。なければ記録する園（本部のときは、名前を置き換えた園の範囲）
+      var fids = entry.facilityIds || (row.facilityId !== '本部' ? [row.facilityId] : (sent && sent.facilityIds) || []);
+      row.facilityIds = (Array.isArray(fids) ? fids : U.list(fids)).slice(0, 50).join(',');
+      Db.insert('aiLog', row);
     } catch (e) {
       console.error('AIログを保存できませんでした: ' + e);
     }
