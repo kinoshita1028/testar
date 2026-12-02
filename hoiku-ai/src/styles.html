@@ -1487,6 +1487,62 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .adm-banners { display: grid; gap: 12px; margin: 0 0 16px; }
 .adm-banners .notice { margin: 0; }
 /* ==== WS-C ==== */
+/* 写真・PDF の読み方・声で入力するのシート：前回えらんだ読み方は線を太く */
+.choice-list .item.choice.on { box-shadow: 0 0 0 3px var(--ink), 3px 4px 0 3px var(--shadow-ink); }
+.choice-list .item .t .chip, .voice-opts .item .t .chip { font-size: 13px; min-height: 24px; padding: 0 8px; }
+.choice-off { margin: 4px 2px 0; }
+/* シートの説明は、ことばの途中でも折り返す（「。」が行のはじめに来ないように。ふだんの .item .m は keep-all） */
+.choice-list .item .m, .voice-opts .item .m { word-break: normal; overflow-wrap: break-word; }
+.voice-opts a.item { text-decoration: none; }
+/* 名前の置き換えがオフのとき、AIのボタンにつける札（ボタンの下の行に） */
+.has-mask-tag { flex-wrap: wrap; white-space: normal; row-gap: 2px; }
+.mask-off-tag {
+  flex-basis: 100%; display: block; text-align: center; font-size: 12.5px; font-weight: 800; line-height: 1.35; letter-spacing: 0;
+  color: var(--warn); background: var(--warn-soft); border: 1.5px solid var(--warn); border-radius: 8px; padding: 1px 6px; margin-top: 2px;
+}
+.item.has-mask-tag .mask-off-tag { text-align: left; align-self: flex-start; flex-basis: auto; margin-left: 56px; }
+/* 欄の「整える」など小さなボタン：札も小さく、ボタンの幅をふやさない（見出しの行に並んだまま） */
+/* 折り返す flex だと幅が「絵＋文＋札」の合計になるので、grid で札だけ下の段に */
+.ftools .btn.has-mask-tag, .btn-sm.has-mask-tag { display: inline-grid; grid-template-columns: 1fr 1fr; align-items: center; column-gap: 4px; row-gap: 0; padding-top: 2px; padding-bottom: 2px; }
+.ftools .btn.has-mask-tag > .icon, .btn-sm.has-mask-tag > .icon { justify-self: end; }
+.ftools .has-mask-tag .mask-off-tag, .btn-sm.has-mask-tag .mask-off-tag { grid-column: 1 / -1; font-size: 10.5px; line-height: 1.25; padding: 0 4px; margin-top: 1px; white-space: nowrap; border-width: 1px; }
+.mask-off-line { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border-radius: 12px; font-size: 14px; line-height: 1.6; color: var(--text); background: var(--warn-soft); border: 2px solid var(--nb-warn); }
+.mask-off-line > .icon { width: 18px; height: 18px; flex: none; margin-top: 3px; }
+/* 声で入力：使えなかったときの案内（入力欄の下）と、録音ののこり時間 */
+.notice.voice-coach { margin: 10px 0; padding-right: 16px; }
+.notice.voice-coach::after { display: none; }
+.notice.voice-coach .grow { flex: 1; min-width: 0; }
+.recbar .rec-left { display: inline-block; margin: 2px 0; font-weight: 900; font-size: 14px; color: var(--warn); background: var(--warn-soft); border: 2px solid var(--warn); border-radius: 999px; padding: 1px 10px; }
+.recbar .rec-left[hidden] { display: none; }
+/* AIの答えを項目の形にできなかった欄（spec 5.2）：オレンジの枠と「AIの読み取り：…」 */
+.fbox.typed-miss { box-shadow: 0 0 0 3px var(--cr-orange), 3px 4px 0 3px var(--shadow-ink); }
+.fbox.typed-miss .input { border-color: var(--cr-orange); }
+.chip.need { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); font-size: 14px; padding: 0 8px; min-height: 24px; }
+.ai-raw { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0 0; font-size: 15px; line-height: 1.6; font-weight: 700; color: var(--text); }
+.ai-raw > .icon { width: 18px; height: 18px; flex: none; margin-top: 3px; --ic-wax: var(--cr-orange); --ic-wax-o: .6; }
+.ai-raw .tiny { display: block; font-weight: 500; }
+.ai-raw .ai-raw-btns { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
+.ai-raw [data-typed-ok], .ai-raw [data-typed-use] { min-height: 44px; }
+/* 資料の「保存する」「AIで要約して保存」 */
+.save-choice { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; align-items: flex-start; }
+.save-choice .ai-col { display: flex; flex-direction: column; gap: 4px; max-width: 360px; }
+.save-choice .ai-col .tiny { margin: 0; line-height: 1.5; }
+@media (max-width: 479px) {
+  .save-choice > .btn, .save-choice .ai-col, .save-choice .ai-col .btn { width: 100%; max-width: none; }
+  /* スマホは縦に「保存する」→「AIで要約して保存」と説明 →「やめる」 */
+  .save-choice #me-ok { order: 1; } .save-choice .ai-col { order: 2; } .save-choice > [data-close] { order: 3; }
+}
+/* 利用記録の詳細：AIに送ったもの */
+.sent-box { background: var(--surface-2); padding: 10px; border-radius: 10px; max-height: 40vh; overflow: auto; }
+.sent-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0; }
+.sent-files { margin: 6px 0 0; padding-left: 1.2em; line-height: 1.8; overflow-wrap: anywhere; }
+/* 設定「AIに送るもの」 */
+/* .field > label（折り返す見出しの形）より強く：丸と文を同じ行に並べ、長い文は文の中で折り返す */
+#st-aisend .radio { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; min-height: 44px; padding: 6px 0; margin-bottom: 0; cursor: pointer; font-size: 15.5px; line-height: 1.5; font-weight: 500; letter-spacing: normal; }
+#st-aisend .radio > span { flex: 1 1 auto; min-width: 0; }
+#st-aisend .radio .tiny { font-weight: 400; }
+#st-aisend .radio input { width: 22px !important; height: 22px; flex: none; margin: 2px 0 0; accent-color: var(--primary); }
+#st-aisend .policy-preview { margin-top: 8px; padding: 12px; border-radius: 12px; background: var(--surface-2); max-height: 320px; overflow: auto; font-size: 14px; }
 /* ==== WS-D ==== */
 /* ==== WS-E ==== */
 

@@ -331,7 +331,7 @@ test('AIの振り分け：写真・PDFは各社の形で送り、選べないモ
   const pdf = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4').toString('base64');
   g.as(USERS.leader);
   let n = g.state.aiCalls.length;
-  g.api('templates.ai', { docType: 'weekly', facilityId: f1, files: [{ dataUrl: png, name: 'a.png' }, { dataUrl: pdf, name: 'b.pdf' }] });
+  g.api('templates.ai', { docType: 'weekly', facilityId: f1, consent: true, files: [{ dataUrl: png, name: 'a.png' }, { dataUrl: pdf, name: 'b.pdf' }] });
   const o = calls(n)[0];
   assert.strictEqual(o.model, 'gpt-6.2-sol');
   const parts = o.messages[0].content;
@@ -340,7 +340,7 @@ test('AIの振り分け：写真・PDFは各社の形で送り、選べないモ
   setModels({ 'model.template': 'gemini:gemini-3.8-flash' });
   g.as(USERS.leader);
   n = g.state.aiCalls.length;
-  g.api('templates.ai', { docType: 'weekly', facilityId: f1, files: [{ dataUrl: png, name: 'a.png' }, { dataUrl: pdf, name: 'b.pdf' }] });
+  g.api('templates.ai', { docType: 'weekly', facilityId: f1, consent: true, files: [{ dataUrl: png, name: 'a.png' }, { dataUrl: pdf, name: 'b.pdf' }] });
   const gm = calls(n)[0];
   const gp = gm.contents[0].parts;
   assert.strictEqual(gp[0].inlineData.mimeType, 'image/png');
@@ -594,7 +594,7 @@ test('AIの細かい対応：Responses専用のモデル・HEICの写真・返�
   setModels({ 'model.vision': 'openai:gpt-6.1-terra' });
   g.as(USERS.staff);
   n = g.state.aiCalls.length;
-  throwsCode(() => g.api('ai.extract', { dataUrl: 'data:image/heic;base64,' + Buffer.from('heic').toString('base64'), name: 'IMG_0001.HEIC', facilityId: f1 }), 'AI_FORMAT');
+  throwsCode(() => g.api('ai.extract', { dataUrl: 'data:image/heic;base64,' + Buffer.from('heic').toString('base64'), name: 'IMG_0001.HEIC', facilityId: f1, mode: 'ai', consent: true }), 'AI_FORMAT');
   assert.strictEqual(calls(n).length, 0, 'HEIC を OpenAI に送っている');
   // 返答の上限：GPT-4o は 16384 まで。途中で切れて呼び直すときも超えない
   setModels({ 'model.draft': 'openai:gpt-4o' });
@@ -638,35 +638,35 @@ test('録音の文字起こし：ブラウザの webm;codecs=opus も読め、�
   const audio = Buffer.alloc(4000, 7).toString('base64');
   g.as(USERS.staff);
   let n = g.state.aiCalls.length;
-  const r = g.api('ai.transcribe', { dataUrl: 'data:audio/webm;codecs=opus;base64,' + audio, seconds: 5, facilityId: f1 });
+  const r = g.api('ai.transcribe', { dataUrl: 'data:audio/webm;codecs=opus;base64,' + audio, seconds: 5, facilityId: f1, consent: true });
   assert(/砂遊び/.test(r.text));
   const c = calls(n)[0];
   assert(c._transcribe && c.model === 'gpt-transcribe' && c.fields.includes('languages[]') && !c.fields.includes('language'));
   assert(/audio\/webm/.test(lastRow('AI利用記録')['入力・相談の内容']));
   // Safari（audio/mp4）・録音ファイル（x-m4a）
-  g.api('ai.transcribe', { dataUrl: 'data:audio/mp4;base64,' + audio, facilityId: f1 });
-  g.api('ai.transcribe', { dataUrl: 'data:audio/x-m4a;base64,' + audio, name: 'rec.m4a', facilityId: f1 });
+  g.api('ai.transcribe', { dataUrl: 'data:audio/mp4;base64,' + audio, facilityId: f1, consent: true });
+  g.api('ai.transcribe', { dataUrl: 'data:audio/x-m4a;base64,' + audio, name: 'rec.m4a', facilityId: f1, consent: true });
   // 前の版のモデル（language は1つ）
   setModels({ 'model.transcribe': 'openai:whisper-1' });
   g.as(USERS.staff);
   n = g.state.aiCalls.length;
-  g.api('ai.transcribe', { dataUrl: 'data:audio/webm;codecs=opus;base64,' + audio, facilityId: f1 });
+  g.api('ai.transcribe', { dataUrl: 'data:audio/webm;codecs=opus;base64,' + audio, facilityId: f1, consent: true });
   assert(calls(n)[0].fields.includes('language') && !calls(n)[0].fields.includes('languages[]'));
   // Gemini：音声は inlineData（文章より前）
   setModels({ 'model.transcribe': 'gemini:gemini-3.8-flash' });
   g.as(USERS.staff);
   n = g.state.aiCalls.length;
-  assert(/砂遊び/.test(g.api('ai.transcribe', { dataUrl: 'data:audio/webm;codecs=opus;base64,' + audio, facilityId: f1 }).text));
+  assert(/砂遊び/.test(g.api('ai.transcribe', { dataUrl: 'data:audio/webm;codecs=opus;base64,' + audio, facilityId: f1, consent: true }).text));
   const gp = calls(n)[0].contents[0].parts;
   assert.strictEqual(gp[0].inlineData.mimeType, 'audio/webm');
   assert(!/^data:/.test(gp[0].inlineData.data));
   // 大きい録音は Files API で送り、使い終わったら消す
   const big = Buffer.alloc(16 * 1024 * 1024, 3).toString('base64');
   n = g.state.aiCalls.length;
-  assert(g.api('ai.transcribe', { dataUrl: 'data:audio/mp4;base64,' + big, facilityId: f1 }).text);
+  assert(g.api('ai.transcribe', { dataUrl: 'data:audio/mp4;base64,' + big, facilityId: f1, consent: true }).text);
   assert(calls(n)[0].contents[0].parts[0].fileData, '大きい録音が inlineData で送られている');
   assert.strictEqual(g.state.fake.deletedFiles, 1);
-  throwsCode(() => g.api('ai.transcribe', { dataUrl: 'data:audio/webm;base64', facilityId: f1 }), 'ERROR');
+  throwsCode(() => g.api('ai.transcribe', { dataUrl: 'data:audio/webm;base64', facilityId: f1, consent: true }), 'ERROR');
   setModels(defaults());
 });
 
@@ -1795,7 +1795,7 @@ test('サーバーのファイル：前の版の .gs がまざったら、開く
   assert(/window\.BOOT = /.test(open()));
 });
 
-test('モジュールの約束（spec 3.5）：F0 で作る関数がそろう。Ai.chat は送ったもの（sent）を返し、Ai.trusted・Mask.stoplist は今までどおり', () => {
+test('モジュールの約束（spec 3.5）：F0 で作る関数がそろう。Ai.chat は送ったもの（sent）を返す（くわしくは ai-send.test.js）', () => {
   const C = g.context;
   const want = {
     RecordLife: 'mutate save writeContent setStatus reopen remove undelete restoreFields applyCopy review decorate countsApproval check alert version',
@@ -1813,18 +1813,20 @@ test('モジュールの約束（spec 3.5）：F0 で作る関数がそろう。
     SelfTest: 'run'
   };
   Object.keys(want).forEach(m => want[m].split(' ').forEach(f => assert.strictEqual(typeof C[m][f], 'function', m + '.' + f + ' がない')));
-  // Ai.chat(messages, { feature, send }) → { text, sent }（送った文と、ファイルは種類と名前だけ）
+  // Ai.chat(messages, { feature, send }) → { text, sent }（送った文と、ファイルは種類・名前・大きさ・指紋だけ）
   const mask = C.Mask.build([f1], {});
   const res = C.Ai.chat([{ role: 'system', content: C.Ai.trusted('決まった文') }, { role: 'user', content: C.Ai.contentWithFiles('写真の説明', [{ dataUrl: 'data:image/png;base64,iVBORw0KGgo=', name: 'a.png' }]) }],
-    { feature: 'refine', send: { mask, facilityIds: [f1] } });
+    { feature: 'refine', send: { mask, facilityIds: [f1], files: 'consented' } });
   assert(res.text && res.sent, JSON.stringify(Object.keys(res)));
   assert.strictEqual(res.sent.text, '決まった文\n\n写真の説明');
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(res.sent.files)), [{ kind: 'file', mime: 'image/png', name: 'a.png' }]);
+  const files = JSON.parse(JSON.stringify(res.sent.files));
+  assert.deepStrictEqual(files.map(f => [f.kind, f.mime, f.name, f.bytes]), [['image', 'image/png', 'a.png', 8]]);
+  assert(/^[0-9a-f]{64}$/.test(files[0].sha256), '写真の指紋がない');
   assert.strictEqual(res.sent.maskOn, true);
+  assert.strictEqual(res.sent.consent, 'ai-file');
   assert.deepStrictEqual(Array.from(res.sent.facilityIds), [f1]);
-  assert.strictEqual(C.Ai.chat([{ role: 'user', content: 'こんにちは' }], { feature: 'refine' }).sent.maskOn, false, 'send がないとき');
-  assert.strictEqual(C.Ai.trusted('そのまま'), 'そのまま');
-  assert.deepStrictEqual(Array.from(C.Mask.stoplist([f1])), []);
+  throwsCode(() => C.Ai.chat([{ role: 'user', content: 'こんにちは' }], { feature: 'refine' }), 'AI_SEND_UNDECLARED');
+  assert(C.Mask.stoplist([f1]).indexOf('さくら保育園') >= 0, '園の名前を守っていない');
 });
 
 test('記録の書きかえの入口（mutate）：ロックの中で読み直し、中にいるあいだだけ印が立つ。新しい記録もロックの中で作る', () => {
@@ -1912,19 +1914,6 @@ test('書式の印刷の倍率（print.scale）：0.95〜1.05 におさめて保
     const e = throwsCode(() => g.api('ai.transcribe', { dataUrl: 'data:audio/webm;base64,AAAA', facilityId: f1 }), 'AUDIO_OFF');
     assert.strictEqual(e.message, E.AUDIO_OFF);
   } finally { g.as(USERS.admin); g.api('settings.save', { values: { useAudioAI: 'TRUE' } }); }
-});
-
-test('AIの下書き：振り返りで書く項目・列（実際・変更・当日の変更・評価・反省）は、入力になければ空欄にするよう伝える（項目を外すのは WS-C）', () => {
-  g.as(USERS.staff);
-  const n = H.aiMark();
-  g.api('ai.draft', { docType: 'weekly', facilityId: f1, classId: usagi, date: '2026-11-30', input: '来週は芋ほりの準備をする。' });
-  g.api('ai.draft', { docType: 'event', facilityId: f1, date: '2026-12-10', input: '生活発表会の計画。' });
-  const [weekly, event] = H.aiBodiesSince(n).map(x => x.text);
-  const hint = '振り返りで書く（実際にあったこと）。入力に情報がなければ空欄';
-  assert(weekly.indexOf('"actual": 実際・変更（' + hint + '）') >= 0, weekly.slice(0, 1500));
-  assert(/key: "reflection"[^\n]*振り返りで書く（実際にあったこと）/.test(weekly), '評価・反省に書き方がない');
-  assert(/key: "changes"[^\n]*振り返りで書く（実際にあったこと）/.test(event), '当日の変更に書き方がない');
-  assert(!/key: "aim"[^\n]*振り返りで書く/.test(weekly), '計画の項目にまで付いた');
 });
 
 test('職員の新しい項目：役職の呼び名・共有アカウント・退職する日を保存でき、代理で確認できる園は管理者だけが決める', () => {

@@ -64,7 +64,7 @@ var MAINTENANCE_OPEN = [
   'records.list', 'records.get', 'records.review', 'records.refs', 'records.version', 'records.find',
   'handover.list',
   'export.list', 'export.issues',
-  'ai.draft', 'ai.refine', 'ai.transcribe', 'ai.extract',
+  'ai.draft', 'ai.refine', 'ai.transcribe', 'ai.extract', 'ai.micFail',
   'consult.list', 'consult.get',
   'templates.list', 'templates.get', 'templates.bg',
   'materials.list', 'materials.get',
@@ -178,6 +178,7 @@ function Handlers_() {
     'ai.refine': function (p, c) { return Generate.refine(p, c); },
     'ai.transcribe': function (p, c) { return Generate.transcribe(p, c); },
     'ai.extract': function (p, c) { return Generate.extract(p, c); },
+    'ai.micFail': function (p, c) { return Generate.micFail(p, c); },   // WS-C：マイクが使えなかったときの操作ログ（端末のようすだけ）
 
     'consult.list': function (p, c) { return Consult.list(p, c); },
     'consult.get': function (p, c) { return Consult.get(p, c); },
@@ -371,9 +372,11 @@ var Page = (function () {
       papers: PAPERS,
       settings: {
         aiReady: Ai.hasKey(), useAudioAI: Settings.bool('useAudioAI'), maskNames: Settings.bool('maskNames'),
+        // AIに送るもの（WS-C。spec 1.3）：写真・PDFを「AIで読む」・資料の「AIで要約して保存」・名簿の読み取りを出すか
+        aiFiles: Ai.filesAllowed(), aiSummary: Settings.bool('aiSummary'), aiRoster: Settings.bool('aiRoster'),
         consultNotice: s.consultNotice || '',
         modelIssues: ctx.can.settings ? safe(function () { return Models.currentIssues().length; }, 0) : 0,
-        aiPolicy: U.str(s.aiPolicy).trim() || AI_POLICY_DEFAULT
+        aiPolicy: Ai.policyText()
       },
       counts: Records.counts(ctx),
       exportIssues: Exporter.issueCount(ctx),
@@ -503,6 +506,7 @@ var AppSettings = (function () {
     try { out.folderUrl = Folders.root().getUrl(); } catch (e2) { /* なし */ }
     out.checklist = checklistAll();
     out.aiPolicyDefault = AI_POLICY_DEFAULT;
+    out.aiMaskOffPolicy = AI_MASK_OFF_POLICY;   // WS-C：名前の置き換えをオフにしたときに、ルールのはじめに出る文（「AIに送るもの」の見本）
     // 運用（spec 1.6）：動作の点検の最後の結果・v6への更新の進み具合・更新中か（画面のカードは WS-B が作る）
     out.selfTest = SelfTest.last();
     out.migration = Setup.migrationState();
@@ -696,7 +700,9 @@ var AppSettings = (function () {
           Ai.checkModel(g.provider, g.model);
           row.text = '使えます（音声は送っていません）';
         } else {
-          var res = Ai.chat([{ role: 'user', content: '「接続できました」とだけ返してください。' }], { feature: 'test', model: g.provider + ':' + g.model, level: 0, maxTokens: 2000 });
+          // 決まった文だけを送る（名前は入らない）。利用記録の送り方は「接続テスト」
+          var res = Ai.chat([{ role: 'user', content: '「接続できました」とだけ返してください。' }],
+            { feature: 'test', model: g.provider + ':' + g.model, level: 0, maxTokens: 2000, send: { unmasked: 'connection-test', facilityIds: [] } });
           row.text = U.truncate(res.text.trim(), 60);
           row.servedBy = res.model;
           Logs.ai(ctx, { feature: '接続テスト', instruction: '接続テスト（' + g.features.join('・') + '）', input: '', output: res.text, res: res });

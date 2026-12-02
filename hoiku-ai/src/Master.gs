@@ -587,14 +587,23 @@ var Master = (function () {
   /** その種類を登録できる権限 */
   var KIND_PERM = { facilities: 'manageFacilities', classes: 'manageClasses', users: 'manageUsers', children: 'manageChildren' };
 
+  /**
+   * 名簿の文章・写真から行を取り出す（master.ai。spec 1.3）。名簿は名前を読み取るためのものなので、名前の置き換えはせずにそのまま送る。
+   * 法人の設定 aiRoster と、使う人が毎回その場で選んだこと（consent:true）が要る。権限の確かめが先（権限がなければ FORBIDDEN）
+   */
   function aiImport(p, ctx) {
     var def = KIND_DEFS[p.kind];
     if (!def) throw new AppError('登録する種類を選んでください。');
     Auth.assert(ctx.can[KIND_PERM[p.kind]], def.label + 'をまとめて登録する権限がありません。');
     if (p.kind !== 'facilities' && p.facilityId) Auth.assertFacility(ctx, p.facilityId);
+    if (!Settings.bool('aiRoster')) throw new AppError(ERROR_TEXT.ROSTER_AI_OFF, 'ROSTER_AI_OFF');
+    if (p.consent !== true) throw new AppError(ERROR_TEXT.NEEDS_CONSENT, 'NEEDS_CONSENT', { kind: 'roster' });
     var text = U.str(p.text);
     var files = (p.files || []).filter(function (f) { return f && f.dataUrl; });
     if (!text.trim() && !files.length) throw new AppError('名簿や一覧の文章を貼り付けるか、写真を選んでください。');
+    var logFacility = p.kind !== 'facilities' && p.facilityId ? p.facilityId : (ctx.facilityId || '本部');
+    var send = { unmasked: 'roster', facilityIds: logFacility === '本部' ? [] : [logFacility] };
+    if (files.length) send.files = 'consented';
     var prompt = [
       '次の資料から「' + def.label + '」の一覧を取り出して、JSONで返してください。',
       '各行の項目：' + def.fields.map(function (f) { return f[0] + '（' + f[1] + '）'; }).join('、'),
@@ -607,14 +616,14 @@ var Master = (function () {
     var input = text + (files.length ? '\n（写真・PDF ' + files.length + '件）' : '');
     var res = null, data;
     try {
-      res = Ai.chat([{ role: 'user', content: files.length ? Ai.contentWithFiles(prompt, files) : prompt }], { feature: 'import', json: true });
+      res = Ai.chat([{ role: 'user', content: files.length ? Ai.contentWithFiles(prompt, files) : prompt }], { feature: 'import', json: true, send: send });
       data = U.extractJson(res.text);
     } catch (e) {
-      Logs.ai(ctx, { feature: def.label + 'をAIで登録', facilityId: p.facilityId, instruction: def.label + 'の一覧を取り出す', input: input, output: res ? res.text : undefined, res: res, err: e });
+      Logs.ai(ctx, { feature: def.label + 'をAIで登録', facilityId: logFacility, instruction: def.label + 'の一覧を取り出す（名前の置き換えなし）', input: input, output: res ? res.text : undefined, res: res, err: e });
       throw e;
     }
     Logs.ai(ctx, {
-      feature: def.label + 'をAIで登録', facilityId: p.facilityId, instruction: def.label + 'の一覧を取り出す',
+      feature: def.label + 'をAIで登録', facilityId: logFacility, instruction: def.label + 'の一覧を取り出す（名前の置き換えなし）',
       input: input, output: res.text, res: res
     });
     return { rows: (data.rows || []).slice(0, 300), notes: U.str(data.notes) };

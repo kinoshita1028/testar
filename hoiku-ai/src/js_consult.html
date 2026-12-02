@@ -61,12 +61,13 @@ route('/consult/:id', 'AIに相談', async (el, p) => {
     ${notice ? `<div class="notice small" style="margin-bottom:12px">${icon('shield')}<div>${esc(notice)}</div></div>` : ''}
     <div class="chat" id="cs-chat"></div>
     <div id="cs-attach"></div>
-    ${piiNote('写真・ファイルは、そのままAIに送られます。')}
+    ${piiNote(S.boot.settings.aiFiles ? '写真・PDFは「AIで読む」を選んだときだけ、そのままAIに送られます。' : '')}
+    ${MaskOff.line()}
     <div class="composer">
       <button class="btn btn-icon" id="cs-mic" aria-label="話して入力" data-mic>${icon('mic')}</button>
       <button class="btn btn-icon" id="cs-file" aria-label="資料をつける">${icon('camera')}</button>
       <textarea class="input" id="cs-text" rows="1" placeholder="相談したいことを入力…（Enterで改行）"></textarea>
-      <button class="btn btn-primary btn-icon" id="cs-send" aria-label="送る">${icon('send')}</button>
+      <button class="btn btn-primary btn-icon" id="cs-send" aria-label="送る" data-ai>${icon('send')}</button>
     </div>
     ${thread.id ? `<div class="btn-row" style="justify-content:center;margin-top:10px"><button class="btn btn-ghost btn-sm" id="cs-rename">${icon('edit')}名前を変える</button><button class="btn btn-ghost btn-sm" id="cs-del">${icon('trash')}この相談を削除</button></div>` : ''}`;
   let attach = null;
@@ -96,16 +97,14 @@ route('/consult/:id', 'AIに相談', async (el, p) => {
   ta.oninput = () => autosize(ta);
   if (pend.consultText) { ta.value = pend.consultText; autosize(ta); }
   window.scrollTo(0, document.body.scrollHeight);
-  $('#cs-mic').onclick = () => { const b = $('#cs-mic'); if (!Voice.cur) b.classList.add('rec'); Voice.toggle(ta); };
+  $('#cs-mic').onclick = () => Voice.toggle(ta, null, $('#cs-mic'));
+  /* 資料をつける：写真・PDF は「文字だけ読む（AIに送らない）」か「AIで読む」を選ぶ（WS-C。js_input の FileChoice）。つけた文は、相談の文と同じく名前を置き換えて送る */
   $('#cs-file').onclick = async () => {
-    const f = await pickFile('image/*,application/pdf,.doc,.docx,.xls,.xlsx,.txt,.csv', { maxMb: 15 });
-    if (!f) return;
-    try {
-      const res = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, purpose: '相談の参考資料' }, 'ファイルを読み込んでいます…');
-      attach = { name: f.name, text: res.text };
-      $('#cs-attach').innerHTML = `<div class="ref-chip" style="margin-top:8px">${icon('file')}<span>${esc(f.name)} をつけて送ります</span><button class="btn btn-sm btn-ghost" id="cs-unattach">${icon('x')}</button></div>`;
-      $('#cs-unattach').onclick = () => { attach = null; $('#cs-attach').innerHTML = ''; };
-    } catch (e) { showError(e); }
+    const r = await FileChoice.read({ accept: 'image/*,application/pdf,.pdf,.heic,.heif,.doc,.docx,.xls,.xlsx,.txt,.csv', purpose: '相談の参考資料', facilityId: user().facilityId });
+    if (!r) return;
+    attach = { name: r.name, text: r.text };
+    $('#cs-attach').innerHTML = `<div class="ref-chip" style="margin-top:8px">${icon('file')}<span>${esc(r.name)}${r.mode === 'ai' ? '（AIで読んだ）' : ''} をつけて送ります</span><button class="btn btn-sm btn-ghost" id="cs-unattach" aria-label="つけた資料を外す">${icon('x')}</button></div>`;
+    $('#cs-unattach').onclick = () => { attach = null; $('#cs-attach').innerHTML = ''; };
   };
   const send = async () => {
     Voice.stop();

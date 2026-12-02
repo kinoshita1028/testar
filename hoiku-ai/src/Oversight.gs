@@ -295,6 +295,15 @@ var Audit = (function () {
     Logs.op(ctx, '利用記録の詳細を確認', p.id, (r.name || r.email) + '／' + (r.feature || r.action || r.entity) + '／' + r.at);
     var o = {};
     Object.keys(r).forEach(function (k) { if (k.charAt(0) !== '_') o[k] = r[k]; });
+    // AIに送ったもの（v6。spec 1.3・2.4）：名前を置き換えたあとの文と、送ったファイルの種類・大きさ・指紋（ファイルそのものは残していない）。
+    // 前の版の行（列が空）は、送ったものの記録がないことがわかるように sentKnown:false
+    if (table === 'aiLog') {
+      o.sentKnown = !!(r.consent || r.sentHash || (Array.isArray(r.files) && r.files.length));
+      o.files = Array.isArray(r.files) ? r.files : [];
+      o.refs = r.refs && typeof r.refs === 'object' ? r.refs : null;
+      o.consentLabel = Ai.consentLabel(r.consent);
+      o.facilityIds = U.list(r.facilityIds);
+    }
     // 相談の場合は、その相談のやり取り全体も見られるようにする
     if (table === 'aiLog' && r.feature === 'AIに相談' && r.refId) {
       o.thread = Db.whereEquals('messages', 'threadId', r.refId).map(function (m) { return { at: m.at, role: m.role, content: m.content }; });
@@ -419,16 +428,19 @@ var Dashboard = (function () {
     };
   }
 
-  /** AIでヒヤリハットの傾向と対策をまとめる */
+  /**
+   * AIでヒヤリハットの傾向と対策をまとめる。報告の文は、報告のある園の名前すべてを置き換えて送る（spec 1.3）。
+   * いくつもの園の報告をまとめたときは、利用記録には「本部」として残し、facilityIds に園を並べる
+   */
   function analyze(p, ctx) {
     Auth.assert(ctx.can.dashboard || ctx.can.approve);
     var rows = incidentRows(p, ctx).sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, 60);
     if (!rows.length) throw new AppError('この期間のヒヤリハット報告がありません。');
-    var text = Records.asText(ctx, rows.map(function (r) { return r.id; }), 600).text;
-    var facIds = {};
-    rows.forEach(function (r) { facIds[r.facilityId] = true; });
-    var mask = Mask.build(Object.keys(facIds));
-    var prompt = [
+    var at = Records.asText(ctx, rows.map(function (r) { return r.id; }), 600);
+    var facIds = [];
+    rows.forEach(function (r) { if (facIds.indexOf(r.facilityId) < 0) facIds.push(r.facilityId); });
+    var T = Ai.trusted;
+    var prompt = T([
       '保育園のヒヤリハット・事故報告（' + rows.length + '件）です。法人の安全会議で使う資料として、次の内容をまとめてください。',
       '1. 全体の傾向（多い場所・時間帯・種類）',
       '2. 気になる点・重大事故につながりうるもの',
@@ -436,20 +448,27 @@ var Dashboard = (function () {
       '4. 園全体で取り組める対策（すぐできること／計画して進めること）',
       '5. 職員研修のテーマの提案',
       '見出しと箇条書きで、A4・1枚程度に。個人を責める表現は避ける。',
-      '',
-      Mask.apply(text, mask)
-    ].join('\n');
+      ''
+    ].join('\n')) + '\n' + at.text;
     var instruction = '傾向と対策をまとめる（' + (p.from || '') + '〜' + (p.to || '') + '）';
+    var log = {
+      feature: 'ヒヤリハットの傾向分析', facilityId: facIds.length === 1 ? facIds[0] : '本部', facilityIds: facIds,
+      instruction: instruction, input: rows.length + '件の報告', refs: { records: rows.map(function (r) { return r.id; }), dropped: at.dropped }
+    };
     var res;
     try {
-      res = Ai.chat([{ role: 'system', content: Generate.BASE_RULES }, { role: 'user', content: prompt }], { feature: 'analyze' });
+      res = Ai.chat([{ role: 'system', content: T(Generate.BASE_RULES) }, { role: 'user', content: prompt }],
+        { feature: 'analyze', send: { mask: Mask.build(facIds), facilityIds: facIds } });
     } catch (e) {
-      Logs.ai(ctx, { feature: 'ヒヤリハットの傾向分析', facilityId: p.facilityId || '', instruction: instruction, input: rows.length + '件の報告', err: e, masked: mask.count });
+      log.err = e;
+      Logs.ai(ctx, log);
       throw e;
     }
-    var out = Mask.restore(res.text.trim(), mask);
-    Logs.ai(ctx, { feature: 'ヒヤリハットの傾向分析', facilityId: p.facilityId || '', instruction: instruction, input: rows.length + '件の報告', output: out, res: res, masked: mask.count });
-    return { text: out };
+    var out = res.text.trim();
+    log.output = out;
+    log.res = res;
+    Logs.ai(ctx, log);
+    return { text: out, maskOn: res.sent.maskOn };
   }
 
   return { overview: overview, incidents: incidents, analyze: analyze };

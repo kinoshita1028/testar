@@ -52,7 +52,8 @@ const Out = {
     const android = /Android/.test(ua);
     let anc = [];
     try { anc = location.ancestorOrigins ? Array.from(location.ancestorOrigins) : []; } catch (e) { anc = []; }
-    const sites = anc.some(o => /sites\.google\.com/.test(o));
+    // Google サイトの埋め込みは sites.google.com のほかに sites.googleusercontent.com の枠からも開かれる（WS-C・spec 5.3。js_input の Voice.env と同じ見分け方）
+    const sites = anc.some(o => /sites\.google\.com|sites\.googleusercontent\.com/.test(o));
     return { ios, android, sites };
   },
   /** iPhone や Googleサイトの中では、ダウンロードが止められることがあるので、ドライブのリンクも一緒にもらう */
