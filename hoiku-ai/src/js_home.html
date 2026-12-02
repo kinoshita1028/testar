@@ -109,7 +109,8 @@ route('/', 'ホーム', async (el) => {
     alerts.push(`<button class="today-item" data-path="/handover">${icon('board')}<div><b>今日の引き継ぎ${hn ? ' ' + hn + '件' : ''}</b><div class="tiny">${hn === 0 ? 'まだありません・書く' : '前の保育日と今日の連絡'}</div></div></button>`);
   }
   // 直された書類（WS-A の home.counts.edited）：確認する人が直して確認した自分の書類。開くと「直したところ」が出る
-  if (c.edited) alerts.push(`<button class="today-item" data-path="/records?status=approved&mine=1">${icon('stamp')}<div><b>直された書類 ${c.edited}件</b><div class="tiny">確認する人が直して確認しました</div></div></button>`);
+  // 行き先は「直された書類」の一覧（WS-A の /review/edited。確認済みのすべてではなく、直されたものだけ）
+  if (c.edited) alerts.push(`<button class="today-item" data-path="/review/edited">${icon('stamp')}<div><b>直された書類 ${c.edited}件</b><div class="tiny">確認する人が直して確認しました</div></div></button>`);
   myClasses.forEach(cl => {
     const d = (c.todayDiary || {})[cl.id];
     const st = d ? (S.boot.statuses[d.status] || {}).label : 'まだ';

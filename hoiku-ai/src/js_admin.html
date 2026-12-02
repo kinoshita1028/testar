@@ -202,6 +202,7 @@ function settingsCardsBase(s, v) {
     { id: 'policy', order: 90, html: () => `
     <div class="card" id="st-policy-card"><h2>${icon('check')}AIの利用ルール</h2>
       <p class="small muted" style="margin-top:0">職員が「使い方」の画面や、AIに入力するところの「AIの利用ルール」から読めます。法人の個人情報保護の決まりに合わせて書きかえてください。空にすると初期の文章になります。</p>
+      ${policyStale(v.aiPolicy, s.aiPolicyDefault) ? `<div class="notice warn" id="st-policy-stale" role="status">${icon('alert')}<div>書きかえたルールの文章が、v6 の「AIに送るもの」（写真・PDFは「AIで読む」を選んだときだけAIに送る・録音の送り先など）と合っていません。「初期の文章に戻す」で今の文を見て、法人の文に取り入れてください。</div></div>` : ''}
       <div class="field"><label for="st-policy">ルールの文章</label><textarea class="input" id="st-policy" rows="10">${esc(String(v.aiPolicy || '').trim() || s.aiPolicyDefault || '')}</textarea></div>
       <div class="btn-row"><button class="btn btn-primary" id="st-policy-save">${icon('check')}ルールを保存</button><button class="btn" id="st-policy-reset">${icon('undo')}初期の文章に戻す</button></div></div>`,
       bind: () => {
@@ -868,6 +869,16 @@ function Shares_people(items) {
   const m = {};
   (items || []).forEach(x => { if (x.email && !m[x.email]) m[x.email] = { email: x.email, name: x.name }; });
   return Object.keys(m).sort().map(k => m[k]);
+}
+/**
+ * 法人が書きかえた「AIの利用ルール」が、今の「AIに送るもの」（初期の文の 2. の「・〜：」の決まり）を入れていないか（WS-C）。
+ * 前の版で書きかえた文には「写真・PDF・録音の音声は、そのままAIに送られます」のような、今とちがう文が残るため
+ */
+function policyStale(custom, def) {
+  const c = String(custom || '').trim();
+  if (!c) return false;
+  const heads = String(def || '').split('\n').map(l => (/^　・([^：]+)：/.exec(l) || [])[1]).filter(Boolean);
+  return heads.some(h => c.indexOf(h) < 0);
 }
 function Shares_rowHtml(x) {
   // ドライブに共有が残っているもの（残す共有 kept も、管理者は外せる）

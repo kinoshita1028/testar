@@ -839,7 +839,8 @@ var Ai = (function () {
  * 置き換えない名前（Mask.stoplist）：法人の園とクラスの名前。子どもが「さくら」でも「さくら保育園」「さくら組」はそのまま
  */
 var Mask = (function () {
-  var HONORIFIC = '(?=ちゃん|くん|君|さん|様|ちゃ|たん|先生)';
+  // 名字・名前だけ（短い名前）は、あとに呼び名・役職がつくときだけ置き換える（「美香先生」「美香主任」「田中園長」「山田くん」）
+  var HONORIFICS = ['ちゃん', 'くん', '君', 'さん', '様', 'ちゃ', 'たん', '先生', '主任', '副園長', '園長'];
 
   function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
@@ -878,7 +879,14 @@ var Mask = (function () {
       if (!fset[c.facilityId] || !U.str(c.name).trim()) return;
       n++;
       var token = '[子ども' + n + ']';
-      variantsOf(c.name, c.kana, c.nickname).forEach(function (v) { m.list.push({ s: v.s, any: v.any, token: token }); });
+      // 名字だけ・カタカナ書きは、それぞれ別の記号にする（戻すときは記号ごとに、はじめに当たった書き方に戻すので、
+      // 同じ記号にすると「山田さん」が「山田 はなさん」、「ハナ」が「はな」に戻ってしまうため）
+      var own = {};
+      variantsOf(c.name, c.kana, c.nickname).forEach(function (v) {
+        var tk = token;
+        if (v.own) { if (!own[v.s]) { n++; own[v.s] = '[子ども' + n + ']'; } tk = own[v.s]; }
+        m.list.push({ s: v.s, any: v.any, token: tk });
+      });
     });
     var k = 0;
     Db.all('users').forEach(function (u) {
@@ -911,6 +919,11 @@ var Mask = (function () {
     return m;
   }
 
+  /** ひらがなをカタカナに（「はな」→「ハナ」。名前をカタカナで書いたときも置き換える） */
+  function kata(s) {
+    return U.str(s).replace(/[\u3041-\u3096]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); });
+  }
+
   function variantsOf(name, kana, nickname) {
     var out = [];
     [name, kana].forEach(function (full) {
@@ -922,11 +935,17 @@ var Mask = (function () {
         var parts = full.split(/[\s　]+/);
         var given = parts[parts.length - 1];
         if (given) out.push({ s: given, any: given.length >= 3 });
+        // 名字だけ（「山田くん」「山田さん（はなちゃんのお母さん）」）：呼び名がつくときだけ
+        if (parts.length > 1 && parts[0]) out.push({ s: parts[0], any: false, own: true });
       }
     });
     U.list(nickname).forEach(function (nk) {
       nk = nk.replace(/(ちゃん|くん|君|さん)$/, '');
       if (nk) out.push({ s: nk, any: nk.length >= 3 });
+    });
+    // ひらがなの名前・呼び名のカタカナ書き（「ハナちゃん」「ヤマダハナ」）
+    out.slice().forEach(function (v) {
+      if (/[\u3041-\u3096]/.test(v.s)) out.push({ s: kata(v.s), any: v.any, own: true });
     });
     return out;
   }
@@ -938,21 +957,54 @@ var Mask = (function () {
   function apply(text, m) {
     text = U.str(text);
     if (!m || !m.enabled || !m.list.length || !text) return text;
-    if (!m.re) {
-      m.lookup = {};
-      m.re = new RegExp(m.list.map(function (v) {
-        if (!(v.s in m.lookup)) m.lookup[v.s] = v.stop ? '' : v.token;
-        if (v.stop) return escRe(v.s);
-        return escRe(v.s) + (v.onlyBefore ? '(?=' + v.onlyBefore + ')' : (v.any ? '' : HONORIFIC));
-      }).join('|'), 'g');
+    if (!m.by) index(m);
+    // 文の先頭から1文字ずつ、その文字で始まる名前（長い順）だけをくらべる（名前が何万あっても、文の長さ×その文字の名前の数。
+    // 1つの大きな正規表現にすると、法人ぜんたいの分析で何十秒もかかったため。決まりは前と同じ：その位置でいちばん長いもの）
+    var out = '', last = 0, i = 0, n = text.length;
+    while (i < n) {
+      var list = m.by[text.charAt(i)];
+      var hit = null;
+      if (list) {
+        for (var k = 0; k < list.length; k++) {
+          var v = list[k];
+          if (text.substr(i, v.s.length) === v.s && after(text, i + v.s.length, v)) { hit = v; break; }
+        }
+      }
+      if (!hit) { i++; continue; }
+      var token = m.lookup[hit.s];
+      if (token) {
+        out += text.slice(last, i) + token;
+        m.count++;
+        if (!m.map[token]) m.map[token] = hit.s;
+        last = i + hit.s.length;
+      }
+      i += hit.s.length;
     }
-    return text.replace(m.re, function (hit) {
-      var token = m.lookup[hit];
-      if (!token) return hit;
-      m.count++;
-      if (!m.map[token]) m.map[token] = hit;
-      return token;
+    return last ? out + text.slice(last) : text;
+  }
+
+  /** 名前の一覧を、はじめの文字ごとに分ける（同じ名前の2つ目からは除く。記号は、その名前のいちばんはじめのもの） */
+  function index(m) {
+    m.lookup = {};
+    m.by = {};
+    var seen = {};
+    m.list.forEach(function (v) {
+      if (!(v.s in m.lookup)) m.lookup[v.s] = v.stop ? '' : v.token;
+      // 同じ言葉で同じ条件のものは1つだけ（呼び名がなくても置き換える any があれば、呼び名がつくときだけのものは要らない）
+      var key = v.s + '\u0000' + (v.stop ? 's' : v.any ? 'a' : (v.onlyBefore || 'h'));
+      if (seen[key] || (!v.stop && seen[v.s + '\u0000a'])) return;
+      seen[key] = true;
+      var c = v.s.charAt(0);
+      (m.by[c] || (m.by[c] = [])).push(v);
     });
+  }
+
+  /** 名前のあとの決まり（呼び名・役職がつくときだけ、など）を満たすか */
+  function after(text, j, v) {
+    if (v.stop || v.any) return true;
+    if (v.onlyBefore) return new RegExp('^(?:' + v.onlyBefore + ')').test(text.slice(j, j + 20));
+    for (var h = 0; h < HONORIFICS.length; h++) if (text.substr(j, HONORIFICS[h].length) === HONORIFICS[h]) return true;
+    return false;
   }
 
   /**

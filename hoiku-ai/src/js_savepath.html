@@ -107,23 +107,28 @@ const SavePath = {
   },
   /** 1回送る → だめなら決まりどおりにやり直す・読み直す（spec 5.6） */
   async attempt(p) {
+    let e;
     try { return await call('records.save', p); }
-    catch (e) {
-      const c = e && e.code;
-      // ほかの人が保存中（ロックが取れない）：1回だけ黙ってやり直す（同じ saveId なので2回保存されない）
-      if (c === 'BUSY') return await call('records.save', p);
-      if (c !== 'TIMEOUT' && c !== 'NETWORK') throw e;
-      if (c === 'TIMEOUT' && e.detail && e.detail.server) throw e; // サーバーの実行時間の上限で止まった（やり直しても同じ）
-      // 返事が来なかった：同じ saveId で1回だけ黙ってやり直す。そのあいだは「保存できたか確かめています…」
-      UI.loadingText('保存できたか確かめています…');
+    catch (e0) { e = e0; }
+    let c = e && e.code;
+    // ほかの人が保存中（ロックが取れない）：1回だけ黙ってやり直す（同じ saveId なので2回保存されない）。
+    // そのやり直しの返事が来なかった（時間切れ・電波）ときも、下の「同じ saveId でもう1回・読み直す」を通す
+    // （保存できていたのに「電波が弱いようです」と出さないように。WS-D の見直し）
+    if (c === 'BUSY') {
       try { return await call('records.save', p); }
-      catch (e2) {
-        if (!e2 || (e2.code !== 'TIMEOUT' && e2.code !== 'NETWORK')) throw e2;
-        // それでも返事がない：記録を読み直して、保存できていたかを確かめる
-        const fresh = await SavePath.reread(p);
-        if (fresh) return fresh;
-        throw e2;
-      }
+      catch (eb) { e = eb; c = eb && eb.code; }
+    }
+    if (c !== 'TIMEOUT' && c !== 'NETWORK') throw e;
+    if (c === 'TIMEOUT' && e.detail && e.detail.server) throw e; // サーバーの実行時間の上限で止まった（やり直しても同じ）
+    // 返事が来なかった：同じ saveId で1回だけ黙ってやり直す。そのあいだは「保存できたか確かめています…」
+    UI.loadingText('保存できたか確かめています…');
+    try { return await call('records.save', p); }
+    catch (e2) {
+      if (!e2 || (e2.code !== 'TIMEOUT' && e2.code !== 'NETWORK')) throw e2;
+      // それでも返事がない：記録を読み直して、保存できていたかを確かめる
+      const fresh = await SavePath.reread(p);
+      if (fresh) return fresh;
+      throw e2;
     }
   },
   /**
@@ -379,7 +384,9 @@ const SavePath = {
       : m.docType === 'weekly' ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}からの週の週案`
       : m.docType === 'monthly' ? `${d.getUTCMonth() + 1}月の月案`
       : `${p2(d.getUTCMonth() + 1)}/${p2(d.getUTCDate())} の日誌`;
-    const who = m.mine ? 'あなた' : (m.byName || 'ほかの人') + 'さん';
+    // 共有アカウント（クラスのiPad）では、同じアカウントで別の先生が書いていることがあるので、記入者の名前で言う
+    const shared = !!(user().shared || S.sharedAccount);
+    const who = m.mine && !(shared && m.byName && m.byName !== user().name) ? (shared && m.byName ? m.byName + 'さん' : 'あなた') : (m.byName || 'ほかの人') + 'さん';
     return `${cls}の ${what}は、${who}がもう作っています`;
   },
   findModal(m, date) {

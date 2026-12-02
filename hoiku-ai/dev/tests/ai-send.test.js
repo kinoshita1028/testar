@@ -1006,4 +1006,68 @@ module.exports = function (t) {
     try { assert(/【要確認】$/.test(g.api('ai.refine', { text: '元気に遊んだ。', action: 'polish', facilityId: f1 }).text)); }
     finally { g.state.fake.refineMarker = false; }
   });
+
+  /* ---------- 統合のときの見直し（WS-C の残り） ---------- */
+
+  test('名前のいろいろな書き方も置き換える：名字＋くん・さん、カタカナ書き、職員の名前＋役職。戻すと書いたとおりの文になる', () => {
+    fresh();
+    const M = X().Mask;
+    const m = M.build([f1]);
+    const text = '山田くんと山田さん（はなちゃんのお母さん）、ハナちゃん、ヤマダハナ、美香主任、花子園長。さくら保育園のさくら組。';
+    const sent = M.apply(text, m);
+    ['山田', 'はな', 'ハナ', 'ヤマダ', '美香', '花子'].forEach(w => assert(sent.indexOf(w) < 0, w + ' が送る文に残った: ' + sent));
+    assert(sent.indexOf('さくら保育園') >= 0 && sent.indexOf('さくら組') >= 0, '園・クラスの名前まで置き換えた: ' + sent);
+    assert.strictEqual(M.restore(sent, m), text, '戻した文が書いた文とちがう');
+  });
+
+  test('名前の置き換えの速さ：子ども5000人（4園の本部）でも、3万字の文を数秒以内で置き換える（1つの大きな正規表現にしない）', () => {
+    fresh();
+    const D = X().Db;
+    const ids = [f1, f2];
+    const fam = ['佐藤', '鈴木', '高橋', '田中', '伊藤', '渡辺', '山本', '中村', '小林', '加藤', '吉田', '山口', '松本', '井上', '木村', '林', '斎藤', '清水'];
+    const giv = ['はると', 'ゆうと', 'そうた', 'ひなた', 'めい', 'ゆい', 'さな', 'りこ', 'あおい', 'いつき', 'みお', 'こはる', 'れん', 'ゆな'];
+    const rows = [];
+    for (let i = 0; i < 5000; i++) {
+      const f = fam[i % fam.length] + (i % 7 ? '' : '谷'), gv = giv[(i * 7) % giv.length] + (i % 5 ? '' : 'こ');
+      rows.push({ id: 'C-perf-' + i, facilityId: ids[i % 2], name: f + ' ' + gv + i, kana: 'かな ' + gv + i, nickname: '', classId: '', active: i % 3 !== 0 });
+    }
+    D.insertMany('children', rows);
+    D.reset();
+    const M = X().Mask;
+    const m = M.build(ids);
+    assert(m.list.length > 20000, '準備：名前の書き方が少ない ' + m.list.length);
+    const body = ('今日は園庭で' + rows[123].name.replace(' ', '') + 'ちゃんと' + fam[3] + 'くんが砂遊び。はなちゃんも一緒に、ごっこ遊びを楽しんだ。').repeat(400).slice(0, 30000);
+    const t0 = Date.now();
+    const sent = M.apply(body, m);
+    const ms = Date.now() - t0;
+    assert(ms < 3000, '置き換えに ' + ms + 'ms かかった');
+    assert(sent.indexOf(rows[123].name.replace(' ', '')) < 0, '名前が残った');
+    assert.strictEqual(M.restore(sent, m), body);
+  });
+
+  test('使い方（/help・1枚ガイド）と AIの利用ルールは同じ言葉（spec 4.5・N6）：保存する と AIで要約して保存・文字だけ読む と AIで読む・録音・話して入力で、どこに声が送られるか', () => {
+    const home = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_home.html'), 'utf8');
+    const policy = X().AI_POLICY_DEFAULT;
+    ['material', 'extract', 'voice'].forEach(k => {
+      const m = new RegExp('\\n  ' + k + ": \\{\\n    title: '([^']*)', icon: '[^']*',\\n    text: '([^']*)'").exec(home);
+      assert(m, k + ' の説明が見つからない');
+      assert(policy.indexOf('・' + m[1] + '：' + m[2]) >= 0, k + '：AIの利用ルールの文が、使い方の文とちがう\n使い方: ' + m[2]);
+    });
+  });
+
+  test('写真・PDF：ドライブの読み取りそのものが失敗した（上限・一時的なエラー）ときは failed（「うまく読めなかった」と分け、AIで読むことをすすめない）', () => {
+    fresh();
+    g.as(USERS.staff);
+    g.state.driveOcrText = () => { throw new Error('User rate limit exceeded'); };
+    try {
+      const r = g.api('ai.extract', { dataUrl: media.dataUrl('photo.jpg'), name: 'a.jpg', mode: 'drive' });
+      assert(r.failed === true && !r.weak && r.text === '', JSON.stringify(r));
+    } finally { delete g.state.driveOcrText; }
+    const n = aiMark();
+    // PDF はページ数も返す（spec 3.2 の pages）
+    const pdf = g.api('ai.extract', { dataUrl: media.dataUrl('long.pdf'), name: 'long.pdf', mode: 'drive' });
+    assert(!pdf.failed, JSON.stringify(pdf));
+    assert.strictEqual(Number(pdf.pages), 40, 'PDF のページ数（40ページ）: ' + JSON.stringify(pdf));
+    assert.strictEqual(aiBodiesSince(n).length, 0, 'ドライブで読むのに AI に送った');
+  });
 };

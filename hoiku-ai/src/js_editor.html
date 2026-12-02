@@ -173,7 +173,7 @@ const Editor = {
     const perClass = classViewOf(E.docType, E.template);
     const showClass = perClass || ['incident', 'notice', 'event', 'newsletter'].includes(E.docType);
     return `<div class="row">
-          ${(facs.length > 1 || E.facilityId === 'ALL') && isNew ? `<div class="field"><label for="mk-fac">園</label><select class="input" id="mk-fac">${facilityOptions(E.facilityId, { all: E.facilityId === 'ALL' })}</select></div>` : ''}
+          ${(facs.length > 1 || E.facilityId === 'ALL') && isNew ? `<div class="field"><label for="mk-fac">園</label><select class="input" id="mk-fac">${facilityOptions(E.facilityId, { all: E.facilityId === 'ALL', allLabel: E.docType === 'notice' ? '本部（法人のすべての園へのお知らせ）' : '本部（本部と各園の園長・主任が見る）' })}</select></div>` : ''}
           ${showClass ? `<div class="field"><label for="mk-class">クラス</label><select class="input" id="mk-class">${classOptions(E.facilityId, E.classId, perClass ? 'クラスを選ぶ' : '（クラスを指定しない）')}</select></div>` : ''}
           ${tpls.length > 1 ? `<div class="field"><label for="mk-tpl">書式</label><select class="input" id="mk-tpl">${tpls.map(t => `<option value="${esc(t.id)}" ${t.id === E.templateId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>` : ''}
         </div>`;
@@ -235,8 +235,8 @@ const Editor = {
       const V = editorPart(() => Voice);
       if (!V) { UI.toast('話して入力する部品が読み込まれていません。管理者に知らせてください。', true); return; }
       const t = $(`[data-key="${b.dataset.fmic}"]`, box);
-      if (!V.cur) b.classList.add('rec');
-      V.toggle(t, () => { S.dirty = true; Editor.count(t); });
+      // 録音中の印は Voice が付け外しする（押したボタンを3つ目に渡す。WS-C の声の入力の決まり）
+      V.toggle(t, () => { S.dirty = true; Editor.count(t); }, b);
     });
     $$('[data-fai]', box).forEach(b => b.onclick = () => Editor.refineMenu(b.dataset.fai));
     $$('[data-fit]', box).forEach(b => b.onclick = () => Editor.refine(b.dataset.fit, 'fit'));
@@ -800,7 +800,9 @@ const Conflict = {
     let t = r.conflictReason === 'sameDay'
       ? `${span}の${cls ? cls + 'の' : ''}${docLabel(r.docType)}は、もう作られていたため、上書きせずに別に保存しました。`
       : '同じ記録をほかの人が先に保存していたため、上書きせずに別に保存しました。';
-    if (r.originalDeleted) t += '元の記録は削除されているので、このまま提出できます（提出すると、この記録が元の記録になります）。';
+    if (r.copyNoDate) t += '日付が空か読めないため、提出も反映もできません。日付をカレンダーから選んで保存してください。';
+    else if (r.otherOriginal) t += '元の記録は削除されましたが、この日にはほかの記録がもうあります。提出すると、その記録の別保存になります。内容は、その記録に書き写してください。';
+    else if (r.originalDeleted) t += '元の記録は削除されているので、このまま提出できます（提出すると、この記録が元の記録になります）。';
     else if (r.copyMoved) t += 'いまは元の記録と日付かクラスがちがうので、元の記録には反映できません。日付とクラスを確かめて保存すると、その日の書類として扱います。';
     else if (r.originalHidden) t += '元の記録を見る権限がないため、ここでは見くらべられません。主任・園長に伝えてください。';
     return t;

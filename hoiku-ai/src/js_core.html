@@ -349,7 +349,9 @@ function can(k) { return !!(user().can || {})[k]; }
 function autosize(el) { if (!el || el.tagName !== 'TEXTAREA') return; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 2, 900) + 'px'; }
 function facilityOptions(selected, opts) {
   opts = opts || {};
-  let h = opts.all ? `<option value="ALL" ${selected === 'ALL' ? 'selected' : ''}>法人共通（すべての園）</option>` : '';
+  // 本部の書類（ALL）：会議・研修の記録は本部・管理者だけが見る、法人のお知らせはすべての園へ（WS-B の Access）。
+  // 「すべての園で共有」と取りちがえないように、どちらにも当たる「本部（法人全体）」とする。opts.allLabel で種類ごとに変えられる
+  let h = opts.all ? `<option value="ALL" ${selected === 'ALL' ? 'selected' : ''}>${esc(opts.allLabel || '本部（法人全体）')}</option>` : '';
   if (opts.blank) h += `<option value="">${esc(opts.blank)}</option>`;
   (S.boot.facilities || []).forEach(f => { h += `<option value="${esc(f.id)}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`; });
   return h;
@@ -427,6 +429,9 @@ function callFailure(action, e) {
       ? 'AIの処理に時間がかかりすぎて止まりました。入力を短くするか、管理者に「考える深さ」を浅くしてもらってください。'
       : '処理に時間がかかりすぎて止まりました。まとめて書き出すときは件数を減らして、もう一度お試しください。', 'TIMEOUT', { action, server: true });
   }
+  // ブラウザで2つ以上のGoogleアカウントにログインしていて、ちがうアカウントで開いた（Apps Script の PERMISSION_DENIED）。
+  // 電波の問題ではないので、やり直しても同じ。書いた内容は端末に残す（SavePath.failed の「そのほか」）
+  if (/PERMISSION_DENIED/.test(m)) return new AppErr('ほかのGoogleアカウントでもログインしているため、開けませんでした。シークレットウィンドウか、ブラウザのプロフィールを分けて、このアプリを使うアカウントだけで開いてください。書いた内容はこの端末に残っています。', 'ACCOUNTS');
   // ログインが切れた（Google のログインの期限）：書いている内容を端末に残して「開き直す」（Session.expired）
   if (/authoriz|権限|ログイン|HTTP 401/i.test(m)) return new AppErr('ログインが切れました。画面を開き直してください。', 'AUTH');
   if (/NetworkError|Failed to fetch|network|ScriptError|server error|サーバー/i.test(m)) return new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK');
@@ -914,10 +919,19 @@ const Maint = {
     Banners.show('maint', `${icon('settings')}<div class="grow"><b>アプリを更新しています（数分）。</b>読むことはできます。書いている内容は、この端末に残ります。` +
       (total ? `<div class="bn-prog"><progress max="${total}" value="${Math.min(done, total)}" aria-label="更新の進み具合"></progress><span class="tiny nw">${pct}%（${done} / ${total}）</span></div>` : '') +
       '</div>', 'warn');
-    // 1分ごとに、更新が終わったかを確かめる（読むだけの boot は更新中も使える）
-    if (!Maint._t) Maint._t = setInterval(Maint.poll, 60000);
+    // 1分ごとに、更新が終わったかを確かめる（読むだけの boot は更新中も使える）。
+    // 見ていない画面（ほかのタブ・閉じたiPadの画面）は確かめない（更新の区切りと同じときに、たくさんの端末が呼ばないように）。
+    // 画面に戻ったら、すぐに1回確かめる
+    if (!Maint._t) {
+      Maint._t = setInterval(Maint.poll, 60000);
+      if (!Maint._vis) {
+        Maint._vis = () => { if (Maint.info && !document.hidden) Maint.poll(); };
+        document.addEventListener('visibilitychange', Maint._vis);
+      }
+    }
   },
   async poll() {
+    if (document.hidden) return;
     try {
       const b = await call('boot');
       Clock.set(b && b.nowMs);
@@ -1324,7 +1338,14 @@ const App = {
     try {
       if (!url) throw new Error('no url');
       // 同じアドレス（# だけ同じ）だと読み込み直さないので、毎回ちがう印（reopen=…）を付ける。サーバーはこの印を使わない
-      window.open(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'reopen=' + Date.now().toString(36) + (path ? '#' + path : ''), '_top');
+      const target = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'reopen=' + Date.now().toString(36) + (path ? '#' + path : '');
+      // Googleサイトの埋め込みなどで上の画面を変えられないときは、window.open が null を返すだけで何も起きない：新しいタブで開く
+      const w = window.open(target, '_top');
+      if (!w) {
+        const w2 = window.open(target, '_blank');
+        if (w2) UI.toast('新しいタブで開き直しました。書いていた内容はこの端末に残っています。続きは新しいタブで書いてください。');
+        else location.reload();
+      }
     } catch (e) { try { location.reload(); } catch (e2) { /* なし */ } }
   },
   /** 読み込めなかった画面の部品（ファイル名） */

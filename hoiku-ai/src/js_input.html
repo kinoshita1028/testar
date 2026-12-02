@@ -153,8 +153,9 @@ const FileChoice = {
       const end = (v) => { if (fin) return; fin = true; done(v); };
       const text = String(res.text || '').trim();
       const ai = FileChoice.aiAllowed();
-      const m = UI.modal('AIで読み直しますか？', `
-        <div class="notice warn">${icon('alert')}<div>文字をうまく読み取れませんでした。『AIで読む』を選ぶと読めることがあります。</div></div>
+      // 法人の設定で「AIで読む」を止めているときは、AIで読むことをすすめない（そのボタンはない）
+      const m = UI.modal(ai ? 'AIで読み直しますか？' : 'うまく読み取れませんでした', `
+        <div class="notice warn">${icon('alert')}<div>文字をうまく読み取れませんでした。${ai ? '『AIで読む』を選ぶと読めることがあります。' : '明るい場所で、文字が大きく写るように撮り直すと読めることがあります。'}</div></div>
         ${text ? `<details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">読み取れた文字（${text.length}字）</summary><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px">${esc(text)}</div></details>` : ''}
         ${ai ? '<p class="small" style="margin:12px 0 0">写真・PDFは、そのままAIの会社（GPT・Gemini）に送られます。名前の置き換えはされません。顔・名前・連絡先が写っていないか確かめてください。</p>' : '<p class="small muted" style="margin:12px 0 0">AIで読むことは、法人の設定で止められています。</p>'}
         <div class="btn-row end" style="margin-top:12px"><button class="btn" data-w="">やめる</button>${text ? '<button class="btn" data-w="use">読めた分を使う</button>' : ''}${ai ? `<button class="btn btn-primary" data-w="ai" data-no-mask-tag>${icon('sparkle')}AIで読む（手書きに強い）</button>` : ''}</div>`, { onClose: () => end(null) });
@@ -189,13 +190,17 @@ const FileChoice = {
       showError(e);
       return null;
     }
+    // ドライブの読み取りそのものが失敗した（上限・一時的なエラー）：AIをすすめず、もう一度ためしてもらう
+    if (res && res.failed) { UI.toast('読み取りに失敗しました。少し待ってから、もう一度お試しください。', true); return null; }
     if (mode === 'drive' && FileChoice.isMedia(f) && (res.weak || !String(res.text || '').trim())) {
       const next = await FileChoice.weak(res);
       if (next === 'ai') return FileChoice.run(f, 'ai', o);
       if (next !== 'use') return null;
     }
     if (!String(res.text || '').trim()) { UI.toast('文字を読み取れませんでした。', true); return null; }
-    return { name: f.name, text: res.text, method: res.method || '', mode: res.mode || mode };
+    // 長いPDF（ドライブの読み取りは、はじめのほうのページしか読まないことがある。spec 3.2 の pages）
+    if (mode === 'drive' && Number(res.pages) > 10) UI.toast('PDF（' + res.pages + 'ページ）を読みました。長いPDFは、はじめのほうのページしか読めないことがあります。読めた文字を確かめてください。');
+    return { name: f.name, text: res.text, method: res.method || '', mode: res.mode || mode, pages: res.pages || 0 };
   }
 };
 
@@ -782,13 +787,13 @@ const Voice = {
           : '文字にしました。内容を確かめてください。');
       } catch (e) {
         if (e && e.code === 'AUDIO_OFF') { S.boot.settings.useAudioAI = false; showError(e); return; }
-        // 通信できなかったときは、録音を捨てずにもう一度送れるようにする（この画面を開いているあいだだけ）
-        if (e && (e.code === 'NETWORK' || e.code === 'TIMEOUT')) {
-          UI.alert('録音を文字にできませんでした', esc(e.message) + '<br><br>録音は、この画面を開いているあいだ残っています。電波のよい場所で、もう一度送ってください。',
-            [{ label: 'やめる' }, { label: 'もう一度送る', primary: true, fn: send }]);
-          return;
-        }
-        showError(e);
+        if (e && (e.code === 'NEEDS_CONSENT' || e.shown)) { showError(e); return; }
+        // うまくいかなかったときは、録音を捨てずにもう一度送れるようにする（この画面を開いているあいだだけ）。
+        // 通信のほか、AIの会社が混んでいる・時間切れ（AI_BUSY・AI_TIMEOUT・AI_ERROR など）も、少し待てば送れることがある（WS-C の見直し）
+        const net = e && (e.code === 'NETWORK' || e.code === 'TIMEOUT');
+        UI.alert('録音を文字にできませんでした', esc((e && e.message) || '') + '<br><br>録音は、この画面を開いているあいだ残っています。' +
+          (net ? '電波のよい場所で、もう一度送ってください。' : '少し待ってから、もう一度送ってください。'),
+          [{ label: 'やめる' }, { label: 'もう一度送る', primary: true, fn: send }]);
       }
     };
     await send();

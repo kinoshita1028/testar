@@ -676,12 +676,17 @@ var Generate = (function () {
   var WEAK_CHARS = 20;
 
   /** ドライブの OCR（写真）・変換（PDF）で文字にする。読めなかったら ''（AIには送らない） */
+  /** ドライブの OCR → 文字。ドライブそのものが失敗した（上限・一時的なエラー）ときは null（「読み取りに失敗」と分けて伝える） */
   function driveText(blob) {
     try {
       return U.str(Files.convertToText(blob, 'application/vnd.google-apps.document'));
     } catch (e) {
       if (e instanceof AppError || (e && e.name === 'AppError')) throw e;   // ドライブの高度なサービスがない など
-      return '';
+      var msg = U.str(e && e.message || e);
+      // その形式を文字にできない（HEIC など）：うまく読めなかったのと同じ（weak。「AIで読む」で読めることがある）
+      if (/not supported|Conversion|変換/i.test(msg)) return '';
+      console.warn('ドライブの読み取りに失敗: ' + msg);
+      return null;
     }
   }
 
@@ -704,7 +709,7 @@ var Generate = (function () {
     var bytes = Utilities.base64Decode(d.data);
     var blob = Utilities.newBlob(bytes, mime, name);
     var facilityId = ownFacility(ctx, p.facilityId);
-    var text = '', method = '', weak = false;
+    var text = '', method = '', weak = false, failed = false;
     var media = /^image\//.test(mime) || /pdf/.test(mime);
     if (/^text\/|json|csv/.test(mime) || /\.(txt|csv|md|tsv)$/i.test(name)) {
       text = blob.getDataAsString('UTF-8');
@@ -716,7 +721,9 @@ var Generate = (function () {
     } else if (media) {
       text = driveText(blob);
       method = 'ドライブで読み取り';
-      weak = U.str(text).replace(/\s+/g, '').length < WEAK_CHARS;
+      // ドライブが失敗した（読めなかったのではない）：AIで読むようにすすめず、もう一度ためしてもらう（failed）
+      if (text === null) { failed = true; text = ''; }
+      else weak = U.str(text).replace(/\s+/g, '').length < WEAK_CHARS;
     } else if (/word|officedocument\.wordprocessing|msword|rtf|opendocument\.text/.test(mime) || /\.(docx?|rtf|odt)$/i.test(name)) {
       text = Files.convertToText(blob, 'application/vnd.google-apps.document'); method = 'ドライブで変換';
     } else if (/sheet|excel|spreadsheet/.test(mime) || /\.(xlsx?|ods)$/i.test(name)) {
@@ -726,10 +733,25 @@ var Generate = (function () {
     } else {
       throw new AppError('このファイルの形式は読み込めません。写真・PDF・Word・Excel・テキストのファイルをお使いください。');
     }
-    Logs.op(ctx, 'ファイルを読み込み', name, method + '（' + U.str(text).length + '字' + (weak ? '・うまく読めなかった' : '') + '）', facilityId);
+    Logs.op(ctx, 'ファイルを読み込み', name, method + '（' + U.str(text).length + '字' + (weak ? '・うまく読めなかった' : '') + (failed ? '・ドライブの読み取りに失敗' : '') + '）', facilityId);
     var out = { text: U.str(text).trim(), method: method, name: name, mode: mode };
     if (weak) out.weak = true;
+    if (failed) out.failed = true;
+    // PDF のページ数（spec 3.2 の pages。ドライブの読み取りは長いPDFのはじめのほうしか読まないことがあるので、画面が知らせる）
+    if (/pdf/.test(mime)) { var pages = pdfPages(bytes); if (pages) out.pages = pages; }
     return out;
+  }
+
+  /** PDF のページ数（「/Type /Page」の数。読めないときは 0） */
+  function pdfPages(bytes) {
+    try {
+      var parts = [];
+      for (var i = 0; i < bytes.length; i += 8192) {
+        parts.push(String.fromCharCode.apply(null, bytes.slice(i, i + 8192).map(function (b) { return b < 0 ? b + 256 : b; })));
+      }
+      var m = parts.join('').match(/\/Type\s*\/Page(?![s\w])/g);
+      return m ? m.length : 0;
+    } catch (e) { return 0; }
   }
 
   /** 写真・PDFをそのまま AI に送って書き起こす（使う人が「AIで読む」を選んだときだけ） */

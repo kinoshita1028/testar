@@ -300,7 +300,8 @@ var RecordLife = (function () {
       out.backToDraft = true;
       out.submitBlocked = rd.items;
     }
-    History.add(ctx, 'records', rec.id, rec.facilityId, o.action, o.before, o.after, o.changed);
+    // 共有の端末（クラスのiPad）で書いたときは、変更の記録の名前に記入者も入れる（「うさぎ組 iPad（山田 花子）」。だれが直したかを園長が見られるように）
+    History.add(RecordSave.historyCtx(ctx, meta.writerName), 'records', rec.id, rec.facilityId, o.action, o.before, o.after, o.changed);
     if (out.backToDraft) History.addStatus(ctx, rec, '下書きに戻す（確かめが必要）', rec.status, 'draft', { version: next, cycle: Number(rec.cycle) || 0 });
     if (meta.stage === 'review' && Approval.stageOf(rec) !== 'review') {
       // 計画が確認済みの週案などに、振り返り（評価・反省、実際・変更）を書きはじめた：計画の確認印はそのまま
@@ -1280,6 +1281,8 @@ var RecordLife = (function () {
       var changed = History.diff(before, after);
       if (!changed.length) return null;
       var oldLevel = U.str(oldContent.level);
+      // WS-E：大きさの上限（約4万5千字）を、保存と同じく書く前に確かめる（長い項目を戻して上限をこえると、どの項目かを言う。統合のときの見直し）
+      RecordSave.sizeCheck(content, tpl, Object.assign({}, r, patch));
       // WS-E：書類の枠を決め直す（ほかの元の記録がある枠なら SLOT_TAKEN で何も書かない。spec 5.6）
       patch.slotKey = RecordSave.slotFor(r, Object.assign({}, r, patch), content, ctx, 'restore');
       writeBody(r, tx, ctx, { action: '復元', before: before, after: after, changed: changed, meta: patch, content: content, tpl: tpl });

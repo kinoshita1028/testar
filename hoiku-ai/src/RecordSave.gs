@@ -109,6 +109,8 @@ var RecordSave = (function () {
     var c = content || {};
     var v = U.str(c[dt.dateKey] || c.date || '').trim();
     if (/^\d{4}-\d{2}$/.test(v)) v += '-01';
+    // 日時の項目に日付だけ（「2026/12/01」）が書いてある：日付の部分で決める（今日にしないで、その日の書類・年度のフォルダに入れる）
+    if (!/^\d{4}-\d{2}-\d{2}/.test(v)) v = normDate(v);
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
     return m ? ymd(m[1], m[2], m[3]) : '';
   }
@@ -254,6 +256,13 @@ var RecordSave = (function () {
     return w;
   }
 
+  /** 変更の記録に残す「だれが」：共有の端末では、アカウントの名前に記入者を足す（「うさぎ組 iPad（山田 花子）」） */
+  function historyCtx(ctx, writer) {
+    var w = U.str(writer).trim();
+    if (!ctx || !ctx.shared || !w) return ctx;
+    return Object.assign({}, ctx, { name: U.str(ctx.name) + '（' + w + '）' });
+  }
+
   /** 画面から届いた内容を、保存する形に整える。prevContent（いまの内容）を渡さないときは、ここで読む */
   function prepare(p, ctx, existing, prevContent) {
     // 書類の種類は、あとから変えない（今ある記録は、その記録の種類のまま）
@@ -344,7 +353,7 @@ var RecordSave = (function () {
       Db.insert('bodies', Object.assign({ id: id, content: d.content }, RecordLife.contentStamp(d.content, 1)));
       Db.insert('records', meta);
       var flatAfter = flatten(meta, d.content);
-      History.add(ctx, 'records', id, meta.facilityId, opts.conflictOf ? '作成（別保存）' : '作成', {}, flatAfter, Object.keys(flatAfter).filter(function (k) { return flatAfter[k] !== ''; }));
+      History.add(historyCtx(ctx, meta.writerName), 'records', id, meta.facilityId, opts.conflictOf ? '作成（別保存）' : '作成', {}, flatAfter, Object.keys(flatAfter).filter(function (k) { return flatAfter[k] !== ''; }));
       var why = opts.sameDay ? '同じ日の書類がもうあったため別に保存' : '同時に直されたため別に保存';
       Logs.op(ctx, opts.conflictOf ? why : '記録を作成', id,
         DOC_TYPES[meta.docType].label + '：' + meta.title + (opts.conflictOf ? '（元の記録：' + opts.conflictOf + '）' : ''), meta.facilityId);
@@ -685,7 +694,11 @@ var RecordSave = (function () {
     slotNote = null;
     var sid = cleanId(p && p.saveId);
     if (!sid || !rec) return null;
-    if (U.str(rec.lastSaveId) === sid && same(rec.lastSaveBy, ctx.email)) return { id: rec.id, unchanged: true, repeated: true };
+    // 同じ記録の同じ保存のくり返し。届いた内容がちがえば（画面の不具合）、内容をなくさないように、ふつうに保存する（統合のときの見直し）
+    if (U.str(rec.lastSaveId) === sid && same(rec.lastSaveBy, ctx.email)) {
+      if (p.content === undefined || sameContent(rec, p, rec, ctx)) return { id: rec.id, unchanged: true, repeated: true };
+      return null;
+    }
     var base = p.baseVersion;
     var stale = base !== undefined && base !== null && base !== '' && Number(base) !== (Number(rec.version) || 1);
     if (!rec.deleted && !(stale && !sameSaver(rec, p, ctx))) return null;
@@ -819,6 +832,11 @@ var RecordSave = (function () {
     // 同じ日の書類の別保存が、元の記録とちがう日・クラスにある（前の版で移したものなど）：反映はできない（applySlot）。
     // 提出すると、その日の書類になる（ほかの元の記録があれば、その別保存。assertNotCopy）
     out.copyMoved = st.live && sameDayCopy(r) && st.key !== homeSlot(orig);
+    // 元の記録が削除されたあと、その日にほかの元の記録ができている：提出すると、その元の記録の別保存になる（assertNotCopy）。
+    // 「このまま提出できます」とは言わない（統合のときの見直し）
+    out.otherOriginal = !st.live && !!st.other;
+    // 日付が空・読めない同じ日の書類の別保存：提出も反映もできないので、日付を入れてもらう
+    out.copyNoDate = sameDayCopy(r) && !st.key;
     return out;
   }
 
@@ -915,7 +933,7 @@ var RecordSave = (function () {
   return {
     prepare: prepare, warm: warm, cleanContent: cleanContent, autoTitle: autoTitle, insertNew: insertNew, labelOf: labelOf,
     flatten: flatten, dateOf: dateOf, summaryOf: summaryOf, facetsOf: facetsOf,
-    sizeCheck: sizeCheck, sameSaver: sameSaver, slotKey: slotKey, slotKeyOf: slotKeyOf, slotDate: slotDate, storedSlot: storedSlot, backfill: backfill, selfCheck: selfCheck,
+    sizeCheck: sizeCheck, historyCtx: historyCtx, sameSaver: sameSaver, slotKey: slotKey, slotKeyOf: slotKeyOf, slotDate: slotDate, storedSlot: storedSlot, backfill: backfill, selfCheck: selfCheck,
     create: create, repeated: repeated, assertNotCopy: assertNotCopy, annotate: annotate, findRows: findRows,
     moveCheck: moveCheck, slotFor: slotFor, applySlot: applySlot, copyInfo: copyInfo, contentDay: contentDay, weekAnchor: weekAnchor,
     normalizeValue: normalizeValue,

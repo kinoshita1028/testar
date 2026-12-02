@@ -499,7 +499,10 @@ const Review = {
         // 提出のときに、別保存の元の記録がほかの元の記録に変わることがある（WS-E の assertNotCopy）。読み直してから、見くらべられるときだけ出す
         await Review.reload();
         const hidden = !E.rec || E.rec.originalHidden;
-        UI.alert('別保存のままでは提出できません', esc(e.message), hidden ? [{ label: 'とじる' }] : [{ label: 'とじる' }, { label: '見くらべる', primary: true, fn: () => Conflict.compare(E.rec.id) }]);
+        // 日付が空・元の記録とちがう日の別保存は、見くらべても反映できない：日付とクラスを確かめてもらう（WS-E の copyMoved・copyNoDate）
+        const moved = E.rec && (E.rec.copyMoved || E.rec.copyNoDate);
+        const msg = moved ? 'この別保存は、日付が空か、元の記録と日付・クラスがちがうため、このままでは提出できません。日付とクラスを確かめて保存してから、もう一度提出してください。' : e.message;
+        UI.alert('別保存のままでは提出できません', esc(msg), hidden || moved ? [{ label: 'とじる' }] : [{ label: 'とじる' }, { label: '見くらべる', primary: true, fn: () => Conflict.compare(E.rec.id) }]);
         return;
       }
       showError(e);
