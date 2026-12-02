@@ -503,7 +503,22 @@ var AppSettings = (function () {
     out.selfTest = SelfTest.last();
     out.migration = Setup.migrationState();
     out.maintenance = Setup.maintenance(true);
+    // WS-B：休園日のカードの「今年の祝日を入れる」（U.jpHolidays。今年と来年）・今までの共有を調べたか・
+    // 確認したあとにアプリの外で内容が変わった書類の数（WS-A が Setup.banner('integrity', { at, count }) で印を付ける。まだなければ null）
+    var y = Number(U.today().slice(0, 4));
+    out.holidays = [y, y + 1].map(function (yy) { return { year: yy, list: U.jpHolidays(yy) }; });
+    out.shareScan = (function () { try { return Shares.scanState(); } catch (e) { return null; } })();
+    out.integrity = integrityFlag();
     return out;
+  }
+
+  /** 確認したあとに、アプリの外で内容が変わった書類（印。WS-A が付ける）→ { at, count } / null */
+  function integrityFlag() {
+    var b = {};
+    try { b = Setup.banners(); } catch (e) { b = {}; }
+    var f = b.integrity;
+    if (!f || typeof f !== 'object' || !(Number(f.count) > 0)) return null;
+    return { at: U.str(f.at), count: Number(f.count) };
   }
 
   /** モデルの指定（'会社:モデル'）が正しいか */
@@ -520,6 +535,8 @@ var AppSettings = (function () {
     Auth.assert(ctx.can.settings, '設定を変えられるのは管理者です。');
     var before = {}, after = {};
     var values = p.values || {};
+    // 先にすべての値を確かめてそろえる（1つでも書き方がちがえば、何も保存しない。WS-B）
+    var norm = {};
     SETTING_DEFS.forEach(function (d) {
       var k = d[0];
       if (values[k] === undefined) return;
@@ -527,6 +544,12 @@ var AppSettings = (function () {
       if (/^model\./.test(k)) v = checkModelValue(k.slice(6), v.trim());
       else if (k === 'aiDepth') v = ['fast', 'auto', 'deep'].indexOf(v.trim()) >= 0 ? v.trim() : 'auto';
       else if (B_SETTING_CHECK[k]) v = B_SETTING_CHECK[k](v, d[2]);
+      norm[k] = v;
+    });
+    SETTING_DEFS.forEach(function (d) {
+      var k = d[0];
+      if (norm[k] === undefined) return;
+      var v = norm[k];
       if (U.str(v) !== U.str(Settings.get(k)) || (/^model\./.test(k) && Settings.stored(k) === undefined)) {
         before[k] = Settings.get(k);
         after[k] = v;
@@ -535,8 +558,10 @@ var AppSettings = (function () {
       }
     });
     if (Object.keys(after).length) Logs.op(ctx, '設定を変更', '設定', JSON.stringify({ before: before, after: after }));
-    afterSaveB(p, ctx, after);
-    return get(p, ctx);
+    var revalidated = afterSaveB(p, ctx, after);
+    var res = get(p, ctx);
+    if (revalidated) res.revalidated = revalidated;
+    return res;
   }
 
   /**
@@ -544,14 +569,16 @@ var AppSettings = (function () {
    * p.confirm === 'accounts'：進み具合の「1人1アカウント」を、管理者が確かめた印（ACCOUNTS_CHECKED）
    */
   function afterSaveB(p, ctx, after) {
+    var out = null;
     if (after.staffView !== undefined) {
-      try { Shares.revalidateAll('保育者が見られる範囲の変更', { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS }); } catch (e) { console.error('共有の見直し: ' + e); }
+      try { out = Shares.revalidateAll('保育者が見られる範囲の変更', { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS }); } catch (e) { console.error('共有の見直し: ' + e); }
     }
     if (after.keepShares !== undefined) { try { CacheService.getScriptCache().remove('db-sharing'); } catch (e2) { /* なし */ } }
     if (p.confirm === 'accounts') {
       Props.set('ACCOUNTS_CHECKED', JSON.stringify({ at: U.now(), by: ctx.email }));
       Logs.op(ctx, '1人1アカウントを確かめた', '設定', '共有アカウント ' + sharedAccounts() + '件');
     }
+    return out;
   }
 
   /** 見える範囲・ドライブの共有・休園日の設定の値をそろえる（WS-B） */
@@ -562,8 +589,43 @@ var AppSettings = (function () {
     shareDays: function (v, def) { return dayCount(v, def); },
     docShareDays: function (v, def) { return dayCount(v, def); },
     auditExportDays: function (v, def) { return dayCount(v, def); },
-    memoKeepDays: function (v, def) { return dayCount(v, def); }
+    memoKeepDays: function (v, def) { return dayCount(v, def); },
+    closedDates: function (v) { return closedDatesValue(v); },
+    keepShares: function (v) { return keepSharesValue(v); }
   };
+  /**
+   * 休園日：1行に1日（2026-12-29・2026/12/29・2026年12月29日。うしろにメモを書いてよい）。日付の読めない行があれば、どの行かを伝えて保存しない。
+   * 日付は 2026-12-29 の形にそろえ、日付の順に並べる（同じ日は1つに）
+   */
+  function closedDatesValue(v) {
+    var re = /^\s*(\d{4})\s*[-\/.年]\s*(\d{1,2})\s*[-\/.月]\s*(\d{1,2})\s*日?\s*(.*)$/;
+    var seen = {}, rows = [], bad = [];
+    U.str(v).replace(/[０-９／－]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).split(/\r?\n/).forEach(function (line, i) {
+      if (!line.trim()) return;
+      var m = re.exec(line);
+      var iso = m ? m[1] + '-' + (m[2].length < 2 ? '0' : '') + m[2] + '-' + (m[3].length < 2 ? '0' : '') + m[3] : '';
+      if (!m || !U.dateUtc(iso) || U.dateUtc(iso).toISOString().slice(0, 10) !== iso) { bad.push((i + 1) + '行目「' + U.truncate(line.trim(), 20) + '」'); return; }
+      if (seen[iso]) return;
+      seen[iso] = true;
+      rows.push({ iso: iso, note: U.truncate(m[4].trim(), 30) });
+    });
+    if (bad.length) throw new AppError('休園日に、日付の読めない行があります（' + bad.slice(0, 3).join('・') + '）。1行に1日、2026-12-29 のように書いてください。');
+    if (rows.length > 400) throw new AppError('休園日が多すぎます（400日まで）。過ぎた年の分を消してください。');
+    rows.sort(function (a, b) { return a.iso < b.iso ? -1 : (a.iso > b.iso ? 1 : 0); });
+    return rows.map(function (r) { return r.iso + (r.note ? ' ' + r.note : ''); }).join('\n');
+  }
+  /** 残す共有：メールアドレス（1行に1人・カンマ区切りも）。小文字にそろえる。メールアドレスでない行があれば保存しない */
+  function keepSharesValue(v) {
+    var out = [], bad = [];
+    U.str(v).split(/[\s,、，]+/).forEach(function (t) {
+      t = t.trim().toLowerCase();
+      if (!t) return;
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t)) { bad.push(t); return; }
+      if (out.indexOf(t) < 0) out.push(t);
+    });
+    if (bad.length) throw new AppError('「残す共有」に、メールアドレスでないものがあります（' + U.truncate(bad.slice(0, 3).join('、'), 60) + '）。');
+    return out.join('\n');
+  }
   function dayCount(v, def) {
     var n = parseInt(U.str(v).replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }), 10);
     if (!(n > 0)) n = Number(def) || 7;
@@ -728,6 +790,21 @@ var AppSettings = (function () {
         text: '主任・保育者の「利用記録の確認」を外しました（' + names.length + '人：' + names.slice(0, 5).join('、') + (names.length > 5 ? ' ほか' : '') +
           '）。利用記録の確認は、園長・本部・管理者だけに任せられます。' });
     }
+    // 更新の準備（v6）：v6への更新と、今までの共有を調べることが終わるまで（消せないお知らせ。spec 4.3）
+    var migrated = false, scanned = false;
+    try { migrated = Setup.migrated(); } catch (e) { migrated = false; }
+    try { var sc = Shares.scanState(); scanned = !!(sc && sc.confirmedAt); } catch (e) { scanned = false; }
+    if (!migrated || !scanned) {
+      var left = [];
+      if (!migrated) left.push('v6への更新（スプレッドシートのメニュー「ほいくAI」→「v6への更新を始める」）');
+      if (!scanned) left.push('今までの共有を調べる（「ドライブの共有」の画面）');
+      out.push({ key: 'v6prep', at: '', route: scanned ? '/settings' : '/shares', sticky: true, level: 'warn',
+        text: '更新の準備（v6）がまだ終わっていません。のこり：' + left.join('・') + '。' });
+    }
+    // 確認したあとに、アプリの外で内容が変わった書類（WS-A が印を付ける。数があるあいだは消せない）
+    var ig = integrityFlag();
+    if (ig) out.push({ key: 'integrity', at: ig.at, route: '/records', sticky: true, level: 'danger',
+      text: '確認したあとに、アプリの外で内容が変わった書類があります（' + ig.count + '件）。' });
     // 毎晩の自動処理が止まっているとき（消せないお知らせ。画面はホームを出したあとで jobs.status { sweep: true } を呼ぶ）
     var job = null;
     try { job = Jobs.banner(); } catch (e) { job = null; }

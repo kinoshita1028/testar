@@ -78,6 +78,8 @@ var Master = (function () {
       director: U.str(f.director), policy: U.str(f.policy), order: Number(f.order) || (before ? before.order : 99),
       active: f.active !== false, updatedAt: now(), updatedBy: ctx.email
     };
+    // 保育日（開いている曜日。spec 2.4・V2）：送られてきたときだけ変える。空欄は 月火水木金（今日の引き継ぎの「前の保育日」に使う。WS-B）
+    if (f.openDays !== undefined) item.openDays = openDaysValue(f.openDays);
     if (before) {
       Db.update('facilities', f.id, item);
       track(ctx, 'facilities', f.id, f.id, clean(before), item);
@@ -122,6 +124,14 @@ var Master = (function () {
     Db.insert('classes', item);
     track(ctx, 'classes', item.id, facilityId, null, item);
     return item.id;
+  }
+
+  /** 保育日の値をそろえる（日月火水木金土と祝だけ・この順。何も選ばれていなければ空欄＝月火水木金） */
+  function openDaysValue(v) {
+    var s = U.str(v);
+    var out = '月火水木金土日祝'.split('').filter(function (ch) { return s.indexOf(ch) >= 0; }).join('');
+    if (out === '祝') throw new AppError('開いている曜日を1つ以上選んでください。');
+    return out === '月火水木金' ? '' : out;
   }
 
   /** 進級先のクラスの値をそろえる（同じ園のクラスだけ。自分自身は入れない） */
@@ -176,6 +186,8 @@ var Master = (function () {
 
   function saveUser(p, ctx) {
     var u = p.item || {};
+    // 不在のあいだ確認を任せる（away）だけを変える：主任・園長が自分の分を、または職員を扱える人がその人の分を（spec 1.1-3・4.2）
+    if (p.awayOnly) return saveAwayOnly(u, ctx);
     Auth.assert(ctx.can.manageUsers, '職員を登録できるのは園長・本部・管理者です。');
     var email = U.str(u.email).trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new AppError('メールアドレスを正しく入れてください。');
@@ -207,7 +219,9 @@ var Master = (function () {
     }
     if (role !== 'hq' && role !== 'admin' && !facilityId) throw new AppError('所属する園を選んでください。');
     if (facilityId && (facilityId === 'ALL' || !Db.get('facilities', facilityId))) throw new AppError('所属する園を選び直してください。');
-    var status = Auth.statusKey(u.status || 'active');
+    // 状態は送られてきたときだけ変える（送られていなければ今のまま。v6 の画面は、停止・再開を master.transition で行い、ここには送らない。
+    // 前は送られていないと「利用中」になり、止めた職員を開いて保存しただけで、利用中に戻ろうとしていた）
+    var status = u.status !== undefined && u.status !== '' ? Auth.statusKey(u.status) : (live ? Auth.statusKey(live.status) : 'active');
     // 止められている職員を「利用中」に戻せるのは管理者だけ（「元に戻す」で状態を戻せるのが管理者だけなのと同じ）。申請の承認（申請中→利用中）はできる
     if (ctx.role !== 'admin' && live && Auth.statusKey(live.status) === 'stopped' && status !== 'stopped') {
       throw new AppError('利用を止めた職員を使えるように戻せるのは管理者です。管理者に頼んでください。', 'FORBIDDEN');
@@ -256,6 +270,13 @@ var Master = (function () {
     if (u.leftAt !== undefined) item.leftAt = /^\d{4}-\d{2}-\d{2}$/.test(U.str(u.leftAt).trim()) ? U.str(u.leftAt).trim() : '';
     // 代理で確認できる園は、管理者だけが決める（ほかの人から送られても変えない）
     if (ctx.role === 'admin' && u.approveScope !== undefined) item.approveScope = approveScopeValue(u.approveScope);
+    // 不在のあいだ確認を任せる（spec 1.1-3）：送られてきたときだけ。主任・園長でなくなったら、任せは終わりにする
+    var awayBefore = live ? live.away : '';
+    if (u.away !== undefined) item.away = awayValue(u.away, { email: email, role: role, facilityId: facilityId }, live, ctx.email);
+    if (live && activeAwayList(item.away !== undefined ? item.away : live.away).length && (['leader', 'director'].indexOf(role) < 0 || facilityId !== U.str(live.facilityId))) {
+      // 前の値（キャッシュの行）を書きかえないように写してから「終わった」にする
+      item.away = JSON.parse(JSON.stringify(U.parseJson(item.away !== undefined ? item.away : live.away, []))).map(function (a) { if (a && !a.ended) a.ended = true; return a; });
+    }
     // 前に担当したクラス（spec 1.2-7）：外したクラスは、今日までの記録を見られるように残す（異動で園が変わったときも残る）
     if (live) {
       var oldClasses = U.list(live.classIds);
@@ -288,6 +309,7 @@ var Master = (function () {
     if (auditorCleared && before && U.bool(before.auditor)) {
       Logs.op(ctx, '利用記録の確認を外す（役割の変更）', email, ROLE_DEFS[role].label + 'には任せられないため', facilityId);
     }
+    if (item.away !== undefined) logAway(ctx, item, awayBefore, item.away);
     // 見られる範囲が変わったら、ドライブの共有を見直す（spec 1.4。ロックの外で）
     if (live) {
       var changed = beforeRole !== role || U.str(live.classIds) !== item.classIds || U.str(live.facilityId) !== facilityId ||
@@ -299,7 +321,114 @@ var Master = (function () {
         try { Shares.revalidate(email, '職員の情報の変更', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
       }
     }
-    return email;
+    // 確認する人がいない書類ができていないか（spec 3.2 coverageWarnings・1.1-4。画面が保存のあとに知らせる）
+    return { email: email, coverageWarnings: coverageFor([facilityId, live ? U.str(live.facilityId) : '']) };
+  }
+
+  /** 今日かかっている、または先の「任せ」（終わっていないもの） */
+  function activeAwayList(v) {
+    var list = U.parseJson(v, []);
+    var today = U.today();
+    return (Array.isArray(list) ? list : []).filter(function (a) { return a && !a.ended && !a.cancelled && (!a.until || U.str(a.until).slice(0, 10) >= today); });
+  }
+
+  /**
+   * 不在のあいだ確認を任せる（users.away：[{ to, from, until, reason, at, by }]）の値をそろえる（spec 1.1-3・2.4）。
+   *  ・任せられるのは、主任・園長が不在のとき。任せる人は、その園の利用中の主任・園長か、その園を担当する本部（共有アカウント・本人はだめ）
+   *  ・期間（から・まで）は必ず。終わっていない期間どうしは重ねない。前からある分（同じ人・同じ期間）は、書いた日時と書いた人をそのまま残す
+   *  ・終わりの日を過ぎたものは「終わった」（ended）として残す（10件まで）
+   */
+  function awayValue(v, target, live, by) {
+    var list = Array.isArray(v) ? v : U.parseJson(v, []);
+    if (!Array.isArray(list)) list = [];
+    list = list.filter(function (a) { return a && (U.str(a.to).trim() || U.str(a.from).trim() || U.str(a.until).trim()); });
+    if (list.length && ['leader', 'director'].indexOf(target.role) < 0) throw new AppError('不在のあいだ確認を任せられるのは、主任・園長です。');
+    var old = {};
+    U.parseJson(live ? live.away : '', []).forEach(function (a) {
+      if (a && a.to) old[[U.str(a.to).toLowerCase(), U.str(a.from), U.str(a.until)].join('|')] = a;
+    });
+    var today = U.today();
+    var day = /^\d{4}-\d{2}-\d{2}$/;
+    var out = list.map(function (a) {
+      var to = U.str(a.to).trim().toLowerCase();
+      var from = U.str(a.from).trim().slice(0, 10), until = U.str(a.until).trim().slice(0, 10);
+      if (!to) throw new AppError('確認を任せる人を選んでください。');
+      if (!day.test(from) || !day.test(until)) throw new AppError('任せる期間（から・まで）を入れてください。');
+      if (from > until) throw new AppError('任せる期間の「から」と「まで」が逆になっています。');
+      var key = [to, from, until].join('|');
+      var prev = old[key];
+      if (!prev && until < today) throw new AppError('任せる期間の終わりの日（' + U.dateJa(until) + '）が過ぎています。');
+      if (to === target.email) throw new AppError('自分自身には任せられません。ほかの主任・園長を選んでください。');
+      var ended = !!(prev && prev.ended) || until < today;
+      if (!ended && !prev) assertDelegate(to, target.facilityId);
+      var o = { to: to, from: from, until: until, reason: U.truncate(U.str(a.reason).trim(), 100), at: prev ? U.str(prev.at) : now(), by: prev ? U.str(prev.by) : U.str(by) };
+      if (ended) o.ended = true;
+      return o;
+    });
+    var open = out.filter(function (a) { return !a.ended; }).sort(function (a, b) { return a.from < b.from ? -1 : 1; });
+    for (var i = 1; i < open.length; i++) {
+      if (open[i].from <= open[i - 1].until) throw new AppError('任せる期間が重なっています（' + U.dateJa(open[i].from) + '）。期間を分けてください。');
+    }
+    return out.slice(-10);
+  }
+
+  /** 確認を任せられる人か（その園の利用中の主任・園長か、その園を担当する本部。共有アカウントはだめ） */
+  function assertDelegate(to, facilityId) {
+    var d = Db.get('users', to);
+    var bad = 'その人には確認を任せられません。同じ園の主任・園長か、その園を担当する本部の人を選んでください。';
+    if (!d || d.deleted || Auth.statusKey(d.status) !== 'active' || U.bool(d.shared)) throw new AppError(bad);
+    var r = Auth.roleKey(d.role);
+    var left = U.str(d.leftAt).slice(0, 10);
+    if (left && left < U.today()) throw new AppError(bad);
+    var ok = ((r === 'leader' || r === 'director') && U.str(d.facilityId) === U.str(facilityId)) ||
+      (r === 'hq' && (Auth.build(d).facilities || []).indexOf(facilityId) >= 0);
+    if (!ok) throw new AppError(bad);
+  }
+
+  /** 任せを変えたら操作記録に残す（WS-A の Approval.logAway があればそれを使う。spec 1.1-3） */
+  function logAway(ctx, user, before, after) {
+    try {
+      if (typeof Approval.logAway === 'function') { Approval.logAway(ctx, user, before, after); return; }
+      var key = function (v) {
+        return U.parseJson(v, []).filter(function (a) { return a && !a.ended; }).map(function (a) { return [a.to, a.from, a.until].join('|'); }).sort().join(',');
+      };
+      if (key(before) === key(after)) return;
+      var text = U.parseJson(after, []).filter(function (a) { return a && !a.ended; }).map(function (a) { return a.to + '（' + a.from + '〜' + a.until + '）'; }).join('、');
+      Logs.op(ctx, text ? '不在のあいだの確認を任せた' : '不在のあいだの確認の任せを取り消した', user.email, (user.name || user.email) + '：' + (text || 'なし'), user.facilityId);
+    } catch (e) { console.error('任せの記録: ' + e); }
+  }
+
+  /** 職員の画面の「不在のあいだ確認を任せる」だけを保存する（master.user { awayOnly: true, item: { email, away } }） */
+  function saveAwayOnly(u, ctx) {
+    var email = U.str(u.email || ctx.email).trim().toLowerCase();
+    var row = email ? Db.get('users', email) : null;
+    var self = email === ctx.email;
+    // いない人・担当していない園の人は、同じ答え
+    var mine = !!row && !row.deleted && (self || (ctx.can.manageUsers && (ctx.role === 'admin' || ctx.facilities.indexOf(row.facilityId) >= 0)));
+    if (!mine) throw new AppError('職員が見つかりません。', 'NOT_FOUND');
+    var role = Auth.roleKey(row.role);
+    if (!self && ctx.role !== 'admin' && ['admin', 'hq'].indexOf(role) >= 0) Auth.assert(false, 'この職員の情報を変えられるのは管理者です。');
+    var list = awayValue(u.away, { email: email, role: role, facilityId: U.str(row.facilityId) }, row, ctx.email);
+    var before = U.parseJson(row.away, []);
+    if (JSON.stringify(before) !== JSON.stringify(list)) {
+      Db.update('users', email, { away: list, updatedAt: now(), updatedBy: ctx.email });
+      History.add(ctx, 'users', email, row.facilityId, '不在のあいだ確認を任せる', { away: before }, { away: list }, ['away']);
+      logAway(ctx, row, before, list);
+    }
+    return { email: email, away: list, coverageWarnings: coverageFor([U.str(row.facilityId)]) };
+  }
+
+  /** その園で、確認する人がいない書類（WS-A の Approval.coverage）→ 文の一覧 */
+  function coverageFor(fids) {
+    var out = [], seen = {};
+    (fids || []).forEach(function (fid) {
+      if (!fid || fid === 'ALL' || seen[fid]) return;
+      seen[fid] = true;
+      var gaps = [];
+      try { gaps = Approval.coverage(fid) || []; } catch (e) { console.error('確認する人の点検: ' + e); gaps = []; }
+      gaps.forEach(function (g) { var t = U.str(g && (g.text || g.label)); if (t && out.indexOf(t) < 0) out.push(t); });
+    });
+    return out.slice(0, 30);
   }
 
   /** 代理で確認できる園の値をそろえる（* ＝すべての園と本部 / ALL ＝本部の書類 / 園IDのカンマ区切り / 空欄＝なし） */

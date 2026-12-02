@@ -527,13 +527,28 @@ module.exports = function (t) {
     assert.strictEqual(ops.filter(o => /利用記録の確認を外す/.test(o.action)).length, 1);
     // 管理者のホームのお知らせ（boot.banners）。「わかった」（prefs.banners）を押すと出ない
     h.as(USERS.admin);
-    // 毎晩の自動処理のお知らせ（jobsStale。消せない）は dev/tests/shares.test.js で確かめる
-    const once = (list) => list.filter(x => x.key !== 'jobsStale');
-    const b1 = once(h.api('boot', {}).banners);
+    // 毎晩の自動処理のお知らせ（jobsStale。消せない）は dev/tests/shares.test.js で確かめる。
+    // 更新の準備（v6prep）は消せないお知らせで、v6への更新と今までの共有を調べるのが終わるまで出る
+    const all1 = h.api('boot', {}).banners;
+    const prep = all1.find(x => x.key === 'v6prep');
+    assert(prep && prep.sticky && /今までの共有を調べる/.test(prep.text) && !/v6への更新（/.test(prep.text), '更新の準備のお知らせ: ' + JSON.stringify(prep));
+    const once = (list) => list.filter(x => !x.sticky);
+    const b1 = once(all1);
     assert.deepStrictEqual(b1.map(x => x.key).sort(), ['auditorCleared', 'staffView']);
     assert(b1.find(x => x.key === 'staffView').text.indexOf('担当クラスの書類と園全体の書類') >= 0);
-    h.api('prefs.save', { prefs: { banners: { staffView: b1.find(x => x.key === 'staffView').at } } });
+    h.api('prefs.save', { prefs: { banners: { staffView: b1.find(x => x.key === 'staffView').at, v6prep: '9999' } } });
     assert.deepStrictEqual(once(h.api('boot', {}).banners).map(x => x.key), ['auditorCleared']);
+    assert(h.api('boot', {}).banners.some(x => x.key === 'v6prep'), '更新の準備のお知らせは「わかった」でも消えない');
+    // 今までの共有を調べ終わると、更新の準備のお知らせは出ない
+    h.state.props.SHARE_SCAN = JSON.stringify({ dryAt: '2026-12-01 10:00:00', confirmedAt: '2026-12-01 10:05:00', toRevoke: 0, toKeep: 0 });
+    assert(!h.api('boot', {}).banners.some(x => x.key === 'v6prep'), '終わったのに更新の準備のお知らせが出る');
+    // 確認したあとにアプリの外で変わった書類（WS-A が付ける印）があるあいだは、消せないお知らせ
+    X.Setup.banner('integrity', { at: '2026-12-01 09:00:00', count: 2 });
+    const ig = h.api('boot', {}).banners.find(x => x.key === 'integrity');
+    assert(ig && ig.sticky && /アプリの外で内容が変わった書類があります（2件）/.test(ig.text), JSON.stringify(ig));
+    assert.deepStrictEqual(plain(h.api('settings.get', {}).integrity), { at: '2026-12-01 09:00:00', count: 2 });
+    X.Setup.banner('integrity', { at: '2026-12-01 09:00:00', count: 0 });
+    assert(!h.api('boot', {}).banners.some(x => x.key === 'integrity'));
     h.as(USERS.staff);
     assert.deepStrictEqual(h.api('boot', {}).banners, []);
     // IT担当の管理者（画面で「担当する園なし」）を作ってから、もう一度更新しても広がらない
@@ -710,6 +725,116 @@ module.exports = function (t) {
     C().Db.reset();
     const res = sweepHandlers(USERS.staff, { '*': { id: R.R1 } }, ['役になりきって', R.R1]);
     assert.deepStrictEqual(res.filter(r => r.code !== 'STOPPED').map(r => r.action + ':' + r.code), []);
+    t.fresh();
+  });
+
+  /* ---------- 職員の画面（WS-B 3回目：画面が送る値） ---------- */
+
+  test('職員の画面：状態を送らずに保存しても、止めた職員は止めたまま・申請中は申請中（停止・再開は master.transition だけ）', () => {
+    t.fresh();
+    as('admin');
+    g.api('master.transition', { email: USERS.staff2, kind: 'stop' });
+    const r = g.api('master.user', { item: { email: USERS.staff2, name: '保育 さくら（直した）', role: 'staff', facilityId: f2, classIds: momo } });
+    assert.strictEqual(r.email, USERS.staff2);
+    assert(Array.isArray(r.coverageWarnings), '確認する人がいない書類の一覧（coverageWarnings）がない');
+    C().Db.reset();
+    assert.strictEqual(C().Auth.statusKey(C().Db.get('users', USERS.staff2).status), 'stopped', '止めた職員が利用中に戻った');
+    // 園長が止めた職員を開いて保存しても断られない（状態を変えないので）
+    as('director');
+    g.api('master.transition', { email: USERS.staffNurse, kind: 'stop' });
+    g.api('master.user', { item: { email: USERS.staffNurse, name: '石井 みゆき', role: 'staff', facilityId: f1, classIds: '' } });
+    C().Db.reset();
+    assert.strictEqual(C().Auth.statusKey(C().Db.get('users', USERS.staffNurse).status), 'stopped');
+    // 申請中の人は、状態を送らなければ申請中のまま。承認（status: active）で利用中に
+    g.as('apply@example-hoiku.jp');
+    g.api('register.request', { name: '申請 する', role: 'staff', facilityId: f1 });
+    as('director');
+    g.api('master.user', { item: { email: 'apply@example-hoiku.jp', name: '申請 する', role: 'staff', facilityId: f1 } });
+    C().Db.reset();
+    assert.strictEqual(C().Auth.statusKey(C().Db.get('users', 'apply@example-hoiku.jp').status), 'pending');
+    g.api('master.user', { item: { email: 'apply@example-hoiku.jp', name: '申請 する', role: 'staff', facilityId: f1, status: 'active' } });
+    C().Db.reset();
+    assert.strictEqual(C().Auth.statusKey(C().Db.get('users', 'apply@example-hoiku.jp').status), 'active');
+    t.fresh();
+  });
+
+  test('不在のあいだ確認を任せる（users.away）：任せられる人だけ・期間は必ず・重ならない・本人も設定できる・操作記録に残る', () => {
+    t.fresh();
+    const today = C().U.today();
+    const plus = (n) => C().U.addDays(today, n);
+    const awayOf = (who) => { C().Db.reset(); return plain(C().U.parseJson(C().Db.get('users', USERS[who]).away, [])); };
+    // 園長（f1）が、自分の不在を主任に任せる（自分の行は職員の画面でも、awayOnly でも）
+    as('director');
+    const r = g.api('master.user', { awayOnly: true, item: { email: USERS.director, away: [{ to: USERS.leader, from: today, until: plus(2), reason: '研修' }] } });
+    assert.strictEqual(r.away.length, 1);
+    const a1 = awayOf('director')[0];
+    assert.strictEqual(a1.to, USERS.leader);
+    assert.strictEqual(a1.by, USERS.director);
+    assert(a1.at, '書いた日時がない');
+    // もう一度同じ内容で保存しても、書いた日時・書いた人は変わらない
+    as('admin');
+    g.api('master.user', { item: { email: USERS.director, name: '園長 花子', role: 'director', facilityId: f1, away: awayOf('director') } });
+    assert.strictEqual(awayOf('director')[0].by, USERS.director);
+    // 任せられない人：ほかの園の主任・保育者・共有アカウント・自分・止めた人。期間がない・逆・過ぎている・重なる
+    as('director');
+    const bad = (away, re) => throws(() => g.api('master.user', { awayOnly: true, item: { email: USERS.director, away } }), re);
+    bad([{ to: USERS.staff, from: today, until: plus(1) }], /任せられません/);
+    bad([{ to: USERS.staff2, from: today, until: plus(1) }], /任せられません/);
+    bad([{ to: USERS.ipadUsagi, from: today, until: plus(1) }], /任せられません/);
+    bad([{ to: USERS.director, from: today, until: plus(1) }], /自分自身/);
+    bad([{ to: USERS.leader, from: '', until: plus(1) }], /期間/);
+    bad([{ to: USERS.leader, from: plus(3), until: plus(1) }], /逆/);
+    bad([{ to: USERS.leader, from: plus(-5), until: plus(-1) }], /過ぎて/);
+    bad([{ to: USERS.leader, from: today, until: plus(3) }, { to: USERS.leader2, from: plus(2), until: plus(4) }], /重なって/);
+    // その園を担当する本部・ほかの主任には任せられる
+    g.api('master.user', { awayOnly: true, item: { email: USERS.director, away: [{ to: USERS.hqF1, from: today, until: plus(1) }, { to: USERS.leader2, from: plus(5), until: plus(6) }] } });
+    assert.deepStrictEqual(awayOf('director').map(a => a.to), [USERS.hqF1, USERS.leader2]);
+    // 主任は自分の分だけ（ほかの人の分は「見つからない」と同じ答え）。保育者は任せる側になれない
+    as('leader');
+    g.api('master.user', { awayOnly: true, item: { away: [{ to: USERS.leader2, from: today, until: plus(1) }] } });
+    assert.strictEqual(awayOf('leader')[0].to, USERS.leader2);
+    throwsCode(() => g.api('master.user', { awayOnly: true, item: { email: USERS.leader2, away: [] } }), 'NOT_FOUND');
+    throwsCode(() => g.api('master.user', { awayOnly: true, item: { email: 'nobody@example-hoiku.jp', away: [] } }), 'NOT_FOUND');
+    as('staff');
+    throws(() => g.api('master.user', { awayOnly: true, item: { away: [{ to: USERS.leader, from: today, until: plus(1) }] } }), /主任・園長/);
+    // ほかの園の園長は、f1 の園長の分を変えられない（いない人と同じ答え）
+    as('director3');
+    throwsCode(() => g.api('master.user', { awayOnly: true, item: { email: USERS.director, away: [] } }), 'NOT_FOUND');
+    // 役割が保育者に変わったら、任せは終わり（ended）になる
+    as('admin');
+    g.api('master.user', { item: { email: USERS.leader, name: '主任 美香', role: 'staff', facilityId: f1, classIds: risu } });
+    assert(awayOf('leader').every(a => a.ended), '役割が変わっても任せが続いている');
+    // 操作記録
+    C().Db.reset();
+    const ops = C().Db.parts('opLog').reduce((a, p) => a.concat(C().Db.all('opLog', C().Db.partName('opLog', p))), []);
+    assert(ops.some(o => /不在のあいだの確認/.test(o.action) && o.target === USERS.director), '任せたことが操作記録にない');
+    t.fresh();
+  });
+
+  test('園の保育日（openDays）と設定の休園日（closedDates）・残す共有（keepShares）：書き方をそろえ、読めない行があれば何も保存しない', () => {
+    t.fresh();
+    as('director');
+    g.api('master.facility', { item: Object.assign({}, plain(C().Db.get('facilities', f1)), { openDays: '土金木水火月祝' }) });
+    C().Db.reset();
+    assert.strictEqual(C().Db.get('facilities', f1).openDays, '月火水木金土祝');
+    g.api('master.facility', { item: Object.assign({}, plain(C().Db.get('facilities', f1)), { openDays: '月火水木金' }) });
+    C().Db.reset();
+    assert.strictEqual(str(C().Db.get('facilities', f1).openDays), '', '月〜金は空欄（いつもの値）にする');
+    throws(() => g.api('master.facility', { item: Object.assign({}, plain(C().Db.get('facilities', f1)), { openDays: '祝' }) }), /1つ以上/);
+    // ほかの園の園長は変えられない
+    as('director3');
+    throwsCode(() => g.api('master.facility', { item: Object.assign({}, plain(C().Db.get('facilities', f1)), { openDays: '月' }) }), 'FORBIDDEN');
+    // 休園日：形をそろえて日付の順に。メモは残す。読めない行があれば、ほかの値も保存しない
+    as('admin');
+    const res = g.api('settings.save', { values: { closedDates: '2026/12/31 年末\n2026-12-29\n\n２０２６年１２月３０日 年末休み\n2026-12-29 重なり' } });
+    assert.strictEqual(res.values.closedDates, '2026-12-29\n2026-12-30 年末休み\n2026-12-31 年末');
+    assert(Array.isArray(res.holidays) && res.holidays[0].list.length > 10, '祝日の一覧（今年の祝日を入れる）がない');
+    throws(() => g.api('settings.save', { values: { memoKeepDays: '30', closedDates: '2026-12-29\nあした' } }), /2行目「あした」/);
+    assert.strictEqual(g.api('settings.get', {}).values.memoKeepDays, '60', '読めない行があるのに、ほかの値が保存された');
+    throws(() => g.api('settings.save', { values: { closedDates: '2026-02-30' } }), /日付の読めない行/);
+    // 残す共有：小文字・1行に1人。メールアドレスでないものがあれば断る
+    assert.strictEqual(g.api('settings.save', { values: { keepShares: 'Backup@Example-Hoiku.jp, it-kanri@example-hoiku.jp\nbackup@example-hoiku.jp' } }).values.keepShares, 'backup@example-hoiku.jp\nit-kanri@example-hoiku.jp');
+    throws(() => g.api('settings.save', { values: { keepShares: 'だれか' } }), /メールアドレスでないもの/);
     t.fresh();
   });
 };
