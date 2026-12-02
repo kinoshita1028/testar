@@ -514,13 +514,22 @@ function call(action, payload) {
         try { res = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { fail(new AppErr('返事を読み取れませんでした。')); return; }
         if (res && res.v) Version.seen(res.v);
         if (done) return;
-        if (res && res.ok) { done = true; clearTimeout(timer); Net.ok(action, kind); resolve(res.data); }
+        if (res && res.ok) { done = true; clearTimeout(timer); Net.ok(action, kind); if (kind === 'ai' && res.data && res.data.tokensLeft) TokensLeft.warn(); resolve(res.data); }
         else fail(new AppErr((res && res.error) || 'エラーが起きました。', res && res.code, res && res.detail));
       })
       .withFailureHandler(e => fail(callFailure(action, e)))
       .api(action, payload || {});
   });
 }
+/**
+ * AIの答えに、名前の記号（[子ども1] など）のまま残ったところがあるとき（サーバーの tokensLeft。見直し1・G2）。
+ * AIが記号を作ったり形を変えたりすると、名前に戻せない。気づかずに保存しないように、シートで知らせる
+ */
+const TokensLeft = {
+  warn() {
+    setTimeout(() => UI.alert('記号のまま残ったところがあります', '<p class="tokens-left" style="margin:0">AIの答えに、名前の記号（[子ども1] のような形）のまま残ったところがあります。その所を探して、名前に書き直してから使ってください。</p>'), 0);
+  }
+};
 /** 待つ表示つきで呼ぶ */
 async function run(action, payload, message) {
   UI.loading(message || '読み込んでいます…');

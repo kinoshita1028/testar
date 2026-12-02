@@ -237,17 +237,27 @@ var Audit = (function () {
     Auth.assert(ctx.auditor, '利用記録を確認できるのは、法人が指名した人だけです。');
   }
 
-  /** 確認できる園か（Auth.build：園長は自分の園・本部は auditScope・管理者は auditScope か記録を扱う範囲。spec 1.2） */
-  function inScope(ctx, fid) {
+  /**
+   * 確認できる行か（Auth.build：園長は自分の園・本部は auditScope・管理者は auditScope か記録を扱う範囲。spec 1.2）。
+   * いくつもの園にまたがる AI の利用（ヒヤリハットの分析・法人共通の資料の要約）は「本部」として facilityIds つきで残るので、
+   * その園がすべて確認できる園なら見られる（facilityIds のない本部の行は、すべてを確認できる人だけ。見直し1・G2）
+   */
+  function inScope(ctx, r) {
     if (ctx.auditAll) return true;
-    return !!fid && (ctx.auditFacilities || []).indexOf(fid) >= 0;
+    var list = ctx.auditFacilities || [];
+    var fid = r && r.facilityId;
+    if (!fid) return false;
+    if (list.indexOf(fid) >= 0) return true;
+    if (fid !== '本部') return false;
+    var ids = U.list(r.facilityIds);
+    return ids.length > 0 && ids.every(function (id) { return list.indexOf(id) >= 0; });
   }
 
   /**
    * AIの利用記録の一覧に読む列（AIに送った内容・送ったファイルなどの大きな列は読まない。詳しくは audit.detail が1行だけ読む。
    * 月のシートが大きくなっても、一覧を軽く。WS-C の見直し）
    */
-  var AI_LIST_COLS = ['id', 'at', 'email', 'name', 'role', 'facilityId', 'feature', 'instruction', 'input', 'output', 'ok', 'masked'];
+  var AI_LIST_COLS = ['id', 'at', 'email', 'name', 'role', 'facilityId', 'facilityIds', 'feature', 'instruction', 'input', 'output', 'ok', 'masked'];
 
   /** opts.full：すべての列を読む（書き出し） */
   function rowsFor(kind, p, ctx, opts) {
@@ -266,7 +276,7 @@ var Audit = (function () {
       read(part).forEach(function (r) {
         var day = U.str(r.at).slice(0, 10);
         if (day < from || day > to) return;
-        if (!inScope(ctx, r.facilityId)) return;
+        if (!inScope(ctx, r)) return;
         if (p.facilityId && r.facilityId !== p.facilityId) return;
         if (p.email && U.str(r.email).toLowerCase().indexOf(U.str(p.email).toLowerCase()) < 0 && U.str(r.name).indexOf(p.email) < 0) return;
         if (p.feature && U.str(r.feature || r.action || r.entity).indexOf(p.feature) < 0) return;
@@ -310,7 +320,7 @@ var Audit = (function () {
     var r = Db.get(table, p.id, Db.partName(table, part));
     if (!r) throw new AppError('見つかりません。', 'NOT_FOUND');
     // 確認できる園の外は、役割での断り（spec 6.4.5：園長は自分の園だけ。IT担当の管理者は中身を見ない）
-    if (!inScope(ctx, r.facilityId)) throw new AppError('この園の利用記録を確認する権限がありません。', 'FORBIDDEN');
+    if (!inScope(ctx, r)) throw new AppError('この園の利用記録を確認する権限がありません。', 'FORBIDDEN');
     Logs.op(ctx, '利用記録の詳細を確認', p.id, (r.name || r.email) + '／' + (r.feature || r.action || r.entity) + '／' + r.at);
     var o = {};
     Object.keys(r).forEach(function (k) { if (k.charAt(0) !== '_') o[k] = r[k]; });
@@ -487,7 +497,7 @@ var Dashboard = (function () {
     log.output = out;
     log.res = res;
     Logs.ai(ctx, log);
-    return { text: out, maskOn: res.sent.maskOn };
+    return { text: out, maskOn: res.sent.maskOn, tokensLeft: !!res.tokensLeft };
   }
 
   return { overview: overview, incidents: incidents, analyze: analyze };

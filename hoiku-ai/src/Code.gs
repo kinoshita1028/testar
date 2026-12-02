@@ -823,6 +823,19 @@ var AppSettings = (function () {
         text: '主任・保育者の「利用記録の確認」を外しました（' + names.length + '人：' + names.slice(0, 5).join('、') + (names.length > 5 ? ' ほか' : '') +
           '）。利用記録の確認は、園長・本部・管理者だけに任せられます。' });
     }
+    // 本部の人の担当する園（v6への更新で印。いまも所属する園が担当する園の外の人だけを出し、直したら出さない。見直し1・G2）
+    if (b.hqScope) {
+      var hq = [];
+      try {
+        var hqEm = (b.hqScope && b.hqScope.emails) || [];
+        hqEm.forEach(function (em) { var u = Db.get('users', em); if (u && Access.hqOwnOutside(u)) hq.push(U.str(u.name || u.email)); });
+      } catch (e) { hq = []; }
+      if (hq.length) {
+        out.push({ key: 'hqScope', at: stamp(b.hqScope), route: '/master/users', level: 'warn',
+          text: '本部の人の担当する園を確かめてください（' + hq.length + '人：' + hq.slice(0, 5).join('、') + (hq.length > 5 ? ' ほか' : '') +
+            '）。前の版では『所属する園』も見られましたが、v6では『担当する園』だけです。' });
+      }
+    }
     // 更新の準備（v6）：v6への更新と、今までの共有を調べることが終わるまで（消せないお知らせ。spec 4.3）
     var migrated = false, scanned = false;
     try { migrated = Setup.migrated(); } catch (e) { migrated = false; }

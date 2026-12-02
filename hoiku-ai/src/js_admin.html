@@ -806,6 +806,8 @@ const ShareSteps = {
 };
 
 /* ---------- ドライブの共有（管理者。spec 1.4・4.3・V4・V5） ---------- */
+/** ドライブに共有が残っている状態（サーバーの Shares.HELD と同じ。外せなかった error も） */
+const SHARE_HELD = ['active', 'revoking', 'kept', 'error'];
 const SHARE_STATES = [['live', '開ける（まだ外していない）'], ['', 'すべて'], ['revoked', '外した'], ['expired', '期限で外した'], ['reported', '報告だけ（フォルダ・データ）'], ['kept', '残す共有'], ['error', '外せなかった'], ['gone', 'ファイルがない']];
 route('/shares', 'ドライブの共有', async (el) => {
   if (!can('settings')) { el.innerHTML = '<div class="notice warn">ドライブの共有の一覧は、管理者が使えます。</div>'; return; }
@@ -823,17 +825,18 @@ route('/shares', 'ドライブの共有', async (el) => {
       <li class="${c.stoppedUsers > 0 ? 'st-bad' : ''}" id="sh-stopped">止めた職員に残っている共有 <b>${c.stoppedUsers}件</b>${d.scan && d.scan.confirmedAt ? '' : '<span class="tiny">（台帳にある共有だけ。前の版の共有は、上の「今までの共有を調べる」で見つかります）</span>'}</li>
       <li>期限切れを待つ共有 <b>${c.waiting}件</b></li>
       ${c.kept ? `<li>残す共有（バックアップの管理者など）<b>${c.kept}件</b></li>` : ''}
+      ${c.errors ? `<li class="st-bad" id="sh-errors">外せなかった共有 <b>${c.errors}件</b>（ドライブで共有が残っています）</li>` : ''}
       <li>フォルダの共有（報告だけ）<b>${c.reported}件</b></li>
       ${c.stoppedReported ? `<li class="st-bad" id="sh-stopped-folder">止めた職員のフォルダの共有 <b>${c.stoppedReported}件</b>（アプリでは外しません。ドライブで外してください）</li>` : ''}
       <li class="${lc && !lc.ok ? 'st-warn' : ''}">${lc ? `最後の点検 <b>${esc(fmtAt(lc.at).slice(5))}</b>（外した共有 ${lc.revoked}件・失敗 ${lc.failed}件）` : '最後の点検：<b>まだ</b>'}</li>
     </ul>
-    ${c.stoppedUsers > 0 ? `<div class="btn-row" style="margin:-4px 0 12px"><button class="btn btn-danger" id="sh-offall">${icon('x')}止めた職員に残っている共有をすべて外す</button></div>` : ''}
+    ${c.stoppedUsers > 0 || c.errors > 0 ? `<div class="btn-row" style="margin:-4px 0 12px">${c.stoppedUsers > 0 ? `<button class="btn btn-danger" id="sh-offall">${icon('x')}止めた職員に残っている共有をすべて外す</button>` : ''}${c.errors > 0 ? `<button class="btn btn-danger" id="sh-retry">${icon('undo')}外せなかった共有をもう一度外す</button>` : ''}</div>` : ''}
     <div class="filters">
       <label class="sr-only" for="sh-email">人</label><select class="input" id="sh-email"><option value="">すべての人</option>${people.map(p => `<option value="${esc(p.email)}" ${p.email === st.email ? 'selected' : ''}>${esc(p.name ? p.name + '（' + p.email + '）' : p.email)}</option>`).join('')}</select>
       <label class="sr-only" for="sh-fac">園</label><select class="input" id="sh-fac">${facilityOptions(st.facilityId, { blank: 'すべての園' })}<option value="ALL" ${st.facilityId === 'ALL' ? 'selected' : ''}>本部</option></select>
       <label class="sr-only" for="sh-state">状態</label><select class="input" id="sh-state">${SHARE_STATES.map(x => `<option value="${x[0]}" ${x[0] === st.state ? 'selected' : ''}>${esc(x[1])}</option>`).join('')}</select>
     </div>
-    ${st.email && d.items.some(x => x.state === 'active' || x.state === 'revoking' || x.state === 'kept') ? `<div class="btn-row" style="margin-bottom:12px"><button class="btn btn-danger" id="sh-person">${icon('x')}この人の共有をすべて外す</button></div>` : ''}
+    ${st.email && d.items.some(x => SHARE_HELD.includes(x.state)) ? `<div class="btn-row" style="margin-bottom:12px"><button class="btn btn-danger" id="sh-person">${icon('x')}この人の共有をすべて外す</button></div>` : ''}
     <div class="tiny" style="margin-bottom:8px">${d.total}件${d.total > d.items.length ? `（新しい ${d.items.length}件を出しています）` : ''}</div>
     <div class="list" id="sh-list">${d.items.map(Shares_rowHtml).join('') || '<div class="empty small">この条件の共有はありません。</div>'}</div>
     <p class="notice small" style="margin-top:16px">${icon('alert')}<span>${esc(d.limitText)}</span></p>`;
@@ -862,6 +865,13 @@ route('/shares', 'ドライブの共有', async (el) => {
     reload();
   };
   const pb = $('#sh-person'); if (pb) pb.onclick = () => byPerson([st.email], 'この人の共有をすべて外しますか？');
+  const rb = $('#sh-retry'); if (rb) rb.onclick = async () => {
+    try {
+      const r = await run('shares.revoke', { errors: true }, 'ドライブの共有を外しています…');
+      UI.toast(r.failed ? '外せた共有 ' + r.done + '件・まだ外せない共有 ' + r.failed + '件です。ドライブでファイルの共有を確かめてください。' : '共有を ' + r.done + '件外しました。', !!r.failed);
+    } catch (e) { showError(e); }
+    reload();
+  };
   const ob = $('#sh-offall'); if (ob) ob.onclick = async () => {
     // 止めた職員（userOff）の共有。一覧（新しい500件まで）に出ていない分もあるので、サーバーが台帳ぜんぶから数えた
     // 止めた人（stoppedEmails）ごとにまとめて外す
@@ -888,8 +898,8 @@ function policyStale(custom, def) {
   return heads.some(h => c.indexOf(h) < 0);
 }
 function Shares_rowHtml(x) {
-  // ドライブに共有が残っているもの（残す共有 kept も、管理者は外せる）
-  const live = x.state === 'active' || x.state === 'revoking' || x.state === 'kept';
+  // ドライブに共有が残っているもの（残す共有 kept・外せなかった error も、管理者は外せる）
+  const live = SHARE_HELD.includes(x.state);
   const until = String(x.expiresAt || '').slice(0, 10);
   return `<div class="item sh-row ${x.userOff && live ? 'sh-off' : ''}"><div class="body">
       <div class="t">${esc(x.fileName || '（名前のないファイル）')} <span class="chip">${esc(x.kindLabel)}</span></div>
@@ -898,7 +908,7 @@ function Shares_rowHtml(x) {
       ${(x.error || x.revokeReason || (x.reason !== x.kindLabel ? x.reason : '')) ? `<div class="tiny">${esc(x.error || x.revokeReason || x.reason)}</div>` : ''}
     </div>
     <div class="sh-act"><span class="chip ${x.state === 'active' ? 'ok' : x.state === 'error' ? 'st-bad' : x.state === 'revoking' ? 'st-warn' : ''}">${esc(x.stateLabel)}</span>
-      ${live ? `<button class="btn btn-sm btn-danger" data-revoke="${esc(x.id)}">${icon('x')}共有を外す</button>` : ''}</div></div>`;
+      ${live ? `<button class="btn btn-sm btn-danger" data-revoke="${esc(x.id)}">${icon(x.state === 'error' ? 'undo' : 'x')}${x.state === 'error' ? 'もう一度外す' : '共有を外す'}</button>` : ''}</div></div>`;
 }
 /** 今までの共有を調べる（はじめに1回）：調べるだけ → 結果 → 「この内容で共有を外す」 */
 function Shares_scanHtml(scan) {

@@ -306,6 +306,8 @@ var Access = {
    *  - 担当範囲が空欄の管理者 → *（前の版では、管理者はすべての園の記録を見られたため。v6 では空欄は「なし」）
    *    v6 の画面で「担当する園なし」にした管理者は「なし」と書くので、もう一度更新しても広がらない（Master.saveUser）
    *  - 主任・保育者の「利用記録を確認できる」を外す（操作記録と、管理者へのお知らせ auditorCleared）
+   *  - 本部の人で、所属する園が担当する園に入っていない人：担当する園は変えない（v6 の決め：本部は担当する園だけ）が、
+   *    前の版では所属する園も見られたので、操作記録と管理者へのお知らせ（hqScope）で知らせる（見直し1・G2）
    * → 職員の行に書く patch か null。何回動かしても同じ結果
    */
   migrate: function (user, tx) {
@@ -328,7 +330,31 @@ var Access = {
         }
       }
     }
+    if (role === 'hq' && Access.hqOwnOutside(user)) {
+      var hl = U.str(user.name || user.email);
+      var hb = Setup.banners().hqScope || {};
+      var emails = Array.isArray(hb.emails) ? hb.emails.slice() : [];
+      var em = U.str(user.email).trim().toLowerCase();
+      if (emails.indexOf(em) < 0) {
+        try { Logs.op(tx && tx.ctx, '本部の人の担当する園を確かめる（v6への更新：所属する園だけでは見られなくなる）', user.email, hl + '：所属する園 ' + user.facilityId + '・担当する園 ' + (U.str(user.scope).trim() || 'なし')); } catch (e2) { /* 記録できなくても続ける */ }
+        emails.push(em);
+        var hput = { at: U.now(), emails: emails };
+        if (tx && tx.banner) tx.banner('hqScope', hput); else Setup.banner('hqScope', hput);
+      }
+    }
     return Object.keys(patch).length ? patch : null;
+  },
+
+  /**
+   * 本部の人で、所属する園（利用中の園）が担当する園（記録を扱う範囲）に入っていないか。前の版（v5）では所属する園も見て管理できたが、
+   * v6 は担当する園だけ（統合のときの決め）。止めた人・削除した人はのぞく
+   */
+  hqOwnOutside: function (u) {
+    if (!u || U.bool(u.deleted) || Auth.roleKey(u.role) !== 'hq' || Auth.statusKey(u.status) !== 'active') return false;
+    var fid = U.str(u.facilityId).trim();
+    var all = Auth.activeFacilityIds();
+    if (!fid || all.indexOf(fid) < 0) return false;
+    return Auth.parseRecordScope(u.scope, all).indexOf(fid) < 0;
   },
 
   /**

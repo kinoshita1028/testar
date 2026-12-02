@@ -551,7 +551,8 @@ var Generate = (function () {
     }));
     return {
       fields: out, title: U.str(data.title), missing: missing, note: U.str(data.note),
-      masked: res.sent.masked, maskOn: res.sent.maskOn, rawTyped: rawTyped, suggestTyped: suggestTyped, refsDropped: rr.refs.dropped, stage: stage
+      masked: res.sent.masked, maskOn: res.sent.maskOn, rawTyped: rawTyped, suggestTyped: suggestTyped, refsDropped: rr.refs.dropped, stage: stage,
+      tokensLeft: !!res.tokensLeft
     };
   }
 
@@ -608,7 +609,7 @@ var Generate = (function () {
     }
     var out = res.text.trim().replace(/^---\s*/, '');
     Logs.ai(ctx, { feature: '文章を整える', facilityId: facilityId, instruction: instruction, input: text, output: out, res: res, refId: p.recordId || '' });
-    return { text: out, maskOn: res.sent.maskOn };
+    return { text: out, maskOn: res.sent.maskOn, tokensLeft: !!res.tokensLeft };
   }
 
   /**

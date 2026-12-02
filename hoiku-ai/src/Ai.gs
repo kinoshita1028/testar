@@ -623,11 +623,12 @@ var Ai = (function () {
    */
   function prepare(messages, send, mask) {
     var unmasked = !!send.unmasked;
-    var texts = [], logs = [], files = [];
-    var out = (messages || []).map(function (m) {
+    var texts = [], logs = [], files = [], sys = -1, sysAt = -1;
+    var out = (messages || []).map(function (m, i) {
       var c = m && m.content;
       if (!Array.isArray(c)) {
         var t = maskText(c, mask, unmasked, logs);
+        if (m.role === 'system' && sys < 0) { sys = i; sysAt = texts.length; }
         texts.push(t);
         return { role: m.role, content: t };
       }
@@ -646,6 +647,19 @@ var Ai = (function () {
         })
       };
     });
+    // 同じ子・同じ人の書き方がいくつも出たときは、そのことを決まった指示の終わりに書く（名前は入っていないので置き換えない。見直し1・G2）
+    var lg = unmasked ? '' : Mask.legend(mask);
+    if (lg) {
+      if (sys >= 0) {
+        out[sys] = { role: 'system', content: out[sys].content + '\n\n' + lg };
+        texts[sysAt] += '\n\n' + lg;
+        logs[sysAt] += '\n\n' + lg;
+      } else {
+        out.unshift({ role: 'system', content: lg });
+        texts.unshift(lg);
+        logs.unshift(lg);
+      }
+    }
     return { messages: out, text: texts.join('\n\n'), logText: logs.join('\n\n'), files: files };
   }
 
@@ -705,7 +719,11 @@ var Ai = (function () {
       if (e && typeof e === 'object' && fetched > before) e.aiSent = sent;
       throw e;
     }
-    if (mask) res.text = Mask.restore(res.text, mask, { json: !!opts.json });
+    if (mask) {
+      res.text = Mask.restore(res.text, mask, { json: !!opts.json });
+      // 記号のまま残ったところ（AIが作った記号・形を変えた記号）。画面で「記号のまま残ったところがあります」と知らせる
+      res.tokensLeft = Mask.leftover(res.text);
+    }
     res.sent = sent;
     return res;
   }
@@ -888,8 +906,18 @@ var Ai = (function () {
 var Mask = (function () {
   // 名字・名前だけ（短い名前）は、あとに呼び名・役職がつくときだけ置き換える（「美香先生」「美香主任」「田中園長」「山田くん」）
   var HONORIFICS = ['ちゃん', 'くん', '君', 'さん', '様', 'ちゃ', 'たん', '先生', '主任', '副園長', '園長'];
+  // 1文字の名字・名前（「蓮くん」「葵ちゃん」「森先生」）は、はっきりした呼び名・役職がつくときだけ
+  // （「様」「ちゃ」「たん」では置き換えない：「お月様」。呼び名がないときも置き換えない：「蓮根」「森林」。見直し1・G2）
+  var STRONG = ['ちゃん', 'くん', '君', 'さん', '先生', '主任', '副園長', '園長'];
+  // 名字と名前の区切り：空白（半角・全角）と「・」（「スミス・エマ」）
+  var SEP = /[\s　・･]+/;
+  // 記号（[子ども1] [子ども1b] [職員2]）。AIが全角の数字・かっこ・【】や、間に空白を入れて返したときも記号として読む
+  var TOKEN_RE = /[\[［【]\s*(子ども|職員)\s*([0-9０-９]+)\s*([a-zA-Zａ-ｚＡ-Ｚ]{0,2})\s*[\]］】]/g;
+  var TOKEN_ANY = /[\[［【]\s*(?:子ども|職員)\s*[0-9０-９]+/;
 
   function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  /** 全角の英数字を半角に（記号を読むため） */
+  function half(s) { return U.str(s).replace(/[０-９ａ-ｚＡ-Ｚ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }); }
 
   function uniq(list) {
     var seen = {}, out = [];
@@ -916,7 +944,7 @@ var Mask = (function () {
     opts = opts || {};
     var ids = uniq(facilityIds);
     if (!ids.length) ids = Auth.activeFacilityIds();
-    var m = { list: [], map: {}, count: 0, enabled: Settings.bool('maskNames'), facilityIds: ids };
+    var m = { list: [], map: {}, info: {}, count: 0, enabled: Settings.bool('maskNames'), facilityIds: ids };
     if (!m.enabled) return m;
     var fset = {};
     ids.forEach(function (f) { fset[f] = true; });
@@ -925,36 +953,23 @@ var Mask = (function () {
       // 在籍していない子・削除した子も置き換える（前の年度の記録・参考資料に名前が残る）
       if (!fset[c.facilityId] || !U.str(c.name).trim()) return;
       n++;
-      var token = '[子ども' + n + ']';
-      // 名字だけ・カタカナ書きは、それぞれ別の記号にする（戻すときは記号ごとに、はじめに当たった書き方に戻すので、
-      // 同じ記号にすると「山田さん」が「山田 はなさん」、「ハナ」が「はな」に戻ってしまうため）
-      var own = {};
-      variantsOf(c.name, c.kana, c.nickname).forEach(function (v) {
-        var tk = token;
-        if (v.own) { if (!own[v.s]) { n++; own[v.s] = '[子ども' + n + ']'; } tk = own[v.s]; }
-        m.list.push({ s: v.s, any: v.any, token: tk });
-      });
+      person(m, '子ども' + n, variantsOf(c.name, c.kana, c.nickname));
     });
     var k = 0;
     Db.all('users').forEach(function (u) {
       var name = U.str(u.name).trim();
       if (!name) return;
+      // 共有アカウント（「うさぎ組 iPad」）は人ではない。名前に入ったクラスの名前（「うさぎ組さん」）を職員の記号にしない。
+      // iPad で書いた人（記入者）は、その人の職員の行で置き換わる（見直し1・G2）
+      if (U.bool(u.shared)) return;
       var role = Auth.roleKey(u.role);
       var past = U.list(u.pastFacilityIds).some(function (f) { return fset[f]; });
       // 止めた人・削除した人も。本部・管理者は、どの園の文でも
       if (!fset[u.facilityId] && !past && role !== 'hq' && role !== 'admin') return;
       k++;
-      var token = '[職員' + k + ']';
-      m.list.push({ s: name.replace(/[\s　]+/g, ''), any: true, token: token });
-      if (/[\s　]/.test(name)) {
-        m.list.push({ s: name, any: true, token: token });
-        var parts = name.split(/[\s　]+/);
-        // 「田中先生」「田中さん」「美香先生」のように、名字・名前だけに呼び名がつくとき
-        if (parts[0].length >= 2) m.list.push({ s: parts[0], any: false, token: token });
-        if (parts[parts.length - 1].length >= 2) m.list.push({ s: parts[parts.length - 1], any: false, token: token });
-      }
+      person(m, '職員' + k, staffVariants(name));
     });
-    m.list = m.list.filter(function (v) { return v.s && v.s.length >= 2; });
+    m.list = m.list.filter(function (v) { return v.s && (v.s.length >= 2 || !v.any); });
     // 置き換えない言葉。人の呼び方とまったく同じ言葉は外す（名前が外に出ないほうに倒す。置き換えても戻すので文は変わらない）
     var names = {};
     m.list.forEach(function (v) { names[v.s] = true; });
@@ -971,31 +986,119 @@ var Mask = (function () {
     return U.str(s).replace(/[\u3041-\u3096]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); });
   }
 
+  /**
+   * 名前を名字と名前に分ける（空白・「・」で）。空白がなくても、漢字のあとにかなが続く名前（「田村ゆうと」「林ハナ」）はそこで分ける。
+   * 漢字だけで空白のない名前（「田村悠斗」）は分けられない（フルネームとふりがなだけを置き換える。名簿の画面で知らせる）
+   */
+  function splitName(full) {
+    full = U.str(full).trim();
+    var parts = full.split(SEP).filter(function (x) { return !!x; });
+    if (parts.length > 1) return parts;
+    var m = /^([㐀-鿿々]+)([ぁ-ゖー]+|[ァ-ヺー]+)$/.exec(full);
+    return m ? [m[1], m[2]] : parts;
+  }
+  /** 名字と名前を分けられない名前か（名簿の画面の知らせ用。2文字以下はフルネームでいつも置き換わるので知らせない） */
+  function unsplit(name) { return splitName(name).length < 2 && U.str(name).trim().length >= 3; }
+
+  /** 名前の書き方：つなげた形・書いた形・半角／全角の空白で分けた形（「山田はな」「山田 はな」「山田　はな」「スミス・エマ」） */
+  function fullForms(full, parts) {
+    var flat = parts.join('');
+    var out = [{ s: flat, any: true }];
+    if (parts.length > 1) [full, parts.join(' '), parts.join('　')].forEach(function (s) { out.push({ s: s, any: true }); });
+    return out;
+  }
+
   function variantsOf(name, kana, nickname) {
     var out = [];
     [name, kana].forEach(function (full) {
       full = U.str(full).trim();
       if (!full) return;
-      out.push({ s: full.replace(/[\s　]+/g, ''), any: true });
-      if (/[\s　]/.test(full)) {
-        out.push({ s: full, any: true });
-        var parts = full.split(/[\s　]+/);
+      var parts = splitName(full);
+      out = out.concat(fullForms(full, parts));
+      if (parts.length > 1) {
         var given = parts[parts.length - 1];
-        if (given) out.push({ s: given, any: given.length >= 3 });
+        // 名前だけ：3文字以上はいつも。2文字は呼び名がつくとき（「はなちゃん」）、1文字ははっきりした呼び名のとき（「蓮くん」）だけ
+        out.push({ s: given, any: given.length >= 3 });
         // 名字だけ（「山田くん」「山田さん（はなちゃんのお母さん）」）：呼び名がつくときだけ
-        if (parts.length > 1 && parts[0]) out.push({ s: parts[0], any: false, own: true });
+        out.push({ s: parts[0], any: false, surname: true });
       }
     });
     U.list(nickname).forEach(function (nk) {
-      nk = nk.replace(/(ちゃん|くん|君|さん)$/, '');
+      nk = U.str(nk).trim().replace(/(ちゃん|くん|君|さん)$/, '');
       if (nk) out.push({ s: nk, any: nk.length >= 3 });
     });
     // ひらがなの名前・呼び名のカタカナ書き（「ハナちゃん」「ヤマダハナ」）
     out.slice().forEach(function (v) {
-      if (/[\u3041-\u3096]/.test(v.s)) out.push({ s: kata(v.s), any: v.any, own: true });
+      if (/[ぁ-ゖ]/.test(v.s)) out.push({ s: kata(v.s), any: v.any, surname: v.surname });
     });
     return out;
   }
+
+  /** 職員の名前の書き方（「先生 一郎」「先生一郎」、名字・名前だけ＋役職の「森先生」「美香主任」） */
+  function staffVariants(name) {
+    var parts = splitName(name);
+    var out = fullForms(name, parts);
+    if (parts.length > 1) {
+      out.push({ s: parts[0], any: false });
+      out.push({ s: parts[parts.length - 1], any: false });
+    }
+    return out;
+  }
+
+  /** 記号の書き分け（同じ子の2つ目の書き方から b, c, …） */
+  function suffix(k) {
+    if (!k) return '';
+    return k < 26 ? String.fromCharCode(97 + k) : String.fromCharCode(97 + Math.floor(k / 26)) + String.fromCharCode(97 + k % 26);
+  }
+  /**
+   * 1人ぶんの書き方を一覧に入れる。書き方ごとに別の記号にする（[子ども1]＝フルネーム、[子ども1b]＝空白つき、…）。
+   * 戻すときは記号ごとに書いたとおりの形に戻るので、「はなちゃん」が「山田 はなちゃん」に、「山田 はな」が「はな」に変わらない（見直し1・G2）。
+   * 同じ人だということは、Ai.chat が決まった指示の終わりに書く（Mask.legend）
+   */
+  function person(m, base, variants) {
+    var own = {}, k = 0;
+    variants.forEach(function (v) {
+      if (!v.s) return;
+      // 1文字の名前・名字は、呼び名がつくときだけ
+      var any = v.s.length >= 2 && v.any;
+      var tk = own[v.s];
+      if (!tk) {
+        tk = own[v.s] = '[' + base + suffix(k++) + ']';
+        m.info[tk] = { g: base, surname: !!v.surname };
+      } else if (!v.surname) m.info[tk].surname = false;
+      m.list.push({ s: v.s, any: any, strong: v.s.length < 2, token: tk });
+    });
+  }
+
+  /**
+   * 記号の読み方（このとき送った文に出てきた記号だけ）。同じ子・同じ人の書き方がいくつも出たときに、同じだと伝える。
+   * 名前は入っていないので置き換えない。出てきた記号が1人1つだけなら空
+   */
+  function legend(m) {
+    if (!m || !m.enabled || !m.map) return '';
+    var groups = {}, order = [];
+    Object.keys(m.map).forEach(function (tk) {
+      var info = m.info && m.info[tk];
+      if (!info) return;
+      if (!groups[info.g]) { groups[info.g] = []; order.push(info.g); }
+      groups[info.g].push(tk);
+    });
+    var lines = [];
+    order.forEach(function (g) {
+      var list = groups[g];
+      if (list.length < 2) return;
+      list.sort(function (a, b) { return a.length - b.length || (a < b ? -1 : 1); });
+      var child = g.indexOf('子ども') === 0;
+      var sur = list.filter(function (tk) { return m.info[tk].surname; });
+      lines.push('- ' + list.join('・') + '：同じ' + (child ? '子' : '人') + 'の名前の、書き方のちがい' +
+        (sur.length ? '（' + sur.join('・') + ' は名字だけ。その子の家族のこともあります）' : ''));
+    });
+    if (!lines.length) return '';
+    return '# 名前の記号について\n' + lines.join('\n') + '\n記号は、入力に書かれたとおりの記号のまま使ってください（同じ子・同じ人でも、ほかの記号に書きかえないでください）。';
+  }
+
+  /** 戻したあとの文に、記号の形のまま残ったところがあるか（AIが作った記号・形を変えた知らない記号） */
+  function leftover(text) { return TOKEN_ANY.test(U.str(text)); }
 
   /**
    * 文の先頭から順に、その位置で一番長い名前を記号に置き換える（「山田はなちゃん」→「[子ども1]ちゃん」）。
@@ -1038,7 +1141,7 @@ var Mask = (function () {
     m.list.forEach(function (v) {
       if (!(v.s in m.lookup)) m.lookup[v.s] = v.stop ? '' : v.token;
       // 同じ言葉で同じ条件のものは1つだけ（呼び名がなくても置き換える any があれば、呼び名がつくときだけのものは要らない）
-      var key = v.s + '\u0000' + (v.stop ? 's' : v.any ? 'a' : (v.onlyBefore || 'h'));
+      var key = v.s + '\u0000' + (v.stop ? 's' : v.any ? 'a' : v.strong ? 'S' : 'h');
       if (seen[key] || (!v.stop && seen[v.s + '\u0000a'])) return;
       seen[key] = true;
       var c = v.s.charAt(0);
@@ -1049,21 +1152,22 @@ var Mask = (function () {
   /** 名前のあとの決まり（呼び名・役職がつくときだけ、など）を満たすか */
   function after(text, j, v) {
     if (v.stop || v.any) return true;
-    if (v.onlyBefore) return new RegExp('^(?:' + v.onlyBefore + ')').test(text.slice(j, j + 20));
-    for (var h = 0; h < HONORIFICS.length; h++) if (text.substr(j, HONORIFICS[h].length) === HONORIFICS[h]) return true;
+    var list = v.strong ? STRONG : HONORIFICS;
+    for (var h = 0; h < list.length; h++) if (text.substr(j, list[h].length) === list[h]) return true;
     return false;
   }
 
   /**
    * 記号を元の名前に戻す。opts.json：JSON の文字の中に戻す（名前に「"」などがあっても JSON がこわれないように）
-   * 知らない記号（AIが作った [子ども9] など）はそのまま
+   * 知らない記号（AIが作った [子ども9] など）はそのまま。
+   * AIが形を変えた記号（［子ども１］・【子ども1】・[子ども 1]・[子ども1B]）も、同じ記号として戻す（見直し1・G2）
    */
   function restore(text, m, opts) {
     text = U.str(text);
     if (!m || !m.enabled) return text;
     var json = !!(opts && opts.json);
-    return text.replace(/[\[［](子ども|職員)(\d+)[\]］]/g, function (all, kind, num) {
-      var name = m.map['[' + kind + num + ']'];
+    return text.replace(TOKEN_RE, function (all, kind, num, suf) {
+      var name = m.map['[' + kind + half(num) + half(suf).toLowerCase() + ']'];
       if (!name) return all;
       return json ? JSON.stringify(name).slice(1, -1) : name;
     });
@@ -1108,7 +1212,7 @@ var Mask = (function () {
     return out;
   }
 
-  return { build: build, scope: scope, stoplist: stoplist, apply: apply, restore: restore, restoreDeep: restoreDeep };
+  return { build: build, scope: scope, stoplist: stoplist, apply: apply, restore: restore, restoreDeep: restoreDeep, legend: legend, leftover: leftover, unsplit: unsplit };
 })();
 
 var GS_V_Ai = '6.0.0';

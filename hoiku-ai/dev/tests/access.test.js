@@ -759,6 +759,8 @@ module.exports = function (t) {
     cases.push(['staff', 'trash.restore', { entity: 'threads', id: thread }, { entity: 'threads', id: 'C-261201-00000000' }]);
     cases.push(['staff', 'materials.get', { id: f2mat.id }, { id: 'M-261201-00000000' }]);
     cases.push(['staff', 'materials.delete', { id: f2mat.id }, { id: 'M-261201-00000000' }]);
+    // 資料の保存：ほかの園の資料の ID も、ない ID も「資料が見つかりません」（ない ID で新しい資料を作らない。見直し1・G2）
+    cases.push(['staff', 'materials.save', { item: { id: f2mat.id, facilityId: f1, title: 'x', text: 'y' } }, { item: { id: 'M-261201-00000000', facilityId: f1, title: 'x', text: 'y' } }]);
     const problems = [];
     cases.forEach(([who, action, hidden, fake]) => {
       const snap = t.snapshotState();
@@ -1177,6 +1179,82 @@ module.exports = function (t) {
   });
 
   /* ===================== 統合のときの見直し（WS-B の残り） ===================== */
+
+  /* ===== 見直し1・G2 ===== */
+
+  test('v6 への更新（本部）：所属する園が担当する園に入っていない本部の人は、担当する園を変えずに、管理者のホームと操作記録で知らせる（直したら出さない。2回目もふえない）', () => {
+    const V5 = JSON.parse(JSON.stringify(require('../fixtures/v5-snapshot.json').sheets));
+    const U5 = V5['職員'];
+    const uh = U5[0];
+    const urow = (o) => uh.map(k => o[k] !== undefined ? o[k] : '');
+    const SC = '担当する園（本部用・園IDをカンマ区切り / * はすべて）';
+    U5.push(urow({ 'メールアドレス': 'honbu-a@example-hoiku.jp', '氏名': '本部 A', '所属園ID': 'F-v5-sakura', '役割': '本部・経営', [SC]: '', '状態': '利用中', '表示設定': '{}', '削除': 'FALSE' }));
+    U5.push(urow({ 'メールアドレス': 'honbu-b@example-hoiku.jp', '氏名': '本部 B', '所属園ID': 'F-v5-sakura', '役割': '本部・経営', [SC]: 'F-v5-himawari', '状態': '利用中', '表示設定': '{}', '削除': 'FALSE' }));
+    U5.push(urow({ 'メールアドレス': 'honbu-c@example-hoiku.jp', '氏名': '本部 C', '所属園ID': 'F-v5-sakura', '役割': '本部・経営', [SC]: 'F-v5-sakura', '状態': '利用中', '表示設定': '{}', '削除': 'FALSE' }));
+    const h = createGas({ owner: USERS.admin });
+    h.as(USERS.admin);
+    const quiet = console.log;
+    console.log = () => {};
+    try { h.call('setup'); } finally { console.log = quiet; }
+    t.loadSheets(h, V5);
+    ['INTEGRITY_KEY', 'OWNER_EMAIL', 'MIGRATED_V6', 'V6_BANNERS'].forEach(k => { delete h.state.props[k]; });
+    h.context.Setup.dropTriggers();
+    const X = h.context;
+    const run = () => { let r; let n = 0; do { r = X.Setup.migrateV6(); n++; } while ((r.state === 'running' || r.state === 'waiting') && n < 50); return r; };
+    assert.strictEqual(run().state, 'done');
+    X.Db.reset();
+    // 担当する園は変えない（v6 の決め：本部は担当する園だけ）
+    assert.strictEqual(X.Db.get('users', 'honbu-a@example-hoiku.jp').scope, '');
+    assert.strictEqual(X.Db.get('users', 'honbu-b@example-hoiku.jp').scope, 'F-v5-himawari');
+    assert.deepStrictEqual(plain(X.Setup.banners().hqScope.emails).sort(), ['honbu-a@example-hoiku.jp', 'honbu-b@example-hoiku.jp']);
+    const opsOf = () => { X.Db.reset(); return X.Db.parts('opLog').reduce((a, p) => a.concat(X.Db.all('opLog', X.Db.partName('opLog', p))), []).filter(o => /本部の人の担当する園を確かめる/.test(o.action)); };
+    assert.strictEqual(opsOf().length, 2);
+    h.as(USERS.admin);
+    let b = h.api('boot', {}).banners.find(x => x.key === 'hqScope');
+    assert(b && /本部の人の担当する園を確かめてください（2人：本部 A、本部 B）/.test(b.text) && /v6では『担当する園』だけです/.test(b.text) && b.route === '/master/users', JSON.stringify(b));
+    // 本部 B の担当する園に所属する園を足すと、本部 A だけ
+    h.api('master.user', { item: { email: 'honbu-b@example-hoiku.jp', name: '本部 B', role: 'hq', facilityId: 'F-v5-sakura', scope: 'F-v5-himawari,F-v5-sakura' } });
+    b = h.api('boot', {}).banners.find(x => x.key === 'hqScope');
+    assert(b && /（1人：本部 A）/.test(b.text), JSON.stringify(b));
+    h.api('master.user', { item: { email: 'honbu-a@example-hoiku.jp', name: '本部 A', role: 'hq', facilityId: 'F-v5-sakura', scope: 'F-v5-sakura' } });
+    assert(!h.api('boot', {}).banners.some(x => x.key === 'hqScope'), 'みんな直したのにお知らせが出る');
+    // もう一度更新しても、操作記録はふえない
+    h.api('master.user', { item: { email: 'honbu-a@example-hoiku.jp', name: '本部 A', role: 'hq', facilityId: 'F-v5-sakura', scope: '' } });
+    delete h.state.props.MIGRATED_V6;
+    run();
+    assert.strictEqual(opsOf().length, 2, '2回目で操作記録がふえた');
+    // README の「更新でかわること」にも書いてある
+    const readme = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'README.md'), 'utf8');
+    assert(/本部・経営の人が見られる園は「担当する園」だけ/.test(readme), 'README 3-7 に本部の担当する園のことがない');
+  });
+
+  test('本部（担当1園）：担当する園に「本部」を入れると本部の書類（R8）も見られて確認できる（画面の「本部の書類」のチェック）。入れないと、確認できる園に本部を入れても確認しない', () => {
+    t.fresh();
+    as('admin');
+    g.api('master.user', { item: { email: USERS.hqF1, name: '岡田 誠', role: 'hq', facilityId: '', scope: f1, approveScope: 'ALL' } });
+    as('hqF1');
+    throwsCode(() => g.api('records.get', { id: R.R8 }), 'NOT_FOUND');
+    assert.strictEqual(ctxOf('hqF1').approveFacilities.indexOf('ALL'), -1, '本部の書類を見られないのに確認できる');
+    // 画面の「本部の書類」は「本部」で送る（「ALL」だけを送ると「すべて」になる）
+    as('admin');
+    g.api('master.user', { item: { email: USERS.hqF1, name: '岡田 誠', role: 'hq', facilityId: '', scope: f1 + ',本部', approveScope: 'ALL' } });
+    C().Db.reset();
+    assert.strictEqual(C().Db.get('users', USERS.hqF1).scope, f1 + ',本部');
+    as('hqF1');
+    const r8 = g.api('records.get', { id: R.R8 });
+    assert.strictEqual(r8.id, R.R8);
+    assert.deepStrictEqual(plain(ctxOf('hqF1').recordScope).sort(), [f1, 'ALL'].sort());
+    assert(ctxOf('hqF1').approveFacilities.indexOf('ALL') >= 0, '本部の書類を確認できない');
+    assert(!g.api('records.list', { limit: 999 }).items.some(x => x.facilityId === f2), 'ほかの園の記録が見えた');
+    // 本部の書類だけ（園なし）
+    as('admin');
+    g.api('master.user', { item: { email: USERS.hqF1, name: '岡田 誠', role: 'hq', facilityId: '', scope: '本部' } });
+    assert.deepStrictEqual(plain(ctxOf('hqF1').recordScope), ['ALL']);
+    // 画面：担当する園の選び方に「本部の書類」がある（「本部」で送る）
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'src', 'js_manage.html'), 'utf8');
+    assert(/scopePickHtml\('mu-scope', [^)]*, true\)/.test(src) && /data-sf="本部"/.test(src), '担当する園に「本部の書類」のチェックがない');
+    t.fresh();
+  });
 
   test('確認できる園は、記録を見られる園だけ：記録を扱う範囲のない管理者を「確認できる園」に指名しても、確認の段の候補にも確認する人の点検にも入らない', () => {
     t.fresh();

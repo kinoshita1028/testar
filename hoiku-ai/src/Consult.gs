@@ -104,7 +104,7 @@ var Consult = (function () {
       res: res, refId: t.id
     });
     return {
-      threadId: t.id, title: t.title, maskOn: res.sent.maskOn,
+      threadId: t.id, title: t.title, maskOn: res.sent.maskOn, tokensLeft: !!res.tokensLeft,
       messages: [
         { id: userMsg.id, role: 'user', content: userMsg.content, at: userMsg.at },
         { id: aiMsg.id, role: 'assistant', content: answer, at: aiMsg.at }

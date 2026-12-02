@@ -50,7 +50,7 @@ var Materials = (function () {
     nokey: ['AIの設定がまだ終わっていないため、本文のはじめを要約にしました。', 'AIの設定がまだ終わっていないため、要約は書いてあったものを残しました。']
   };
 
-  /** 本文をAIで要約する（名前は記号に置き換えて送る）。できなければ null */
+  /** 本文をAIで要約する（名前は記号に置き換えて送る）→ { summary, tokensLeft }。できなければ null */
   function aiSummary(text, title, facilityId, ctx) {
     var T = Ai.trusted;
     // 法人共通の資料は、その人が扱えるすべての園（なければ利用中のすべての園）の名前を置き換える
@@ -61,7 +61,7 @@ var Materials = (function () {
       var res = Ai.chat([{ role: 'user', content: prompt }], { feature: 'summary', send: { mask: Mask.build(scope), facilityIds: scope } });
       var summary = U.truncate(res.text.trim(), 200);
       Logs.ai(ctx, { feature: '資料の要約', facilityId: logFacility, instruction: '資料を要約（「AIで要約して保存」）', input: title, output: summary, res: res });
-      return summary || null;
+      return summary ? { summary: summary, tokensLeft: !!res.tokensLeft } : null;
     } catch (e) {
       // 要約できなくても資料の保存は続ける（失敗は記録に残す）
       Logs.ai(ctx, { feature: '資料の要約', facilityId: logFacility, instruction: '資料を要約（「AIで要約して保存」）', input: title, err: e });
@@ -81,16 +81,21 @@ var Materials = (function () {
     else Auth.assertFacility(ctx, facilityId);
     if (!U.str(m.title).trim()) throw new AppError('タイトルを入れてください。');
     if (!U.str(m.text).trim()) throw new AppError('資料の内容を入れてください（文章の貼り付けか、ファイルの読み込み）。');
-    var before0 = m.id ? Db.get('materials', m.id) : null;
-    if (before0) Auth.assert(canEdit(ctx, before0), 'この資料を変えられるのは登録した人か、主任・園長です。');
+    var before0 = null;
+    if (m.id) {
+      // ほかの園の資料と、ない資料は同じ答え（get・remove と同じ。IDで探られないように）。知らない ID で新しい資料を作らない（見直し1・G2）
+      before0 = Db.get('materials', m.id);
+      if (!before0 || (before0.facilityId !== 'ALL' && ctx.facilities.indexOf(before0.facilityId) < 0)) throw new AppError('資料が見つかりません。', 'NOT_FOUND');
+      Auth.assert(canEdit(ctx, before0), 'この資料を変えられるのは登録した人か、主任・園長です。');
+    }
     var summary = U.str(m.summary).trim();
     var summaryBy = summary ? (before0 && summary === U.str(before0.summary).trim() && before0.summaryBy ? before0.summaryBy : 'user') : 'text';
-    var note = '';
+    var note = '', tokensLeft = false;
     if (p.aiSummary === true) {
       var why = !Settings.bool('aiSummary') ? 'off' : (!Ai.hasKey() ? 'nokey' : '');
       if (!why) {
         var made = aiSummary(m.text, U.str(m.title).trim(), facilityId, ctx);
-        if (made) { summary = made; summaryBy = 'ai'; } else why = 'fail';
+        if (made) { summary = made.summary; summaryBy = 'ai'; tokensLeft = made.tokensLeft; } else why = 'fail';
       }
       if (why) {
         // 要約できなかった：送られてきた要約（手で書いた・いまの AI の要約）は残す。空なら、前に保存した要約（本文のはじめから作ったものは除く）。
@@ -109,7 +114,7 @@ var Materials = (function () {
       text: U.str(m.text), summary: summary || U.truncate(m.text, 120), summaryBy: summaryBy, tags: U.str(m.tags), fileUrl: U.str(m.fileUrl),
       updatedBy: ctx.email, updatedAt: U.now()
     };
-    var withNote = function (o) { if (note) o.summaryNote = note; return o; };
+    var withNote = function (o) { if (note) o.summaryNote = note; if (tokensLeft) o.tokensLeft = true; return o; };
     var before = before0;
     if (before) {
       Db.update('materials', m.id, item);

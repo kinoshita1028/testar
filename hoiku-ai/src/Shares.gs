@@ -13,7 +13,9 @@
  *    データのスプレッドシートを見る。リンク・組織全体への共有は止めて報告。フォルダとデータのスプレッドシートの人への共有は報告だけ（外さない）
  *
  * 台帳の状態（state）：active（開ける）/ revoking（外す順番待ち）/ revoked（外した）/ expired（期限で外した）/ gone（ファイルがない）/
- *   error（外せなかった）/ reported（報告だけ：フォルダ・データのスプレッドシート）/ kept（残す共有。期限を過ぎてもドライブに残している）
+ *   error（外せなかった。ドライブに共有が残っている）/ reported（報告だけ：フォルダ・データのスプレッドシート）/ kept（残す共有。期限を過ぎてもドライブに残している）
+ * 外すときにドライブが一時的なエラー（混んでいる・内部エラー）を返した共有は、revoking に戻して、shares.step・毎晩の自動処理がもう一度外す
+ * （tries に回数。MAX_TRIES 回続けて外せなかったもの・外せないとわかっているエラーだけ error。見直し1・G2）
  * kept は「残す共有」に入っているあいだだけ。設定から消したら（Code.gs の設定の保存・毎晩の sweep）、理由のある共有は active に戻し、
  * ない共有（期限切れ・止めた人など）は外す。止めた人・一覧の札・管理者が外す操作も kept の行を見る（HELD）
  * ほかのファイルの関数は、呼ばれたときに参照します。
@@ -28,8 +30,13 @@ var Shares = {
     error: '外せなかった', reported: '報告だけ', kept: '残す共有' },
   /** 外す前の状態（まだ開ける） */
   LIVE: ['active', 'revoking'],
-  /** ドライブに共有が残っている状態（LIVE と、残す共有 kept）。止めた人の共有・管理者が外す操作・記録の削除は、これを見る */
-  HELD: ['active', 'revoking', 'kept'],
+  /**
+   * ドライブに共有が残っている状態（LIVE と、残す共有 kept と、外せなかった error）。止めた人の共有・管理者が外す操作・記録の削除・
+   * /shares の「止めた職員に残っている共有」は、これを見る（外せなかった共有を「残っていない」と数えないように。見直し1・G2）
+   */
+  HELD: ['active', 'revoking', 'kept', 'error'],
+  /** 一時的なエラーで外せなかった共有を、もう一度外す回数（それをこえたら error にして /shares で知らせる） */
+  MAX_TRIES: 5,
   /**
    * 1回のロックで台帳に書きかえる行の数（続いている行はまとめて書く）と、足す行の数（1回の setValues でまとめて書く。Db.insertMany）。
    * どちらもロックは3秒まで
@@ -246,7 +253,7 @@ var Shares = {
       var at = U.now();
       if (cur) {
         var patch = { role: role, permissionId: res.permissionId || cur.permissionId, expiresAt: expiresAt, driveExpiry: res.driveExpiry,
-          lastUsedAt: at, state: 'active', revokeReason: '', error: '' };
+          lastUsedAt: at, state: 'active', revokeReason: '', error: '', tries: 0 };   // 外せなかった回数も0から（見直し1・G2）
         Db.update('shares', cur.id, patch);
         Object.keys(patch).forEach(function (k) { cur[k] = patch[k]; });
         return cur;
@@ -350,6 +357,15 @@ var Shares = {
     }
   },
 
+  /**
+   * 外せないとわかっているエラーか（フォルダから受けついだ共有・アプリのアカウントに権限がない）。
+   * それ以外（ドライブが混んでいる・内部エラー・時間切れなど）は一時的として、もう一度外す
+   */
+  permanent: function (msg) {
+    return /inherit|cannotDeletePermission|insufficientFilePermissions|does not have sufficient permissions|cannot delete|受けつ/i.test(U.str(msg)) &&
+      !/rate ?limit|internal|backend|try again|timed? ?out/i.test(U.str(msg));
+  },
+
   /** ファイルを消す（一時ファイル・期限の切れた利用記録の書き出し。ゴミ箱に入れず、完全に消す）→ 消せた（もうない）か */
   removeFile: function (fileId) {
     try { Drive.Files.remove(fileId, { supportsAllDrives: true }); return true; }
@@ -385,14 +401,16 @@ var Shares = {
   /**
    * 台帳の行の共有を外す（ドライブはロックの外、台帳は BATCH 行ずつ短いロックで）。
    * opts：{ reason, by, budgetMs（既定 20 秒）, state（外したあとの状態。既定 revoked。期限は expired）, trash（ファイルも消す） }
-   * 時間内に外せなかった行は「外す順番待ち」（revoking）にして、shares.step か毎晩の自動処理が続ける
-   * → { done, remaining, failed, gone, total }
+   * 時間内に外せなかった行は「外す順番待ち」（revoking）にして、shares.step か毎晩の自動処理が続ける。
+   * ドライブが一時的なエラーを返した行も revoking に戻す（tries を1つ足す。MAX_TRIES 回めと、外せないとわかっているエラーは error）。
+   * failed は、この呼び出しで外せなかった数（revoking に戻したものも error にしたものも。画面の「外せなかった共有」）
+   * → { done, remaining, failed, gone, total, errors（error にした数）}
    */
   revokeRows: function (rows, opts) {
     opts = opts || {};
     var started = Date.now();
     var budget = opts.budgetMs === undefined ? Shares.STEP_MS : Number(opts.budgetMs) || 0;
-    var out = { done: 0, remaining: 0, failed: 0, gone: 0, total: rows.length };
+    var out = { done: 0, remaining: 0, failed: 0, gone: 0, total: rows.length, errors: 0 };
     var pending = [];
     var flush = function () { if (pending.length) { Shares.writeLedger(pending); pending = []; } };
     var i = 0;
@@ -402,10 +420,17 @@ var Shares = {
       var res = Shares.removeOne(r);
       if (opts.trash && res.state !== 'error') Shares.removeFile(r.fileId);
       var st = res.state === 'revoked' ? (opts.state || 'revoked') : res.state;
-      if (st === 'error') out.failed++; else { out.done++; if (st === 'gone') out.gone++; }
+      var tries = 0;
+      if (st === 'error') {
+        out.failed++;
+        tries = (Number(r.tries) || 0) + 1;
+        // 一時的なエラーは、外す順番待ちに戻す（次の shares.step・毎晩の自動処理がもう一度外す）
+        if (tries < Shares.MAX_TRIES && !Shares.permanent(res.error)) st = 'revoking';
+        else out.errors++;
+      } else { out.done++; if (st === 'gone') out.gone++; }
       pending.push({ id: r.id, patch: {
-        state: st, revokedAt: U.now(), revokedBy: Shares.lower(opts.by),
-        revokeReason: U.truncate(r.state === 'revoking' && r.revokeReason ? r.revokeReason : U.str(opts.reason), 80), error: res.error || ''
+        state: st, revokedAt: st === 'revoking' ? '' : U.now(), revokedBy: st === 'revoking' ? '' : Shares.lower(opts.by),
+        revokeReason: U.truncate(r.state === 'revoking' && r.revokeReason ? r.revokeReason : U.str(opts.reason), 80), error: res.error || '', tries: tries
       } });
       if (pending.length >= Shares.BATCH) flush();
     }
@@ -515,7 +540,7 @@ var Shares = {
     var dbId = U.str(Props.get('DB_ID'));
     var tracked = {};
     Db.whereEquals('shares', 'email', em).forEach(function (r) {
-      if (Shares.LIVE.indexOf(r.state) >= 0 || r.state === 'reported' || r.state === 'kept') tracked[r.fileId + '|' + em] = r.state;
+      if (Shares.HELD.indexOf(r.state) >= 0 || r.state === 'reported') tracked[r.fileId + '|' + em] = r.state;
     });
     // フォルダの共有（報告だけ）がある人は、そのフォルダの下のファイルにも共有が見える。どこから来た共有かがわからない（マイドライブでは
     // permissionDetails が返らない）ものは、ファイルの共有として外さない（フォルダの共有は管理者がドライブで外す。spec 1.4）
@@ -674,13 +699,14 @@ var Shares = {
   },
 
   /**
-   * 管理者が選んだ共有を外す（shares.revoke { ids } か、その人の共有をすべて { email }）→ { done, remaining, failed }。
-   * 管理者が選んだときは、残す共有（kept）も外す
+   * 管理者が選んだ共有を外す（shares.revoke { ids } か、その人の共有をすべて { email }、外せなかった共有をすべて { errors: true }）
+   * → { done, remaining, failed }。管理者が選んだときは、残す共有（kept）・外せなかった共有（error）も外す
    */
   revoke: function (p, ctx) {
     Auth.assert(ctx.can.settings, '共有を外せるのは管理者です。');
     var rows;
-    if (p.email) rows = Shares.liveRowsFor(p.email);
+    if (p.errors === true) rows = Db.all('shares').filter(function (r) { return r.state === 'error'; });
+    else if (p.email) rows = Shares.liveRowsFor(p.email);
     else {
       var ids = U.list(p.ids);
       if (!ids.length) throw new AppError('外す共有を選んでください。');
@@ -689,7 +715,8 @@ var Shares = {
         .filter(function (r) { return r && Shares.HELD.indexOf(r.state) >= 0; });
     }
     var r = Shares.revokeRows(rows, { reason: '管理者が外した', by: ctx.email, budgetMs: Shares.STEP_MS });
-    Logs.op(ctx, 'ドライブの共有を外した（管理者）', p.email || U.list(p.ids).join(','), '外した ' + r.done + '件・のこり ' + r.remaining + '件');
+    Logs.op(ctx, 'ドライブの共有を外した（管理者）', p.errors === true ? '外せなかった共有' : p.email || U.list(p.ids).join(','),
+      '外した ' + r.done + '件・のこり ' + r.remaining + '件' + (r.failed ? '・外せなかった ' + r.failed + '件' : ''));
     return { done: r.done, remaining: r.remaining, failed: r.failed };
   },
 
@@ -782,7 +809,8 @@ var Shares = {
     var keep = Shares.keepList();
     var kept = [], expiredRows = [], auditRows = [], queued = [], released = [];
     Db.all('shares').forEach(function (r) {
-      if (Shares.HELD.indexOf(r.state) < 0) return;
+      // 外せなかった共有（error）は、自動ではもう一度外さない（/shares の「外せなかった共有」から管理者が「もう一度外す」）
+      if (Shares.HELD.indexOf(r.state) < 0 || r.state === 'error') return;
       var keepIt = keep.indexOf(Shares.lower(r.email)) >= 0;
       if (r.state === 'kept') { if (!keepIt) released.push(r); return; }
       var past = !!U.str(r.expiresAt) && U.str(r.expiresAt) <= now;
@@ -975,7 +1003,7 @@ var Shares = {
     Db.all('users').forEach(function (u) { users[Shares.lower(u.email)] = u; });
     var tracked = {};
     Db.all('shares').forEach(function (r) {
-      if (Shares.LIVE.indexOf(r.state) >= 0 || r.state === 'reported' || r.state === 'kept') tracked[r.fileId + '|' + Shares.lower(r.email)] = r.state;
+      if (Shares.HELD.indexOf(r.state) >= 0 || r.state === 'reported') tracked[r.fileId + '|' + Shares.lower(r.email)] = r.state;
     });
     return { users: users, tracked: tracked, keep: Shares.keepList(), records: Shares.fileRecords(), viewers: {},
       tempFolder: Exporter.TEMP_FOLDER, auditFolder: Shares.AUDIT_FOLDER };

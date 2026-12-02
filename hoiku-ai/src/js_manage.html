@@ -624,17 +624,23 @@ route('/master/:tab', 'クラス・職員', async (el, p) => {
  * 担当する園・確認できる範囲を選ぶ部品：すべての園 ／ 選んだ園だけ（いくつでも）／ なし
  * 保存してある値（* か、園IDのカンマ区切り）をそのまま表せるので、開いて保存しただけで範囲が変わることはない
  */
-function scopePickHtml(id, value, noneLabel, labelId) {
+/**
+ * 園の選び方（担当する園・利用記録を確認できる範囲）。corp：「本部の書類」も選べる（担当する園。「本部」と書く。
+ * サーバーの Auth.parseRecordScope が本部の書類 ALL として読む。「ALL」だけを送ると「すべて」になるので「本部」で送る。見直し1・G2）
+ */
+function scopePickHtml(id, value, noneLabel, labelId, corp) {
   const v = String(value == null ? '' : value).trim();
   const all = v === '*' || v === 'ALL' || v === 'すべて';
   const ids = all ? [] : v.split(/[,、\s]+/).filter(Boolean);
   const mode = all ? 'all' : ids.length ? 'pick' : (noneLabel ? 'none' : 'all');
   const modes = [['all', 'すべての園'], ['pick', '選んだ園だけ']].concat(noneLabel ? [['none', noneLabel]] : []);
   const facs = S.master.facilities;
-  const keep = ids.filter(x => !facs.some(f => f.id === x));
+  const isCorp = x => x === '本部' || x === 'ALL';
+  const keep = ids.filter(x => !facs.some(f => f.id === x) && !(corp && isCorp(x)));
   return `<div class="scope-pick" id="${id}" data-mode="${mode}" data-keep="${esc(keep.join(','))}">
     <div class="seg" role="group" aria-labelledby="${labelId}">${modes.map(x => `<button type="button" data-sm="${x[0]}" class="${mode === x[0] ? 'on' : ''}" aria-pressed="${mode === x[0]}">${esc(x[1])}</button>`).join('')}</div>
-    <div class="scope-facs" ${mode === 'pick' ? '' : 'hidden'}>${facs.map(f => `<label class="check"><input type="checkbox" data-sf="${esc(f.id)}" ${ids.indexOf(f.id) >= 0 ? 'checked' : ''}>${esc(f.name)}</label>`).join('')}${keep.length ? `<p class="tiny">今は一覧にない園（${esc(keep.join('、'))}）も入っています。そのまま残します。</p>` : ''}</div>
+    <div class="scope-facs" ${mode === 'pick' ? '' : 'hidden'}>${facs.map(f => `<label class="check"><input type="checkbox" data-sf="${esc(f.id)}" ${ids.indexOf(f.id) >= 0 ? 'checked' : ''}>${esc(f.name)}</label>`).join('')}${corp ? `
+      <label class="check"><input type="checkbox" data-sf="本部" ${ids.some(isCorp) ? 'checked' : ''}>本部の書類（園長会・法人研修・法人のお知らせ）</label>` : ''}${keep.length ? `<p class="tiny">今は一覧にない園（${esc(keep.join('、'))}）も入っています。そのまま残します。</p>` : ''}</div>
   </div>`;
 }
 function scopePickBind(root) {
@@ -706,9 +712,22 @@ function userFieldsBase(it, f) {
     { id: 'status', order: 50, html: () => userStatusHtml(it, f), bind: (m) => userStatusBind(m, it, f),
       read: (m, p) => { if (f.approving) p.status = 'active'; } },
     { id: 'scope', group: 'admin', order: 10, show: f.isAdmin,
-      html: () => `<div class="field" id="mu-scope-field"><div class="label" id="mu-scope-l">担当する園（記録を扱う範囲）</div>${scopePickHtml('mu-scope', f.item ? it.scope : '*', '担当する園なし', 'mu-scope-l')}
-        <div class="tiny">本部・経営の人と管理者が、記録を見られる園です。「すべての園」には本部の書類も入ります。「担当する園なし」は記録を扱わない人（IT担当の管理者など）です。本部の人の「所属する園」は、ここに入れないと記録も、職員・クラス・園児の名簿も扱えません。</div></div>`,
-      bind: (m) => { const sync = () => { $('#mu-scope-field', m.el).hidden = ['hq', 'admin'].indexOf(roleOf(m)) < 0; }; $('#mu-role', m.el).addEventListener('change', sync); sync(); },
+      html: () => `<div class="field" id="mu-scope-field"><div class="label" id="mu-scope-l">担当する園（記録を扱う範囲）</div>${scopePickHtml('mu-scope', f.item ? it.scope : '*', '担当する園なし', 'mu-scope-l', true)}
+        <div class="tiny">本部・経営の人と管理者が、記録を見られる園です。「すべての園」には本部の書類も入ります。「選んだ園だけ」のときは、本部の書類（園長会・法人研修・法人のお知らせ）を見る・作る人は「本部の書類」にもチェックを入れます。「担当する園なし」は記録を扱わない人（IT担当の管理者など）です。本部の人の「所属する園」は、ここに入れないと記録も、職員・クラス・園児の名簿も扱えません。</div>
+        <div class="notice warn small" id="mu-scope-own" hidden>${icon('alert')}<div>この人の「所属する園」が、担当する園に入っていません。このままでは、所属する園の記録・職員・園児を見られません。</div></div></div>`,
+      bind: (m) => {
+        // 本部の人の「所属する園」が担当する園に入っていないとき（前の版では所属する園も見られた。v6 は担当する園だけ。見直し1・G2）
+        const own = () => {
+          const fac = $('#mu-fac', m.el).value, sc = scopePickValue($('#mu-scope', m.el));
+          const out = roleOf(m) === 'hq' && !!fac && sc !== '*' && String(sc || '').split(',').indexOf(fac) < 0;
+          $('#mu-scope-own', m.el).hidden = !out;
+        };
+        const sync = () => { $('#mu-scope-field', m.el).hidden = ['hq', 'admin'].indexOf(roleOf(m)) < 0; own(); };
+        $('#mu-role', m.el).addEventListener('change', sync);
+        $('#mu-fac', m.el).addEventListener('change', own);
+        $('#mu-scope', m.el).addEventListener('click', () => setTimeout(own, 0));
+        sync();
+      },
       read: (m, p) => { if (['hq', 'admin'].indexOf(p.role) < 0) return; const sc = scopePickValue($('#mu-scope', m.el)); if (sc === null) return scopeToast(); p.scope = sc; } },
     { id: 'auditor', group: 'admin', order: 20, show: f.isAdmin,
       html: () => `<div id="mu-aud-field"><label class="check"><input type="checkbox" id="mu-aud" ${it.auditor === true || String(it.auditor).toUpperCase() === 'TRUE' ? 'checked' : ''}>利用記録（AIへの指示・相談の内容）を確認できる人に指名する</label>
@@ -830,7 +849,7 @@ function userFieldsB(it, f) {
       bind: (m) => { $('#mu-preview', m.el).onclick = () => AccessPreview.open(it.email); } },
     { id: 'approveScope', group: 'admin', order: 30, show: f.isAdmin,
       html: () => `<div class="field" id="mu-approve-field"><div class="label" id="mu-approve-l">確認できる園（代理で確認するとき）</div>${approvePickHtml('mu-approve', it.approveScope || '', 'mu-approve-l')}
-        <div class="tiny">本部・管理者が、園の確認（承認）を代わりにするときだけ選びます。「本部の書類」は、園長会・法人研修の記録や法人全体のお知らせの確認です。「担当する園」（記録を扱う範囲）にない園は、選んでも確認しません（記録を開けないため）。</div></div>`,
+        <div class="tiny">本部・管理者が、園の確認（承認）を代わりにするときだけ選びます。「本部の書類」は、園長会・法人研修の記録や法人全体のお知らせの確認です。「担当する園」（記録を扱う範囲）にない園・本部の書類は、選んでも確認しません（記録を開けないため）。本部の書類を確認する人は、「担当する園」でも「本部の書類」を選んでください。</div></div>`,
       bind: (m) => { scopePickBind($('#mu-approve-field', m.el)); const sync = () => { $('#mu-approve-field', m.el).hidden = ['hq', 'admin'].indexOf(roleOf(m)) < 0; }; $('#mu-role', m.el).addEventListener('change', sync); sync(); },
       read: (m, p) => {
         if (['hq', 'admin'].indexOf(p.role) < 0) { if (it.approveScope) p.approveScope = ''; return; }
@@ -1045,7 +1064,11 @@ const Transition = {
           toast = toast.replace(/共有していたファイル \d+件の共有を外しました。/, '').replace(/のこり \d+件は、このあと外します。/, '') +
             '共有していたファイル ' + s.done + '件の共有を外しました。' + (s.left ? 'のこり ' + s.left + '件は、毎晩の自動処理が外します。' : '');
         }
-        UI.toast(toast);
+        // 外せなかった共有があるときは、消える知らせではなくシートで（止めた人がファイルを開けるままかもしれないため。見直し1・G2）
+        if (r.failed > 0) {
+          UI.alert('ドライブの共有を外せなかったものがあります', `<p class="tr-failed" style="margin:0">${esc(toast)}</p>`,
+            can('settings') ? [{ label: 'とじる' }, { label: 'ドライブの共有を開く', primary: true, fn: () => go('/shares') }] : [{ label: 'わかりました', primary: true }]);
+        } else UI.toast(toast);
         done && done(r);
         // 手続きで、確認する人がいない書類ができた（職員の情報の保存と同じ知らせ。spec 1.1-4。見直し1）
         coverageAlert(r.coverageWarnings);
@@ -1161,6 +1184,20 @@ function openDaysHtml(it) {
     <div class="tiny">「今日の引き継ぎ」が、前の保育日の日誌を出すのに使います。休園日（年末年始など）は「アプリの設定」の「休園日・保育日」で決めます。</div></div>`;
 }
 
+/**
+ * 姓と名の間に空白がない名前（サーバーの Mask.unsplit と同じ決まり。見直し1・G2）。
+ * 空白・「・」がなく、漢字のあとにかなが続く形（「田村ゆうと」）でもない3文字以上の名前は、
+ * 名前だけ・名字だけの書き方（「ゆうとくん」）を置き換えられず、フルネームとふりがなだけが置き換わる
+ */
+function nameUnsplit(name) {
+  const s = String(name || '').trim();
+  if (s.length < 3 || /[\s\u3000\u30FB\uFF65]/.test(s)) return false;
+  return !/^[\u3400-\u9FFF\u3005]+([\u3041-\u3096\u30FC]+|[\u30A1-\u30FA\u30FC]+)$/.test(s);
+}
+function unsplitText(names) {
+  const list = names.slice(0, 5).map(n => esc(n)).join('、') + (names.length > 5 ? ` ほか${names.length - 5}人` : '');
+  return `<b>姓と名の間に空白がない名前があります（${names.length}人：${list}）。</b>このままでは、名前だけ・名字だけの書き方（「ゆうとくん」など）はAIに送る前に置き換えられず、フルネームだけが置き換わります。姓と名の間に空白を入れてください（例：田村 悠斗）。`;
+}
 const Master = {
   draw(tab, fid) {
     const d = S.master;
@@ -1200,7 +1237,9 @@ const Master = {
       };
     } else if (tab === 'children') {
       const rows = d.children.filter(c => c.facilityId === fid);
-      body.innerHTML = `<div class="notice" style="margin-bottom:12px">${icon('shield')}<div class="small">登録した名前は、入力した文章をAIに送る前に [子ども1] のような記号に置き換えるために使います。呼び名（「はなちゃん」の「はな」など）も入れておくと確実です。登録していない名前や、写真・PDF・録音の中の名前は置き換えられず、そのままAIに送られます。</div></div>
+      const flat = rows.filter(c => nameUnsplit(c.name));
+      body.innerHTML = `<div class="notice" style="margin-bottom:12px">${icon('shield')}<div class="small">登録した名前は、入力した文章をAIに送る前に [子ども1] のような記号に置き換えるために使います。呼び名（「はなちゃん」の「はな」など）も入れておくと確実です。名字だけ・名前だけの書き方は、あとに「ちゃん・くん・さん・先生」などがつくとき（「はなちゃん」「蓮くん」）に置き換えます。つかないとき（「はなが」）は、3文字以上の名前だけを置き換えます。登録していない名前や、写真・PDF・録音の中の名前は置き換えられず、そのままAIに送られます。</div></div>
+        ${flat.length ? `<div class="notice warn" id="ms-unsplit" style="margin-bottom:12px">${icon('alert')}<div class="small">${unsplitText(flat.map(c => c.name))}</div></div>` : ''}
         <div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}園児を足す</button>${aiBtn}</div>
         <div class="table-wrap"><table class="tbl"><thead><tr><th>名前</th><th>ふりがな</th><th>呼び名</th><th>クラス</th><th></th></tr></thead><tbody>${rows.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.kana)}</td><td>${esc(c.nickname)}</td><td>${esc(className(c.classId))}</td><td><button class="btn btn-sm" data-e="${esc(c.id)}">${icon('edit')}変更</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">まだ登録がありません。</td></tr>'}</tbody></table></div>`;
     } else {
@@ -1329,7 +1368,9 @@ const Master = {
       try {
         const res = await run('master.ai', { kind, text: $('#ai-src', m.el).value, files, facilityId: fid, consent: true }, 'AIが表にまとめています…');
         const rows = res.rows;
+        const flatNames = kind === 'children' ? rows.map(r => r.name).filter(nameUnsplit) : [];
         $('#ai-prev', m.el).innerHTML = `<h3>読み取った${label}（${rows.length}件）</h3>${res.notes ? `<p class="tiny">${esc(res.notes)}</p>` : ''}
+          ${flatNames.length ? `<div class="notice warn" id="ai-unsplit" style="margin:8px 0">${icon('alert')}<div class="small">${unsplitText(flatNames)}登録する前に、下の表で直せます。</div></div>` : ''}
           <div class="table-wrap"><table class="tbl"><thead><tr><th></th>${cols.map(c => `<th>${esc(c[1])}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr><td><input type="checkbox" data-row="${i}" checked></td>${cols.map(c => `<td><input class="input" style="min-height:36px;padding:4px 8px;font-size:14px" data-r="${i}" data-c="${c[0]}" value="${esc(r[c[0]] || '')}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
           <div class="btn-row end" style="margin-top:10px"><button class="btn btn-primary" id="ai-save">${icon('check')}チェックした${label}を登録する</button></div>`;
         $('#ai-save', m.el).onclick = async () => {

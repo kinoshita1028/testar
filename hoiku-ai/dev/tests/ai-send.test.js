@@ -152,7 +152,7 @@ module.exports = function (t) {
     noNames(sentSince(n), NAMES, '下書き');
     const all = JSON.stringify(d.fields);
     ['山田はな', '鈴木そうた', 'ほしの りおと', '先生 一郎', '経営 三郎', '退職 ふみか', '停止 ゆうこ', '異動 まさお', '消去 あおい'].forEach(nm => assert(all.indexOf(nm) >= 0, '下書きの答えで「' + nm + '」が戻っていない：' + all.slice(0, 300)));
-    assert(!/\[(子ども|職員)\d+\]/.test(all), '記号が残っている');
+    assert(!/\[(子ども|職員)\d+[a-z]*\]/.test(all), '記号が残っている');
     assert(d.masked >= 9 && d.maskOn === true);
     n = aiMark();
     const r = g.api('ai.refine', { text: NAMES_TEXT, action: 'polish', facilityId: f1 });
@@ -189,8 +189,8 @@ module.exports = function (t) {
     as('hq');
     let refTok = '', inTok = '';
     g.state.fake.draft = (prompt, base) => {
-      refTok = (/# 参考資料[\s\S]*?(\[子ども\d+\])/.exec(prompt) || [])[1] || '';
-      inTok = (/# 保育者が話した・書いた内容\n[^\n]*?(\[子ども\d+\])/.exec(prompt) || [])[1] || '';
+      refTok = (/# 参考資料[\s\S]*?(\[子ども\d+[a-z]*\])/.exec(prompt) || [])[1] || '';
+      inTok = (/# 保育者が話した・書いた内容\n[^\n]*?(\[子ども\d+[a-z]*\])/.exec(prompt) || [])[1] || '';
       return Object.assign({}, base, { fields: Object.assign({}, base.fields, { children: refTok + 'の積み木を、' + inTok + 'がそばで見ていた。' }) });
     };
     try {
@@ -221,7 +221,7 @@ module.exports = function (t) {
     const n = aiMark();
     const d = g.api('ai.draft', { docType: 'diary', facilityId: f1, classId: usagi, date: today(), input: 'さくら保育園のさくら組のさくらちゃんが、ねらいちゃんと遊んだ。' });
     const sent = sentSince(n);
-    assert(/さくら保育園のさくら組の\[子ども\d+\]ちゃんが、\[子ども\d+\]ちゃんと遊んだ/.test(sent), sent.slice(-400));
+    assert(/さくら保育園のさくら組の\[子ども\d+[a-z]*\]ちゃんが、\[子ども\d+[a-z]*\]ちゃんと遊んだ/.test(sent), sent.slice(-400));
     assert(sent.indexOf('さくらちゃん') < 0 && sent.indexOf('ねらいちゃん') < 0);
     // 決まった文・項目の名前・書き方はそのまま
     const dt = C.DOC_TYPES.diary;
@@ -271,8 +271,8 @@ module.exports = function (t) {
     noNames(sent, ['山田', 'はな', '鈴木', 'そうた', '一郎', '美香', 'ふみか'], '独自の書式の下書き');
     // 決まった言葉（項目の名前のうちアプリが決めたもの・形式の言葉）は置き換えない
     assert(sent.indexOf('- key: "date" ／ 名前: 日付 ／ 形式: 日付 YYYY-MM-DD') >= 0, '決まった言葉が置き換わった');
-    assert(/key: "tanto"[^\n]*形式: 次のどれか1つ（\[職員\d+\]、\[職員\d+\]）/.test(sent), '選択肢が記号になっていない：' + (sent.match(/key: "tanto".*/) || [''])[0]);
-    assert(/行は「\[子ども\d+\]・\[子ども\d+\]」の順で 2行/.test(sent), '表の行が記号になっていない');
+    assert(/key: "tanto"[^\n]*形式: 次のどれか1つ（\[職員\d+[a-z]*\]、\[職員\d+[a-z]*\]）/.test(sent), '選択肢が記号になっていない：' + (sent.match(/key: "tanto".*/) || [''])[0]);
+    assert(/行は「\[子ども\d+[a-z]*\]・\[子ども\d+[a-z]*\]」の順で 2行/.test(sent), '表の行が記号になっていない');
     // 偽物のAIは記号のまま答える（選択肢は1つめ・表は行の見出し）→ 元の名前に戻して、選択肢・行に合わせる
     assert.strictEqual(d.fields.tanto, '先生 一郎', '選ぶ項目が元に戻らない：' + d.fields.tanto);
     assert.deepStrictEqual(d.fields.kids.map(r => r.row), ['山田 はな', '鈴木 そうた']);
@@ -280,7 +280,7 @@ module.exports = function (t) {
     assert.deepStrictEqual(JSON.parse(JSON.stringify(d.rawTyped)), {}, '戻した答えが選択肢に合わない');
     // 行の見出しが記号で、空白のちがう名前で戻っても（「鈴木そうた」）その行に入る
     g.state.fake.draft = (prompt, base) => {
-      const toks = (/行は「(\[子ども\d+\])・(\[子ども\d+\])」/.exec(prompt) || []).slice(1);
+      const toks = (/行は「(\[子ども\d+[a-z]*\])・(\[子ども\d+[a-z]*\])」/.exec(prompt) || []).slice(1);
       return Object.assign({}, base, { fields: Object.assign({}, base.fields, { kids: [{ row: toks[1], c1: 'B' }, { row: toks[0], c1: 'A' }] }) });
     };
     try {
@@ -703,7 +703,7 @@ module.exports = function (t) {
     assert.deepStrictEqual(JSON.parse(JSON.stringify(log.refs)), { records: [R.R1, R.R5, 'R-ない'], materials: [], texts: 1, dropped: 3 });
     assert.strictEqual(log.sentHash, sha(Buffer.from(log.sent, 'utf8')));
     assert.strictEqual(log.sentChars, log.sent.length);
-    assert(/\[子ども\d+\]ちゃんが笑った/.test(log.sent) && log.sent.indexOf('山田') < 0, '置き換えたあとの文が残っていない');
+    assert(/\[子ども\d+[a-z]*\]ちゃんが笑った/.test(log.sent) && log.sent.indexOf('山田') < 0, '置き換えたあとの文が残っていない');
     assert(/山田はな/.test(log.input), 'input は使う人が書いたままの文（指名された人が確かめる）');
     assert.strictEqual(log.facilityIds, f1);
     assert(sentSince(n).indexOf('劇あそび') >= 0, '見られる記録（R1）は参考に入る');
@@ -711,7 +711,7 @@ module.exports = function (t) {
     g.state.fake.faults.push({ provider: 'openai', status: 400, body: { error: { message: 'Invalid prompt: flagged', type: 'invalid_request_error', code: 'invalid_prompt' } } });
     throwsCode(() => g.api('ai.refine', { text: '山田はなちゃん', action: 'polish', facilityId: f1 }), 'AI_SAFETY');
     const failed = lastAi();
-    assert(failed.ok === false && failed.consent === 'masked-text' && /\[子ども\d+\]/.test(failed.sent), JSON.stringify(failed).slice(0, 300));
+    assert(failed.ok === false && failed.consent === 'masked-text' && /\[子ども\d+[a-z]*\]/.test(failed.sent), JSON.stringify(failed).slice(0, 300));
     // 送る前の失敗（キーがない）：送ったものは残さない
     const keys = [g.state.props.OPENAI_API_KEY, g.state.props.GEMINI_API_KEY];
     delete g.state.props.OPENAI_API_KEY; delete g.state.props.GEMINI_API_KEY;
@@ -779,6 +779,36 @@ module.exports = function (t) {
     assert(old.sentKnown === false && Array.isArray(old.files) && old.files.length === 0);
   });
 
+  test('利用記録の確認：いくつもの園にまたがる AI の利用（「本部」の行）は、その園がすべて確認できる園なら見られる（分析は f1・f2 の人に見え、3つの園の資料の要約は見えない）', () => {
+    fresh();
+    const K = 'kansa@example-hoiku.jp';
+    as('admin');
+    g.api('master.user', { item: { email: K, name: '監査 りつ', role: 'hq', facilityId: '', scope: f1 + ',' + f2, auditor: true, auditScope: f1 + ',' + f2 } });
+    as('staff');
+    g.api('records.save', { docType: 'incident', facilityId: f1, classId: usagi, content: { occurredAt: today() + 'T09:00', place: '園庭', category: 'その他', level: 'ヒヤリハット（けがなし）', child: 'うさぎ組', situation: 'a', response: 'a', cause: 'b', prevention: 'c', parentContact: 'd' } });
+    as('staff2');
+    g.api('records.save', { docType: 'incident', facilityId: f2, classId: momo, content: { occurredAt: today() + 'T09:00', place: '園庭', category: 'その他', level: 'ヒヤリハット（けがなし）', child: 'もも組', situation: 'a', response: 'a', cause: 'b', prevention: 'c', parentContact: 'd' } });
+    as('hq');
+    g.api('dash.analyze', { from: '2000-01-01', to: today() });
+    g.api('materials.save', { item: { facilityId: 'ALL', category: 'その他', title: '法人の安全マニュアル', text: '山田はなちゃんの事例をもとにした手順。' }, aiSummary: true });
+    const rows = aiRows().filter(r => r.facilityId === '本部');
+    const an = rows.find(r => r.feature === 'ヒヤリハットの傾向分析'), mt = rows.find(r => r.feature === '資料の要約');
+    assert(an && mt, '準備：本部の行がない ' + JSON.stringify(rows.map(r => [r.feature, r.facilityIds])));
+    assert.deepStrictEqual(String(an.facilityIds).split(',').sort(), [f1, f2].sort());
+    as(K);
+    const list = g.api('audit.search', { kind: 'ai', from: '2020-01-01', to: '2099-12-31' });
+    const feats = list.items.map(i => i.feature);
+    assert(feats.indexOf('ヒヤリハットの傾向分析') >= 0, 'f1・f2 の分析が見えない：' + feats.join('/'));
+    assert(feats.indexOf('資料の要約') < 0, '確認できない園（f3）を含む本部の行が見えた');
+    const it = list.items.find(i => i.feature === 'ヒヤリハットの傾向分析');
+    assert.strictEqual(g.api('audit.detail', { kind: 'ai', id: it.id, part: it.part }).feature, 'ヒヤリハットの傾向分析');
+    throwsCode(() => g.api('audit.detail', { kind: 'ai', id: mt.id, part: X().U.month() }), 'FORBIDDEN');
+    // すべてを確認できる人は両方
+    as('hq');
+    const all = g.api('audit.search', { kind: 'ai', from: '2020-01-01', to: '2099-12-31' }).items.map(i => i.feature);
+    assert(all.indexOf('ヒヤリハットの傾向分析') >= 0 && all.indexOf('資料の要約') >= 0);
+  });
+
   test('利用記録の大きさ：sent には使う人の文・項目の名前などを残し、長いアプリの決まった指示は〔アプリの決まった指示 N字・指紋〕の印だけにする（指紋で、送った決まった文とくらべられる）', () => {
     fresh();
     as('staff');
@@ -790,7 +820,7 @@ module.exports = function (t) {
     assert(log.sent.length < full.length / 2, '利用記録の sent が小さくならない: ' + log.sent.length + ' / ' + full.length);
     assert.strictEqual(log.sentChars, log.sent.length);
     assert.strictEqual(log.sentHash, sha(Buffer.from(log.sent, 'utf8')));
-    assert(/\[子ども\d+\]ちゃんが笑った/.test(log.sent) && log.sent.indexOf('山田') < 0, '置き換えたあとの使う人の文が残っていない');
+    assert(/\[子ども\d+[a-z]*\]ちゃんが笑った/.test(log.sent) && log.sent.indexOf('山田') < 0, '置き換えたあとの使う人の文が残っていない');
     assert(/# 保育者が話した・書いた内容/.test(log.sent), '短い決まった文（見出し）は読めるように残す');
     const marks = Array.from(log.sent.matchAll(/〔アプリの決まった指示 (\d+)字・指紋 ([0-9a-f]{12})〕/g));
     assert(marks.length >= 1, '長い決まった指示が印になっていない: ' + log.sent.slice(0, 200));
@@ -1069,6 +1099,134 @@ module.exports = function (t) {
     ['山田', 'はな', 'ハナ', 'ヤマダ', '美香', '花子'].forEach(w => assert(sent.indexOf(w) < 0, w + ' が送る文に残った: ' + sent));
     assert(sent.indexOf('さくら保育園') >= 0 && sent.indexOf('さくら組') >= 0, '園・クラスの名前まで置き換えた: ' + sent);
     assert.strictEqual(M.restore(sent, m), text, '戻した文が書いた文とちがう');
+  });
+
+  /* ---------- 見直し1・G2：1文字の名前・空白のない名前・「・」の名前、書き方ごとの記号、共有アカウント ---------- */
+
+  /** 1文字の名字・名前、空白のない名前、「・」で区切った名前の子と職員（よくある名前） */
+  function addShortNames() {
+    const C = X();
+    C.Db.reset();
+    const add = (id, name, kana, nickname) => C.Db.insert('children', { id, facilityId: f1, classId: usagi, name, kana, nickname: nickname || '', active: true, deleted: false });
+    add('K-ren', '佐藤 蓮', 'さとう れん');
+    add('K-aoi', '小池 葵', 'こいけ あおい');
+    add('K-hayashi', '林 ひなた', 'はやし ひなた');
+    add('K-nospace', '田村ゆうと', 'たむらゆうと');
+    add('K-emma', 'スミス・エマ', 'すみす・えま');
+    add('K-tsuki', '星野 月', 'ほしの つき');
+    add('K-rin', '大野 りんか', 'おおの りんか', '凛');
+    C.Db.insert('users', { email: 'mori@example-hoiku.jp', name: '森 ゆかり', facilityId: f1, role: '保育者', status: '利用中', deleted: false });
+    C.Db.reset();
+  }
+  const SHORT_TEXT = '蓮くんと葵ちゃんが砂場で遊んだ。林くんは泣いていた。ゆうとくんも一緒。森先生が見守った。エマちゃんも来た。凛ちゃんは月ちゃんと手をつないだ。';
+  const SHORT_SENT = ['蓮くん', '葵ちゃん', '林くん', 'ゆうとくん', '森先生', 'エマちゃん', '凛ちゃん', '月ちゃん'];
+
+  test('名前が外に出ない（1文字・空白なし・「・」）：「蓮くん」「葵ちゃん」「林くん」「森先生」、空白のない「田村ゆうと」の「ゆうとくん」、「スミス・エマ」の「エマちゃん」、呼び名「凛」も、下書き・整える・相談・資料で送らず、答えでは元に戻る', () => {
+    fresh();
+    addShortNames();
+    as('staff');
+    let n = aiMark();
+    const r = g.api('ai.refine', { text: SHORT_TEXT, action: 'polish', facilityId: f1 });
+    noNames(sentSince(n), SHORT_SENT, '整える');
+    assert(r.text.indexOf(SHORT_TEXT.replace(/。/g, '。\n').trim()) >= 0 || r.text.replace(/\n/g, '').indexOf(SHORT_TEXT) >= 0, '戻した文が書いた文とちがう：' + r.text);
+    n = aiMark();
+    const d = g.api('ai.draft', { docType: 'diary', facilityId: f1, classId: usagi, date: today(), input: SHORT_TEXT });
+    noNames(sentSince(n), SHORT_SENT, '下書き');
+    const all = JSON.stringify(d.fields);
+    ['蓮くん', '葵ちゃん', '林くん', 'ゆうとくん', '森先生', 'エマちゃん'].forEach(nm => assert(all.indexOf(nm) >= 0, '下書きの答えで「' + nm + '」が戻っていない：' + all.slice(0, 300)));
+    n = aiMark();
+    g.api('consult.send', { text: SHORT_TEXT });
+    noNames(sentSince(n), SHORT_SENT, '相談');
+    n = aiMark();
+    g.api('materials.save', { item: { facilityId: f1, title: '砂場', text: SHORT_TEXT }, aiSummary: true });
+    noNames(sentSince(n), SHORT_SENT, '資料の要約');
+    // 呼び名・役職がつかない1文字（「蓮根」「森林」）、はっきりしない呼び名（「お月様」）は、ふつうの言葉として送る
+    n = aiMark();
+    g.api('ai.refine', { text: '給食に蓮根が出た。森林公園へ散歩。お月様がきれい。', action: 'polish', facilityId: f1 });
+    const sent = sentSince(n);
+    ['蓮根', '森林', 'お月様'].forEach(w => assert(sent.indexOf(w) >= 0, '名前でない言葉「' + w + '」まで置き換えた：' + sent.slice(-200)));
+  });
+
+  test('名前を名字と名前に分ける：空白・全角の空白・「・」で分け、空白がなくても漢字のあとのかな（「田村ゆうと」）で分ける。漢字だけで空白のない名前は分けられない（名簿の画面で知らせる）', () => {
+    fresh();
+    const C = X();
+    C.Db.reset();
+    C.Db.insert('children', { id: 'K-x1', facilityId: f1, classId: usagi, name: '山本　さき', kana: '', nickname: '', active: true, deleted: false });
+    C.Db.insert('children', { id: 'K-x2', facilityId: f1, classId: usagi, name: '田村悠斗', kana: 'たむら ゆうと', nickname: '', active: true, deleted: false });
+    C.Db.reset();
+    const M = C.Mask;
+    const m = M.build([f1]);
+    const text = '山本 さきちゃん、さきちゃん、山本　さき、ゆうとくん、たむら ゆうと、田村悠斗。';
+    const sent = M.apply(text, m);
+    ['山本', 'さき', 'ゆうと', 'たむら', '田村悠斗'].forEach(w => assert(sent.indexOf(w) < 0, w + ' が送る文に残った: ' + sent));
+    assert.strictEqual(M.restore(sent, m), text, '戻した文が書いた文とちがう');
+    assert.strictEqual(M.unsplit('田村悠斗'), true, '漢字だけで空白のない名前は分けられない');
+    ['田村ゆうと', '山田 はな', 'スミス・エマ', 'はな'].forEach(nm => assert.strictEqual(M.unsplit(nm), false, nm));
+    // 名簿の画面・まとめて登録の表に、空白のない名前の知らせがある
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_manage.html'), 'utf8');
+    assert(/姓と名の間に空白がない名前/.test(src), '園児の画面に空白のない名前の知らせがない');
+  });
+
+  test('名前の書き方ごとに記号を分ける：名前だけ・フルネーム・呼び名は、それぞれ書いたとおりに戻る（「はなちゃん」が「山田 はなちゃん」に、「山田 はな」が「はな」にならない）。同じ子だということは決まった指示に書く', () => {
+    fresh();
+    as('staff');
+    let n = aiMark();
+    let r = g.api('ai.refine', { text: 'はなちゃんが転んだ。対象児：山田 はな（2歳）。', action: 'polish', facilityId: f1 });
+    assert(/はなちゃんが転んだ。/.test(r.text) && /対象児：山田 はな（2歳）/.test(r.text), '書いたとおりに戻らない：' + r.text);
+    const sent = sentSince(n);
+    const toks = Array.from(new Set(sent.match(/\[子ども\d+[a-z]*\]/g) || []));
+    assert(toks.length >= 2, '書き方ごとに記号が分かれていない：' + toks.join(','));
+    assert(/# 名前の記号について\n- \[子ども\d+[a-z]*\]・\[子ども\d+[a-z]*\]：同じ子の名前の、書き方のちがい/.test(sent), '同じ子だということを伝えていない：' + sent.slice(-400));
+    assert(sent.indexOf('記号は、入力に書かれたとおりの記号のまま使ってください') >= 0);
+    // 利用記録にも、送ったとおりに残る
+    assert(lastAi().sent.indexOf('# 名前の記号について') >= 0, '利用記録に記号の読み方が残っていない');
+    r = g.api('ai.refine', { text: 'そうくんと、鈴木そうたくんが遊んだ。ハナちゃんも。', action: 'polish', facilityId: f1 });
+    assert(/そうくんと、鈴木そうたくんが遊んだ。/.test(r.text) && /ハナちゃんも/.test(r.text), r.text);
+    // 1つの書き方だけなら、記号の読み方は書かない（いつもの指示を長くしない）
+    n = aiMark();
+    g.api('ai.refine', { text: 'はなちゃんが笑った。', action: 'polish', facilityId: f1 });
+    assert(sentSince(n).indexOf('# 名前の記号について') < 0, '1つの書き方だけなのに記号の読み方を書いた');
+    // 全員に配るおたより：参考の日誌にフルネームがあっても、「はなちゃん」と書いたところは「はなちゃん」のまま
+    const rec = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-11-20', individual: [{ child: '山田 はな', note: '午睡前に少し泣いた' }] }) });
+    const nl = g.api('ai.draft', { docType: 'newsletter', facilityId: f1, classId: usagi, date: today(), input: 'はなちゃんが発表会で初めて歌を歌いました。', refs: [{ kind: 'record', ids: [rec.id] }] });
+    const allNl = JSON.stringify(nl.fields);
+    assert(allNl.indexOf('はなちゃんが発表会') >= 0 && allNl.indexOf('山田 はなちゃん') < 0 && allNl.indexOf('山田はなちゃん') < 0, 'おたよりにフルネームが出た：' + allNl.slice(0, 300));
+  });
+
+  test('AIが形を変えた記号（［子ども１］・【子ども1】・[子ども 1]）も戻し、戻せない記号が残ったら tokensLeft（画面で「記号のまま残ったところがあります」）', () => {
+    fresh();
+    const M = X().Mask;
+    const m = M.build([f1]);
+    const sent = M.apply('山田はなちゃん', m);
+    const tok = /\[子ども(\d+[a-z]*)\]/.exec(sent)[1];
+    const wide = tok.replace(/[0-9a-z]/g, c => String.fromCharCode(c.charCodeAt(0) + 0xFEE0));
+    ['［子ども' + wide + '］', '【子ども' + tok + '】', '[子ども ' + tok + ']', '[ 子ども' + tok + ' ]', '[子ども' + tok.toUpperCase() + ']'].forEach(t =>
+      assert.strictEqual(M.restore(t + 'ちゃん', m), '山田はなちゃん', t + ' が戻らない'));
+    assert.strictEqual(M.leftover('山田はなちゃん'), false);
+    assert.strictEqual(M.leftover('[子ども99]ちゃん'), true);
+    assert.strictEqual(M.leftover('［子ども９９］ちゃん'), true);
+    as('staff');
+    g.state.fake.draft = (prompt, base) => Object.assign({}, base, { fields: Object.assign({}, base.fields, { children: '[子ども99]ちゃんが笑った。' }) });
+    try {
+      const d = g.api('ai.draft', { docType: 'diary', facilityId: f1, classId: usagi, date: today(), input: '山田はなちゃんが笑った。' });
+      assert.strictEqual(d.tokensLeft, true, '記号が残ったのに知らせない');
+    } finally { delete g.state.fake.draft; }
+    const ok = g.api('ai.draft', { docType: 'diary', facilityId: f1, classId: usagi, date: today(), input: '山田はなちゃんが笑った。' });
+    assert.strictEqual(ok.tokensLeft, false);
+    assert.strictEqual(g.api('ai.refine', { text: '山田はなちゃん', action: 'polish', facilityId: f1 }).tokensLeft, false);
+    const core = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_core.html'), 'utf8');
+    assert(/res\.data\.tokensLeft\) TokensLeft\.warn\(\)/.test(core) && /記号のまま残ったところがあります/.test(core), '画面で知らせていない');
+  });
+
+  test('共有アカウント（「うさぎ組 iPad」）は人ではない：「うさぎ組さん」を職員の記号にせず、クラスの名前のまま送る', () => {
+    fresh();
+    as('staff');
+    const n = aiMark();
+    const r = g.api('ai.refine', { text: 'うさぎ組さんは園庭でかけっこ。うさぎ組のみんなで歌った。', action: 'polish', facilityId: f1 });
+    const sent = sentSince(n);
+    assert(sent.indexOf('うさぎ組さんは園庭でかけっこ') >= 0, 'クラスの名前が職員の記号になった：' + sent.slice(-200));
+    assert(!/\[職員\d+[a-z]*\]/.test(sent.slice(sent.lastIndexOf('---'))), '職員の記号がある');
+    assert(/うさぎ組さんは園庭でかけっこ/.test(r.text));
   });
 
   test('名前の置き換えの速さ：子ども5000人（4園の本部）でも、3万字の文を数秒以内で置き換える（1つの大きな正規表現にしない）', () => {
