@@ -695,7 +695,7 @@ const Materials = {
         if (!again) return; // ×で閉じたら、まだ保存しない（書いた内容は画面に残っている）
         useAi = again === 'ai';
       }
-      if (useAi) payload.summary = '';
+      // 「AIで要約して保存」でも、書いてある要約は送る（AIで要約できなかったとき、サーバーがそれを残す。できたら AI の要約になる）
       try {
         const res = await run('materials.save', useAi ? { item: payload, aiSummary: true } : { item: payload },
           useAi ? (MaskOff.on() ? 'AIで要約しています…' : 'AIで要約しています（名前は記号に置き換えて送ります）…') : '保存しています…');

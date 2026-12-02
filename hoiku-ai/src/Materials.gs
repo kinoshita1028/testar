@@ -4,7 +4,7 @@
  * v6 で Master.gs から移しました。spec 1.3（I2）：
  *  ・「保存する」は AI を呼ばない。要約は、書いた要約か、本文のはじめ（120字）
  *  ・「AIで要約して保存」（aiSummary:true のときだけ）は、本文の名前を記号に置き換えてから AI の会社に送る。
- *    要約できなくても資料は保存し、summaryNote で知らせる
+ *    要約できなくても資料は保存し、summaryNote で知らせる。書いてあった要約（手で書いた・前の AI の要約）は消さない（なければ本文のはじめ）
  *  ・前の版の画面（aiSummary を送らない）からの保存は、AI を呼ばない
  *  ・summaryBy（要約の作り方）：ai＝AIで要約 / user＝手で書いた / text＝本文のはじめ
  */
@@ -43,9 +43,12 @@ var Materials = (function () {
     return ctx.facilities.indexOf(m.facilityId) >= 0 && (m.createdBy === ctx.email || ctx.can.editOthers);
   }
 
-  var SUMMARY_NOTE_FAIL = 'AIの要約ができなかったため、本文のはじめを要約にしました。';
-  var SUMMARY_NOTE_OFF = 'AIで要約することは、法人の設定で止められています。本文のはじめを要約にしました。';
-  var SUMMARY_NOTE_NOKEY = 'AIの設定がまだ終わっていないため、本文のはじめを要約にしました。';
+  /** AIで要約できなかったときの知らせ。[本文のはじめにしたとき, 書いてあった要約を残したとき] */
+  var SUMMARY_NOTES = {
+    fail: ['AIの要約ができなかったため、本文のはじめを要約にしました。', 'AIの要約ができなかったため、要約は書いてあったものを残しました。'],
+    off: ['AIで要約することは、法人の設定で止められています。本文のはじめを要約にしました。', 'AIで要約することは、法人の設定で止められています。要約は書いてあったものを残しました。'],
+    nokey: ['AIの設定がまだ終わっていないため、本文のはじめを要約にしました。', 'AIの設定がまだ終わっていないため、要約は書いてあったものを残しました。']
+  };
 
   /** 本文をAIで要約する（名前は記号に置き換えて送る）。できなければ null */
   function aiSummary(text, title, facilityId, ctx) {
@@ -84,13 +87,22 @@ var Materials = (function () {
     var summaryBy = summary ? (before0 && summary === U.str(before0.summary).trim() && before0.summaryBy ? before0.summaryBy : 'user') : 'text';
     var note = '';
     if (p.aiSummary === true) {
-      if (!Settings.bool('aiSummary')) note = SUMMARY_NOTE_OFF;
-      else if (!Ai.hasKey()) note = SUMMARY_NOTE_NOKEY;
-      else {
+      var why = !Settings.bool('aiSummary') ? 'off' : (!Ai.hasKey() ? 'nokey' : '');
+      if (!why) {
         var made = aiSummary(m.text, U.str(m.title).trim(), facilityId, ctx);
-        if (made) { summary = made; summaryBy = 'ai'; } else note = SUMMARY_NOTE_FAIL;
+        if (made) { summary = made; summaryBy = 'ai'; } else why = 'fail';
       }
-      if (note) { summary = ''; summaryBy = 'text'; }
+      if (why) {
+        // 要約できなかった：送られてきた要約（手で書いた・いまの AI の要約）は残す。空なら、前に保存した要約（本文のはじめから作ったものは除く）。
+        // どちらもなければ本文のはじめ（下の item で作る）
+        if (!summary && before0) {
+          var prev = U.str(before0.summary).trim();
+          var bodyStart = before0.summaryBy === 'text' || (!before0.summaryBy && prev === U.truncate(before0.text, 120).trim());
+          if (prev && !bodyStart) { summary = prev; summaryBy = before0.summaryBy || 'user'; }
+        }
+        if (!summary) summaryBy = 'text';
+        note = SUMMARY_NOTES[why][summary ? 1 : 0];
+      }
     }
     var item = {
       facilityId: facilityId, category: CATEGORIES.indexOf(m.category) >= 0 ? m.category : 'その他', title: U.str(m.title).trim(),

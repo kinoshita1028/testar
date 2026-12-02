@@ -9,10 +9,14 @@
  *  2 写真・PDF の読み方（phone_extract_choice）：「文字だけ読む」はAIに送らない。写真は送る前に作り直され、EXIF（撮影場所）が消える。
  *    うまく読めないときの案内から「AIで読む」を選んだときだけ consent:true で送る。前回えらんだ読み方の印。Img.normalize（JPEG・2000px まで）。HEIC
  *  3 録音（偽物のマイク）：この端末ではじめてのときだけお知らせ。画面を消さない（wakeLock）。「あと1分」。画面が消えたら、そこまでを文字にする。20MB まで
- *  4 この画面で話す（Android）：前の文をくり返す結果を2回入れない。10秒に3回より多く止まったら、入力欄の下に次の手
+ *  4 この画面で話す（Android）：前の文をくり返す結果を2回入れない。10秒に3回より多く止まったら、入力欄の下に次の手。
+ *    iPhone の service-not-allowed（「Siriと音声入力」がオフ）は「許可しない」ではなく Siri の案内
  *  5 資料（phone_material_save_choice）：「保存する」はAIを呼ばない。「AIで要約して保存」だけが呼ぶ。本文を変えたら要約を直すか聞く
- *  6 相談の資料：読み方を選ぶ  7 形のある項目：「AIの読み取り：10時半ごろ」と要確認の印  8 名簿：毎回確かめる（やめたら送らない）
- *  9 設定「AIに送るもの」→ 名前の置き換えをオフ → AIのボタンに「名前の置き換え：オフ」（phone_mask_off_label）、利用ルールのはじめの文。利用記録の「AIに送ったもの」
+ *  6 相談の資料：読み方を選ぶ  7 形のある項目：「AIの読み取り：10時半ごろ」と要確認の印。もとの日時は空にし（必須の確かめで止まる）、
+ *    「12/2 10:30 にする」「もとの値（…）にもどす」を押して決める  8 名簿：毎回確かめる（やめたら送らない）
+ *  9 設定「AIに送るもの」（390px でも丸と文が同じ行）→ 名前の置き換えをオフ → AIのボタンに「名前の置き換え：オフ」（phone_mask_off_label）、利用ルールのはじめの文。
+ *    利用記録の「AIに送ったもの」（「名前の置き換えのあと」は置き換えた記録だけ）
+ *  2 の続き：大きい写真（作り直す前 15MB より大きい）は作り直してから大きさを見る。PDF は選んだ大きさで見る
  */
 'use strict';
 const path = require('path');
@@ -181,6 +185,22 @@ module.exports = async function (t) {
     if (st.aiCalls !== ai0 + 1 || !(last.files || []).some(f => f.mime === 'image/jpeg')) err('「AIで読む」で写真がAIの会社に1回だけ送られていない: ' + JSON.stringify(last.files));
     if (!(await page.locator('#mk-refs .ref-chip:has-text("AIで読んだ")').count())) err('AIで読んだ資料の印がない');
     await server.set({ driveOcrText: null });
+    // 大きい写真：作り直す前は 15MB より大きくても、作り直すと小さくなるので受けつける（読み方のシートが出る）
+    await closeModals(page);
+    await hideToast(page);
+    const bigJpg = Buffer.concat([media.bytes('photo.jpg'), Buffer.alloc(16 * 1024 * 1024, 0)]);
+    await pick('big-photo.jpg', bigJpg, 'image/jpeg');
+    await page.waitForSelector('.modal [data-read="drive"]', { timeout: 15000 }).catch(() => null);
+    if (!(await page.locator('.modal [data-read="drive"]').count())) err('16MB の写真を「大きすぎます」で断った（作り直すと小さくなる）: ' + (await toastText(page)));
+    await closeModals(page);
+    await hideToast(page);
+    // PDF は選んだファイルの大きさで見る（15MB まで）
+    const bigPdf = Buffer.concat([media.bytes('long.pdf'), Buffer.alloc(16 * 1024 * 1024, 32)]);
+    await pick('big.pdf', bigPdf, 'application/pdf');
+    await page.waitForTimeout(600);
+    const pt = await toastText(page);
+    if (!/大きすぎます（15MBまで）/.test(pt) || (await page.locator('.modal [data-read]').count())) err('16MB の PDF を断っていない: ' + pt);
+    await hideToast(page);
     await ctx.close();
   }
 
@@ -318,6 +338,36 @@ module.exports = async function (t) {
     await ctx.close();
   }
 
+  /* ---------- 4b. この画面で話す（iPhone）：service-not-allowed は「Siriと音声入力」の案内（「許可しない」ではない） ---------- */
+  {
+    const { ctx, page } = await t.open('staff', phone);
+    await page.addInitScript(() => {
+      class FakeSR {
+        start() { setTimeout(() => { if (this.onerror) this.onerror({ error: 'service-not-allowed' }); }, 10); }
+        stop() { /* なにもしない */ }
+        abort() { /* なにもしない */ }
+      }
+      window.SpeechRecognition = FakeSR;
+      window.webkitSpeechRecognition = FakeSR;
+    });
+    await page.reload();
+    await page.waitForSelector('#view .tile, #view .card');
+    const calls = watchApi(page);
+    await t.nav(page, '/make/diary');
+    await page.click('#mk-mic');
+    await page.waitForSelector('.modal [data-v="A"]');
+    await page.click('.modal [data-v="A"]');
+    await page.waitForSelector('.voice-coach', { timeout: 5000 });
+    const coach = await page.locator('.voice-coach').innerText();
+    if (!/iPhoneの『Siriと音声入力』がオフかもしれません/.test(coach) || /許可しない/.test(coach)) err('service-not-allowed で Siri の案内が出ない: ' + coach.slice(0, 120));
+    await page.locator('.voice-coach').scrollIntoViewIfNeeded();
+    await vshot(page, 'phone_voice_siri_off', [390, 360]);
+    await page.waitForTimeout(300);
+    const mf = calls.filter(c => c.action === 'ai.micFail');
+    if (mf.length !== 1 || mf[0].payload.error !== 'service-not-allowed' || mf[0].payload.kind !== 'live') err('service-not-allowed が操作ログに残らない: ' + JSON.stringify(mf.map(x => x.payload.error)));
+    await ctx.close();
+  }
+
   /* ---------- 5. 資料：「保存する」と「AIで要約して保存」 ---------- */
   {
     const { ctx, page } = await t.open('staff', phone);
@@ -403,11 +453,22 @@ module.exports = async function (t) {
     if (!/発生日時：AIの答え『10時半ごろ』を日時にできませんでした（要確認）/.test(head)) err('確かめることに日時にできなかったことが出ない');
     await box.scrollIntoViewIfNeeded();
     await vshot(page, 'phone_typed_datetime_hint', [390, 360]);
-    // 新しい報告は、欄に今の日時が入っている → 確かめて「いまの値のままでよい」で印を消せる（入れ直しても消える）
-    if (!(await box.locator('[data-typed-ok]').count())) err('もとから値がある欄に「いまの値のままでよい」がない');
-    await box.locator('[data-typed-ok]').click();
-    if (await page.locator('.fbox.typed-miss').count()) err('「いまの値のままでよい」で要確認の印が消えない');
-    if (!(await page.inputValue('#mk-fields [data-key="occurredAt"]'))) err('「いまの値のままでよい」で値が消えた');
+    // 新しい報告に入っていた今の日時は残さない（値は空。必須の確かめで止まる。spec 5.2）。押して決める：
+    // 「12/2 10:30 にする」（ごろを外した値）と「もとの値（…）にもどす」。「いまの値のままでよい」は出さない
+    const v0 = await page.inputValue('#mk-fields [data-key="occurredAt"]');
+    if (v0) err('形にできなかった日時のとき、もとの日時が欄に残っている: ' + v0);
+    const miss = await page.evaluate(() => Editor.missing());
+    if (miss.indexOf('発生日時') < 0) err('発生日時が空なのに、足りない項目に入っていない: ' + miss.join('・'));
+    if (await box.locator('[data-typed-ok]').count()) err('空の欄に「のままでよい」が出た');
+    const btns = await box.locator('[data-typed-use]').allInnerTexts();
+    const today = await page.evaluate(() => todayIso());
+    const md = Number(today.slice(5, 7)) + '/' + Number(today.slice(8, 10));
+    if (!btns.some(x => x.indexOf(md + ' 10:30 にする') >= 0)) err('「' + md + ' 10:30 にする」がない: ' + btns.join(' / '));
+    if (!btns.some(x => /^もとの値（\d+\/\d+ \d{2}:\d{2}）にもどす$/.test(x.trim()))) err('「もとの値（…）にもどす」がない: ' + btns.join(' / '));
+    await box.locator('[data-typed-use]').first().click();
+    if (await page.locator('.fbox.typed-miss').count()) err('「' + md + ' 10:30 にする」で要確認の印が消えない');
+    const v1 = await page.inputValue('#mk-fields [data-key="occurredAt"]');
+    if (v1 !== today + 'T10:30') err('「' + md + ' 10:30 にする」で日時が入らない: ' + v1);
     await server.set({ fake: { draft: null } });
     await ctx.close();
   }
@@ -443,6 +504,27 @@ module.exports = async function (t) {
     await ctx.close();
   }
 
+  /* ---------- 9. 設定「AIに送るもの」（スマホ）：写真・PDFの読み取りの丸と文が同じ行に並ぶ（丸だけが上の行にはならない） ---------- */
+  {
+    const { ctx, page } = await t.open('admin', phone);
+    await t.nav(page, '/settings');
+    await page.waitForSelector('#st-aisend');
+    const radios = async () => page.$$eval('#st-aisend .radio', ls => ls.map(l => {
+      const a = l.querySelector('input').getBoundingClientRect(), b = l.querySelector('span').getBoundingClientRect();
+      return { inTop: Math.round(a.top), spTop: Math.round(b.top), inRight: Math.round(a.right), spLeft: Math.round(b.left), w: Math.round(a.width) };
+    }));
+    const bad = (rr) => rr.length !== 2 || rr.some(x => Math.abs(x.inTop - x.spTop) > 8 || x.inRight > x.spLeft || x.w > 30);
+    let rr = await radios();
+    if (bad(rr)) err('390px：写真・PDFの読み取りの丸と文が同じ行にない: ' + JSON.stringify(rr));
+    await page.locator('#st-aisend fieldset').scrollIntoViewIfNeeded();
+    await vshot(page, 'phone_settings_ai_send', [390, 360]);
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.waitForTimeout(200);
+    rr = await radios();
+    if (bad(rr)) err('360px：写真・PDFの読み取りの丸と文が同じ行にない: ' + JSON.stringify(rr));
+    await ctx.close();
+  }
+
   /* ---------- 9. 設定「AIに送るもの」→ 名前の置き換えをオフ → AIのボタンの印・利用ルール。利用記録の「AIに送ったもの」 ---------- */
   {
     const { ctx, page } = await t.open('admin', pc);
@@ -459,6 +541,7 @@ module.exports = async function (t) {
     if (!/^※いまは、名前の置き換えをしない設定です/.test(pv)) err('利用ルールの見本のはじめに「いまは、名前の置き換えをしない設定です」がない: ' + pv.slice(0, 60));
     await page.locator('#st-aisend').screenshot({ path: path.join(t.OUT, 'ai-send_pc_settings_ai_send.png') });
     await t.noOverflow(page, 'pc_settings_ai_send', [390, 360]);
+
     await page.click('#st-aisend-save');
     await page.waitForSelector('.modal:has-text("名前の置き換えをオフにしますか？")');
     await page.click('.modal [data-off="1"]');
@@ -474,6 +557,12 @@ module.exports = async function (t) {
     if (!/AIに送ったもの/.test(d) || !/名前の置き換え：/.test(d)) err('利用記録の詳細に「AIに送ったもの」がない: ' + d.slice(0, 200));
     await page.locator('.modal h3:has-text("AIに送ったもの")').scrollIntoViewIfNeeded();
     await vshot(page, 'pc_audit_sent', []);
+    // 「（名前の置き換えのあと）」は、名前を置き換えて送った記録だけ（名簿・接続テスト・置き換えオフは出さない）
+    const heads = await page.evaluate(() => {
+      const h = (d) => { const x = document.createElement('div'); x.innerHTML = auditSentHtml(d); const e = x.querySelector('h4'); return e ? e.textContent : ''; };
+      return { on: h({ sentKnown: true, maskOn: true, sent: 'x' }), off: h({ sentKnown: true, maskOn: false, sent: '山田 はな', consentLabel: '名簿' }) };
+    });
+    if (heads.on !== 'AIに送った内容（名前の置き換えのあと）' || heads.off !== 'AIに送った内容') err('利用記録の「AIに送った内容」の見出しが置き換えのあり・なしで変わらない: ' + JSON.stringify(heads));
     await ctx.close();
   }
   {

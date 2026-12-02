@@ -316,7 +316,7 @@ function auditSentHtml(d) {
       <span class="chip ${d.maskOn ? 'ok' : 'returned'}">${d.maskOn ? '名前の置き換え：した' : '名前の置き換え：しない'}</span>
       ${fids.length ? `<span class="chip">${esc(fids.map(facName).join('・'))}</span>` : ''}
     </div>
-    ${d.sent ? `<h4 class="small" style="margin:10px 0 4px">AIに送った内容（名前の置き換えのあと）</h4><div class="prewrap small sent-box">${esc(d.sent)}</div>
+    ${d.sent ? `<h4 class="small" style="margin:10px 0 4px">AIに送った内容${d.maskOn ? '（名前の置き換えのあと）' : ''}</h4><div class="prewrap small sent-box">${esc(d.sent)}</div>
       <p class="tiny" style="margin:4px 0 0">${d.sentChars ? d.sentChars + '字' : ''}${d.sentHash ? '・指紋（SHA-256）' + esc(String(d.sentHash).slice(0, 16)) + '…' : ''}</p>` : ''}
     ${d.files && d.files.length ? `<h4 class="small" style="margin:10px 0 4px">送ったファイル（ファイルそのものは保存していません）</h4>
       <ul class="small sent-files">${d.files.map(f => `<li>${esc(kinds[f.kind] || f.kind || 'ファイル')}：${esc(f.name || '')}（${esc(f.mime || '')}・${esc(size(f.bytes))}）<span class="tiny">指紋 ${esc(String(f.sha256 || '').slice(0, 16))}…</span></li>`).join('')}</ul>` : ''}

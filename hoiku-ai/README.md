@@ -604,18 +604,21 @@ F0 からの申し送り：v6 で管理者は（確認できる園の指名が�
 - 録音は、この端末ではじめて使うときだけ「録音した声は、そのままAIの会社に送って文字にします（名前の置き換えはされません）。」と出します（[わかりました] [やめる]）。録音のあいだは画面を消さないようにし、10分までで 9:00 から「あと1分」と出ます。画面が消えたら、そこまでを文字にして「画面が消えたので、そこまでを文字にしました」と知らせます。
 - 資料は「保存する」（AIに送らない）と「AIで要約して保存」を選べます。要約は自分で書くこともでき、空欄なら本文のはじめを使います。AIの要約のある資料の本文を変えると「本文を変えました。要約も直しますか？」と聞きます。名簿のAIでの読み取りは、毎回「名簿をAIで読み取る前に」で確かめます。
 - 名前の置き換えをオフにした法人では、AIのボタンに「名前の置き換え：オフ」の札がつきます。設定は「アプリの設定」→「AIに送るもの」（名前の置き換え・写真とPDFの読み取り・資料の要約・録音・名簿と、職員に見える「AIの利用ルール」の見本）。利用記録の詳細には「AIに送ったもの」（送った文・ファイルの種類と大きさと指紋・送り方・名前の置き換え）が出ます。
-- AIの答えが日付・時刻などの形にできなかった欄には、オレンジの枠と「要確認」、「AIの読み取り：10時半ごろ」が出ます。正しい値を入れるか、もとから入っている値でよければ「いまの値のままでよい」を押します。
+- AIの答えが日付・時刻などの形にできなかった欄には、オレンジの枠と「要確認」、「AIの読み取り：10時半ごろ」が出ます。欄は空になり（新しい報告に入っていた今の日時も残しません）、必須の確かめで止まります。正しい値を入れるか、「12/2 10:30 にする」（「ごろ」などを外すと読めるとき）・「もとの値（12/2 11:42）にもどす」を押して決めます。
+- 振り返りの段階の週案・月案・行事は、「空いている項目だけ書く」でも、表の振り返りの列（実際・変更など）の空いているマスに AI の文が入ります（書いてあるマスと計画の列は変えません）。
+- 写真は作り直したあと（2000px・JPEG）の大きさで上限を見ます（作り直す前は40MBまで）。PDF・録音は選んだファイルの大きさで見ます。
+- 資料の「AIで要約して保存」で要約できなかったとき（AIの失敗・法人の設定で止めている・AIの設定がまだ）は、書いてあった要約（手で書いた・前のAIの要約）を残し、なければ本文のはじめを使います。
 
 **作る人へ**
 
 - AIに送るのは `Ai.chat(messages, { feature, send })` と `Ai.transcribe(blob, { send })` だけです。`send = { mask, facilityIds, files?: 'consented', audio?: 'consented', unmasked?: 'roster' | 'connection-test' }` を必ず書きます（ないと `AI_SEND_UNDECLARED`）。`mask` は呼ぶ側が `Mask.build(facilityIds)` で1回だけ作り、置き換え（`Mask.apply`）と戻し（`Mask.restore`）は `Ai.chat` の中だけで行います。1つの記録に結びつかない呼び出しは `Mask.scope(ctx, facilityId)`（その人が扱える園。なければ利用中のすべての園）。
-- プロンプトの決まった部分（指示・書類の説明・項目の名前・書き方）は `Ai.trusted(text)` で包みます。包んでいない部分（入力・参考資料・いまの内容・画面から来た文字）は、すべて名前を置き換えます。印には実行ごとの合言葉が入るので、入力した文でまねはできません。
+- プロンプトのうちアプリが決めた文（指示・書類の説明・形式の言葉）だけを `Ai.trusted(text)` で包みます。書式から来た文（書式の名前・項目の名前・選択肢・表の行と列・補足・書き方）は、`DOC_TYPES` にある文と同じときだけ包み（`Generate` の `fixedOr`）、園や本部が書いた文は置き換えます（子どもごとの表の行・職員の名前の選択肢が外に出ないように）。包んでいない部分（入力・参考資料・いまの内容・画面から来た文字）は、すべて名前を置き換えます。答えは JSON を読む前に戻すので、選ぶ項目・表の行も元の名前で合わせます。印には実行ごとの合言葉が入るので、入力した文でまねはできません。
 - 写真・PDF は `files: 'consented'`（使う人がその場で選んだ）と `aiFiles === 'ask'` のときだけ（`FILE_AI_OFF` / `NEEDS_CONSENT`）。`ai.extract` は `mode` がなければ `drive`（前の版の画面でもAIに送らない）。録音は `consent:true` と `useAudioAI`（`AUDIO_OFF`）、名簿は `consent:true` と `aiRoster`（`ROSTER_AI_OFF`）。`materials.save` は `aiSummary === true` のときだけ AI を呼びます。
 - 利用記録の「送ったもの」は `res.sent`（失敗したときは `err.aiSent`。AIの会社に向けて送る前の失敗では残しません）から `Logs.ai` がまとめて入れます。
 - `npm test` の静的な確かめ（`sendDeclared`・`maskOutsideAi`）が、`send:` の書き忘れと、Ai.gs の外の `Mask.apply(` / `Mask.restore(` を見つけます。テストは `dev/tests/ai-send.test.js`（spec 6.4.7）。
 - 下書きの段階は `records.get` の `stage`（WS-A が出す）で決めます。`Generate.normalize(field, value, baseDate)` が形のある項目をそろえます。
-- 画面（`js_input.html`）：`FileChoice`（読み方のシート。`ai.extract` にいつも `mode` を書き、AI は `consent:true` のときだけ）、`Img.normalize`（canvas で JPEG 0.85・2000px に作り直す＝EXIF が消える）、`Consent.audio`（端末ごとに1回。`hoiku-audio-notice`）・`Consent.roster`（毎回）、`MaskOff`（✨の絵か `data-ai` のついたボタンに札を足す。描きなおしたボタンにも MutationObserver で足す。絵だけのボタン・`data-no-mask-tag` は除く）、`Markers`（要確認の印。**サーバーの `Approval.scanMarkers` / `normalizeMarkers` と同じ正規表現**。`dev/tests/ai-send.test.js` が spec 5.2 の表と、サーバー側ができていれば両方の答えが同じかを確かめます）、`EditorInput.markTyped`（形のある項目の安全網）。
-- 声（`Voice`）：`probe`（端末・iframe の深さ・Google サイトか・`permissionsPolicy`・`permissions.query`・音声認識と録音が使えるか）→ `sheet` → `explain`（spec 5.3 の表）。使えなかったときは `ai.micFail` で操作ログ「マイクが使えなかった」に端末のようすだけを残します（サーバーで決まった値だけにしぼる）。この画面で話すは、Android の「前の文をくり返す結果」を2回入れず、止まったら10秒に3回までつづけます。録音は `wakeLock`、`visibilitychange` で途中まで、10分で止める、20MB まで。
+- 画面（`js_input.html`）：`FileChoice`（読み方のシート。`ai.extract` にいつも `mode` を書き、AI は `consent:true` のときだけ）、`Img.normalize`（canvas で JPEG 0.85・2000px に作り直す＝EXIF が消える）、`Consent.audio`（端末ごとに1回。`hoiku-audio-notice`）・`Consent.roster`（毎回）、`MaskOff`（✨の絵か `data-ai` のついたボタンに札を足す。描きなおしたボタンにも MutationObserver で足す。絵だけのボタン・`data-no-mask-tag` は除く）、`Markers`（要確認の印。**サーバーの `Approval.scanMarkers` / `normalizeMarkers` と同じ正規表現**。`dev/tests/ai-send.test.js` が spec 5.2 の表と、サーバー側ができていれば両方の答えが同じかを確かめます）、`DraftMerge`（AIの下書きをいまの内容に入れる。空いている項目だけ・振り返りの段階の表・形にできなかった項目は空にしてもとの値を覚える。サーバーのテストでも読む）、`EditorInput.markTyped`（形のある項目の安全網。答えの `suggestTyped` と、空にする前の値をボタンにする）。
+- 声（`Voice`）：`probe`（端末・iframe の深さ・Google サイトか・`permissionsPolicy`・`permissions.query`・音声認識と録音が使えるか）→ `sheet` → `explain`（spec 5.3 の表）。使えなかったときは `ai.micFail` で操作ログ「マイクが使えなかった」に端末のようすだけを残します（サーバーで決まった値だけにしぼる。同じ人・同じ種類は `CacheService` で10分に1行だけ）。`explain` は `service-not-allowed`（iPhone の「Siriと音声入力」がオフ）を `not-allowed` より先に見ます。この画面で話すは、Android の「前の文をくり返す結果」を2回入れず、止まったら10秒に3回までつづけます。録音は `wakeLock`、`visibilitychange` で途中まで、10分で止める、20MB まで。
 - e2e（`dev/e2e/ai-send.js`）は、`/__frame?mode=strict|sites` の中のマイクの案内、偽物のマイクでの録音、偽物の音声認識（Android のくり返し・止まりすぎ）、`wakeLock` のまね、EXIF が消えること、資料・名簿・相談・設定・利用記録・形のある項目を確かめます。シートは見えている画面だけを `ai-send_<番号>_<名前>.png` に写します。
 
 ### 11-D. 画面の行き来・保育者の流れ（WS-D）

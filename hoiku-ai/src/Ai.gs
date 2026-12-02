@@ -674,8 +674,9 @@ var Ai = (function () {
     return 'audio/webm';
   }
 
-  function openaiTranscribe(rt, blob) {
-    var size = blob.getBytes().length;
+  /** audio: { blob, bytes, size, base64 }（Ai.transcribe が1回だけ作る。getBytes() を何度も呼ばない） */
+  function openaiTranscribe(rt, audio) {
+    var blob = audio.blob, size = audio.size;
     if (size > OPENAI_AUDIO_MAX) throw err('録音が大きすぎます（GPT（OpenAI）の文字起こしは25MBまで）。録音を分けるか、短くしてからお試しください。', 'AI_TOO_LONG', { aiKind: 'tooLong' });
     var fam = rt.family || {};
     var payload = { file: blob, model: rt.model, prompt: VOCAB, response_format: 'json' };
@@ -700,11 +701,11 @@ var Ai = (function () {
   }
 
   /** Gemini の Files API に音声を上げる（大きい録音用）。使い終わったら消す */
-  function geminiUpload(blob, mime) {
-    var bytes = blob.getBytes();
+  function geminiUpload(audio, mime) {
+    var bytes = audio.bytes;
     var start = request('gemini', GEMINI_UPLOAD, {
-      payload: { file: { display_name: blob.getName() || 'recording' } },
-      headers: { 'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start', 'X-Goog-Upload-Header-Content-Length': String(bytes.length), 'X-Goog-Upload-Header-Content-Type': mime }
+      payload: { file: { display_name: audio.blob.getName() || 'recording' } },
+      headers: { 'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start', 'X-Goog-Upload-Header-Content-Length': String(audio.size), 'X-Goog-Upload-Header-Content-Type': mime }
     });
     if (start.code !== 200) throw toError('gemini', start, '');
     var upUrl = start.headers['x-goog-upload-url'];
@@ -722,17 +723,17 @@ var Ai = (function () {
     return file;
   }
 
-  function geminiTranscribe(rt, blob) {
-    var size = blob.getBytes().length;
+  function geminiTranscribe(rt, audio) {
+    var blob = audio.blob, size = audio.size;
     if (size > GEMINI_FILE_MAX) throw err('録音が大きすぎます（45MBまで）。録音を分けるか、短くしてからお試しください。', 'AI_TOO_LONG', { aiKind: 'tooLong' });
     var mime = audioMime(blob.getContentType(), blob.getName());
     var prompt = '次の音声を、日本語で一字一句正確に文字起こししてください。話す人が変わったら改行してください。文字起こしした本文だけを返してください（説明や見出しは不要です）。\n' + VOCAB;
     var file = null, part;
     if (size > GEMINI_INLINE_MAX) {
-      file = geminiUpload(blob, mime);
+      file = geminiUpload(audio, mime);
       part = { type: 'fileUri', mime: file.mimeType || mime, uri: file.uri };
     } else {
-      part = { type: 'file', mime: mime, data: Utilities.base64Encode(blob.getBytes()) };
+      part = { type: 'file', mime: mime, data: audio.base64 || Utilities.base64Encode(audio.bytes) };
     }
     try {
       var res = once(rt, [{ role: 'user', content: [part, { type: 'text', text: prompt }] }], { maxTokens: rt.maxTokens });
@@ -745,6 +746,8 @@ var Ai = (function () {
   /**
    * 音声の文字起こし。opts.send = { audio: 'consented', facilityIds }（spec 1.3）。
    * 録音はそのまま送るので（名前の置き換えはできない）、使う人がその場で選んだこと（audio:'consented'）と、法人の設定 useAudioAI が要ります。
+   * opts.bytes・opts.base64：呼んだ側がもう持っている録音の中身（blob と同じもの）。本物の Apps Script では getBytes() のたびに大きな配列ができるので、
+   * 20MB 近い録音でも中身の配列は1つだけにする（なければここで1回だけ読む）
    * 返り値：{ text, model, provider, tokens, sent }（sent.files に録音の種類・大きさ・指紋。録音そのものは残さない）
    */
   function transcribe(blob, opts) {
@@ -752,11 +755,13 @@ var Ai = (function () {
     var send = checkSend(opts.send, 'transcribe');
     if (!Settings.bool('useAudioAI')) throw new AppError(ERROR_TEXT.AUDIO_OFF, 'AUDIO_OFF');
     if (send.audio !== 'consented' || send.unmasked) throw needsConsent('audio');
-    var sent = sentInfo('', [fileInfo(blob.getContentType(), blob.getName(), blob.getBytes())], send, null, true);
+    var bytes = opts.bytes || blob.getBytes();
+    var audio = { blob: blob, bytes: bytes, size: bytes.length, base64: U.str(opts.base64) };
+    var sent = sentInfo('', [fileInfo(blob.getContentType(), blob.getName(), bytes)], send, null, true);
     var rt = Models.route('transcribe', opts.model);
     var before = fetched, res;
     try {
-      res = withFallback(rt, opts, function (r) { return r.provider === 'openai' ? openaiTranscribe(r, blob) : geminiTranscribe(r, blob); });
+      res = withFallback(rt, opts, function (r) { return r.provider === 'openai' ? openaiTranscribe(r, audio) : geminiTranscribe(r, audio); });
     } catch (e) {
       if (e && typeof e === 'object' && fetched > before) e.aiSent = sent;
       throw e;

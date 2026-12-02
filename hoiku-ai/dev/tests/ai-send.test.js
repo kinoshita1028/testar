@@ -20,6 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const vm = require('vm');
 const checks = require('../tools/static-checks');
 const media = require('../fixtures/media');
 
@@ -251,6 +252,116 @@ module.exports = function (t) {
     assert(!/[\uE000-\uE003]/.test(log.sent), '印の文字が利用記録に残った');
   });
 
+  test('名前が外に出ない（独自の書式）：書式の名前・選択肢・表の行・補足・書き方・欄の名前に書いた名前も置き換え、答えでは元に戻して選択肢・行に合わせる', () => {
+    fresh();
+    addPeople();
+    as('director');
+    const tpl = g.api('templates.save', { template: { docType: 'custom', facilityId: f1, name: '山田 はなの個別記録', fields: [
+      { key: 'date', label: '日付', type: 'date' },
+      { key: 'subject', label: '件名', type: 'text' },
+      { key: 'tanto', label: '担当（先生 一郎か主任 美香）', type: 'select', options: ['先生 一郎', '主任 美香'] },
+      { key: 'kids', label: '子どもごとの様子', type: 'table', rows: ['山田 はな', '鈴木 そうた'], columns: [{ key: 'c1', label: '様子' }] },
+      { key: 'note', label: '山田 はなの様子', type: 'textarea', hint: 'はなちゃんはアレルギーあり', aiHint: '鈴木そうたくんと退職 ふみかさんのことも書く' }
+    ] } });
+    assert(tpl.id);
+    as('staff');
+    const n = aiMark();
+    const d = g.api('ai.draft', { docType: 'custom', templateId: tpl.id, facilityId: f1, date: today(), input: '砂場で遊んだ。' });
+    const sent = sentSince(n);
+    noNames(sent, ['山田', 'はな', '鈴木', 'そうた', '一郎', '美香', 'ふみか'], '独自の書式の下書き');
+    // 決まった言葉（項目の名前のうちアプリが決めたもの・形式の言葉）は置き換えない
+    assert(sent.indexOf('- key: "date" ／ 名前: 日付 ／ 形式: 日付 YYYY-MM-DD') >= 0, '決まった言葉が置き換わった');
+    assert(/key: "tanto"[^\n]*形式: 次のどれか1つ（\[職員\d+\]、\[職員\d+\]）/.test(sent), '選択肢が記号になっていない：' + (sent.match(/key: "tanto".*/) || [''])[0]);
+    assert(/行は「\[子ども\d+\]・\[子ども\d+\]」の順で 2行/.test(sent), '表の行が記号になっていない');
+    // 偽物のAIは記号のまま答える（選択肢は1つめ・表は行の見出し）→ 元の名前に戻して、選択肢・行に合わせる
+    assert.strictEqual(d.fields.tanto, '先生 一郎', '選ぶ項目が元に戻らない：' + d.fields.tanto);
+    assert.deepStrictEqual(d.fields.kids.map(r => r.row), ['山田 はな', '鈴木 そうた']);
+    assert(d.fields.kids.every(r => r.c1), '表の行に答えが入らない：' + JSON.stringify(d.fields.kids));
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(d.rawTyped)), {}, '戻した答えが選択肢に合わない');
+    // 行の見出しが記号で、空白のちがう名前で戻っても（「鈴木そうた」）その行に入る
+    g.state.fake.draft = (prompt, base) => {
+      const toks = (/行は「(\[子ども\d+\])・(\[子ども\d+\])」/.exec(prompt) || []).slice(1);
+      return Object.assign({}, base, { fields: Object.assign({}, base.fields, { kids: [{ row: toks[1], c1: 'B' }, { row: toks[0], c1: 'A' }] }) });
+    };
+    try {
+      const d2 = g.api('ai.draft', { docType: 'custom', templateId: tpl.id, facilityId: f1, date: today(), input: '鈴木そうたくんが先に来た。' });
+      assert.deepStrictEqual(d2.fields.kids.map(r => r.row + ':' + r.c1), ['山田 はな:A', '鈴木 そうた:B'], JSON.stringify(d2.fields.kids));
+    } finally { delete g.state.fake.draft; }
+    // 整える：独自の書式の欄の名前（園が書いた文）は置き換える。アプリが決めた欄の名前はそのまま
+    let m = aiMark();
+    g.api('ai.refine', { text: '笑った', action: 'polish', facilityId: f1, docType: 'custom', fieldLabel: '山田 はなの様子' });
+    noNames(sentSince(m), ['山田', 'はな'], '整える（独自の欄の名前）');
+    m = aiMark();
+    g.api('ai.refine', { text: '笑った', action: 'polish', facilityId: f1, docType: 'diary', fieldLabel: '子どもの姿' });
+    assert(sentSince(m).indexOf('「子どもの姿」の欄の') >= 0, sentSince(m).slice(0, 300));
+  });
+
+  test('下書きを画面に入れる（DraftMerge・js_input）：空いている項目だけ・振り返りの段階の表・形にできなかった形のある項目（もとの値は空にして prev に）', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
+    const i = src.indexOf('const DraftMerge = {');
+    const j = src.indexOf('\n};\n', i);
+    assert(i >= 0 && j > i, 'js_input に DraftMerge がない');
+    const D = new Function(src.slice(i, j + 3) + '\nreturn DraftMerge;')();
+    const plan = (r, a, n, act) => ({ row: r, activity: a, note: n, actual: act });
+    const cur = { weekStart: '2026-11-30', aim: '計画のねらい', reflection: '', days: [plan('月', '散歩', '帽子', ''), plan('火', '製作', 'のり', '雨で室内'), plan('水', '', '', '')] };
+    const ai = { reflection: 'AIの振り返り', days: [plan('月', '散歩', '帽子', 'AIの実際月'), plan('火', '製作', 'のり', 'AIの実際火'), plan('水', 'AIの計画水', '', '')] };
+    // 振り返りの段階・空いている項目だけ（ふだん）：表は捨てずに、空いている振り返りのマスに入れる。書いてあるマスは変えない
+    let r = D.merge(cur, ai, { fillMode: 'empty', dk: 'weekStart', stage: 'review', typed: {}, rawTyped: {} });
+    assert.strictEqual(r.next.reflection, 'AIの振り返り');
+    assert.deepStrictEqual(r.next.days.map(x => x.actual), ['AIの実際月', '雨で室内', ''], '振り返りの列が入らない・書いた文が変わった');
+    assert.strictEqual(r.next.days[2].activity, 'AIの計画水', '空いているマスに入らない');
+    assert.strictEqual(r.next.aim, '計画のねらい');
+    assert('days' in r.applied && 'reflection' in r.applied);
+    // 全体を書き直す：AIが書いたマスは書きかえる。AIが空で返したマスで、いまの文を消さない
+    r = D.merge(cur, { days: [plan('月', '', '', ''), plan('火', '製作', 'のり', 'AIの実際火')] }, { fillMode: 'all', stage: 'review' });
+    assert.deepStrictEqual(r.next.days.slice(0, 2).map(x => x.activity + '/' + x.actual), ['散歩/', '製作/AIの実際火']);
+    // 段階のない書類（v5 と同じ）：空いている項目だけなら、値のある表はそのまま
+    r = D.merge(cur, ai, { fillMode: 'empty', dk: 'weekStart', stage: '', typed: {} });
+    assert.strictEqual(r.next.days, cur.days);
+    assert(!('days' in r.applied));
+    // 形にできなかった日時：新しい報告の今の日時は残さず空に（必須の確かめで止まる）。もとの値は prev に
+    const inc = { occurredAt: '2026-12-02T11:42', place: '園庭', situation: '' };
+    r = D.merge(inc, { occurredAt: '', place: '', situation: 'すべり台で' }, { fillMode: 'empty', dk: 'occurredAt', typed: { occurredAt: true, place: true }, rawTyped: { occurredAt: '10時半ごろ' } });
+    assert.strictEqual(r.next.occurredAt, '', 'まちがった日時が残った');
+    assert.strictEqual(r.prev.occurredAt, '2026-12-02T11:42');
+    assert.strictEqual(r.next.place, '園庭', 'AIが答えなかった選ぶ項目を消した');
+    assert.strictEqual(r.next.situation, 'すべり台で');
+    assert.deepStrictEqual(r.raw, { occurredAt: '10時半ごろ' }, '要確認の印をつける項目');
+    // 空の欄なら prev はない
+    r = D.merge({ occurredAt: '' }, { occurredAt: '' }, { typed: { occurredAt: true }, rawTyped: { occurredAt: '10時半ごろ' } });
+    assert.deepStrictEqual(r.prev, {});
+    assert.deepStrictEqual(r.raw, { occurredAt: '10時半ごろ' });
+    // 「空いている項目だけ」で値のある形のある項目（日付の項目ではない）は、AIの答えをもともと使わない → 値も印もそのまま
+    const inc2 = { occurredAt: '2026-12-02T11:42', foundAt: '11:50' };
+    r = D.merge(inc2, { occurredAt: '', foundAt: '' }, { fillMode: 'empty', dk: 'occurredAt', typed: { occurredAt: true, foundAt: true }, rawTyped: { occurredAt: '10時半ごろ', foundAt: 'お昼ごろ' } });
+    assert.strictEqual(r.next.foundAt, '11:50', '「空いている項目だけ」なのに書いてある時刻を消した');
+    assert.deepStrictEqual(r.skipped, ['foundAt']);
+    assert.deepStrictEqual(r.raw, { occurredAt: '10時半ごろ' }, '使わない答えに印をつけた');
+    assert.strictEqual(r.next.occurredAt, '', '日付の項目は「空いている項目だけ」でもAIの答えで決める（形にできなければ空）');
+    // 「全体を書き直す」なら、値のある項目も空にして印をつける
+    r = D.merge(inc2, { occurredAt: '', foundAt: '' }, { fillMode: 'all', dk: 'occurredAt', typed: { occurredAt: true, foundAt: true }, rawTyped: { foundAt: 'お昼ごろ' } });
+    assert(r.next.foundAt === '' && r.prev.foundAt === '11:50' && r.raw.foundAt === 'お昼ごろ' && r.skipped.length === 0, JSON.stringify(r));
+    // ボタンの言葉
+    const y = String(new Date().getFullYear());
+    assert.strictEqual(D.label('datetime', y + '-12-02T11:42'), '12/2 11:42');
+    assert.strictEqual(D.label('datetime', '2020-12-02T11:42'), '2020/12/2 11:42');
+    assert.strictEqual(D.label('month', '2026-01'), '2026年1月');
+    assert.strictEqual(D.label('time', '10:30'), '10:30');
+  });
+
+  test('声の入力のわけ（Voice.explain・js_input）：service-not-allowed は「Siriと音声入力」、not-allowed は「許可しない」、埋め込みは「この開き方」', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
+    const i = src.indexOf('  explain(err, pr) {');
+    const j = src.indexOf('\n  },\n', i);
+    assert(i >= 0 && j > i, 'js_input に Voice.explain がない');
+    const ex = new Function('return {' + src.slice(i, j + 4) + '}.explain;')();
+    assert.strictEqual(ex('service-not-allowed', { env: { ios: true } }).title, 'iPhoneの『Siriと音声入力』がオフかもしれません');
+    assert.strictEqual(ex('not-allowed', { env: { ios: true }, policy: true }).key, 'denied');
+    assert.strictEqual(ex('NotAllowedError', { env: {}, policy: false }).key, 'embed');
+    assert.strictEqual(ex('NotFoundError', { env: {} }).key, 'nomic');
+    assert.strictEqual(ex('network', { env: {} }).fallback, 'record');
+  });
+
   /* ---------- 4. 名前の置き換えオフ ---------- */
   test('名前の置き換えオフ（maskNames=FALSE）：利用記録は maskOn:false、画面に印を出すための値と、利用ルールの「いまは、名前の置き換えをしない設定です」', () => {
     fresh();
@@ -335,14 +446,35 @@ module.exports = function (t) {
     assert.strictEqual(d.summaryNote, 'AIの要約ができなかったため、本文のはじめを要約にしました。');
     const fail = lastAi();
     assert(fail.ok === false && fail.consent === 'masked-text' && fail.sent, '失敗した要約の送ったものが残っていない');
+    // 失敗しても、書いてあった要約（手で書いた）は消さない
+    g.state.fake.faults.push({ provider: 'openai', status: 500, body: { error: { message: 'boom', type: 'server_error' } } }, { provider: 'openai', status: 500, body: { error: { message: 'boom', type: 'server_error' } } }, { provider: 'openai', status: 500, body: { error: { message: 'boom', type: 'server_error' } } });
+    const k1 = g.api('materials.save', { item: { facilityId: f1, title: '手の要約', text: '本文のはじめ。つづき。', summary: '手で書いた大事な要約' }, aiSummary: true });
+    assert(k1.summary === '手で書いた大事な要約' && k1.summaryBy === 'user', '失敗したら手で書いた要約が消えた：' + JSON.stringify(k1));
+    assert.strictEqual(k1.summaryNote, 'AIの要約ができなかったため、要約は書いてあったものを残しました。');
+    g.state.fake.faults.length = 0;
+    // 更新で要約の欄を空にして「AIで要約して保存」→ 失敗：前の AI の要約を残す（本文のはじめにしない）
+    g.state.fake.faults.push({ provider: 'openai', status: 401, body: { error: { message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key' } } });
+    const k2 = g.api('materials.save', { item: { id: c.id, facilityId: f1, title: 'AIで要約', text: NAMES_TEXT + '追記。もう1つ。', summary: '' }, aiSummary: true });
+    assert(k2.summary === c.summary && k2.summaryBy === 'ai', '前の AI の要約が消えた：' + JSON.stringify({ s: k2.summary, by: k2.summaryBy }));
+    assert(/要約は書いてあったものを残しました/.test(k2.summaryNote), k2.summaryNote);
+    g.state.fake.faults.length = 0;
+    // 前の要約が本文のはじめ（summaryBy: text）なら、新しい本文のはじめにする
+    const k3 = g.api('materials.save', { item: { id: a.id, facilityId: f1, title: '保存だけ', text: '新しい本文です。' }, aiSummary: true });
+    assert.strictEqual(k3.summaryBy, 'ai', 'AIで要約できるのに要約しない');
+    g.state.fake.faults.push({ provider: 'openai', status: 401, body: { error: { message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key' } } });
+    const k4 = g.api('materials.save', { item: { id: b.id, facilityId: f1, title: '要約を書いた', text: 'ちがう本文。' }, aiSummary: true });
+    assert(k4.summary === '手で書いた要約' && k4.summaryBy === 'user', '前の手の要約が消えた：' + JSON.stringify(k4));
+    g.state.fake.faults.length = 0;
     // 法人の設定で止めているとき
     setS({ aiSummary: 'FALSE' });
     as('staff');
     n = aiMark();
     const e = g.api('materials.save', { item: { facilityId: f1, title: '止めている', text: '本文' }, aiSummary: true });
     assert.strictEqual(aiBodiesSince(n).length, 0);
-    assert(e.id && /法人の設定で止められています/.test(e.summaryNote));
+    assert(e.id && /法人の設定で止められています/.test(e.summaryNote) && /本文のはじめを要約にしました/.test(e.summaryNote));
     assert.strictEqual(g.api('boot', {}).settings.aiSummary, false);
+    const e2 = g.api('materials.save', { item: { facilityId: f1, title: '止めている（手の要約）', text: '本文', summary: '手で書いた要約2' }, aiSummary: true });
+    assert(e2.summary === '手で書いた要約2' && e2.summaryBy === 'user' && /法人の設定で止められています。要約は書いてあったものを残しました/.test(e2.summaryNote), JSON.stringify(e2));
   });
 
   /* ---------- 7. 写真・PDF ---------- */
@@ -425,6 +557,39 @@ module.exports = function (t) {
     setS({ aiRoster: 'TRUE' });
   });
 
+  test('録音の文字起こし：録音の中身の配列は1回だけ作る（getBytes() を何度も呼ばない。大きい録音で本物の Apps Script のメモリ・時間を使いすぎない）。指紋は送った録音と同じ', () => {
+    fresh();
+    as('staff');
+    const C = X();
+    const U0 = C.Utilities;
+    const orig = U0.newBlob;
+    let made = 0, reads = 0;
+    U0.newBlob = function () {
+      const b = orig.apply(this, arguments);
+      made++;
+      const gb = b.getBytes;
+      // 数えるのはアプリ（.gs）からの呼び出しだけ（偽物のAI・UrlFetchApp のモックが送られた中身を読むのは数えない）
+      b.getBytes = function () { if (/\.gs:\d+/.test(String(new Error().stack).split('\n')[2] || '')) reads++; return gb.apply(this, arguments); };
+      return b;
+    };
+    const n = aiMark();
+    try {
+      ['openai', 'gemini'].forEach(pv => {
+        if (pv === 'gemini') setS({ 'model.transcribe': C.Models.format('gemini', C.Models.recommended('transcribe', 'gemini')) });
+        as('staff');
+        made = 0; reads = 0;
+        assert(g.api('ai.transcribe', { dataUrl: media.dataUrl('voice.webm'), consent: true, facilityId: f1 }).text);
+        assert(made >= 1, pv + '：録音の Blob を作っていない');
+        assert.strictEqual(reads, 0, pv + '：getBytes() を ' + reads + ' 回呼んだ（中身はもう持っている）');
+        const log = lastAi();
+        assert.strictEqual(log.files[0].sha256, sha(media.bytes('voice.webm')), pv + '：録音の指紋がちがう');
+        assert.strictEqual(log.files[0].bytes, media.bytes('voice.webm').length);
+      });
+      const sent = aiBodiesSince(n);
+      assert(sent.some(x => x.provider === 'gemini' && x.files.some(f => f.sha256 === sha(media.bytes('voice.webm')))), 'Gemini に送った録音がちがう');
+    } finally { U0.newBlob = orig; }
+  });
+
   test('マイクが使えなかった（ai.micFail）：操作ログには端末と開き方のようすだけ。声・文・URL・知らない値は残さない', () => {
     fresh();
     as('staff');
@@ -434,7 +599,7 @@ module.exports = function (t) {
       kind: 'record', error: 'NotAllowedError<script>', policy: false, perm: 'denied', text: '山田 はなちゃんが…', url: 'https://example-hoiku.jp/secret',
       env: { ios: true, android: 'yes', desktop: false, inSites: true, embedded: true, frameDepth: 42, ua: 'Mozilla/5.0 秘密' }
     });
-    assert.deepStrictEqual(r, { ok: true });
+    assert.deepStrictEqual(r, { ok: true, logged: true });
     const rows = opRows().slice(before);
     assert.strictEqual(rows.length, 1, '1行だけ残す');
     const row = rows[0];
@@ -447,6 +612,25 @@ module.exports = function (t) {
     g.api('ai.micFail', {});
     const d2 = JSON.parse(opRows().slice(-1)[0].detail);
     assert(d2.kind === 'other' && d2.perm === 'unknown' && d2.policy === null && d2.frameDepth === 0, JSON.stringify(d2));
+  });
+
+  test('マイクが使えなかった（ai.micFail）：同じ人・同じ種類は10分に1行だけ（50回呼んでも1行）。ほかの種類・ほかの人・10分あとは残す', () => {
+    fresh();
+    as('staff');
+    const before = opRows().length;
+    const results = [];
+    for (let i = 0; i < 50; i++) results.push(g.api('ai.micFail', { kind: 'live', error: 'err' + i, env: { ios: true } }));
+    assert.strictEqual(opRows().length - before, 1, '同じ種類が何行も残った');
+    assert(results[0].logged === true && results.slice(1).every(r => r.ok === true && r.logged === false), JSON.stringify(results.slice(0, 3)));
+    g.api('ai.micFail', { kind: 'record', error: 'NotAllowedError' });
+    assert.strictEqual(opRows().length - before, 2, 'ほかの種類が残らない');
+    as('staff2');
+    g.api('ai.micFail', { kind: 'live', error: 'network' });
+    assert.strictEqual(opRows().length - before, 3, 'ほかの人が残らない');
+    as('staff');
+    g.state.clock = (g.state.clock || 0) + 601 * 1000;
+    assert.strictEqual(g.api('ai.micFail', { kind: 'live', error: 'network' }).logged, true, '10分たっても残らない');
+    assert.strictEqual(opRows().length - before, 4);
   });
 
   test('「要確認」の印の表（spec 5.2）：画面の Markers（js_input）は表のとおりに見つけてそろえる。サーバーの Approval.scanMarkers があれば、同じ答え', () => {
@@ -473,16 +657,21 @@ module.exports = function (t) {
       assert.strictEqual(M.normalize(text), norm, text);
     });
     assert.strictEqual(M.count({ a: '（要確認）', t: [{ row: '月', x: '【要確認】' }], p: '（確認中：待ち）' }), 2);
+    // 画面とサーバーの答えをくらべる。サーバーの配列は GAS の vm の中で作られる（Node の配列と prototype がちがう）ので、
+    // deepStrictEqual ではなく JSON の文字でくらべる（vm の中の配列でも通ることを、vm の中で動かした画面の Markers で確かめる）
+    const same = (serverScan, serverNorm, who) => rows.forEach(([text]) => {
+      const c = M.scan(text).map(x => x.kind + ':' + x.text);
+      const sv = serverScan(text);
+      assert.strictEqual(Object.getPrototypeOf(sv) === Array.prototype, false, who + '：vm の中の配列になっていない（くらべ方の確かめにならない）');
+      const sx = Array.from(sv).map(x => (x.kind === 'pending' ? 'pending' : 'marker') + ':' + x.text);
+      assert.strictEqual(JSON.stringify(c), JSON.stringify(sx), who + '：画面とサーバーで印の見つけ方がちがう：' + text);
+      assert.strictEqual(M.normalize(text), serverNorm(text), who + '：画面とサーバーで印のそろえ方がちがう：' + text);
+    });
+    const inVm = vm.runInContext('(function () {\n' + src.slice(i, j + 3) + '\nreturn Markers;\n})()', g.context);
+    same(inVm.scan, inVm.normalize, 'vm の中の Markers');
     // サーバー側（WS-A の Approval.scanMarkers）ができていれば、同じ文で同じ印を見つける（いまの土台では空の答え）
     const A = X().Approval;
-    if (A.scanMarkers('（要確認）').length) {
-      rows.forEach(([text]) => {
-        const c = M.scan(text).map(x => x.kind + ':' + x.text);
-        const s = A.scanMarkers(text).map(x => (x.kind === 'pending' ? 'pending' : 'marker') + ':' + x.text);
-        assert.deepStrictEqual(c, s, '画面とサーバーで印の見つけ方がちがう：' + text);
-        assert.strictEqual(M.normalize(text), A.normalizeMarkers(text), '画面とサーバーで印のそろえ方がちがう：' + text);
-      });
-    }
+    if (A.scanMarkers('（要確認）').length) same(A.scanMarkers, A.normalizeMarkers, 'Approval.scanMarkers');
   });
 
   test('前の版の画面（キャッシュに残った古い画面）からの呼び出しは、どれもAIの会社に何も送らない', () => {
@@ -616,6 +805,20 @@ module.exports = function (t) {
     assert.strictEqual(v('select', '給食', B, opts), '給食・おやつ中');
     assert.strictEqual(v('select', 'プール', B, opts), '×プール', 'その他に変えない');
     assert.strictEqual(v('select', '給食・おやつ中に保育室で', B, opts), '×給食・おやつ中に保育室で', 'どちらとも言えるものは選ばない');
+    // 打ち消しのある答えは、打ち消しのない選択肢にしない（「ありません」→「あり」にしない）。1字の答え・1字の選択肢で一部を合わせない
+    const yn = { options: ['あり', 'なし'] };
+    assert.strictEqual(v('select', 'ありません', B, yn), '×ありません', '「ありません」を「あり」にした');
+    assert.strictEqual(v('select', 'ありませんでした', B, yn), '×ありませんでした');
+    assert.strictEqual(v('select', 'なし', B, yn), 'なし');
+    assert.strictEqual(v('select', 'けがはなし', B, yn), 'なし');
+    assert.strictEqual(v('select', 'あり（すり傷）', B, yn), 'あり');
+    assert.strictEqual(v('select', '有無', B, { options: ['有', '無'] }), '×有無');
+    assert.strictEqual(v('select', 'し', B, yn), '×し', '1字の答えで一部を合わせた');
+    const lv = { options: ['ヒヤリハット（けがなし）', '軽いけが（園内で手当て）', '受診が必要なけが'] };
+    assert.strictEqual(v('select', 'けがなし', B, lv), 'ヒヤリハット（けがなし）', '打ち消しのある選択肢には合わせる');
+    assert.strictEqual(v('select', '受診は必要ない', B, lv), '×受診は必要ない');
+    // 空白のちがい（名前の置き換えから戻した「山田はな」と選択肢の「山田 はな」）
+    assert.strictEqual(v('select', '先生一郎', B, { options: ['先生 一郎', '主任 美香'] }), '先生 一郎');
     // 文章の項目はそのまま
     assert.strictEqual(v('textarea', '（要確認：理由）がある文', B), '（要確認：理由）がある文');
   });
@@ -636,6 +839,16 @@ module.exports = function (t) {
       assert.strictEqual(e.fields.occurredAt, '');
       assert.strictEqual(e.rawTyped.occurredAt, '10時半ごろ（要確認）');
       assert(e.missing.indexOf('発生日時：AIの答え『10時半ごろ（要確認）』を日時にできませんでした（要確認）') >= 0, e.missing.join(' / '));
+      // 「ごろ」「（要確認）」を外すと読める値は、画面のボタン用に返す（値には入れない）。選ぶ項目・外しても読めないものは返さない
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(e.suggestTyped)), { occurredAt: '2026-12-01T10:30' });
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(d.suggestTyped)), {}, '選ぶ項目に読みかえの案を出した');
+      g.state.fake.draft = { fields: { occurredAt: 'お昼ごろ' } };
+      const e2 = g.api('ai.draft', { docType: 'incident', facilityId: f1, date: '2026-12-01', input: 'お昼ごろ。' });
+      assert(e2.fields.occurredAt === '' && e2.rawTyped.occurredAt === 'お昼ごろ' && !('occurredAt' in e2.suggestTyped), JSON.stringify(e2.suggestTyped));
+      // AIが日時を返さなかったとき、日時の項目を日付だけで埋めない（時刻を作らない・日時の欄に入らない形にしない）
+      g.state.fake.draft = (prompt, base) => { const f = Object.assign({}, base.fields); delete f.occurredAt; return Object.assign({}, base, { fields: f }); };
+      const e3 = g.api('ai.draft', { docType: 'incident', facilityId: f1, date: '2026-12-01', input: '園庭で転びそうになった。' });
+      assert(!e3.fields.occurredAt, '日時の項目を日付だけで埋めた：' + e3.fields.occurredAt);
       // 週案の表：「火」「水曜日」の答えは火・水の行へ（月は空）
       g.state.fake.draft = (prompt, base) => Object.assign({}, base, { fields: Object.assign({}, base.fields, { days: [{ row: '火', activity: 'A' }, { row: '水曜日', activity: 'B' }] }) });
       const w = g.api('ai.draft', { docType: 'weekly', facilityId: f1, classId: usagi, date: '2026-11-30', input: '来週の計画。' });

@@ -1282,7 +1282,8 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
 .ai-raw { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0 0; font-size: 15px; line-height: 1.6; font-weight: 700; color: var(--text); }
 .ai-raw > .icon { width: 18px; height: 18px; flex: none; margin-top: 3px; --ic-wax: var(--cr-orange); --ic-wax-o: .6; }
 .ai-raw .tiny { display: block; font-weight: 500; }
-.ai-raw [data-typed-ok] { margin-top: 6px; min-height: 44px; }
+.ai-raw .ai-raw-btns { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
+.ai-raw [data-typed-ok], .ai-raw [data-typed-use] { min-height: 44px; }
 /* 資料の「保存する」「AIで要約して保存」 */
 .save-choice { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; align-items: flex-start; }
 .save-choice .ai-col { display: flex; flex-direction: column; gap: 4px; max-width: 360px; }
@@ -1297,9 +1298,11 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
 .sent-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0; }
 .sent-files { margin: 6px 0 0; padding-left: 1.2em; line-height: 1.8; overflow-wrap: anywhere; }
 /* 設定「AIに送るもの」 */
-#st-aisend .radio { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 6px 0; cursor: pointer; font-size: 15.5px; line-height: 1.5; font-weight: 500; }
+/* .field > label（折り返す見出しの形）より強く：丸と文を同じ行に並べ、長い文は文の中で折り返す */
+#st-aisend .radio { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; min-height: 44px; padding: 6px 0; margin-bottom: 0; cursor: pointer; font-size: 15.5px; line-height: 1.5; font-weight: 500; letter-spacing: normal; }
+#st-aisend .radio > span { flex: 1 1 auto; min-width: 0; }
 #st-aisend .radio .tiny { font-weight: 400; }
-#st-aisend .radio input { width: 22px; height: 22px; flex: none; margin-top: 2px; accent-color: var(--primary); }
+#st-aisend .radio input { width: 22px !important; height: 22px; flex: none; margin: 2px 0 0; accent-color: var(--primary); }
 #st-aisend .policy-preview { margin-top: 8px; padding: 12px; border-radius: 12px; background: var(--surface-2); max-height: 320px; overflow: auto; font-size: 14px; }
 /* ==== WS-D ==== */
 /* ==== WS-E ==== */

@@ -3,7 +3,9 @@
  *
  * AIに送るのは Ai.chat / Ai.transcribe だけで、何を送るか（send）を必ず書きます（spec 1.3）。
  * 名前の置き換えは Ai.chat の中で行うので、ここでは Mask.build で作って渡すだけです。
- * プロンプトの決まった部分（指示・書類の説明・項目の名前・書き方）は Ai.trusted で包み、それ以外（入力・参考資料・いまの内容）はすべて置き換えます。
+ * Ai.trusted で包む（置き換えない）のは、アプリが決めた文だけです：指示・書類の説明・形式の言葉と、DOC_TYPES にある書類の名前・項目の名前・選択肢・行の見出し・補足（fixedOr）。
+ * 園や本部が書式に書いた文（書式の名前・独自の項目の名前・選択肢・表の行・補足・書き方）は、入力・参考資料・いまの内容と同じく置き換えます。
+ * 名前は送る前に記号にし、答えの JSON を読む前に戻すので、選ぶ項目・表の行の見出しも元の名前で合わせられます。
  */
 var Generate = (function () {
 
@@ -72,42 +74,70 @@ var Generate = (function () {
     return f.stage === 'review' || (f.type === 'table' && colsFor(f, stage).length > 0);
   }
 
+  /* ---------- アプリが決めた文（置き換えない部分。spec 1.3・I1） ---------- */
+  var fixedSet = null;
+  /** DOC_TYPES にある文：書類の名前・標準の書式の名前・項目の名前・選択肢・行の見出し・列の名前・補足・書き方 */
+  function fixedWords() {
+    if (fixedSet) return fixedSet;
+    var s = {};
+    var add = function (x) { x = U.str(x); if (x) s[x] = true; };
+    Object.keys(DOC_TYPES).forEach(function (k) {
+      var dt = DOC_TYPES[k];
+      add(dt.label);
+      add(dt.label + '（標準）');
+      (dt.fields || []).forEach(function (f) {
+        add(f.label); add(f.hint); add(f.aiHint);
+        (f.options || []).forEach(add);
+        (f.rows || []).forEach(add);
+        (f.columns || []).forEach(function (c) { add(c.label); });
+      });
+    });
+    fixedSet = s;
+    return s;
+  }
+  /**
+   * 書式から来た文：アプリが決めた文と同じなら置き換えない印をつけ、園や本部が書いた文はそのまま返す（Ai.chat が名前を置き換える）。
+   * 独自の書式の「担当」の選択肢（職員の名前）や、子どもごとの表の行（子どもの名前）が、そのままAIの会社に送られないように
+   */
+  function fixedOr(text) {
+    text = U.str(text);
+    return Object.prototype.hasOwnProperty.call(fixedWords(), text) ? Ai.trusted(text) : text;
+  }
+
   /* ---------- 形のある項目（日付・日時・年月・時刻・数字・選ぶ項目。spec 5.2・I6） ---------- */
   var TYPE_WORD = { date: '日付', datetime: '日時', month: '年月', time: '時刻', number: '数字', select: '選べる答えのどれか' };
   var TYPED_HINT = 'わからないときは空にして missing に書く（値に「要確認」を入れない）';
+  var FORMAT_WORD = {
+    date: '日付 YYYY-MM-DD', datetime: '日時 YYYY-MM-DDTHH:MM', month: '年月 YYYY-MM', time: '時刻 HH:MM', number: '数字だけ', text: '1行の短い文字'
+  };
 
+  /**
+   * AIに頼む項目の説明。形式の言葉はアプリが決めた文なので置き換えない（Ai.trusted）。
+   * 項目の名前・選択肢・表の行と列の名前・補足・書き方は、書式から来た文なので fixedOr（アプリが決めた文と同じときだけ置き換えない）
+   */
   function describeFields(tpl, stage) {
+    var T = Ai.trusted, F = fixedOr;
     return tpl.fields.filter(function (f) { return inDraft(f, stage); }).map(function (f) {
-      var s = '- key: "' + f.key + '" ／ 名前: ' + f.label;
+      var s = T('- key: "' + f.key + '" ／ 名前: ') + F(f.label);
       if (f.type === 'table') {
-        s += ' ／ 形式: 表（配列）。各行は {' + (f.rows ? '"row": 行の見出し, ' : '') + colsFor(f, stage).map(function (c) {
-          return '"' + c.key + '": ' + c.label + (stage === 'review' && c.stage === 'review' ? '（' + REVIEW_HINT + '）' : '');
-        }).join(', ') + '}';
-        if (f.rows) s += ' ／ 行は「' + f.rows.join('・') + '」の順で ' + f.rows.length + '行（"row" には行の見出しをそのまま入れる）';
+        s += T(' ／ 形式: 表（配列）。各行は {' + (f.rows ? '"row": 行の見出し, ' : '')) + colsFor(f, stage).map(function (c) {
+          return T('"' + c.key + '": ') + F(c.label) + (stage === 'review' && c.stage === 'review' ? T('（' + REVIEW_HINT + '）') : '');
+        }).join(T(', ')) + T('}');
+        if (f.rows) s += T(' ／ 行は「') + f.rows.map(F).join(T('・')) + T('」の順で ' + f.rows.length + '行（"row" には行の見出しをそのまま入れる）');
       } else if (f.type === 'select') {
-        s += ' ／ 形式: 次のどれか1つ（' + (f.options || []).join('、') + '）';
-      } else if (f.type === 'date') {
-        s += ' ／ 形式: 日付 YYYY-MM-DD';
-      } else if (f.type === 'datetime') {
-        s += ' ／ 形式: 日時 YYYY-MM-DDTHH:MM';
-      } else if (f.type === 'month') {
-        s += ' ／ 形式: 年月 YYYY-MM';
-      } else if (f.type === 'time') {
-        s += ' ／ 形式: 時刻 HH:MM';
-      } else if (f.type === 'number') {
-        s += ' ／ 形式: 数字だけ';
-      } else if (f.type === 'text') {
-        s += ' ／ 形式: 1行の短い文字';
+        s += T(' ／ 形式: 次のどれか1つ（') + (f.options || []).map(F).join(T('、')) + T('）');
       } else {
-        s += ' ／ 形式: 文章（改行可）';
+        s += T(' ／ 形式: ' + (FORMAT_WORD[f.type] || '文章（改行可）'));
       }
-      if (TYPE_WORD[f.type]) s += ' ／ ' + TYPED_HINT;
+      var more = '';
+      if (TYPE_WORD[f.type]) more += ' ／ ' + TYPED_HINT;
       var cap = capacity(tpl, f.key);
-      if (cap) s += ' ／ 目安: ' + cap + '字以内（印刷枠に入る量）';
-      if (f.required) s += ' ／ 必須';
-      if (stage === 'review' && f.stage === 'review') s += ' ／ ' + REVIEW_HINT;
-      if (f.hint) s += ' ／ 補足: ' + f.hint;
-      if (f.aiHint) s += ' ／ 書き方: ' + f.aiHint;
+      if (cap) more += ' ／ 目安: ' + cap + '字以内（印刷枠に入る量）';
+      if (f.required) more += ' ／ 必須';
+      if (stage === 'review' && f.stage === 'review') more += ' ／ ' + REVIEW_HINT;
+      if (more) s += T(more);
+      if (f.hint) s += T(' ／ 補足: ') + F(f.hint);
+      if (f.aiHint) s += T(' ／ 書き方: ') + F(f.aiHint);
       return s;
     }).join('\n');
   }
@@ -220,17 +250,27 @@ var Generate = (function () {
     if (!m || !UNITS.test(m[2].trim())) return '';
     return String(Number(m[1]));
   }
-  /** 選ぶ項目：そのまま・全角半角のちがい・一部が合うもの（合うものが1つだけのとき） */
+  /** 打ち消しの言葉（「ありません」「なし」「不要」など） */
+  var NEG = /ない|無い|なし|無し|ません|なかった|いいえ|不要|せず/;
+  /**
+   * 選ぶ項目：そのまま・全角半角や空白のちがい・一部が合うもの（合うものが1つだけのとき）。
+   * 一部が合うものは、答えが2字以上・選択肢が2字以上のときだけ。打ち消しのある答え（「ありません」）は、打ち消しのない選択肢（「あり」）にしない
+   */
   function pickOption(options, raw) {
     var s = raw.replace(/^[「『"]+|[」』"]+$/g, '').trim();
     if (!s) return '';
     if (options.indexOf(s) >= 0) return s;
-    var hs = half(s);
-    var same = options.filter(function (o) { return half(o) === hs; });
+    var flat = function (x) { return half(x).replace(/\s+/g, ''); };
+    var hs = flat(s);
+    var same = options.filter(function (o) { return flat(o) === hs; });
     if (same.length === 1) return same[0];
-    var inOpt = options.filter(function (o) { return o.indexOf(s) >= 0; });
-    if (inOpt.length === 1) return inOpt[0];
-    var inAns = options.filter(function (o) { return s.indexOf(o) >= 0; });
+    var neg = NEG.test(s);
+    var fits = function (o) { return !neg || NEG.test(o); };
+    if (hs.length >= 2) {
+      var inOpt = options.filter(function (o) { return fits(o) && flat(o).indexOf(hs) >= 0; });
+      if (inOpt.length === 1) return inOpt[0];
+    }
+    var inAns = options.filter(function (o) { var fo = flat(o); return fo.length >= 2 && fits(o) && hs.indexOf(fo) >= 0; });
     if (inAns.length === 1) return inAns[0];
     return '';
   }
@@ -274,15 +314,31 @@ var Generate = (function () {
     return f.label + '：AIの答え『' + U.truncate(raw, 40) + '』を' + TYPE_WORD[f.type] + 'にできませんでした（要確認）';
   }
 
+  /**
+   * 形にできなかった答えから「ごろ」「くらい」「約」「（要確認…）」を外すと読めるときの値（「10時半ごろ」→ 10:30）。
+   * 値には入れず、画面で「12/1 10:30 にする」のボタンにするだけ（使う人が押して決める。spec 5.2 の「値は空のまま」は変えない）。
+   * 選ぶ項目は出さない（読みちがえると意味が変わるため）。読めなければ ''
+   */
+  var LOOSE_NOTE = /[（(]\s*(?:要確認|確認中)[^）)]*[）)]/g;
+  var LOOSE_HEAD = /^(?:約|およそ|だいたい|大体|おおよそ)\s*/;
+  var LOOSE_TAIL = /\s*(?:ごろ|頃|くらい|ぐらい|位|前後|すぎ|過ぎ|ほど|程度|程)$/;
+  function looseValue(field, raw, baseDate) {
+    if (!field || field.type === 'select' || !TYPE_WORD[field.type]) return '';
+    var s = U.str(raw).replace(LOOSE_NOTE, '').trim().replace(LOOSE_HEAD, '').replace(LOOSE_TAIL, '').trim();
+    if (!s || s === U.str(raw).trim() || /要確認|確認中/.test(s)) return '';
+    var n = normalize(field, s, baseDate);
+    return n.ok ? n.value : '';
+  }
+
   /** いろいろな「要確認」の書き方をそろえる（Approval.normalizeMarkers。WS-A が中身を作る。ないときはそのまま） */
   function markers(text) {
     text = U.str(text);
     try { return typeof Approval !== 'undefined' && Approval.normalizeMarkers ? U.str(Approval.normalizeMarkers(text)) : text; } catch (e) { return text; }
   }
 
-  /** 行の見出しをくらべる形に（「火曜日」「火（12/2）」→「火」） */
+  /** 行の見出しをくらべる形に（「火曜日」「火（12/2）」→「火」。空白のちがいは見ない：「山田 はな」と「山田はな」） */
   function rowKey(s) {
-    return half(U.str(s)).replace(/[（(][^）)]*[）)]/g, '').replace(/曜日?$/, '').trim();
+    return half(U.str(s)).replace(/[（(][^）)]*[）)]/g, '').replace(/曜日?$/, '').replace(/\s+/g, '');
   }
 
   /**
@@ -378,7 +434,7 @@ var Generate = (function () {
   /**
    * 書類の下書き
    * p: { docType, templateId, facilityId, classId, date, input, instruction, refs, current, fillMode, recordId }
-   * → { fields, title, missing（形にできなかった値も）, note, masked, maskOn, rawTyped, refsDropped, stage }
+   * → { fields, title, missing（形にできなかった値も）, note, masked, maskOn, rawTyped, suggestTyped（「ごろ」などを外すと読める値。画面のボタン用）, refsDropped, stage }
    */
   function draft(p, ctx) {
     var facilityId = p.facilityId || ctx.facilityId;
@@ -400,16 +456,16 @@ var Generate = (function () {
     }
     var current = p.current && typeof p.current === 'object' && Object.keys(p.current).some(function (k) { return U.norm(p.current[k]).replace(/[\[\]{}",:]|row/g, '').trim(); }) ? p.current : null;
 
-    // 決まった部分だけ Ai.trusted で包む（入力・参考資料・いまの内容・園の方針などは、名前を置き換える）
+    // アプリが決めた部分だけ Ai.trusted で包む（入力・参考資料・いまの内容・園の方針・書式に園が書いた文は、名前を置き換える）
     var T = Ai.trusted;
     var lines = [];
-    lines.push(T('# 作る書類\n' + dt.label + '（書式：' + tpl.name + '）\n\n# 書き方のポイント\n' + dt.guide + '\n\n# 園・クラスの情報'));
+    lines.push(T('# 作る書類\n' + dt.label + '（書式：') + fixedOr(tpl.name) + T('）\n\n# 書き方のポイント\n' + dt.guide + '\n\n# 園・クラスの情報'));
     lines.push(T('園：') + (fac.name || '') + (fac.kind ? '（' + fac.kind + '）' : ''));
     if (fac.policy) lines.push(T('保育方針：') + U.truncate(fac.policy, 600));
     if (cls) lines.push(T('クラス：') + cls.name + (cls.age ? '（' + cls.age + '）' : '') + (cls.count ? '・' + cls.count + '名' : ''));
     if (date) lines.push(T('日付：' + U.dateJa(date) + '（' + date + '）'));
     lines.push('');
-    lines.push(T('# 項目（この key で返す）\n' + describeFields(tpl, stage)));
+    lines.push(T('# 項目（この key で返す）\n') + describeFields(tpl, stage));
     if (stage === 'review') lines.push(T(REVIEW_NOTE));
     if (refs.length) {
       lines.push('');
@@ -459,7 +515,7 @@ var Generate = (function () {
     var fields = data && typeof data.fields === 'object' && data.fields ? data.fields : {};
     var curContent = p.current && typeof p.current === 'object' ? p.current : {};
     var baseDate = date || U.today();
-    var out = {}, rawTyped = {}, typedFail = [];
+    var out = {}, rawTyped = {}, suggestTyped = {}, typedFail = [];
     tpl.fields.forEach(function (f) {
       if (!inDraft(f, stage)) return;
       var v = fields[f.key];
@@ -473,12 +529,15 @@ var Generate = (function () {
       if (!n.ok) {
         rawTyped[f.key] = n.raw;
         typedFail.push(typedMissing(f, n.raw));
+        var loose = looseValue(f, n.raw, baseDate);
+        if (loose) suggestTyped[f.key] = loose;
       }
       out[f.key] = TYPE_WORD[f.type] ? n.value : markers(n.value);
     });
     var dk = dt.dateKey;
     var dateField = tpl.fields.filter(function (f) { return f.key === dk; })[0];
-    if (dateField && inDraft(dateField, stage) && !out[dk] && !rawTyped[dk] && date) {
+    // 日付・年月の項目だけ、記録の日付で埋める（日時の項目は時刻を作らないため埋めない）
+    if (dateField && (dateField.type === 'date' || dateField.type === 'month') && inDraft(dateField, stage) && !out[dk] && !rawTyped[dk] && date) {
       out[dk] = dateField.type === 'month' ? date.slice(0, 7) : date;
     }
     var missing = typedFail.concat((Array.isArray(data.missing) ? data.missing : []).map(String).slice(0, 10));
@@ -488,7 +547,7 @@ var Generate = (function () {
     }));
     return {
       fields: out, title: U.str(data.title), missing: missing, note: U.str(data.note),
-      masked: res.sent.masked, maskOn: res.sent.maskOn, rawTyped: rawTyped, refsDropped: rr.refs.dropped, stage: stage
+      masked: res.sent.masked, maskOn: res.sent.maskOn, rawTyped: rawTyped, suggestTyped: suggestTyped, refsDropped: rr.refs.dropped, stage: stage
     };
   }
 
@@ -511,23 +570,6 @@ var Generate = (function () {
     return ctx.facilityId || '';
   }
 
-  /** その書類の種類の項目の名前（標準の項目と、その人が見られる書式の項目。表の列の名前も） */
-  function knownLabels(docType, ctx) {
-    if (!DOC_TYPES[docType]) return [];
-    var out = [];
-    var add = function (fields) {
-      (fields || []).forEach(function (f) {
-        out.push(U.str(f.label));
-        (f.columns || []).forEach(function (c) { out.push(U.str(c.label)); });
-      });
-    };
-    add(DOC_TYPES[docType].fields);
-    try {
-      Templates.visible(ctx).forEach(function (t) { if (t.docType === docType && !t.deleted) add(t.fields); });
-    } catch (e) { /* 書式が読めなくても、標準の項目の名前だけで */ }
-    return out;
-  }
-
   /** 文章を整える */
   function refine(p, ctx) {
     var text = U.str(p.text);
@@ -542,10 +584,9 @@ var Generate = (function () {
     if (p.action === 'shorten' && p.maxChars) how += T('（' + n + '字以内）');
     var label = (DOC_TYPES[p.docType] || {}).label || '';
     var fieldLabel = U.str(p.fieldLabel).trim();
-    // 欄の名前は画面から来るので、その書類の種類の項目の名前（標準・見られる書式）と同じときだけ置き換えない
-    var known = fieldLabel && knownLabels(p.docType, ctx).indexOf(fieldLabel) >= 0;
+    // 欄の名前は画面から来る。アプリが決めた項目の名前（DOC_TYPES）と同じときだけ置き換えない。独自の書式の項目の名前（園が書いた文）は置き換える
     var prompt = [
-      (label ? T('「' + label + '」の') : '') + (fieldLabel ? T('「') + (known ? T(fieldLabel) : fieldLabel) + T('」の欄の') : '') + T('文章です。'),
+      (label ? T('「' + label + '」の') : '') + (fieldLabel ? T('「') + fixedOr(fieldLabel) + T('」の欄の') : '') + T('文章です。'),
       how,
       T('整えた文章だけを返してください。説明や前置きは不要です。'),
       '',
@@ -586,7 +627,8 @@ var Generate = (function () {
     var facilityId = ownFacility(ctx, p.facilityId);
     var res;
     try {
-      res = Ai.transcribe(blob, { send: { audio: 'consented', facilityIds: facilityId ? [facilityId] : [] } });
+      // 録音の中身（bytes・base64）はここで1回だけ作って渡す（大きい録音で getBytes() を何度も呼ばないように）
+      res = Ai.transcribe(blob, { send: { audio: 'consented', facilityIds: facilityId ? [facilityId] : [] }, bytes: bytes, base64: d.data });
     } catch (e) {
       Logs.ai(ctx, { feature: '音声の文字起こし', facilityId: facilityId, instruction: '録音を文字にする', input: label, err: e });
       throw e;
@@ -595,10 +637,14 @@ var Generate = (function () {
     return { text: res.text };
   }
 
+  /** マイクが使えなかったことを残す間隔（同じ人・同じ種類は、この時間に1行だけ） */
+  var MIC_FAIL_SEC = 600;
   /**
    * マイクが使えなかったことを操作ログに残す（spec 5.3。画面の Voice.report から。1つの画面で同じわけは1回だけ届く）。
-   * 残すのは端末と開き方のようすだけ（声・文・画面の中身・URL は受けとらない）。書類には書かないので、だれでも呼べる
+   * 残すのは端末と開き方のようすだけ（声・文・画面の中身・URL は受けとらない）。書類には書かないので、だれでも呼べる。
+   * 操作ログが増えすぎないように、サーバーでも同じ人・同じ種類（kind）は10分に1行だけ（CacheService。使えないときは毎回残す）
    * p: { kind: 'live'|'record'|'file'|'probe'（はじめに調べた時点で使えない）, error, policy: true|false|null, perm, env: { ios, android, desktop, inSites, embedded, frameDepth } }
+   * → { ok: true, logged: true|false }
    */
   function micFail(p, ctx) {
     p = p || {};
@@ -611,8 +657,15 @@ var Generate = (function () {
       ios: env.ios === true, android: env.android === true, desktop: env.desktop === true,
       inSites: env.inSites === true, embedded: env.embedded === true, frameDepth: Math.max(0, Math.min(9, Math.floor(Number(env.frameDepth) || 0)))
     };
+    // Web アプリは作った人として動くので、ユーザーごとのキャッシュではなく、スクリプトのキャッシュに「人（指紋）＋種類」で置く
+    var cache = null, ck = 'micFail:' + kind + ':' + U.sha256Hex(U.str(ctx.email).toLowerCase());
+    try {
+      cache = CacheService.getScriptCache();
+      if (cache.get(ck)) return { ok: true, logged: false };
+    } catch (e) { cache = null; }
     Logs.op(ctx, 'マイクが使えなかった', { live: 'この画面で話す', record: '録音', file: '録音ファイル', probe: 'マイクの確かめ' }[kind] || 'マイク', JSON.stringify(facts));
-    return { ok: true };
+    if (cache) { try { cache.put(ck, '1', MIC_FAIL_SEC); } catch (e2) { /* 残せなくてもよい */ } }
+    return { ok: true, logged: true };
   }
 
   /** ドライブで読み取った文字がこれより短いと「うまく読めなかった」（画面が『AIで読む』をすすめる） */

@@ -13,6 +13,7 @@ function readAsDataUrl(blob) {
 const Img = {
   QUALITY: 0.85,
   MAX_PX: 2000,
+  RAW_MAX_MB: 40, // 作り直す前の写真の大きさの上限（作り直したあとは、選ぶところの上限で見る）
   HEIC_MSG: 'この写真の形式（HEIC）はこの端末では読めません。iPhoneは『設定 → カメラ → フォーマット → 互換性優先』にするか、スクリーンショットにしてから選んでください。',
   BAD_MSG: 'この写真の形式は、この端末では読み込めません。JPEG・PNG の写真か、スクリーンショットにしてから選んでください。',
   read: readAsDataUrl,
@@ -56,8 +57,17 @@ function shrinkImage(dataUrl, maxPx) { return Img.shrink(dataUrl, maxPx); }
 /* ---------- ファイル・写真を選ぶ ---------- */
 /**
  * ファイルを1つ選ぶ。写真は Img.normalize で作り直す（EXIF を消す・2000px まで・JPEG）。
- * opts: { maxMb, maxPx, capture, shrink:false（作り直さない）, tooBig（大きすぎるときの文） } → { name, type, size, dataUrl } | null
+ * 大きさの上限（maxMb）は、写真は作り直したあとの大きさで見る（いまのスマホの写真は大きいが、作り直すと小さくなる）。
+ * 作り直す前の写真は Img.RAW_MAX_MB（40MB）まで。PDF・録音などは選んだファイルの大きさで見る。
+ * opts: { maxMb, maxPx, capture, shrink:false（作り直さない）, tooBig（大きすぎるときの文） } → { name, type, size（送る大きさ）, dataUrl } | null
  */
+/** data URL の中身の大きさ（バイト。base64 から数える） */
+function dataUrlBytes(u) {
+  const s = String(u || '');
+  const i = s.indexOf(',');
+  const b = i >= 0 ? s.length - i - 1 : 0;
+  return Math.floor(b * 3 / 4) - (/==$/.test(s) ? 2 : /=$/.test(s) ? 1 : 0);
+}
 function pickFile(accept, opts) {
   opts = opts || {};
   return new Promise((resolve) => {
@@ -74,17 +84,23 @@ function pickFile(accept, opts) {
       const f = inp.files && inp.files[0];
       if (!f) { finish(null); return; }
       const max = opts.maxMb || 20;
-      if (f.size > max * 1024 * 1024) { UI.toast(opts.tooBig || `ファイルが大きすぎます（${max}MBまで）。`, true); finish(null); return; }
+      const MB = 1024 * 1024;
+      const remake = Img.isImage(f.type || '', f.name) && opts.shrink !== false;
+      const big = () => { UI.toast(opts.tooBig || `ファイルが大きすぎます（${max}MBまで）。`, true); finish(null); };
+      if (f.size > (remake ? Math.max(max, Img.RAW_MAX_MB) : max) * MB) { big(); return; }
       try {
         let dataUrl = await readAsDataUrl(f);
         let type = f.type || '';
         let name = f.name;
-        if (Img.isImage(type, name) && opts.shrink !== false) {
+        let size = f.size;
+        if (remake) {
           dataUrl = await Img.normalize(dataUrl, { maxPx: opts.maxPx, type, name });
           type = 'image/jpeg';
           name = Img.jpegName(name);
+          size = dataUrlBytes(dataUrl);
+          if (size > max * MB) { big(); return; }
         }
-        finish({ name, type: type || 'application/octet-stream', size: f.size, dataUrl });
+        finish({ name, type: type || 'application/octet-stream', size, dataUrl });
       } catch (e) { UI.toast(e && e.code === 'IMAGE' ? e.message : 'ファイルを読み込めませんでした。', true); finish(null); }
     };
     inp.click();
@@ -313,6 +329,82 @@ const Markers = {
   }
 };
 
+/* ---------- AIの下書きを、いまの内容に入れる（DraftMerge。画面の部品を使わない。サーバーのテストでも読む） ---------- */
+const DraftMerge = {
+  has(v) {
+    if (Array.isArray(v)) return v.some(r => r && Object.keys(r).some(x => x !== 'row' && String(r[x] == null ? '' : r[x]).trim()));
+    return !!String(v == null ? '' : v).trim();
+  },
+  /**
+   * current：いまの内容、fields：AIの答え（サーバーで形をそろえたもの）。
+   * o: { fillMode: 'empty'（空いている項目だけ）| 'all', dk: 日付の項目, stage: ''|'plan'|'review', rawTyped: { key: AIの答え }, typed: { key: true }（形のある項目） }
+   * → { next（新しい内容）, applied（AIから入れた値）, prev（空にした項目のもとの値）, raw（要確認の印をつける項目：AIの答え）, skipped（印をつけない項目） }
+   *  ・「空いている項目だけ」：値のある項目はそのまま（日付の項目は除く。v5 と同じ）
+   *  ・形にできなかった形のある項目（rawTyped）：もとの値（新しい報告に入っている今の日時など）を残さず空にする。
+   *    必須の確かめで止まり、まちがった日時のまま提出されないように（spec 5.2）。もとの値は prev に入れ、画面で「もとの値にもどす」を出す。
+   *    ただし「空いている項目だけ」で値のある項目（日付の項目は除く）は、AIの答えをもともと使わないので、値も印もそのまま（skipped）
+   *  ・振り返りの段階の表：計画の列は、いまの内容のまま（サーバーもいまの内容を返す）。振り返りの列は、空いているマスに入れる
+   *    （「全体を書き直す」なら、AIが書いたマスは書きかえる）。どちらの書き方でも、AIが空で返したマスで、いまの文を消さない
+   */
+  merge(current, fields, o) {
+    o = o || {};
+    current = current || {};
+    fields = fields || {};
+    const next = Object.assign({}, current), applied = {}, prev = {}, rawOut = {}, skipped = [];
+    const raw = o.rawTyped || {}, typed = o.typed || {};
+    const keep = k => o.fillMode === 'empty' && DraftMerge.has(current[k]) && k !== o.dk;
+    const str = v => String(v == null ? '' : v);
+    const keys = Object.keys(fields).concat(Object.keys(raw).filter(k => !(k in fields)));
+    keys.forEach(k => {
+      const v = fields[k];
+      if (typed[k] && str(raw[k]).trim()) {
+        if (keep(k)) { skipped.push(k); return; }
+        rawOut[k] = raw[k];
+        if (DraftMerge.has(current[k])) { prev[k] = current[k]; next[k] = ''; }
+        return;
+      }
+      if (!DraftMerge.has(v)) return;
+      if (Array.isArray(v) && o.stage === 'review') {
+        const cur = Array.isArray(current[k]) ? current[k] : [];
+        let changed = false;
+        const rows = v.map((r, i) => {
+          r = r || {};
+          const c = (r.row !== undefined ? cur.find(x => x && x.row === r.row) : null) || cur[i] || {};
+          const out = Object.assign({}, c);
+          Object.keys(r).forEach(x => {
+            if (x === 'row') { out.row = r.row; return; }
+            const put = str(r[x]);
+            if (!put.trim() || put === str(c[x])) return;
+            if (o.fillMode === 'empty' && str(c[x]).trim()) return;
+            out[x] = put;
+            changed = true;
+          });
+          return out;
+        });
+        if (changed) { next[k] = rows; applied[k] = rows; }
+        return;
+      }
+      if (keep(k)) return;
+      next[k] = v;
+      applied[k] = v;
+    });
+    return { next, applied, prev, raw: rawOut, skipped };
+  },
+  /** 形のある項目の値を、ボタンに出す短い形に（「2026-12-02T11:42」→「12/2 11:42」。今年でなければ年も） */
+  label(type, v) {
+    v = String(v == null ? '' : v);
+    const y0 = String(new Date().getFullYear());
+    const md = (y, m, d) => (y === y0 ? '' : y + '/') + Number(m) + '/' + Number(d);
+    let m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(v);
+    if (m) return md(m[1], m[2], m[3]) + ' ' + m[4];
+    m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    if (m) return md(m[1], m[2], m[3]);
+    m = /^(\d{4})-(\d{2})$/.exec(v);
+    if (m) return m[1] + '年' + Number(m[2]) + '月';
+    return v;
+  }
+};
+
 /* ---------- 音声入力（spec 5.3） ----------
    はじめてマイクを押したときに、この端末・この開き方で使えるものを調べて（Voice.probe）、「声で入力する」のシートに使えるものだけを出す。
      A この画面で話す（ブラウザの音声認識）  B 録音して文字にする（AIの会社に送る）  C キーボードのマイク（いつでも）
@@ -447,14 +539,15 @@ const Voice = {
     const n = String(err || '');
     const env = (pr && pr.env) || {};
     const tab = !!(env.embedded && pr && pr.appUrl);
-    if (/NotAllowed|not-allowed|Security|PermissionDenied/.test(n)) {
+    // 'service-not-allowed'（iPhone の「Siriと音声入力」がオフ）は 'not-allowed' をふくむので、先に見る
+    if (n === 'service-not-allowed') return { key: 'siri', title: 'iPhoneの『Siriと音声入力』がオフかもしれません', text: '「設定」→「Siri」で音声入力をオンにするか、録音して文字にする方法を使ってください。', next: ['B', 'C', 'D'] };
+    if (/NotAllowed|^not-allowed$|Security|PermissionDenied/.test(n)) {
       if (pr && pr.policy === false) return { key: 'embed', title: 'この開き方（埋め込み）ではマイクが使えません', text: 'キーボードのマイクか、録音アプリのファイルを使ってください。' + (tab ? '別のタブで開くと、マイクが使えることがあります。' : ''), next: ['C', 'D', 'E'] };
       return { key: 'denied', title: 'マイクが『許可しない』になっています', text: env.ios ? 'iPhone：画面の上の「ぁあ」→「Webサイトの設定」→「マイク」を「許可」にしてから、もう一度押してください。' : 'アドレスバーの左の鍵のマーク →「マイク」→「許可」にしてから、もう一度押してください。', next: ['C', 'D', 'E'] };
     }
     if (/NotFound|audio-capture|DevicesNotFound/.test(n)) return { key: 'nomic', title: 'マイクが見つかりません', text: 'マイクのついた端末で開くか、キーボードのマイクを使ってください。', next: ['C', 'D'] };
     if (/NotReadable|Abort|TrackStart/.test(n)) return { key: 'busy', title: 'ほかのアプリがマイクを使っています', text: '通話や録音を終えてから、もう一度押してください。', next: ['C', 'D'] };
     if (n === 'network') return { key: 'network', title: '音声認識につながりません', text: '録音して文字にする方法か、キーボードのマイクを使ってください。', next: ['B', 'C', 'D'], fallback: 'record' };
-    if (n === 'service-not-allowed') return { key: 'siri', title: 'iPhoneの『Siriと音声入力』がオフかもしれません', text: '「設定」→「Siri」で音声入力をオンにするか、録音して文字にする方法を使ってください。', next: ['B', 'C', 'D'] };
     if (n === 'language-not-supported') return { key: 'lang', title: 'この端末の音声認識は日本語に対応していません', text: 'キーボードのマイクを使ってください。', next: ['C', 'D'] };
     if (n === 'restarts') return { key: 'restarts', title: '音声認識が何度も止まりました', text: '録音して文字にする方法か、キーボードのマイクを使ってください。', next: ['B', 'C', 'D'] };
     return { key: 'other', title: 'マイクが使えませんでした', text: 'キーボードのマイクか、録音アプリのファイルを使ってください。', next: ['C', 'D', 'E'] };
@@ -896,22 +989,20 @@ const EditorInput = {
         docType: E.docType, templateId: E.templateId, facilityId: E.facilityId, classId: E.classId, date,
         input: E.input, instruction: E.instruction, refs, current: EditorInput.hasContent() ? current : null, fillMode, recordId: E.rec ? E.rec.id : ''
       }, 'AIが下書きを作っています…\n30秒ほどかかることがあります');
-      const next = Object.assign({}, current);
-      const applied = {};
+      const typed = {};
+      E.template.fields.forEach(f => { if (EditorInput.TYPED[f.type]) typed[f.key] = true; });
+      const mg = DraftMerge.merge(current, res.fields, { fillMode, dk, stage: res.stage || '', rawTyped: res.rawTyped, typed });
+      const applied = mg.applied;
       E.aiFilled = {};
-      Object.keys(res.fields).forEach(k => {
-        const v = res.fields[k];
-        const empty = Array.isArray(v) ? !v.some(r => Object.keys(r).some(x => x !== 'row' && String(r[x] || '').trim())) : !String(v || '').trim();
-        if (empty) return;
-        if (fillMode === 'empty' && Editor.hasValue(current[k]) && k !== dk) return;
-        next[k] = v;
-        applied[k] = v;
-        E.aiFilled[k] = true;
-      });
-      E.content = next;
-      E.aiMissing = (res.missing || []).slice();
+      Object.keys(applied).forEach(k => { E.aiFilled[k] = true; });
+      E.content = mg.next;
+      // 「空いている項目だけ」でそのままにした項目は、形にできなかった答えを「確かめること」にも出さない（使っていない答えなので）
+      const skipLabels = E.template.fields.filter(f => mg.skipped.indexOf(f.key) >= 0).map(f => f.label + '：AIの答え『');
+      E.aiMissing = (res.missing || []).filter(x => !skipLabels.some(l => String(x).indexOf(l) === 0));
       E.aiNote = res.note || '';
-      E.aiRaw = Object.assign({}, res.rawTyped || {});
+      E.aiRaw = mg.raw;
+      E.aiPrev = mg.prev;                                   // 形にできなかったので空にした項目の、もとの値（「もとの値にもどす」）
+      E.aiSuggest = Object.assign({}, res.suggestTyped || {}); // 「ごろ」などを外すと読める値（「12/2 10:30 にする」）
       E.aiRawOwner = E.aiMissing; // 別の書類を開くと aiMissing が新しくなるので、そのときは印を付け直さない
       S.dirty = true;
       Editor.renderFields();
@@ -932,7 +1023,9 @@ const EditorInput = {
   markTyped(given) {
     const box = $('#mk-fields');
     if (!box || !E.template) return;
-    if (!E.aiRaw || E.aiRawOwner !== E.aiMissing) { E.aiRaw = {}; return; }
+    if (!E.aiRaw || E.aiRawOwner !== E.aiMissing) { E.aiRaw = {}; E.aiPrev = {}; E.aiSuggest = {}; return; }
+    E.aiPrev = E.aiPrev || {};
+    E.aiSuggest = E.aiSuggest || {};
     E.template.fields.forEach(f => {
       const word = EditorInput.TYPED[f.type];
       if (!word) return;
@@ -951,12 +1044,22 @@ const EditorInput = {
       inp.setAttribute('aria-invalid', 'true');
       const head = $('.fhead', fb);
       if (head) head.insertAdjacentHTML('beforeend', '<span class="chip need">要確認</span>');
-      // 欄にもとから値がある（新しい書類の今日の日時など）ときは、確かめて「このままでよい」で印を消せる
-      const keep = String(inp.value || '').trim() ? `<button type="button" class="btn btn-sm" data-typed-ok>${icon('check')}いまの値のままでよい</button>` : '';
-      inp.insertAdjacentHTML('afterend', `<div class="ai-raw">${icon('alert')}<span>AIの読み取り：${esc(raw)}<span class="tiny">（この形では入れられませんでした。確かめて入れてください）</span>${keep}</span></div>`);
+      // 値は空のまま（必須の確かめで止まる）。使う人が押して決める：「ごろ」などを外すと読める値（「12/2 10:30 にする」）と、
+      // 空にする前の値（新しい報告に入っていた今の日時など。「もとの値（12/2 11:42）にもどす」）。どちらも値を見せてから入れる
+      const word2 = v => DraftMerge.label(f.type, v);
+      const sug = E.aiSuggest[f.key], prev = E.aiPrev[f.key];
+      const now = String(inp.value || '').trim();
+      const btns = [
+        sug && sug !== now ? `<button type="button" class="btn btn-sm" data-typed-use="${esc(sug)}">${icon('check')}${esc(word2(sug))} にする</button>` : '',
+        prev && String(prev) !== sug && String(prev) !== now ? `<button type="button" class="btn btn-sm" data-typed-use="${esc(prev)}">${icon('undo')}もとの値（${esc(word2(prev))}）にもどす</button>` : '',
+        now ? `<button type="button" class="btn btn-sm" data-typed-ok>${icon('check')}${esc(word2(now))} のままでよい</button>` : ''
+      ].join('');
+      inp.insertAdjacentHTML('afterend', `<div class="ai-raw">${icon('alert')}<span>AIの読み取り：${esc(raw)}<span class="tiny">（この形では入れられませんでした。確かめて入れてください）</span>${btns ? `<span class="ai-raw-btns">${btns}</span>` : ''}</span></div>`);
       const clear = (ev) => {
         if (!(ev && ev.type === 'click') && !String(inp.value || '').trim()) return;
         delete E.aiRaw[f.key];
+        delete E.aiPrev[f.key];
+        delete E.aiSuggest[f.key];
         fb.classList.remove('typed-miss');
         inp.removeAttribute('aria-invalid');
         $$('.chip.need, .ai-raw', fb).forEach(x => x.remove());
@@ -967,6 +1070,12 @@ const EditorInput = {
       inp.addEventListener('input', clear);
       const ok = $('[data-typed-ok]', fb);
       if (ok) ok.addEventListener('click', clear);
+      $$('[data-typed-use]', fb).forEach(b => b.addEventListener('click', (ev) => {
+        inp.value = b.dataset.typedUse;
+        S.dirty = true;
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        clear(ev);
+      }));
     });
   },
   /** AIが「確かめてください」とした点（見出しの下に出す。js_review の見出しから呼ばれる） */
