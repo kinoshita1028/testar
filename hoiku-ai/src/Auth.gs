@@ -48,6 +48,22 @@ var Auth = (function () {
   }
 
   /**
+   * 記録を扱う範囲（本部・管理者の users.scope。spec 1.2）。
+   *  * ＝すべての園と本部の書類（ALL）／園IDのカンマ区切り（「本部」か ALL を入れると本部の書類も）／空欄・「なし」＝記録を扱わない（IT担当の管理者など）
+   *  前の版との互換：ALL だけを書いた値は * と同じ
+   */
+  function parseRecordScope(v, allIds) {
+    var s = U.str(v).trim();
+    if (isAllScope(s)) return allIds.concat(['ALL']);
+    var out = [];
+    U.list(s).forEach(function (t) {
+      var id = t === 'ALL' || t === '本部' ? 'ALL' : t;
+      if ((id === 'ALL' || allIds.indexOf(id) >= 0) && out.indexOf(id) < 0) out.push(id);
+    });
+    return out;
+  }
+
+  /**
    * 代理で確認できる園（本部・管理者の approveScope）。* はすべての園と本部（ALL）、ALL は本部の書類だけ、ほかは園IDのカンマ区切り。
    * 空欄は「なし」（管理者でも、指名されていなければ確認しない）
    */
@@ -65,8 +81,14 @@ var Auth = (function () {
     return Array.isArray(x) ? x : [];
   }
 
+  /** 利用記録を確認できる役割（spec 1.2：園長は自分の園だけ・本部・管理者。主任・保育者には任せない） */
+  var AUDIT_ROLES = ['director', 'hq', 'admin'];
+
   function build(u) {
     var role = roleKey(u.role);
+    var shared = U.bool(u.shared);
+    // 共有アカウント（クラスのiPadなど）は保育者として扱う（シートを直接書きかえても、確認や管理の権限は付かない）
+    if (shared) role = 'staff';
     var allIds = activeFacilityIds();
     var facilities;
     if (role === 'admin') facilities = allIds.slice();
@@ -75,11 +97,37 @@ var Auth = (function () {
       facilities = parseScope(u.scope, allIds);
       if (u.facilityId && facilities.indexOf(u.facilityId) < 0 && allIds.indexOf(u.facilityId) >= 0) facilities.unshift(u.facilityId);
     } else facilities = u.facilityId && allIds.indexOf(u.facilityId) >= 0 ? [u.facilityId] : [];
-    var auditor = role === 'admin' ? true : !!u.auditor;
-    var auditFacilities = role === 'admin' ? allIds.slice() : (auditor ? parseScope(u.auditScope, allIds) : []);
-    var auditAll = role === 'admin' || U.str(u.auditScope).trim() === '*';
+    // 記録を扱う範囲（spec 1.2）。本部・管理者は users.scope（管理者でも空欄は「なし」）。園の職員は所属する園
+    var recordScope;
+    // 前の版（v5）の管理者は、担当範囲が空欄でもすべての園を見ていた。v6 への更新（Access.migrate が * にする）が終わるまでは今までどおり。
+    // v6 の画面で「担当する園なし」にした管理者は「なし」と書くので、ここには当たらない（Master.saveUser）
+    var legacyAll = role === 'admin' && !U.str(u.scope).trim() && !Setup.migrated();
+    if (legacyAll) recordScope = allIds.concat(['ALL']);
+    // 本部の「所属する園」は、記録を扱う範囲には入れない（「担当する園なし」の本部は、所属する園があっても記録を扱わない。spec 1.2）。
+    // 所属する園は、職員・クラスの管理（facilities）と、ホームの園の初めの選びのため
+    else if (role === 'admin' || role === 'hq') recordScope = parseRecordScope(u.scope, allIds);
+    else recordScope = facilities.slice();
+    // 読める園：記録を扱う範囲＋本部の書類（園の職員は本部の書類も読める。保育者はお知らせだけ。Access.canView）
+    var readFacilities = recordScope.slice();
+    if (role !== 'admin' && role !== 'hq' && recordScope.length) readFacilities.push('ALL');
+    // 利用記録の確認（spec 1.2）：園長（自分の園）・本部・管理者だけ。管理者の範囲は auditScope、なければ記録を扱う範囲
+    var auditor = role === 'admin' || (U.bool(u.auditor) && AUDIT_ROLES.indexOf(role) >= 0);
+    var auditScope = U.str(u.auditScope).trim();
+    var auditFacilities = [], auditAll = false;
+    if (auditor) {
+      if (role === 'director') auditFacilities = facilities.slice(0, 1);
+      else if (role === 'admin' && !auditScope) {
+        auditFacilities = recordScope.filter(function (id) { return id !== 'ALL'; });
+        auditAll = legacyAll || isAllScope(u.scope);
+      } else {
+        auditFacilities = parseScope(auditScope, allIds);
+        auditAll = auditScope === '*';
+      }
+    }
     var is = function (list) { return list.indexOf(role) >= 0; };
-    var shared = U.bool(u.shared);
+    // 本部・経営の人が園の記録を直せるか（設定 hqEdit。spec 1.2）。直せないときは、ほかの人の記録の削除・復元もしない
+    // 設定はここで読んでおく（見られる範囲の判定 staffView を、保存のロックの中で読まないように）
+    var hqEdit = Settings.bool('hqEdit') && role === 'hq';
     // 確認できる園：主任・園長は所属する園。本部・管理者は approveScope で指名された園だけ（v6：管理者でも一律には確認しない）。
     // 共有アカウント（クラスのiPadなど）は確認しない
     var approveFacilities = [];
@@ -99,14 +147,15 @@ var Auth = (function () {
       auditAll: auditAll,
       scopeAll: role === 'admin' || (role === 'hq' && isAllScope(u.scope)),
       prefs: u.prefs || {},
-      // v6（spec 3.5）。F0 では、見られる園・記録を扱う範囲は今までと同じ（facilities）。B が細かくする
+      // v6（spec 3.5）
       approveFacilities: approveFacilities,
       title: U.str(u.title).trim(),
       shared: shared,
       pastClasses: jsonList(u.pastClasses),
       away: jsonList(u.away),
-      readFacilities: facilities.slice(),
-      recordScope: facilities.slice(),
+      readFacilities: readFacilities,
+      recordScope: recordScope,
+      hqReadOnly: role === 'hq' && !hqEdit,
       can: {
         approve: approveFacilities.length > 0,
         manageClasses: is(['leader', 'director', 'hq', 'admin']),
@@ -117,7 +166,7 @@ var Auth = (function () {
         manageCorp: is(['hq', 'admin']),
         dashboard: is(['director', 'hq', 'admin']),
         settings: role === 'admin',
-        editOthers: is(['leader', 'director', 'hq', 'admin'])
+        editOthers: is(['leader', 'director', 'admin']) || hqEdit
       }
     };
   }
@@ -131,12 +180,25 @@ var Auth = (function () {
     var st = statusKey(u.status);
     if (st === 'pending') throw new AppError('利用の申請を受け付けています。園長または管理者の承認をお待ちください。', 'PENDING');
     if (st !== 'active') throw new AppError('このアカウントは現在利用が止められています。管理者にお問い合わせください。', 'STOPPED');
+    // 契約の終わりの日を過ぎた人は、毎晩の自動処理が止める前でも使えない（自動処理が動いていないときのため）
+    if (leftOver(u)) throw new AppError('契約の終わりの日を過ぎたため、このアカウントは使えません。管理者にお問い合わせください。', 'STOPPED');
     memo = build(u);
     return memo;
   }
 
+  /**
+   * 契約の終わりの日（users.leftAt）を過ぎたか。契約の終わりの日は「その日まで使える」日（その日をふくむ）で、
+   * 次の日から使えない（毎晩の自動処理は、次の日の 2時10分ごろに利用を止めて共有を外す）。today を省くと今日
+   */
+  function leftOver(u, today) {
+    var la = U.str(u && u.leftAt).trim().slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(la) && la < (today || U.today());
+  }
+
+  /** その園の情報を扱えるか。本部の書類の場所（ALL）は、記録を扱う範囲に本部が入っている本部・管理者だけ */
   function assertFacility(ctx, facilityId) {
-    if (!facilityId || ctx.facilities.indexOf(facilityId) < 0) {
+    if (facilityId === 'ALL' && (ctx.recordScope || []).indexOf('ALL') >= 0) return;
+    if (!facilityId || facilityId === 'ALL' || ctx.facilities.indexOf(facilityId) < 0) {
       throw new AppError('この園の情報を扱う権限がありません。', 'FORBIDDEN');
     }
   }
@@ -161,9 +223,10 @@ var Auth = (function () {
   }
 
   return {
-    email: email, context: context, build: build, roleKey: roleKey, statusKey: statusKey,
+    email: email, context: context, build: build, roleKey: roleKey, statusKey: statusKey, leftOver: leftOver,
     assertFacility: assertFacility, assert: assert, canView: canView, canEdit: canEdit, canApprove: canApprove,
-    activeFacilityIds: activeFacilityIds, reset: function () { memo = null; }
+    activeFacilityIds: activeFacilityIds, parseRecordScope: parseRecordScope, AUDIT_ROLES: AUDIT_ROLES,
+    reset: function () { memo = null; }
   };
 })();
 

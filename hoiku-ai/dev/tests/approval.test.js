@@ -1762,9 +1762,13 @@ module.exports = function (t) {
         throwsCode(() => g.api('records.reopen', { id, reason: '直したいところがある', mode: 'creator' }), 'FORBIDDEN');
       });
     } finally { X.Access.canEdit = orig; }
-    // 直せる本部は、確認する人だけが直せる書類（ヒヤリハット）を開き直せる
+    // 直せる本部（WS-B の設定 hqEdit がオン）は、確認する人だけが直せる書類（ヒヤリハット）を開き直せる
+    // （WS-B を取りこんだあとは、本部は hqEdit がオンのときだけ園の記録を直せる。既定はオフ＝見るだけ）
     as('hq');
+    assert.deepStrictEqual(get(inc.id).reopenModes, [], 'hqEdit がオフの本部が開き直せる');
+    setting({ hqEdit: 'TRUE' });
     assert.deepStrictEqual(get(inc.id).reopenModes, ['self', 'return']);
+    setting({ hqEdit: 'FALSE' });
     // 理由：記号・スペースだけは数えない（直す・差し戻す）
     as('staff');
     throwsCode(() => g.api('records.reopen', { id: R.R1, reason: '    。。。。', mode: 'creator' }), 'REASON_REQUIRED');
@@ -2015,11 +2019,17 @@ module.exports = function (t) {
         assert(code === 'FORBIDDEN' || code === 'NOT_FOUND', id + ' を見るだけの本部が戻せた: ' + code);
       });
     } finally { X.Access.canEdit = orig; }
-    // 書きかえられる本部（今の決まり）は、理由を書けば確認済みを消せる
+    // WS-B の決まりそのもの（設定 hqEdit がオフ＝既定）でも、見るだけの本部は消せない（Access.canDelete）
     t.fresh();
     as('hq');
+    assert.strictEqual(get(R.R1).canDelete, false, 'hqEdit がオフの本部に「削除」を出した');
+    const e2 = throwsCode(() => g.api('records.delete', { id: R.R1, reason: '本部の判断で削除' }), 'FORBIDDEN');
+    assert(/書きかえる権限がないため/.test(e2.message), e2.message);
+    // 書きかえられる本部（hqEdit がオン）は、理由を書けば確認済みを消せる
+    setting({ hqEdit: 'TRUE' });
     assert.strictEqual(get(R.R1).canDelete, true);
     assert.strictEqual(g.api('records.delete', { id: R.R1, reason: '本部の判断で削除' }), true);
+    setting({ hqEdit: 'FALSE' });
   });
 
   test('削除した確認済み・提出中の書類を戻せるのは、消せる人だけ（保育者・主任は園長が消した確認済みを戻せない）', () => {
@@ -2087,7 +2097,10 @@ module.exports = function (t) {
     const text = g.drive.docText(g.drive.peek(fileIdOf(gd.url)).doc);
     assert(text.indexOf(ap.stamps.code) < 0 && text.indexOf('確認コード ') < 0, '編集用のコピーに確認コード');
     assert(!/^確認：/m.test(text), '編集用のコピーに確認印の行');
-    assert(/編集用のコピーです。確認印と確認コードは、アプリの印刷で出してください。/.test(text), text.slice(-200));
+    // 本文には何も足さない（spec 1.4。保護者へのおたよりをこのコピーから作るため）。編集用のコピーであることは名前と説明に（WS-B）
+    assert(text.indexOf('編集用のコピー') < 0, text.slice(-200));
+    const f = g.drive.peek(fileIdOf(gd.url));
+    assert(/^編集用_/.test(f.name) && /編集用のコピー/.test(f.description || ''), f.name + ' / ' + f.description);
     // Word（保存用）には今までどおり確認コード
     const docx = b64(g.api('export.record', { id: s.id, format: 'docx' }).data);
     assert(docx.indexOf('確認コード ' + ap.stamps.code) >= 0);

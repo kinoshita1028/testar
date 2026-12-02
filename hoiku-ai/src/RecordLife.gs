@@ -628,7 +628,7 @@ var RecordLife = (function () {
     if (!tx) return mutate(p.id, ctx, function (rec, t) { return writeContent(p, ctx, rec, t); });
     Access.assertView(ctx, existing);
     Auth.assertFacility(ctx, existing.facilityId);
-    Auth.assert(Access.canEdit(ctx, existing), 'この記録を書き換える権限がありません。');
+    Access.assertEdit(ctx, existing);
     var id = existing.id;
     if (p.untouched) { if (!existing.deleted) addChecks(existing, tx, ctx, p.checksAdd); return { id: id, unchanged: true }; }
     // 同じ保存（saveId）がもう書かれている（通信のやり直し・保存の途中で止まって直したあと）→ 書いたことにする
@@ -734,8 +734,9 @@ var RecordLife = (function () {
   function applyCopy(p, ctx) {
     RecordSave.warm();
     var res = mutate(p.id, ctx, function (copy, txc) {
-      if (copy.deleted || !copy.conflictOf) throw new AppError('別保存の記録が見つかりません。', 'NOT_FOUND');
+      // 見られない記録は、ないときと同じ答え方にする（WS-B）。見られるときだけ「別保存ではない」と答える
       Access.assertView(ctx, copy);
+      if (copy.deleted || !copy.conflictOf) throw new AppError('別保存の記録が見つかりません。', 'NOT_FOUND');
       var content = clone(txc.content());
       var oid = copy.conflictOf;
       var report = mutate(oid, ctx, function (orig, tx) {
@@ -1115,16 +1116,19 @@ var RecordLife = (function () {
    *  確認済み（一度でも確認された）：園長・本部・管理者だけ、理由が要る
    *  確認待ち・再確認待ち：作った人は先に「提出を取り消す」。主任・園長（本部・管理者）は理由を書いて片づけられる
    *  下書き・差し戻し：作った人か、主任・園長など（別保存を作った人でない人が消すときは理由が要る）
-   * どれも、この記録を書きかえられる人（作った人か Access.canEdit）だけ。見るだけの本部（WS-B の hqEdit なし）は消せないし、戻せない
+   * どれも、この記録を消せる人だけ。消せる人（見られて、作った人か、直せる主任・園長・本部・管理者）は Access.canDelete だけで決める
+   * （WS-B。見るだけの本部＝hqEdit なしは消せないし、戻せない）。ここでは、その上に状態ごとの決まりを重ねる。
+   * edit（作った人か Access.canEdit）は、断るときの文を選ぶためだけに使う（「見るだけの設定です」か、状態の決まりか）
    */
   function deleteRuleOf(ctx, r) {
     var mine = lower(r.createdBy) === ctx.email;
     var edit = mine || Access.canEdit(ctx, r);
-    if (r.status === 'approved' || Number(r.approvedVersion) > 0) return { can: edit && ['director', 'hq', 'admin'].indexOf(ctx.role) >= 0, reason: true, kind: 'approved', edit: edit };
+    var base = edit && Access.canDelete(ctx, r);
+    if (r.status === 'approved' || Number(r.approvedVersion) > 0) return { can: base && ['director', 'hq', 'admin'].indexOf(ctx.role) >= 0, reason: true, kind: 'approved', edit: edit };
     // 提出中の重なりを片づけられるのは、その園の主任・園長だけ（spec 1.1 の表。本部・管理者・ほかの園の人は消せない）
     var facStaff = (ctx.role === 'leader' || ctx.role === 'director') && U.str(ctx.facilityId) === U.str(r.facilityId) && !ctx.shared;
-    if (STATUS_WAITING.indexOf(r.status) >= 0) return { can: !mine && facStaff && edit, reason: true, kind: mine ? 'own-waiting' : 'waiting', edit: edit };
-    return { can: edit && (mine || !!ctx.can.editOthers), reason: !mine && !!r.conflictOf, kind: 'draft', edit: edit };
+    if (STATUS_WAITING.indexOf(r.status) >= 0) return { can: !mine && facStaff && base, reason: true, kind: mine ? 'own-waiting' : 'waiting', edit: edit };
+    return { can: base, reason: !mine && !!r.conflictOf, kind: 'draft', edit: edit };
   }
 
   function remove(p, ctx) {

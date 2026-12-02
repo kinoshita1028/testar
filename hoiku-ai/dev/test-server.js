@@ -113,8 +113,9 @@ test('相談：続けてやり取りでき、指名された人は相談の全�
   assert.strictEqual(t.messages.length, 4);
   const lastCall = g.state.aiCalls[g.state.aiCalls.length - 1];
   assert(lastCall.messages.some(m => /かみつき/.test(m.content)), '前のやり取りがAIに渡っていない');
+  // v6：ほかの人の相談は、ないときと同じ「見つからない」（IDで探られないように）
   g.as(USERS.staff2);
-  throwsCode(() => g.api('consult.get', { id: a.threadId }), 'FORBIDDEN');
+  throwsCode(() => g.api('consult.get', { id: a.threadId }), 'NOT_FOUND');
   g.as(USERS.hq);
   const list = g.api('audit.search', { kind: 'ai', feature: '相談', from: '2020-01-01', to: '2099-12-31' });
   const d = g.api('audit.detail', { kind: 'ai', id: list.items[0].id, part: list.items[0].part });
@@ -181,7 +182,7 @@ test('がんばりシール：今月自分が提出した数だけを数える�
   g.as(USERS.leader);
   const leaderBefore = g.api('home.counts', {}).mySubmittedThisMonth;
   g.as(USERS.staff2);
-  g.api('records.save', { docType: 'diary', facilityId: f2, submit: true, content: fullDiary({ date: '2026-11-04', children: 'a' }) });
+  g.api('records.save', { docType: 'diary', facilityId: f2, classId: S.momo, submit: true, content: fullDiary({ date: '2026-11-04', children: 'a' }) });
   g.as(USERS.staff);
   assert.strictEqual(g.api('home.counts', {}).mySubmittedThisMonth, before + 1);
   g.as(USERS.leader);
@@ -1047,11 +1048,18 @@ test('別保存を元の記録に反映：編集できる人だけ・見くら�
   assert(c.conflict);
   // 見くらべたあとに元の記録がまた変わっていたら、反映しない
   throwsCode(() => g.api('records.applyCopy', { id: c.id, originalVersion: l.version - 1 }), 'CONFLICT');
-  // 元の記録を編集できない人は反映できない
+  // 元の記録を編集できない人は反映できない（v6：担当クラスのない人には、うさぎ組の日誌は見えない＝見つからない。
+  // 「園のすべての記録」を見られる設定なら見えるが、直せないので FORBIDDEN）
   g.as(USERS.admin);
   g.api('master.user', { item: { email: 'sensei3@example-hoiku.jp', name: '先生 三子', role: 'staff', facilityId: f1, classIds: '' } });
   g.as('sensei3@example-hoiku.jp');
+  throwsCode(() => g.api('records.applyCopy', { id: c.id, originalVersion: l.version }), 'NOT_FOUND');
+  g.as(USERS.admin);
+  g.api('settings.save', { values: { staffView: 'facility' } });
+  g.as('sensei3@example-hoiku.jp');
   throwsCode(() => g.api('records.applyCopy', { id: c.id, originalVersion: l.version }), 'FORBIDDEN');
+  g.as(USERS.admin);
+  g.api('settings.save', { values: { staffView: 'class' } });
   g.as(USERS.staff);
   const done = g.api('records.applyCopy', { id: c.id, originalVersion: l.version });
   assert.strictEqual(done.id, r.id);
@@ -1164,8 +1172,9 @@ test('権限の表：クラス・園児・書式・資料の「所属する園�
       const code = tryCode(() => g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['facilityId'] }));
       assert.strictEqual(code, 'FORBIDDEN', role + ' × ' + entity + ' = ' + code);
     });
+    // v6：担当していない園のものは、ないときと同じ「見つからない」（IDで探られないように）
     g.as('hq0@example-hoiku.jp');
-    assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['facilityId'] })), 'FORBIDDEN', '担当なしの本部 × ' + entity);
+    assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['facilityId'] })), 'NOT_FOUND', '担当なしの本部 × ' + entity);
     g.as(USERS.admin);
     assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['facilityId'] })), 'OK', 'admin × ' + entity);
   });
@@ -1175,10 +1184,10 @@ test('権限の表：クラス・園児・書式・資料の「所属する園�
   g.api('master.facility', { item: { id: f1, name: 'さくら保育園', tel: '03-0000-1111', order: 1 } });
   const fe = g.api('history.list', { entity: 'facilities', id: f1 }).find(h => h.items.some(i => i.key === 'tel'));
   g.as('hq2@example-hoiku.jp');
-  assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: fe.id, part: fe.part, keys: ['tel'] })), 'FORBIDDEN');
+  assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: fe.id, part: fe.part, keys: ['tel'] })), 'NOT_FOUND');
   assert.strictEqual(tryCode(() => g.api('master.facility', { item: { id: f1, name: 'のっとり保育園' } })), 'FORBIDDEN');
   g.as(USERS.staff2);
-  assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: fe.id, part: fe.part, keys: ['tel'] })), 'FORBIDDEN');
+  assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: fe.id, part: fe.part, keys: ['tel'] })), 'NOT_FOUND');
   g.as(USERS.hq);
   assert.strictEqual(tryCode(() => g.api('history.restore', { historyId: fe.id, part: fe.part, keys: ['tel'] })), 'OK');
 });
@@ -1685,6 +1694,8 @@ test('提出中・確認済みを直したとき（spec 1.1）：提出中は状
   assert.strictEqual(a.status, 'submitted');
   assert.strictEqual(a.reopened, false);
   assert.strictEqual(a.version, r.version + 1);
+  // v6：本部が園の記録を直せるのは設定 hqEdit のときだけ（WS-B）
+  throwsCode(() => edit(USERS.hq, a, '本部が直した'), 'FORBIDDEN');
   const l2 = edit(USERS.leader2, a, '乳児主任が直した');
   assert.strictEqual(l2.status, 'submitted');
   assert.strictEqual(l2.version, a.version + 1);
@@ -1730,9 +1741,8 @@ test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中�
     'jobs.status', 'feedback.add', 'feedback.list', 'dash.trial'];
   p0.forEach(a => assert(names.includes(a), a + ' が登録されていない'));
   g.as(USERS.admin);
-  ['handover.list', 'handover.add', 'handover.delete', 'master.transition',
-    'access.preview', 'shares.list', 'shares.revoke', 'shares.step', 'shares.scan', 'jobs.install', 'jobs.uninstall', 'jobs.status',
-    'feedback.add', 'feedback.list', 'dash.trial'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
+  // 確認のしくみ（records.reopen・check・alert・version）は WS-A、引き継ぎ（handover.*）・見える範囲（access.preview）・職員の手続き・
+  // ドライブの共有・毎晩の自動処理・試行のようす・職員からの声は WS-B が作った（まだ中身のない操作は残っていない）
   assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' }), {});
 });
 

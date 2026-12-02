@@ -325,7 +325,7 @@ function settingsCardsA(s, v) {
     }
   }];
 }
-function settingsCardsB(s, v) { return []; } // WS-B fills this in（見える範囲・ドライブの共有・休園日・動作の点検）
+function settingsCardsB(s, v) { return settingsCardsWsB(s, v); } // WS-B（見える範囲・ドライブの共有・休園日・動作の点検。中身は下の settingsCardsWsB）
 function settingsCardsC(s, v) { return []; } // WS-C fills this in（「AIに送るもの」のカード）
 function settingsCardsE(s, v) { return []; } // WS-E fills this in
 
@@ -523,6 +523,505 @@ function aiSettingsBind(el, s) {
     } catch (e) { showError(e); }
   };
 }
+/* ===== WS-B：見える範囲・ドライブの共有・休園日・動作の点検・試行のようす・職員からの声・管理者のお知らせ ===== */
+/**
+ * WS-B のカード（spec 4.3）：見える範囲・ドライブの共有（毎晩の自動処理）・休園日・保育日・動作の点検（最後の結果）。
+ * アプリの外で内容が変わった書類のお知らせ（settings.get の integrity。印は WS-A が付ける）は、いちばん上に
+ */
+function settingsCardsWsB(s, v) {
+  const bool = k => String(v[k]).toUpperCase() === 'TRUE';
+  const cards = [];
+  if (s.integrity && s.integrity.count > 0) {
+    cards.push({ id: 'integrity', order: 5, html: () => `<div class="notice danger" role="alert" id="st-integrity" style="margin-bottom:16px">${icon('alert')}<div><b>確認したあとに、アプリの外で内容が変わった書類があります（${s.integrity.count}件）</b>
+      <div class="small">データのスプレッドシートを直接書きかえた可能性があります。書類を開くと、どこが変わったかと、確認した版が出ます。</div>
+      <button class="btn btn-sm" data-path="/records" style="margin-top:8px">${icon('search')}記録をさがす</button></div></div>` });
+  }
+  cards.push({ id: 'visibility', order: 32, html: () => `
+    <div class="card" id="st-vis"><h2>${icon('users')}見える範囲</h2>
+      <fieldset class="radio-set"><legend>保育者が見られる記録の範囲</legend>
+        <label class="check"><input type="radio" name="st-staffview" value="class" ${v.staffView !== 'facility' ? 'checked' : ''}>担当クラスの書類と、園全体の書類（おすすめ）</label>
+        <label class="check"><input type="radio" name="st-staffview" value="facility" ${v.staffView === 'facility' ? 'checked' : ''}>同じ園のすべての記録（今までと同じ）</label>
+      </fieldset>
+      <p class="hint" style="margin-top:4px">延長保育やフリーの先生は、職員の画面で『すべてのクラス』を選んでください。前の年度・前のクラスの記録は、担任だった期間の分だけ見られます。日誌の「連絡・引き継ぎ」は「今日の引き継ぎ」で園のみんなに出ます。</p>
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="st-hqedit" ${bool('hqEdit') ? 'checked' : ''}>本部・経営の人が園の記録を直せる</label>
+      <p class="hint">オフのとき、本部の方は園の記録を見ることだけできます。本部の書類（会議・研修の記録、法人全体のお知らせ）は、いつでも作れます。</p>
+      <button class="btn btn-primary" id="st-vis-save">${icon('check')}見える範囲を保存</button></div>`,
+    bind: () => {
+      $('#st-vis-save').onclick = async () => {
+        const sv = ($('input[name="st-staffview"]:checked') || {}).value || 'class';
+        const values = { staffView: sv, hqEdit: $('#st-hqedit').checked ? 'TRUE' : 'FALSE' };
+        const changed = sv !== (v.staffView || 'class');
+        if (changed && sv === 'class' && !(await UI.confirm('保育者が見られる範囲をせまくしますか？', '保育者は、担当クラスの書類と園全体の書類だけを見られるようになります。見られなくなった記録のドライブの共有も外します。', 'せまくする'))) return;
+        try {
+          const r = await run('settings.save', { values }, '保存しています…');
+          v.staffView = sv; v.hqEdit = values.hqEdit;
+          const rv = r.revalidated;
+          if (rv && rv.remaining > 0) {
+            const p = await ShareSteps.run(rv.revoked, rv.remaining, {});
+            UI.toast('見える範囲を保存しました。見られなくなった人の共有を ' + p.done + '件外しました。' + (p.left ? 'のこりは毎晩の自動処理が外します。' : ''));
+          } else UI.toast('見える範囲を保存しました。' + (rv && rv.revoked ? '見られなくなった人の共有を ' + rv.revoked + '件外しました。' : ''));
+        } catch (e) { showError(e); }
+      };
+    } });
+  cards.push({ id: 'shares', order: 52, html: () => `
+    <div class="card" id="st-shares"><h2>${icon('folder')}ドライブの共有</h2>
+      <p class="small" style="margin-top:0">アプリがドライブのファイルを人に共有するときは、いつも1人ずつ・お知らせのメールなし・期限つきです。期限が来ると、毎晩の自動処理が外します（期限のあとに開いた人には、見られる人ならまた共有します）。</p>
+      <div class="row">
+        <div class="field"><label for="st-sharedays">保管したファイルを開けるようにしておく日数</label><input class="input" type="number" inputmode="numeric" min="1" max="365" id="st-sharedays" value="${esc(v.shareDays || 7)}"></div>
+        <div class="field"><label for="st-docdays">編集用のGoogleドキュメントの日数</label><input class="input" type="number" inputmode="numeric" min="1" max="365" id="st-docdays" value="${esc(v.docShareDays || 30)}"></div>
+        <div class="field"><label for="st-auditdays">利用記録の書き出しの日数</label><input class="input" type="number" inputmode="numeric" min="1" max="365" id="st-auditdays" value="${esc(v.auditExportDays || 30)}"></div>
+      </div>
+      <p class="tiny" style="margin-top:-6px">ダウンロード用（一時）のファイルは、14日で消します。</p>
+      <label class="check"><input type="checkbox" id="st-nocopy" ${bool('shareNoCopy') ? 'checked' : ''}>保管したPDFを、見る人がコピー・ダウンロードできないようにする</label>
+      <div class="field"><label for="st-keep">残す共有（バックアップの管理者など。1行に1人のメールアドレス）</label><textarea class="input" id="st-keep" rows="2" placeholder="例：backup@your-corp.jp">${esc(v.keepShares || '')}</textarea>
+        <div class="tiny">ここに書いた人への共有は、アプリが外しません。</div></div>
+      <button class="btn btn-primary" id="st-shares-save">${icon('check')}共有の設定を保存</button>
+      <div class="jobs-box" id="st-jobs" aria-live="polite"><div class="tiny">毎晩の自動処理の状態を読んでいます…</div></div>
+      <div class="btn-row" style="margin-top:10px"><button class="btn" data-path="/shares">${icon('folder')}ドライブの共有の一覧を開く</button></div>
+      <p class="tiny">ダウンロードしたファイルや印刷した紙、ドキュメントの『コピーを作成』で作られたファイルは、アプリでは回収できません。</p></div>`,
+    bind: () => {
+      $('#st-shares-save').onclick = async () => {
+        const values = { shareDays: $('#st-sharedays').value, docShareDays: $('#st-docdays').value, auditExportDays: $('#st-auditdays').value,
+          shareNoCopy: $('#st-nocopy').checked ? 'TRUE' : 'FALSE', keepShares: $('#st-keep').value };
+        // 「残す共有」から消す人がいたら、先に何が起きるかを知らせる（打ちまちがいで消してしまわないように）
+        const mails = t => String(t || '').toLowerCase().split(/[\s,、;]+/).filter(x => /@/.test(x));
+        const now = mails(values.keepShares);
+        const gone = mails(v.keepShares).filter(x => now.indexOf(x) < 0);
+        if (gone.length && !(await UI.confirm('「残す共有」から外しますか？', esc(gone.join('、')) + ' を「残す共有」から外します。フォルダとデータのスプレッドシートの共有は外しません（「報告だけ」に戻ります）。ファイルの共有は、その記録を今も見られるならふつうの期限に戻し、見られない・期限を過ぎたものは外します。', '外す'))) return;
+        try {
+          const r = await run('settings.save', { values }, '保存しています…');
+          ['shareDays', 'docShareDays', 'auditExportDays', 'keepShares'].forEach(k => { v[k] = r.values[k]; });
+          $('#st-sharedays').value = r.values.shareDays; $('#st-docdays').value = r.values.docShareDays; $('#st-auditdays').value = r.values.auditExportDays;
+          $('#st-keep').value = r.values.keepShares || ''; autosize($('#st-keep'));
+          const rv = r.revalidated;
+          UI.toast('共有の設定を保存しました。' + (rv && rv.revoked ? '理由のなくなったファイルの共有を ' + rv.revoked + '件外しました。' : ''));
+        } catch (e) { showError(e); }
+      };
+      JobsCard.load();
+    } });
+  cards.push({ id: 'closed', order: 56, html: () => `
+    <div class="card" id="st-closed"><h2>${icon('calendar')}休園日・保育日</h2>
+      <p class="small" style="margin-top:0">「今日の引き継ぎ」は、今日と前の保育日の日誌を出します。土日と祝日（自動でわかります）と、ここに書いた休園日（年末年始・園の行事の休みなど）をとばします。土曜保育・祝日保育のある園は、「クラス・職員」→「園」で園ごとの保育日を決めます。</p>
+      <div class="field"><label for="st-closed-in">休園日（1行に1日。うしろにメモを書けます）</label><textarea class="input" id="st-closed-in" rows="4" placeholder="例：2026-12-29 年末休み">${esc(v.closedDates || '')}</textarea></div>
+      <div class="btn-row"><button class="btn" id="st-holidays">${icon('plus')}今年の祝日を入れる</button><button class="btn" data-path="/master/facilities">${icon('home')}園ごとの保育日</button></div>
+      <p class="tiny">祝日は、ここに書かなくても休みとして数えます。「今年の祝日を入れる」は、休みの日を一覧で見たいとき用です。祝日も開く園では、祝日の名前を書いた行は休みになりません（法人で休む祝日は「2027-01-01 年始休み」のように書きます）。</p>
+      <div class="field" style="margin-top:12px;max-width:340px"><label for="st-memodays">引き継ぎメモを残す日数</label><input class="input" type="number" inputmode="numeric" min="1" max="365" id="st-memodays" value="${esc(v.memoKeepDays || 60)}"></div>
+      <button class="btn btn-primary" id="st-closed-save">${icon('check')}休園日を保存</button></div>`,
+    bind: () => {
+      // 今日から年度の終わり（3月31日）までの祝日（過ぎた祝日は入れない。保育園は4月はじまりのため）
+      $('#st-holidays').onclick = () => {
+        const today = todayIso(), y = Number(today.slice(0, 4)), mo = Number(today.slice(5, 7));
+        const end = (mo >= 4 ? y + 1 : y) + '-03-31';
+        const list = [].concat(...(s.holidays || []).map(x => x.list || [])).filter(x => x.date >= today && x.date <= end);
+        if (!list.length) { UI.toast('祝日の一覧がありません。', true); return; }
+        const ta = $('#st-closed-in');
+        const have = ta.value.split(/\r?\n/).map(l => l.trim().slice(0, 10));
+        const add = list.filter(x => have.indexOf(x.date) < 0).map(x => x.date + ' ' + x.name);
+        if (!add.length) { UI.toast('今年度の祝日は、もう入っています。'); return; }
+        ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + add.join('\n');
+        autosize(ta);
+        UI.toast('今年度の祝日（3月まで）を ' + add.length + '日入れました。「休園日を保存」で保存されます。');
+      };
+      $('#st-closed-save').onclick = async () => {
+        try {
+          const r = await run('settings.save', { values: { closedDates: $('#st-closed-in').value, memoKeepDays: $('#st-memodays').value } }, '保存しています…');
+          v.closedDates = r.values.closedDates; v.memoKeepDays = r.values.memoKeepDays;
+          $('#st-closed-in').value = r.values.closedDates || ''; $('#st-memodays').value = r.values.memoKeepDays;
+          autosize($('#st-closed-in'));
+          UI.toast('休園日を保存しました（日付の順に並べました）。');
+        } catch (e) { showError(e); }
+      };
+    } });
+  cards.push({ id: 'selftest', order: 86, html: () => selfTestCardHtml(s) });
+  return cards;
+}
+
+/** 動作の点検（最後の結果）と、v6への更新の進み具合のカード（settings.get の selfTest・migration・maintenance） */
+function selfTestCardHtml(s) {
+  const st = s.selfTest;
+  const mig = s.migration;
+  const mt = s.maintenance;
+  const at = x => esc(fmtAt(String(x || '').replace('T', ' ')));
+  let migLine;
+  if (mt) migLine = `<span class="chip st-warn">更新中</span> ${esc(mt.label || mt.step || '')}${mt.total ? `（${mt.done}／${mt.total}）` : ''}。アプリは読むことだけできます。`;
+  else if (!mig) migLine = '<span class="chip">まだ</span> スプレッドシートのメニュー「ほいくAI」→「v6への更新を始める」から始めます。';
+  else if (mig.job === 'migrate' && mig.state === 'done') migLine = `<span class="chip ok">終わっています</span> ${at(mig.doneAt)}`;
+  else if (mig.state === 'stopped') migLine = `<span class="chip st-bad">止まっています</span> ${esc(mig.lastError || '')} 原因を直してから、メニューの「v6への更新を始める」で続けてください。`;
+  else if (mig.job === 'unmigrate') migLine = `<span class="chip">元に戻しました</span> ${at(mig.doneAt || mig.startedAt)}`;
+  else migLine = `<span class="chip st-warn">途中です</span> 1分ごとに自動で続きを進めます。`;
+  const mark = x => !x.ok ? ['bad', '×', 'だめ'] : x.warn ? ['warn', '△', '注意'] : ['ok', '○', 'よい'];
+  return `<div class="card" id="st-selftest"><h2>${icon('check')}動作の点検（最後の結果）</h2>
+    <p class="small" style="margin-top:0"><b>v6への更新：</b>${migLine}</p>
+    ${!st ? `<p class="small">まだ点検していません。更新の前に、Apps Script エディタで <code class="prop">selfTest</code> を実行するか、スプレッドシートのメニュー「ほいくAI」→「動作の点検」を押してください（ためしのコピーと本番の両方で）。</p>`
+      : `<div class="notice ${st.ok ? (st.warn ? 'warn' : 'ok') : 'danger'}" style="margin-bottom:10px">${icon(st.ok ? 'check' : 'alert')}<div><b>${st.ok ? (st.warn ? 'だいじょうぶです（注意 ' + st.warn + '件）' : 'すべてよい') : 'だめなところがあります'}</b>
+          <div class="tiny">${at(st.at)}${st.version ? '・版 ' + esc(st.version) : ''}</div></div></div>
+        <ul class="selftest">${(st.items || []).map(x => { const k = mark(x); return `<li class="st-${k[0]}"><span class="st-mk" aria-hidden="true">${k[1]}</span><span class="sr-only">${k[2]}：</span><div><b>${esc(x.label)}</b>${x.detail ? `<div class="tiny">${esc(x.detail)}</div>` : ''}</div></li>`; }).join('')}</ul>
+        ${st.cut ? '<p class="tiny">結果が多いため、はじめの分だけを出しています。全部は操作記録にあります。</p>' : ''}
+        <p class="tiny">点検をやり直すときは、Apps Script エディタで <code class="prop">selfTest</code> を実行するか、メニュー「ほいくAI」→「動作の点検」を押します。</p>`}
+  </div>`;
+}
+
+/** 毎晩の自動処理の状態と、始める・止めるボタン（jobs.status / install / uninstall） */
+const JobsCard = {
+  async load() {
+    const box = $('#st-jobs');
+    if (!box) return;
+    try { JobsCard.draw(await call('jobs.status', {})); }
+    catch (e) { box.innerHTML = `<div class="notice danger small">${icon('alert')}<div>${esc(e.message)}</div></div>`; }
+  },
+  draw(j) {
+    const box = $('#st-jobs');
+    if (!box) return;
+    const lv = !j.installed || j.stale ? 'warn' : 'ok';
+    box.innerHTML = `<div class="notice ${lv}">${icon(lv === 'ok' ? 'check' : 'alert')}<div><b>${esc(j.text)}</b>
+      <div class="tiny">毎晩 ${esc(j.at)}に、期限の切れた共有を外し、古い一時ファイル・引き継ぎメモを消し、契約の終わった人の利用を止めます。</div>
+      ${j.lastErrors && j.lastErrors.length ? `<ul class="tiny" style="margin:4px 0 0;padding-left:1.2em">${j.lastErrors.slice(0, 3).map(x => `<li>${esc(typeof x === 'string' ? x : (x.step || '') + '：' + (x.error || x.message || ''))}</li>`).join('')}</ul>` : ''}
+      ${j.note ? `<div class="small">${esc(j.note)}</div>` : ''}
+      <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm ${j.installed ? '' : 'btn-primary'}" id="jb-install">${icon('check')}${j.installed ? 'もう一度始める（入れ直す）' : '毎晩の自動処理を始める'}</button>${j.installed ? `<button class="btn btn-sm" id="jb-stop">${icon('x')}止める</button>` : ''}</div></div></div>`;
+    $('#jb-install', box).onclick = async () => {
+      try { JobsCard.draw(await run('jobs.install', {}, '毎晩の自動処理を始めています…')); UI.toast('毎晩の自動処理を始めました。'); } catch (e) { showError(e); }
+    };
+    const stop = $('#jb-stop', box);
+    if (stop) stop.onclick = async () => {
+      if (!(await UI.confirm('毎晩の自動処理を止めますか？', '止めると、期限の切れたドライブの共有が外れなくなり、契約の終わった人の利用も止まりません。', '止める', true))) return;
+      try { const r = await run('jobs.uninstall', {}, '止めています…'); JobsCard.draw(r); UI.toast(r.note || '毎晩の自動処理を止めました。'); } catch (e) { showError(e); }
+    };
+  }
+};
+
+/** のこった共有を shares.step で外しきる（「ドライブの共有を外しています（12件中 8件）」）→ { done, left } */
+const ShareSteps = {
+  async run(revoked, remaining, p) {
+    const total = revoked + remaining;
+    let done = revoked, left = remaining, idle = 0;
+    const msg = () => `ドライブの共有を外しています（${total}件中 ${Math.min(done, total)}件）`;
+    UI.loading(msg());
+    try {
+      while (left > 0 && idle < 2) {
+        const r = await call('shares.step', p || {});
+        done += r.done || 0;
+        left = r.remaining || 0;
+        idle = r.done ? 0 : idle + 1;
+        const el = $('#overlay-msg'); if (el) el.textContent = msg();
+      }
+    } catch (e) { console.error(e); }
+    finally { UI.loading(false); }
+    return { done: Math.min(done, total), left };
+  }
+};
+
+/* ---------- ドライブの共有（管理者。spec 1.4・4.3・V4・V5） ---------- */
+const SHARE_STATES = [['live', '開ける（まだ外していない）'], ['', 'すべて'], ['revoked', '外した'], ['expired', '期限で外した'], ['reported', '報告だけ（フォルダ・データ）'], ['kept', '残す共有'], ['error', '外せなかった'], ['gone', 'ファイルがない']];
+route('/shares', 'ドライブの共有', async (el) => {
+  if (!can('settings')) { el.innerHTML = '<div class="notice warn">ドライブの共有の一覧は、管理者が使えます。</div>'; return; }
+  const st = S.sharesFilter = S.sharesFilter || { email: '', facilityId: '', state: 'live' };
+  const d = await call('shares.list', st);
+  if (!st.email && !st.facilityId) S.sharesPeople = Shares_people(d.items);
+  const people = S.sharesPeople || Shares_people(d.items);
+  const c = d.counts;
+  const lc = d.lastCheck;
+  el.innerHTML = `
+    <p class="small muted" style="margin-top:0">アプリがドライブのファイルを共有した人の一覧です（シート「ドライブの共有」）。共有はいつも期限つきで、期限が来ると毎晩の自動処理が外します。</p>
+    <div id="sh-scan">${Shares_scanHtml(d.scan)}</div>
+    <ul class="stat-line sh-stats">
+      <li>開けるようになっている共有 <b>${c.active}件</b></li>
+      <li class="${c.stoppedUsers > 0 ? 'st-bad' : ''}">止めた職員に残っている共有 <b>${c.stoppedUsers}件</b></li>
+      <li>期限切れを待つ共有 <b>${c.waiting}件</b></li>
+      ${c.kept ? `<li>残す共有（バックアップの管理者など）<b>${c.kept}件</b></li>` : ''}
+      <li>フォルダの共有（報告だけ）<b>${c.reported}件</b></li>
+      ${c.stoppedReported ? `<li class="st-bad" id="sh-stopped-folder">止めた職員のフォルダの共有 <b>${c.stoppedReported}件</b>（アプリでは外しません。ドライブで外してください）</li>` : ''}
+      <li class="${lc && !lc.ok ? 'st-warn' : ''}">${lc ? `最後の点検 <b>${esc(fmtAt(lc.at).slice(5))}</b>（外した共有 ${lc.revoked}件・失敗 ${lc.failed}件）` : '最後の点検：<b>まだ</b>'}</li>
+    </ul>
+    ${c.stoppedUsers > 0 ? `<div class="btn-row" style="margin:-4px 0 12px"><button class="btn btn-danger" id="sh-offall">${icon('x')}止めた職員に残っている共有をすべて外す</button></div>` : ''}
+    <div class="filters">
+      <label class="sr-only" for="sh-email">人</label><select class="input" id="sh-email"><option value="">すべての人</option>${people.map(p => `<option value="${esc(p.email)}" ${p.email === st.email ? 'selected' : ''}>${esc(p.name ? p.name + '（' + p.email + '）' : p.email)}</option>`).join('')}</select>
+      <label class="sr-only" for="sh-fac">園</label><select class="input" id="sh-fac">${facilityOptions(st.facilityId, { blank: 'すべての園' })}<option value="ALL" ${st.facilityId === 'ALL' ? 'selected' : ''}>本部</option></select>
+      <label class="sr-only" for="sh-state">状態</label><select class="input" id="sh-state">${SHARE_STATES.map(x => `<option value="${x[0]}" ${x[0] === st.state ? 'selected' : ''}>${esc(x[1])}</option>`).join('')}</select>
+    </div>
+    ${st.email && d.items.some(x => x.state === 'active' || x.state === 'revoking' || x.state === 'kept') ? `<div class="btn-row" style="margin-bottom:12px"><button class="btn btn-danger" id="sh-person">${icon('x')}この人の共有をすべて外す</button></div>` : ''}
+    <div class="tiny" style="margin-bottom:8px">${d.total}件${d.total > d.items.length ? `（新しい ${d.items.length}件を出しています）` : ''}</div>
+    <div class="list" id="sh-list">${d.items.map(Shares_rowHtml).join('') || '<div class="empty small">この条件の共有はありません。</div>'}</div>
+    <p class="notice small" style="margin-top:16px">${icon('alert')}<span>${esc(d.limitText)}</span></p>`;
+  const reload = () => render('/shares');
+  ['email', 'fac', 'state'].forEach(k => { $('#sh-' + k).onchange = () => { st.email = $('#sh-email').value; st.facilityId = $('#sh-fac').value; st.state = $('#sh-state').value; reload(); }; });
+  $$('[data-revoke]', el).forEach(b => b.onclick = async () => {
+    const it = d.items.find(x => x.id === b.dataset.revoke);
+    if (!(await UI.confirm('この共有を外しますか？', esc((it.name || it.email) + 'さんは、「' + it.fileName + '」をドライブで開けなくなります。アプリから開くと、見られる人なら、また共有します。'), '共有を外す', true))) return;
+    try {
+      const r = await run('shares.revoke', { ids: [it.id] }, '共有を外しています…');
+      UI.toast(r.failed ? '外せませんでした。もう一度お試しください。' : '共有を外しました。');
+      reload();
+    } catch (e) { showError(e); }
+  });
+  const byPerson = async (emails, title) => {
+    if (!(await UI.confirm(title, emails.length > 1 ? emails.length + '人の共有をすべて外します。' : esc(emails[0]) + ' さんへの共有をすべて外します。', '外す', true))) return;
+    let done = 0, left = 0;
+    try {
+      for (const em of emails) {
+        const r = await run('shares.revoke', { email: em }, 'ドライブの共有を外しています…');
+        done += r.done; left += r.remaining;
+        if (r.remaining) { const p = await ShareSteps.run(0, r.remaining, { email: em }); done += p.done; left += p.left - r.remaining; }
+      }
+      UI.toast('共有を ' + done + '件外しました。' + (left > 0 ? 'のこりは毎晩の自動処理が外します。' : ''));
+    } catch (e) { showError(e); }
+    reload();
+  };
+  const pb = $('#sh-person'); if (pb) pb.onclick = () => byPerson([st.email], 'この人の共有をすべて外しますか？');
+  const ob = $('#sh-offall'); if (ob) ob.onclick = async () => {
+    // 止めた職員（userOff）の共有。一覧に出ていない分もあるので、止めた人ごとにまとめて外す
+    const all = await call('shares.list', { state: 'live' });
+    const emails = all.items.filter(x => x.userOff).map(x => x.email).filter((x, i, a) => x && a.indexOf(x) === i);
+    if (!emails.length) { UI.toast('止めた職員に残っている共有はありません。'); reload(); return; }
+    byPerson(emails, '止めた職員に残っている共有をすべて外しますか？');
+  };
+  Shares_scanBind(el, reload);
+});
+function Shares_people(items) {
+  const m = {};
+  (items || []).forEach(x => { if (x.email && !m[x.email]) m[x.email] = { email: x.email, name: x.name }; });
+  return Object.keys(m).sort().map(k => m[k]);
+}
+function Shares_rowHtml(x) {
+  // ドライブに共有が残っているもの（残す共有 kept も、管理者は外せる）
+  const live = x.state === 'active' || x.state === 'revoking' || x.state === 'kept';
+  const until = String(x.expiresAt || '').slice(0, 10);
+  return `<div class="item sh-row ${x.userOff && live ? 'sh-off' : ''}"><div class="body">
+      <div class="t">${esc(x.fileName || '（名前のないファイル）')} <span class="chip">${esc(x.kindLabel)}</span></div>
+      <div class="m">${esc(x.name || x.email)}${x.name ? `<span class="tiny">（${esc(x.email)}）</span>` : ''}${x.userOff && /@/.test(x.email || '') ? ' <span class="chip st-bad">止めた職員</span>' : ''}・${esc(x.roleLabel)}${x.facilityName ? '・' + esc(x.facilityName) : ''}</div>
+      <div class="m">${x.grantedAt ? esc(fmtAt(x.grantedAt)) + 'から' : ''}${until ? '・' + esc(fmtDate(until)) + 'まで' : ''}${x.driveExpiry ? '（ドライブも期限つき）' : ''}${x.revokedAt ? '・' + esc(fmtAt(x.revokedAt)) + 'に外した' : ''}</div>
+      ${(x.error || x.revokeReason || (x.reason !== x.kindLabel ? x.reason : '')) ? `<div class="tiny">${esc(x.error || x.revokeReason || x.reason)}</div>` : ''}
+    </div>
+    <div class="sh-act"><span class="chip ${x.state === 'active' ? 'ok' : x.state === 'error' ? 'st-bad' : x.state === 'revoking' ? 'st-warn' : ''}">${esc(x.stateLabel)}</span>
+      ${live ? `<button class="btn btn-sm btn-danger" data-revoke="${esc(x.id)}">${icon('x')}共有を外す</button>` : ''}</div></div>`;
+}
+/** 今までの共有を調べる（はじめに1回）：調べるだけ → 結果 → 「この内容で共有を外す」 */
+function Shares_scanHtml(scan) {
+  if (scan && scan.confirmedAt) {
+    return `<div class="sh-scan-done small">${icon('check')}<span>今までの共有は ${esc(fmtAt(scan.confirmedAt))} に調べて、${scan.revoked}件を外しました。</span><button class="btn btn-sm btn-ghost" id="sh-rescan">もう一度調べる</button></div>`;
+  }
+  return `<div class="card" id="sh-scan-card"><h2>${icon('search')}はじめに：今までの共有を調べる</h2>
+    <p class="small" style="margin-top:0">アプリのフォルダ「ほいくAIのファイル」の中のすべてと、データのスプレッドシートの共有を調べます。<b>はじめは調べるだけで、何も外しません。</b>外す予定と残す共有を確かめてから、「この内容で共有を外す」を押してください。</p>
+    ${scan && scan.dryAt ? `<p class="small">${esc(fmtAt(scan.dryAt))} に調べた結果：外す予定 ${scan.toRevoke}件・残す ${scan.toKeep}件${scan.reported ? '・報告だけ ' + scan.reported + '件' : ''}</p>` : ''}
+    <div class="btn-row"><button class="btn btn-primary" id="sh-dry">${icon('search')}今までの共有を調べる（まだ外しません）</button></div>
+    <div id="sh-scan-out" aria-live="polite"></div></div>`;
+}
+/** 今までの共有を調べる（外す）とき、1回の押しで shares.scan を呼ぶ回数（1回20秒まで。e2e が小さくして「まだ途中です」を確かめる） */
+var Shares_SCAN_CALLS = 50;
+function Shares_scanBind(el, reload) {
+  /**
+   * shares.scan を、終わるまで（cursor を付けて）呼ぶ。confirm なら外す。1回の押しで呼ぶのは Shares_SCAN_CALLS 回（20秒ずつ）まで。
+   * 終わらなかったとき（とても大きなドライブ）は done:false と続きの cursor を返す（画面が「まだ途中です」と出し、もう一度押すと続きから）
+   */
+  const walk = async (confirm, prev) => {
+    const all = prev || { toRevoke: [], toKeep: [], reported: [], scanned: 0, result: { revoked: 0, reset: 0, failed: 0, remaining: 0 }, done: false, cursor: '' };
+    let cursor = all.cursor || '';
+    const label = confirm ? 'ドライブの共有を外しています…' : '今までの共有を調べています（まだ外しません）…';
+    UI.loading(label);
+    try {
+      for (let i = 0; i < Shares_SCAN_CALLS; i++) {
+        const r = await call('shares.scan', confirm ? { confirm: true, cursor } : { cursor });
+        all.toRevoke = all.toRevoke.concat(r.toRevoke); all.toKeep = all.toKeep.concat(r.toKeep); all.reported = all.reported.concat(r.reported);
+        all.scanned += r.scanned;
+        if (r.result) Object.keys(all.result).forEach(k => { all.result[k] += Number(r.result[k]) || 0; });
+        const m = $('#overlay-msg'); if (m) m.textContent = label + `（${all.scanned}件を見ました）`;
+        all.done = !!r.done || !r.cursor;
+        all.cursor = all.done ? '' : r.cursor;
+        if (all.done) break;
+        cursor = r.cursor;
+      }
+    } finally { UI.loading(false); }
+    return all;
+  };
+  /** 終わらなかったとき：「まだ途中です」と、続きから調べる（外す）ボタン */
+  const unfinished = (out, r, confirm, next) => {
+    out.innerHTML = `<div class="notice warn" id="sh-scan-more" style="margin-top:12px">${icon('alert')}<div><b>まだ途中です。もう一度押して続けてください。</b>
+      <div class="small">${confirm ? 'ここまでに外した共有 ' + (r.result.revoked + r.result.reset) + '件' : 'ここまでに見たファイル・フォルダ ' + r.scanned + '件（まだ何も外していません）'}。とても大きなドライブでは、何回かに分けて${confirm ? '外します' : '調べます'}。</div>
+      <div class="btn-row" style="margin-top:8px"><button class="btn btn-primary" id="sh-more">${icon('next')}${confirm ? '続けて外す' : '続けて調べる'}</button></div></div></div>`;
+    $('#sh-more', el).onclick = next;
+  };
+  /** 調べた結果（まだ外していない）と「この内容で共有を外す」 */
+  const showDry = (r) => {
+    let out = $('#sh-scan-out', el);
+    if (!out) { $('#sh-scan', el).innerHTML = Shares_scanHtml(null); out = $('#sh-scan-out', el); bindDry(); }
+    if (!r.done) {
+      unfinished(out, r, false, async () => { try { showDry(await walk(false, r)); } catch (e) { showError(e); } });
+      return;
+    }
+    const li = x => `<li>${esc(x.fileName || '（名前なし）')}：${esc(x.email || (x.folder ? 'リンク・組織全体' : 'リンク'))}${x.role ? '（' + esc(x.role) + '）' : ''}${x.why ? `<div class="tiny">${esc(x.why)}</div>` : ''}</li>`;
+    const list = (a, title, open) => a.length ? `<details ${open ? 'open' : ''}><summary>${esc(title)}（${a.length}件）</summary><ul class="small sh-scan-list">${a.slice(0, 100).map(li).join('')}</ul>${a.length > 100 ? `<p class="tiny">ほか ${a.length - 100}件</p>` : ''}</details>` : '';
+    out.innerHTML = `<div class="notice warn" id="sh-dry-result" style="margin-top:12px">${icon('alert')}<div><b>外す予定 ${r.toRevoke.length}件・残す ${r.toKeep.length}件</b>${r.reported.length ? `<div class="small">報告だけ（フォルダ・データのスプレッドシートの人への共有。アプリは外しません）${r.reported.length}件</div>` : ''}
+      <div class="tiny">まだ何も外していません。</div></div></div>
+      ${list(r.toRevoke, '外す予定', true)}${list(r.toKeep, '残す', r.toKeep.length <= 30)}${list(r.reported, '報告だけ', r.reported.length <= 10)}
+      <div class="btn-row" style="margin-top:10px">${r.toRevoke.length ? `<button class="btn btn-danger" id="sh-go">${icon('x')}この内容で共有を外す</button>` : `<button class="btn btn-primary" id="sh-go">${icon('check')}外す共有はありません（調べ終わりにする）</button>`}</div>
+      ${r.reported.length ? '<p class="tiny">フォルダとデータのスプレッドシートの人への共有は、ドライブで確かめて、いらなければ外してください。</p>' : ''}`;
+    // 外し終わったら知らせる。終わらなかったら「まだ途中です」と、続きから外すボタン
+    const finish = async (g) => {
+      if (!g.done) {
+        unfinished(out, g, true, async () => { try { await finish(await walk(true, g)); } catch (e) { showError(e); } });
+        return;
+      }
+      let done = g.result.revoked + g.result.reset, left = g.result.remaining;
+      if (left > 0) { const p = await ShareSteps.run(done, left, {}); done = p.done; left = p.left; }
+      UI.toast('今までの共有を調べ終わりました。外した共有 ' + done + '件' + (g.result.failed ? '・外せなかった共有 ' + g.result.failed + '件' : '') + (left ? '・のこりは毎晩の自動処理が外します' : '') + '。');
+      reload();
+    };
+    $('#sh-go', el).onclick = async () => {
+      if (r.toRevoke.length && !(await UI.confirm('この内容で共有を外しますか？', '外す予定の ' + r.toRevoke.length + '件の共有を外します。リンク・組織全体への共有は止めます。', '共有を外す', true))) return;
+      try { await finish(await walk(true)); } catch (e) { showError(e); }
+    };
+  };
+  const dry = async () => { try { showDry(await walk(false)); } catch (e) { showError(e); } };
+  const bindDry = () => { const b = $('#sh-dry', el); if (b) b.onclick = dry; };
+  bindDry();
+  const re = $('#sh-rescan', el); if (re) re.onclick = dry;
+}
+
+/* ---------- 試行のようす（本部・管理者・園長。spec 1.6・V8） ---------- */
+function hoursText(h) {
+  if (h === null || h === undefined) return 'まだありません';
+  if (h < 1) return Math.max(1, Math.round(h * 60)) + '分';
+  if (h < 48) return (Math.round(h * 10) / 10) + '時間';
+  return (Math.round(h / 24 * 10) / 10) + '日';
+}
+route('/trial', '試行のようす', async (el) => {
+  if (['hq', 'admin', 'director'].indexOf(user().role) < 0) { el.innerHTML = '<div class="notice warn">試行のようすは、本部・管理者と園長が見られます。</div>'; return; }
+  const st = S.trial = S.trial || { facilityId: '', from: addDays(todayIso(), -29), to: todayIso() };
+  const multi = (S.boot.facilities || []).length > 1 && user().role !== 'director';
+  el.innerHTML = `<p class="small muted" style="margin-top:0">試行の園で、書類づくりと確認がどう進んでいるかを見ます（本番に移るかを決める材料）。数は、あなたが見られる記録だけです。</p>
+    <div class="filters">${multi ? `<label class="sr-only" for="tr-fac">園</label><select class="input" id="tr-fac">${facilityOptions(st.facilityId, { blank: '担当するすべての園' })}</select>` : ''}
+      <div class="tr-range"><label class="sr-only" for="tr-from">いつから</label><input class="input" type="date" id="tr-from" value="${esc(st.from)}"><span class="small" aria-hidden="true">〜</span><label class="sr-only" for="tr-to">いつまで</label><input class="input" type="date" id="tr-to" value="${esc(st.to)}"></div></div>
+    <div id="tr-out"><div class="empty"><div class="spinner"></div></div></div>`;
+  const load = async () => {
+    st.facilityId = $('#tr-fac') ? $('#tr-fac').value : '';
+    st.from = $('#tr-from').value; st.to = $('#tr-to').value;
+    const out = $('#tr-out');
+    out.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+    try {
+      const d = await call('dash.trial', st);
+      const fbLink = ['hq', 'admin'].indexOf(user().role) >= 0;
+      out.innerHTML = `<div class="card"><h2>${icon('chart')}${esc(fmtMd(d.from))}〜${esc(fmtMd(d.to))}</h2><p class="tiny" style="margin:-6px 0 12px">${esc(d.facilities.map(f => f.name).join('・'))}・書類 ${d.records.total}件</p>
+        <div class="stat-grid trial-grid">
+          <div class="stat"><div class="v">${esc(hoursText(d.createToSubmit.hours))}</div><div class="k">書きはじめから提出まで（中央値・${d.createToSubmit.n}件）</div></div>
+          <div class="stat"><div class="v">${esc(hoursText(d.submitToApprove.hours))}</div><div class="k">提出から確認まで（中央値・${d.submitToApprove.n}件）</div></div>
+          <div class="stat"><div class="v">${d.returns.count}<span class="small">回</span></div><div class="k">差し戻し（${d.returns.records}件の書類）</div></div>
+          <div class="stat"><div class="v">${d.checks.resolved}<span class="small">件</span></div><div class="k">確かめた要確認（確認中 ${d.checks.pending}件・まだ ${d.checks.open}件）</div></div>
+          <div class="stat"><div class="v">${d.ai.total}<span class="small">回</span></div><div class="k">AIを使った回数</div></div>
+          <div class="stat">${fbLink ? `<button class="stat-link" data-path="/feedback">` : '<div>'}<div class="v">${d.feedback.count}<span class="small">件</span></div><div class="k">職員からの声 ${d.feedback.count}件${d.feedback['new'] ? `（新しい ${d.feedback['new']}件）` : ''}${fbLink ? ' ' + icon('next') : ''}</div>${fbLink ? '</button>' : '</div>'}</div>
+        </div></div>
+        <div class="grid2" style="margin-top:16px">
+          <div class="card trial-bars"><h3 style="margin-top:0">AIの使われ方（機能ごと）</h3>${barChart(d.ai.features.map(x => ({ label: x.feature, value: x.count })), '回')}</div>
+          <div class="card trial-bars"><h3 style="margin-top:0">書類の数（種類ごと）</h3>${barChart(d.records.byType.slice().sort((a, b) => b.count - a.count).map(x => ({ label: x.label, value: x.count })))}</div>
+        </div>
+        <p class="tiny">中央値は、真ん中の人の時間です（とても長くかかった1件に引っぱられません）。確認の時間は、確認済みになった書類だけで数えます。</p>`;
+      $$('[data-path]', out).forEach(b => b.onclick = () => go(b.dataset.path));
+    } catch (e) { out.innerHTML = `<div class="notice danger">${icon('alert')}<div>${esc(e.message)}</div></div>`; }
+  };
+  ['tr-fac', 'tr-from', 'tr-to'].forEach(id => { const x = $('#' + id); if (x) x.onchange = load; });
+  load();
+});
+
+/* ---------- 職員からの声（本部・管理者。「こまったこと・ほしいこと」。spec 1.6・V8） ---------- */
+route('/feedback', '職員からの声', async (el) => {
+  if (['hq', 'admin'].indexOf(user().role) < 0) { el.innerHTML = '<div class="notice warn">職員からの声は、本部・管理者が見られます。</div>'; return; }
+  const st = S.feedback = S.feedback || { state: 'new' };
+  const d = await call('feedback.list', { state: st.state });
+  const tabs = [['new', '新しい'], ['seen', '見た'], ['done', '対応した'], ['', 'すべて']];
+  const total = d.counts['new'] + d.counts.seen + d.counts.done;
+  el.innerHTML = `<p class="small muted" style="margin-top:0">職員が「こまったこと・ほしいこと」から送った声です。送られた文は、そのまま残します。</p>
+    <div class="tabs">${tabs.map(t => `<button data-fs="${t[0]}" class="${t[0] === st.state ? 'on' : ''}">${esc(t[1])}（${t[0] ? d.counts[t[0]] : total}）</button>`).join('')}</div>
+    <div class="list" id="fb-list">${d.items.map(x => `<div class="item fb-item" data-id="${esc(x.id)}"><div class="body">
+        <div class="t"><span class="chip ${x.state === 'new' ? 'st-warn' : x.state === 'done' ? 'ok' : ''}">${esc(x.stateLabel)}</span><span class="small">${esc(fmtAt(x.at))}</span></div>
+        <div class="prewrap fb-text">${esc(x.text)}</div>
+        <div class="m">${esc(x.name || x.email)}${x.roleLabel ? '・' + esc(x.roleLabel) : ''}・${esc(x.facilityName)}${x.route ? '・画面 ' + esc(x.route) : ''}</div>
+        ${x.device ? `<div class="tiny">${esc(x.device)}</div>` : ''}
+        ${x.note ? `<div class="small fb-note">${icon('edit')}<span>${esc(x.note)}</span></div>` : ''}
+        <div class="btn-row" style="margin-top:8px">${x.state !== 'seen' ? `<button class="btn btn-sm" data-mark="seen">見た</button>` : ''}${x.state !== 'done' ? `<button class="btn btn-sm btn-primary" data-mark="done">${icon('check')}対応した</button>` : ''}${x.state !== 'new' ? `<button class="btn btn-sm btn-ghost" data-mark="new">新しいに戻す</button>` : ''}<button class="btn btn-sm btn-ghost" data-note>${icon('edit')}メモ</button></div>
+      </div></div>`).join('') || `<div class="empty small">${st.state ? 'この状態の声はありません。' : 'まだ声は届いていません。'}</div>`}</div>`;
+  $$('[data-fs]', el).forEach(b => b.onclick = () => { st.state = b.dataset.fs; render('/feedback'); });
+  const mark = async (id, state, note) => {
+    try { await run('feedback.mark', note === undefined ? { id, state } : { id, state, note }, '保存しています…'); UI.toast('「' + ({ 'new': '新しい', seen: '見た', done: '対応した' })[state] + '」にしました。'); render('/feedback'); }
+    catch (e) { showError(e); }
+  };
+  $$('.fb-item', el).forEach(card => {
+    const x = d.items.find(i => i.id === card.dataset.id);
+    $$('[data-mark]', card).forEach(b => b.onclick = () => mark(x.id, b.dataset.mark));
+    $('[data-note]', card).onclick = async () => {
+      const n = await UI.prompt('メモ（対応したことなど）', 'メモ', x.note || '', { multiline: true, ok: '保存' });
+      if (n === null) return;
+      mark(x.id, x.state, n);
+    };
+  });
+});
+
+/* ---------- 管理者のホームのお知らせ（boot.banners。spec 4.3）・担当する園のない本部への知らせ ----------
+   ホームの画面（js_home・WS-D）を描いたあとに、あいさつの下へ差しこむ。「わかった」は prefs.banners[key] = at に残す。
+   毎晩の自動処理が止まっているお知らせ（sweep）は、ホームを出したあとで jobs.status { sweep: true } を1回呼ぶ */
+const AdminBanners = {
+  list() {
+    // 「アプリの外で内容が変わった書類」は、見られる記録の数があるときは js_review（WS-A）のお知らせ（#rv-home-int。一覧を見る）だけにする
+    // （同じ文を2つ出さない。数は封印の合わない記録から数えた home.counts.integrity。ここに残るのは、その数が0で印だけあるとき）
+    const ig = Number((S.boot.counts || {}).integrity) || 0;
+    const out = (S.boot.banners || []).filter(b => !(b.key === 'integrity' && ig > 0));
+    const acc = user().access || {};
+    if (user().role === 'hq' && acc.noScope) out.unshift({ key: 'noScope', sticky: true, level: 'warn', text: '担当する園が決まっていません。管理者に担当範囲を設定してもらってください。' });
+    return out;
+  },
+  mount(el) {
+    const list = AdminBanners.list();
+    const old = $('#adm-banners', el); if (old) old.remove();
+    if (!list.length) return;
+    const box = document.createElement('div');
+    box.id = 'adm-banners';
+    box.className = 'adm-banners';
+    box.innerHTML = list.map(b => `<div class="notice ${b.level === 'danger' ? 'danger' : b.level === 'warn' || b.sticky ? 'warn' : ''}" data-bkey="${esc(b.key)}">${icon(b.sticky ? 'alert' : 'bulb')}<div><div>${esc(b.text)}</div>
+      ${b.route || !b.sticky ? `<div class="btn-row" style="margin-top:8px">${b.route ? `<button class="btn btn-sm" data-bgo="${esc(b.route)}">${icon('next')}開く</button>` : ''}${b.sticky ? '' : `<button class="btn btn-sm btn-ghost" data-bok>わかった</button>`}</div>` : ''}</div></div>`).join('');
+    const hello = $('.hello', el);
+    if (hello && hello.parentNode === el) hello.insertAdjacentElement('afterend', box); else el.insertAdjacentElement('afterbegin', box);
+    $$('[data-bgo]', box).forEach(b => b.onclick = () => go(b.dataset.bgo));
+    $$('[data-bok]', box).forEach(b => b.onclick = async () => {
+      const card = b.closest('[data-bkey]');
+      const key = card.dataset.bkey;
+      const item = (S.boot.banners || []).find(x => x.key === key);
+      card.remove();
+      S.boot.banners = (S.boot.banners || []).filter(x => x.key !== key);
+      if (!box.children.length) box.remove();
+      try {
+        const prefs = user().prefs || {};
+        const banners = Object.assign({}, prefs.banners || {}, { [key]: (item && item.at) || todayIso() });
+        const saved = await call('prefs.save', { prefs: { banners } });
+        S.boot.user.prefs = saved || Object.assign({}, prefs, { banners });
+      } catch (e) { console.error(e); }
+    });
+    // 毎晩の自動処理が止まっているとき：画面を出したあとで1回だけ片づけを頼む（20秒まで。10分に1回まで。サーバーが決める）
+    if (list.some(b => b.sweep) && can('settings') && !S.jobsSwept) {
+      S.jobsSwept = true;
+      call('jobs.status', { sweep: true }).then(r => {
+        if (r && r.swept && !r.swept.skipped && (r.swept.revoked || r.swept.stopped || r.swept.expired)) {
+          UI.toast('毎晩の自動処理のかわりに、期限の切れた共有などを片づけました。');
+        }
+      }).catch(e => console.error(e));
+    }
+  }
+};
+/** 画面（ほかの流れのもの）を描いたあとに、WS-B の小さな部品を足す（元の画面の関数は書きかえない） */
+function afterRoute(pattern, fn) {
+  const r = ROUTES.find(x => x.pattern === pattern);
+  if (!r) return;
+  const view = r.view;
+  r.view = async (el, params) => {
+    await view(el, params);
+    try { fn(el, params); } catch (e) { console.error(e); }
+  };
+}
+afterRoute('/', el => AdminBanners.mount(el));
+// 園の状況：試行のようす（本部・管理者・園長）への入口
+afterRoute('/dashboard', el => {
+  if (['hq', 'admin', 'director'].indexOf(user().role) < 0 || $('#db-trial', el)) return;
+  const f = $('.filters', el);
+  if (!f) return;
+  f.insertAdjacentHTML('beforeend', `<button class="btn" id="db-trial">${icon('chart')}試行のようす</button>`);
+  $('#db-trial', el).onclick = () => go('/trial');
+});
 /* この行までが js_admin。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
 (window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_admin'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_admin = '6.0.0';
 </script>

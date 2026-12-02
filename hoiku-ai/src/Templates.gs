@@ -201,6 +201,8 @@ var Templates = (function () {
       updatedAt: U.now(), updatedBy: ctx.email
     };
     if (docType === 'custom') rec.route = routeOf(t.route);
+    // 独自の書式だけ「見られる範囲」を選べる（class＝担当クラスの書類 / facility＝園全体の書類。spec 1.2。WS-B）
+    if (docType === 'custom' && t.view !== undefined) rec.view = t.view === 'class' ? 'class' : 'facility';
     var id = t.id && U.str(t.id).indexOf('builtin-') !== 0 ? t.id : '';
     if (!id) {
       rec.id = U.id('T');
@@ -229,7 +231,9 @@ var Templates = (function () {
     if (!before) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
     Auth.assert(canManage(ctx, before.facilityId));
     var cur = Number(before.version) || 1;
-    var changed = History.diff(flat(before), flat(rec)).filter(function (k) { return ['name', 'fields', 'print', 'note', 'facilityId', 'route'].indexOf(k) >= 0; });
+    var changed = History.diff(flat(before), flat(rec)).filter(function (k) {
+      return ['name', 'fields', 'print', 'note', 'facilityId', 'route'].indexOf(k) >= 0 || (k === 'view' && rec.view !== undefined);
+    });
     var base = t.version;
     if (changed.length && base !== undefined && base !== null && base !== '' && Number(base) !== cur) {
       // 開いたあとに、ほかの人がこの書式を保存していた → 上書きせずに「（別保存）」として同じ園に作る
@@ -269,7 +273,7 @@ var Templates = (function () {
   function flat(t) {
     return {
       name: t.name, facilityId: t.facilityId, note: t.note || '',
-      fields: JSON.stringify(t.fields || []), print: JSON.stringify(t.print || {}), route: U.str(t.route)
+      fields: JSON.stringify(t.fields || []), print: JSON.stringify(t.print || {}), route: U.str(t.route), view: t.view || ''
     };
   }
 

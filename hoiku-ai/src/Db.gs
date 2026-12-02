@@ -272,6 +272,25 @@ var Db = (function () {
     });
   }
 
+  /**
+   * 何行かをまとめて足す（1回の setValues で書く。1行ずつの insert より、シートを読む・書く回数がずっと少ない）。
+   * 分割シートの表は、今の月・年のシートに書く → 足した行の数
+   */
+  function insertMany(table, objs, sheetName) {
+    if (!objs || !objs.length) return 0;
+    var d = def(table);
+    var name = sheetName || (d.part ? partName(table, currentPart(table)) : d.sheet);
+    return withLock(function () {
+      var s = sheet(table, name, true);
+      var h = header(table, s);
+      ensureRows(s, objs.length);
+      var rows = objs.map(function (o) { var r = encodeRow(d, h, o); while (r.length < h.width) r.push(''); return r.slice(0, h.width); });
+      s.getRange(s.getLastRow() + 1, 1, rows.length, h.width).setValues(rows);
+      invalidate(name);
+      return rows.length;
+    });
+  }
+
   function update(table, id, patch, sheetName) {
     var d = def(table);
     return withLock(function () {
@@ -489,7 +508,7 @@ var Db = (function () {
   }
 
   return {
-    ss: ss, sheet: sheet, header: header, all: all, get: get, getMany: getMany, insert: insert, update: update,
+    ss: ss, sheet: sheet, header: header, all: all, get: get, getMany: getMany, insert: insert, insertMany: insertMany, update: update,
     upsert: upsert, parts: parts, partName: partName, search: search, whereEquals: whereEquals,
     withLock: withLock, invalidate: invalidate, forget: forget, createSheet: createSheet, CELL_LIMIT: CELL_LIMIT,
     count: count, slice: slice, rowsById: rowsById, diff: diff, writeRows: writeRows, roundTrip: roundTrip,

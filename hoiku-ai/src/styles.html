@@ -1386,6 +1386,106 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .chip.tf-review { font-size: 13px; min-height: 24px; padding: 0 8px; background: var(--info-soft); color: var(--info); border: 2px solid var(--info); }
 .tf-cols { display: grid; gap: 2px; margin-top: 4px; }
 /* ==== WS-B ==== */
+/* 職員の画面：担当クラス・状態と手続き・不在のあいだ確認を任せる */
+.cls-picks, .od-picks { display: flex; flex-wrap: wrap; gap: 0 18px; }
+#mu-cls > .check { font-weight: 800; }
+.user-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.away-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 0; border-bottom: 1.5px dashed var(--line-strong); }
+.away-item .grow { flex: 1 1 200px; min-width: 0; }
+.away-item .chip { margin-left: 6px; }
+.away-list details { margin: 6px 0; }
+.away-list summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.away-add.card { margin-top: 10px; padding: 12px 14px; background: var(--surface-2); box-shadow: none; }
+.away-add.card::before, .away-add.card::after { display: none; }
+.away-add .row > .field { flex: 1 1 130px; }
+.away-me { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; padding: 10px 12px; border: 2px dashed var(--line-strong); border-radius: 14px; background: var(--surface); }
+.away-me .grow { flex: 1 1 220px; min-width: 0; display: flex; gap: 8px; align-items: flex-start; }
+.away-me .grow .icon { flex: none; width: 22px; height: 22px; }
+.tr-prev { margin-top: 6px; }
+/* 状態・件数は、押せるもの（ボタン・札）に見えないように、ふつうの文字で */
+.st-text { font-weight: 800; }
+.st-text::before { content: "●"; margin-right: 4px; font-size: .8em; }
+.st-text.ok { color: var(--ok); }
+.st-text.st-warn { color: var(--warn); }
+.st-text.st-bad { color: var(--danger); }
+.stat-line { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 0; margin: 12px 0; font-size: 15px; }
+.stat-line li { min-width: 0; }
+.stat-line li.st-bad, .stat-line li.st-bad b { color: var(--danger); }
+.stat-line li.st-warn, .stat-line li.st-warn b { color: var(--warn); }
+/* 職員の一覧：スマホは1人ずつのカード（js_manage が幅で選ぶ）、タブレット・PCは表 */
+.mu-card { cursor: default; align-items: center; }
+.mu-card .body { min-width: 0; }
+.mu-card .t, .mu-card .tiny { overflow-wrap: anywhere; }
+.mu-card-st { margin-top: 4px; }
+/* この人に見える範囲 */
+.ap-head { display: grid; gap: 2px; margin-bottom: 10px; }
+.ap-total { margin: 8px 0 10px; }
+.ap-tbl td.nw { white-space: nowrap; }
+.ap-hidden { padding-left: 1.2em; margin: 4px 0 8px; }
+/* スマホ（はば 600px より下）は表をやめて、書類の種類ごとのカード（件数が横にすべらせずに見える） */
+.ap-cards { list-style: none; padding: 0; margin: 0 0 8px; display: none; }
+.ap-cards li { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1.5px dashed var(--line-strong); }
+.ap-c-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ap-c-n { flex: none; white-space: nowrap; text-align: right; font-size: 15px; }
+@media (max-width: 599px) { .ap-wide { display: none; } .ap-cards { display: block; } }
+/* 見られるわけの札（担当クラス・前のクラス・進級 など）。長い札も折り返す */
+.ap-why-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.ap-why { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 700; line-height: 1.5; overflow-wrap: anywhere; }
+/* 職員の一覧の「1人1アカウントにする」の案内（スマホでは、ボタンの文を折り返す） */
+#ms-accounts > div { flex: 1 1 auto; min-width: 0; }
+#ms-accounts .btn { white-space: normal; text-align: left; max-width: 100%; }
+/* 導入の準備の項目は、押せる大きさ（44px）に（ホームと設定の両方。行の中の書き方より強く） */
+.checklist li .btn { min-height: 44px !important; }
+/* たたんだ一覧（details）の開け閉めの印：summary を flex にすると、ブラウザの印が消えるので、自分で描く */
+.away-list summary, #sh-scan-card details summary { list-style: none; gap: 6px; }
+.away-list summary::-webkit-details-marker, #sh-scan-card details summary::-webkit-details-marker { display: none; }
+.away-list summary::before, #sh-scan-card details summary::before { content: "▶"; font-size: .75em; flex: none; transition: transform .15s; }
+.away-list details[open] > summary::before, #sh-scan-card details[open] > summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .away-list summary::before, #sh-scan-card details summary::before { transition: none; } }
+/* 設定：見える範囲のえらび（丸いチェック）・動作の点検の結果 */
+.radio-set { border: 0; padding: 0; margin: 0 0 4px; min-width: 0; }
+.radio-set legend { font-weight: 900; font-size: 15.5px; margin-bottom: 4px; padding: 0; }
+.check input[type="radio"] { border-radius: 50%; }
+.check input[type="radio"]:checked { background: radial-gradient(circle, var(--ink) 0 5px, var(--wax) 5.5px); }
+.jobs-box { margin-top: 16px; }
+.selftest { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; }
+.selftest li { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
+.selftest .st-mk { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 900; border: 2px solid currentColor; }
+.selftest .st-ok .st-mk { color: var(--ok); }
+.selftest .st-warn .st-mk { color: var(--warn); }
+.selftest .st-bad .st-mk { color: var(--danger); }
+/* ドライブの共有の一覧 */
+.sh-stats { margin: 16px 0 14px; }
+.chip.st-warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
+.chip.st-bad { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
+.sh-row { cursor: default; flex-wrap: wrap; align-items: flex-start; }
+.sh-row .body { flex: 1 1 240px; }
+.sh-row .t { word-break: break-all; }
+.sh-act { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: none; }
+.sh-off { box-shadow: 0 0 0 2.5px var(--danger), 3px 4px 0 2.5px var(--shadow-ink); }
+.sh-scan-done { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 14px; }
+.sh-scan-done .icon { width: 22px; height: 22px; flex: none; }
+.sh-scan-done > span { flex: 1 1 220px; min-width: 0; }
+.sh-scan-list { padding-left: 1.2em; margin: 6px 0; max-height: 320px; overflow: auto; }
+#sh-scan-card details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 800; }
+@media (max-width: 479px) { .sh-act { flex-direction: row; flex-wrap: wrap; align-items: center; width: 100%; justify-content: space-between; } }
+/* 試行のようす・職員からの声 */
+.trial-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 900px) { .trial-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.trial-grid .stat .v { font-size: 26px; }
+/* 試行のようすの棒グラフ：書類の種類・AIの機能の名前は「…」で切らずに折り返す（スマホで「ヒヤリハット…」にならないように） */
+.trial-bars .bar-row .lbl { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.35; }
+.tr-range { display: flex; align-items: center; gap: 8px; flex: 2 1 300px; min-width: 0; }
+.tr-range .input { flex: 1 1 0; min-width: 0; }
+.stat-link { all: unset; display: block; cursor: pointer; width: 100%; min-height: 44px; }
+.stat-link:focus-visible { outline: 3px solid var(--ink); outline-offset: 4px; border-radius: 4px; }
+.fb-item { cursor: default; }
+.fb-text { margin: 6px 0 2px; font-size: 16px; }
+.fb-note { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; padding: 6px 10px; background: var(--surface-2); border-radius: 10px; }
+.fb-note .icon { flex: none; width: 18px; height: 18px; margin-top: 3px; }
+/* 管理者のホームのお知らせ */
+.adm-banners { display: grid; gap: 12px; margin: 0 0 16px; }
+.adm-banners .notice { margin: 0; }
 /* ==== WS-C ==== */
 /* ==== WS-D ==== */
 /* ==== WS-E ==== */

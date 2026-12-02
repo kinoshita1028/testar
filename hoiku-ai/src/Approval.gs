@@ -149,8 +149,10 @@ var Approval = {
     if (!x || !x.away) return null;
     var d = Approval.people_().byEmail[x.away.to];
     if (!d || !d.active || d.shared || d.away || d.email === x.email) return null;
+    // 本部は「担当する園」（記録を扱う範囲 recordScope）にその園がある人だけ（WS-B の Master.assertDelegate と同じ。
+    // 「所属する園」だけの本部は記録を見られないので、任された人として数えない）
     var fits = ((d.role === 'leader' || d.role === 'director') && d.facilityId === facilityId) ||
-      (d.role === 'hq' && (Auth.build(d.row).facilities || []).indexOf(facilityId) >= 0);
+      (d.role === 'hq' && Access.recordScope(Auth.build(d.row)).indexOf(facilityId) >= 0);
     return fits ? d : null;
   },
 

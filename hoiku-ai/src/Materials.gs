@@ -85,7 +85,8 @@ var Materials = (function () {
 
   function remove(p, ctx) {
     var m = Db.get('materials', p.id);
-    if (!m) throw new AppError('資料が見つかりません。', 'NOT_FOUND');
+    // ほかの園の資料は、ないときと同じ答え方にする（IDで探られないように。WS-B）
+    if (!m || (m.facilityId !== 'ALL' && ctx.facilities.indexOf(m.facilityId) < 0)) throw new AppError('資料が見つかりません。', 'NOT_FOUND');
     Auth.assert(canEdit(ctx, m));
     Db.update('materials', m.id, { deleted: true, updatedAt: U.now(), updatedBy: ctx.email });
     History.add(ctx, 'materials', m.id, m.facilityId, '削除', { deleted: false }, { deleted: true }, ['deleted']);

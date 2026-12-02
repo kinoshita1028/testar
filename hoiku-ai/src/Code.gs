@@ -147,7 +147,12 @@ function Handlers_() {
     'records.save': function (p, c) { return Records.save(p, c); },
     'records.status': function (p, c) { return Records.setStatus(p, c); },
     'records.applyCopy': function (p, c) { return Records.applyCopy(p, c); },
-    'records.delete': function (p, c) { return Records.remove(p, c); },
+    // 記録を消したら、その記録のファイルの共有も外す（ロックの外。外せなかった分は毎晩の見直しが外す。WS-B・spec 1.4）
+    'records.delete': function (p, c) {
+      var r = Records.remove(p, c);
+      try { Shares.revokeForRecord(p.id, '記録の削除', c); } catch (e) { console.error('記録の削除のあとの共有の見直し: ' + (e && e.stack || e)); }
+      return r;
+    },
     'records.review': function (p, c) { return Records.review(p, c); },
     'records.refs': function (p, c) { return Records.suggestRefs(p, c); },
     'records.reopen': function (p, c) { return Records.reopen(p, c); },
@@ -219,6 +224,7 @@ function Handlers_() {
 
     'feedback.add': function (p, c) { return Trial.feedbackAdd(p, c); },
     'feedback.list': function (p, c) { return Trial.feedbackList(p, c); },
+    'feedback.mark': function (p, c) { return Trial.feedbackMark(p, c); },
 
     'history.list': function (p, c) { return Restore.list(p, c); },
     'history.restore': function (p, c) { return Restore.apply(p, c); },
@@ -350,7 +356,9 @@ var Page = (function () {
       app: { name: APP_NAME, version: APP_VERSION, url: url(), corpName: s.corpName || '' },
       user: {
         email: ctx.email, name: ctx.name, role: ctx.role, roleLabel: ctx.roleLabel, facilityId: ctx.facilityId,
-        classIds: ctx.classIds, facilities: ctx.facilities, auditor: ctx.auditor, can: ctx.can, prefs: ctx.prefs
+        classIds: ctx.classIds, facilities: ctx.facilities, auditor: ctx.auditor, can: ctx.can, prefs: ctx.prefs,
+        // 記録を扱える範囲（WS-B：Access.summary。書類をつくる入口がカードを灰色にするのに使う）
+        title: ctx.title, shared: ctx.shared, access: Access.summary(ctx)
       },
       facilities: facs.map(function (f) { return { id: f.id, name: f.name, kind: f.kind, director: f.director, tel: f.tel, address: f.address }; }),
       classes: classes.map(function (c) { return { id: c.id, facilityId: c.facilityId, name: c.name, age: c.age, count: c.count }; }),
@@ -369,7 +377,9 @@ var Page = (function () {
       },
       counts: Records.counts(ctx),
       exportIssues: Exporter.issueCount(ctx),
-      setup: ctx.role === 'admin' ? AppSettings.checklist() : null,
+      setup: ctx.role === 'admin' ? AppSettings.checklistAll() : null,
+      // 管理者に1回だけ出すお知らせ（v6 への更新で変わったこと。消したものは表示設定 prefs.banners に残す。WS-B）
+      banners: ctx.role === 'admin' ? AppSettings.banners(ctx) : [],
       today: U.today(),
       // サーバーの時刻（画面の時計がずれていないか・日付が変わったかを、画面で確かめるため）
       nowMs: Date.now(),
@@ -491,14 +501,29 @@ var AppSettings = (function () {
     SETTING_DEFS.forEach(function (d) { out.values[d[0]] = s[d[0]]; });
     try { out.dbUrl = Db.ss().getUrl(); } catch (e) { /* なし */ }
     try { out.folderUrl = Folders.root().getUrl(); } catch (e2) { /* なし */ }
-    out.checklist = checklist();
+    out.checklist = checklistAll();
     out.aiPolicyDefault = AI_POLICY_DEFAULT;
     // 運用（spec 1.6）：動作の点検の最後の結果・v6への更新の進み具合・更新中か（画面のカードは WS-B が作る）
     out.selfTest = SelfTest.last();
     out.migration = Setup.migrationState();
     out.maintenance = Setup.maintenance(true);
     out.mail = Notify.status();   // WS-A：設定の「メール」のカード（今日あと何通送れるか）
+    // WS-B：休園日のカードの「今年の祝日を入れる」（U.jpHolidays。今年と来年）・今までの共有を調べたか・
+    // 確認したあとにアプリの外で内容が変わった書類の数（WS-A が Setup.banner('integrity', { at, count }) で印を付ける。まだなければ null）
+    var y = Number(U.today().slice(0, 4));
+    out.holidays = [y, y + 1].map(function (yy) { return { year: yy, list: U.jpHolidays(yy) }; });
+    out.shareScan = (function () { try { return Shares.scanState(); } catch (e) { return null; } })();
+    out.integrity = integrityFlag();
     return out;
+  }
+
+  /** 確認したあとに、アプリの外で内容が変わった書類（印。WS-A が付ける）→ { at, count } / null */
+  function integrityFlag() {
+    var b = {};
+    try { b = Setup.banners(); } catch (e) { b = {}; }
+    var f = b.integrity;
+    if (!f || typeof f !== 'object' || !(Number(f.count) > 0)) return null;
+    return { at: U.str(f.at), count: Number(f.count) };
   }
 
   /** モデルの指定（'会社:モデル'）が正しいか */
@@ -515,12 +540,21 @@ var AppSettings = (function () {
     Auth.assert(ctx.can.settings, '設定を変えられるのは管理者です。');
     var before = {}, after = {};
     var values = p.values || {};
+    // 先にすべての値を確かめてそろえる（1つでも書き方がちがえば、何も保存しない。WS-B）
+    var norm = {};
     SETTING_DEFS.forEach(function (d) {
       var k = d[0];
       if (values[k] === undefined) return;
       var v = U.str(values[k]);
       if (/^model\./.test(k)) v = checkModelValue(k.slice(6), v.trim());
       else if (k === 'aiDepth') v = ['fast', 'auto', 'deep'].indexOf(v.trim()) >= 0 ? v.trim() : 'auto';
+      else if (B_SETTING_CHECK[k]) v = B_SETTING_CHECK[k](v, d[2]);
+      norm[k] = v;
+    });
+    SETTING_DEFS.forEach(function (d) {
+      var k = d[0];
+      if (norm[k] === undefined) return;
+      var v = norm[k];
       if (U.str(v) !== U.str(Settings.get(k)) || (/^model\./.test(k) && Settings.stored(k) === undefined)) {
         before[k] = Settings.get(k);
         after[k] = v;
@@ -529,7 +563,87 @@ var AppSettings = (function () {
       }
     });
     if (Object.keys(after).length) Logs.op(ctx, '設定を変更', '設定', JSON.stringify({ before: before, after: after }));
-    return get(p, ctx);
+    var revalidated = afterSaveB(p, ctx, after);
+    var res = get(p, ctx);
+    if (revalidated) res.revalidated = revalidated;
+    return res;
+  }
+
+  /**
+   * 設定を保存したあと（WS-B）：保育者が見られる範囲（staffView）を変えたら、ドライブの共有を見直す（spec 1.4。ロックの外で20秒まで）。
+   * 「残す共有」（keepShares）から消した人の残す共有（kept）は、すぐ見直す（理由のない共有は外し、ある共有はふつうの期限に戻す）。
+   * p.confirm === 'accounts'：進み具合の「1人1アカウント」を、管理者が確かめた印（ACCOUNTS_CHECKED）
+   */
+  function afterSaveB(p, ctx, after) {
+    var out = null;
+    var add = function (r) {
+      if (!r) return;
+      out = out || { checked: 0, revoked: 0, remaining: 0, failed: 0 };
+      ['checked', 'revoked', 'remaining', 'failed'].forEach(function (k) { out[k] += Number(r[k]) || 0; });
+    };
+    if (after.staffView !== undefined) {
+      try { add(Shares.revalidateAll('保育者が見られる範囲の変更', { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS })); } catch (e) { console.error('共有の見直し: ' + e); }
+    }
+    if (after.keepShares !== undefined) {
+      try { CacheService.getScriptCache().remove('db-sharing'); } catch (e2) { /* なし */ }
+      try { add(Shares.releaseKept({ ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS })); } catch (e3) { console.error('残す共有の見直し: ' + e3); }
+    }
+    if (p.confirm === 'accounts') {
+      Props.set('ACCOUNTS_CHECKED', JSON.stringify({ at: U.now(), by: ctx.email }));
+      Logs.op(ctx, '1人1アカウントを確かめた', '設定', '共有アカウント ' + sharedAccounts() + '件');
+    }
+    return out;
+  }
+
+  /** 見える範囲・ドライブの共有・休園日の設定の値をそろえる（WS-B） */
+  var B_SETTING_CHECK = {
+    staffView: function (v) { return U.str(v).trim() === 'facility' ? 'facility' : 'class'; },
+    hqEdit: function (v) { return U.bool(U.str(v).trim()) ? 'TRUE' : 'FALSE'; },
+    shareNoCopy: function (v) { return U.bool(U.str(v).trim()) ? 'TRUE' : 'FALSE'; },
+    shareDays: function (v, def) { return dayCount(v, def); },
+    docShareDays: function (v, def) { return dayCount(v, def); },
+    auditExportDays: function (v, def) { return dayCount(v, def); },
+    memoKeepDays: function (v, def) { return dayCount(v, def); },
+    closedDates: function (v) { return closedDatesValue(v); },
+    keepShares: function (v) { return keepSharesValue(v); }
+  };
+  /**
+   * 休園日：1行に1日（2026-12-29・2026/12/29・2026年12月29日。うしろにメモを書いてよい）。日付の読めない行があれば、どの行かを伝えて保存しない。
+   * 日付は 2026-12-29 の形にそろえ、日付の順に並べる（同じ日は1つに）
+   */
+  function closedDatesValue(v) {
+    var re = /^\s*(\d{4})\s*[-\/.年]\s*(\d{1,2})\s*[-\/.月]\s*(\d{1,2})\s*日?\s*(.*)$/;
+    var seen = {}, rows = [], bad = [];
+    U.str(v).replace(/[０-９／－]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).split(/\r?\n/).forEach(function (line, i) {
+      if (!line.trim()) return;
+      var m = re.exec(line);
+      var iso = m ? m[1] + '-' + (m[2].length < 2 ? '0' : '') + m[2] + '-' + (m[3].length < 2 ? '0' : '') + m[3] : '';
+      if (!m || !U.dateUtc(iso) || U.dateUtc(iso).toISOString().slice(0, 10) !== iso) { bad.push((i + 1) + '行目「' + U.truncate(line.trim(), 20) + '」'); return; }
+      if (seen[iso]) return;
+      seen[iso] = true;
+      rows.push({ iso: iso, note: U.truncate(m[4].trim(), 30) });
+    });
+    if (bad.length) throw new AppError('休園日に、日付の読めない行があります（' + bad.slice(0, 3).join('・') + '）。1行に1日、2026-12-29 のように書いてください。');
+    if (rows.length > 400) throw new AppError('休園日が多すぎます（400日まで）。過ぎた年の分を消してください。');
+    rows.sort(function (a, b) { return a.iso < b.iso ? -1 : (a.iso > b.iso ? 1 : 0); });
+    return rows.map(function (r) { return r.iso + (r.note ? ' ' + r.note : ''); }).join('\n');
+  }
+  /** 残す共有：メールアドレス（1行に1人・カンマ区切りも）。小文字にそろえる。メールアドレスでない行があれば保存しない */
+  function keepSharesValue(v) {
+    var out = [], bad = [];
+    U.str(v).split(/[\s,、，]+/).forEach(function (t) {
+      t = t.trim().toLowerCase();
+      if (!t) return;
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t)) { bad.push(t); return; }
+      if (out.indexOf(t) < 0) out.push(t);
+    });
+    if (bad.length) throw new AppError('「残す共有」に、メールアドレスでないものがあります（' + U.truncate(bad.slice(0, 3).join('、'), 60) + '）。');
+    return out.join('\n');
+  }
+  function dayCount(v, def) {
+    var n = parseInt(U.str(v).replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }), 10);
+    if (!(n > 0)) n = Number(def) || 7;
+    return String(Math.min(365, Math.max(1, n)));
   }
 
   /** APIキーの登録・差し替え・削除（スクリプトのプロパティに保存。記録には末尾4文字だけ） */
@@ -641,7 +755,79 @@ var AppSettings = (function () {
     ].concat(Approval.checklist());   // WS-A：確認する人がいない園・書類（spec 1.1-4）
   }
 
-  return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist };
+  /** 共有アカウント（クラスのiPadなど）の数 */
+  function sharedAccounts() {
+    return Db.all('users').filter(function (u) { return !u.deleted && U.bool(u.shared); }).length;
+  }
+
+  /**
+   * 導入の進み具合に、v6 の項目を足したもの（WS-B。spec 3.2）：毎晩の自動処理・データのスプレッドシートの共有・今までの共有を調べた・
+   * 1人1アカウント（共有アカウント n件）・更新の準備（v6）・動作の点検
+   */
+  function checklistAll() {
+    var list = checklist();
+    var safe = function (fn, fb) { try { return fn(); } catch (e) { return fb; } };
+    var job = safe(function () { return Jobs.status({}, null, true); }, { installed: false, stale: true });
+    var db = safe(function () { return Shares.dbSharing(); }, { ok: false });
+    var scan = safe(function () { return Shares.scanState(); }, null);
+    var scanned = !!(scan && scan.confirmedAt);
+    var migrated = safe(function () { return Setup.migrated(); }, false);
+    var st = safe(function () { return SelfTest.last(); }, null);
+    var shared = safe(sharedAccounts, 0);
+    return list.concat([
+      { key: 'jobs', label: '毎晩の自動処理を始める（ドライブの共有の期限・片づけ）', done: !!job.installed && !job.stale, route: '/settings' },
+      { key: 'dbShare', label: 'データのスプレッドシートを、持ち主のほかに共有しない', done: !!db.ok, route: '/shares' },
+      { key: 'shareScan', label: '今までの共有を調べて、いらない共有を外す', done: scanned, route: '/shares' },
+      { key: 'accounts', label: '1人1アカウントにする（共有アカウント ' + shared + '件）', done: !!Props.get('ACCOUNTS_CHECKED'), route: '/master/users' },
+      { key: 'v6', label: '更新の準備（v6）：v6への更新と、今までの共有を調べる', done: !!migrated && scanned, route: '/settings' },
+      { key: 'selfTest', label: '動作の点検をする', done: !!(st && st.ok), route: '/settings' }
+    ]);
+  }
+
+  /**
+   * 管理者のホームに出すお知らせ（Setup.banners の印から。WS-B）→ [{ key, text, route }]。
+   * 管理者が「わかった」を押したものは、その人の表示設定（prefs.banners[key] = 印の日時）に残して出さない（印が新しくなったらまた出す）
+   */
+  function banners(ctx) {
+    var b = {};
+    try { b = Setup.banners(); } catch (e) { b = {}; }
+    var seen = (ctx.prefs && ctx.prefs.banners) || {};
+    var out = [];
+    var stamp = function (v) { return typeof v === 'object' && v ? U.str(v.at) : U.str(v); };
+    if (b.staffView) {
+      out.push({ key: 'staffView', at: stamp(b.staffView), route: '/settings',
+        text: '保育者が見られる記録が『担当クラスの書類と園全体の書類』になりました。設定で変えられます。' });
+    }
+    if (b.auditorCleared) {
+      var names = (b.auditorCleared && b.auditorCleared.names) || [];
+      out.push({ key: 'auditorCleared', at: stamp(b.auditorCleared), route: '/master/users',
+        text: '主任・保育者の「利用記録の確認」を外しました（' + names.length + '人：' + names.slice(0, 5).join('、') + (names.length > 5 ? ' ほか' : '') +
+          '）。利用記録の確認は、園長・本部・管理者だけに任せられます。' });
+    }
+    // 更新の準備（v6）：v6への更新と、今までの共有を調べることが終わるまで（消せないお知らせ。spec 4.3）
+    var migrated = false, scanned = false;
+    try { migrated = Setup.migrated(); } catch (e) { migrated = false; }
+    try { var sc = Shares.scanState(); scanned = !!(sc && sc.confirmedAt); } catch (e) { scanned = false; }
+    if (!migrated || !scanned) {
+      var left = [];
+      if (!migrated) left.push('v6への更新（スプレッドシートのメニュー「ほいくAI」→「v6への更新を始める」）');
+      if (!scanned) left.push('今までの共有を調べる（「ドライブの共有」の画面）');
+      out.push({ key: 'v6prep', at: '', route: scanned ? '/settings' : '/shares', sticky: true, level: 'warn',
+        text: '更新の準備（v6）がまだ終わっていません。のこり：' + left.join('・') + '。' });
+    }
+    // 確認したあとに、アプリの外で内容が変わった書類（WS-A が印を付ける。数があるあいだは消せない）
+    var ig = integrityFlag();
+    // 画面では、見られる記録に数があれば js_review（WS-A）のお知らせ（一覧を見る）だけを出す（js_admin の AdminBanners.list）
+    if (ig) out.push({ key: 'integrity', at: ig.at, route: '/review/integrity', sticky: true, level: 'danger',
+      text: '確認したあとに、アプリの外で内容が変わった書類があります（' + ig.count + '件）。' });
+    // 毎晩の自動処理が止まっているとき（消せないお知らせ。画面はホームを出したあとで jobs.status { sweep: true } を呼ぶ）
+    var job = null;
+    try { job = Jobs.banner(); } catch (e) { job = null; }
+    if (job) out.push(job);
+    return out.filter(function (x) { return x.sticky || !seen[x.key] || U.str(seen[x.key]) < x.at; });
+  }
+
+  return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist, checklistAll: checklistAll, banners: banners };
 })();
 
 var GS_V_Code = '6.0.0';

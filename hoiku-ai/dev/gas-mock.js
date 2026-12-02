@@ -292,7 +292,7 @@ function createGas(opts) {
   const SpreadsheetApp = {
     openById(id) { const s = spreadsheets[id]; if (!s) throw new Error('no spreadsheet ' + id); return s; },
     // スプレッドシートのメニューから動かしたときだけ、そのスプレッドシート（データの保存先）が「開いているもの」になる
-    getActiveSpreadsheet() { return state.callContext === 'menu' ? (spreadsheets[state.containerId || state.props.DB_ID] || null) : null; },
+    getActiveSpreadsheet() { return state.callContext === 'menu' || state.boundWebApp ? (spreadsheets[state.containerId || state.props.DB_ID] || null) : null; },   // boundWebApp：スプレッドシートに付いたスクリプトの Webアプリ（本物はそのスプレッドシートを返す）
     create(name) { return new Spreadsheet(name); },
     flush() {},
     ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },

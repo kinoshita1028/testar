@@ -62,6 +62,8 @@ var RecordSave = (function () {
     (fields || []).forEach(function (f) {
       var v = content[f.key];
       if (!v) return;
+      // 引き継ぎに出す項目（連絡・引き継ぎ）が書いてあるか：ホームの「今日の引き継ぎ n件」を、記録の内容を読まずに数えるため（WS-B）
+      if (f.handover && U.str(v).trim()) o.handover = true;
       if (f.type === 'select') o[f.key] = U.str(v);
       if (f.type === 'datetime') {
         var m = /T(\d{2})/.exec(U.str(v));
@@ -107,7 +109,8 @@ var RecordSave = (function () {
 
   /** 画面から届いた内容を、保存する形に整える */
   function prepare(p, ctx, existing) {
-    var docType = p.docType;
+    // 書類の種類は、あとから変えない（今ある記録は、その記録の種類のまま。WS-E の prepare と同じ）
+    var docType = existing ? existing.docType : p.docType;
     var facilityId = existing ? existing.facilityId : (p.facilityId || ctx.facilityId);
     Auth.assertFacility(ctx, facilityId);
     var tpl = Templates.resolve(docType, facilityId, p.templateId || (existing && existing.templateId), ctx);
@@ -117,6 +120,8 @@ var RecordSave = (function () {
       var cls = Db.all('classes').filter(function (c) { return c.id === classId; })[0];
       if (!cls || cls.facilityId !== facilityId) classId = '';
     }
+    // 作れる園・種類・担当クラスの決まり（WS-B：Access.assertSave。CLASS_NOT_MINE・本部の方は見るだけ・本部の書類）
+    Access.assertSave(ctx, existing, facilityId, docType, classId, tpl);
     var date = dateOf(docType, content, existing ? existing.date : U.today());
     var title = U.str(p.title).trim() || autoTitle(docType, content, classId, date);
     var now = U.now();

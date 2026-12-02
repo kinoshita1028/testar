@@ -23,6 +23,7 @@ function onOpen() {
       .addItem('v6への更新を始める', 'menuMigrateV6')
       .addItem('v6の更新を元に戻す', 'menuUnmigrateV6')
       .addItem('動作の点検', 'selfTest')
+      .addItem('毎晩の自動処理を始める', 'menuJobsInstall')
       .addToUi();
   } catch (e) { /* エディタから実行した場合など */ }
 }
@@ -106,8 +107,14 @@ function setup() {
 /**
  * 初期設定・更新・点検の入口の確かめ（Webアプリの画面から google.script.run で呼ばれても、持ち主・管理者でなければ断る）。
  *  - 動かしている人（getActiveUser）が分かるとき：スクリプトの持ち主か、職員の表で「管理者」（利用中）の人だけ
- *  - 分からないとき（空）：このスクリプトのトリガーから動いたとき（e.triggerUid が今あるトリガーのもの）だけ。
- *    エディタ・メニューから持ち主が動かすときは、動かしている人が分かる。画面から呼ばれて分からないときは断る
+ *  - 分からないとき（空。Workspace の設定やアカウントの種類によっては、持ち主がメニューから動かしても空になる）：
+ *    1. このスクリプトのトリガーから動いたとき（e.triggerUid が今あるトリガーのもの）
+ *    2. はじめての導入で、アプリの持ち主（OWNER_EMAIL）がまだ決まっていないとき（初期設定を動かせるように）
+ *    3. 動かしているアカウント（getEffectiveUser）がアプリの持ち主で、スプレッドシートのメニューから動かしたとき。
+ *       メニューかどうかは SpreadsheetApp.getUi() が使えるかで見分ける（Webアプリの画面・トリガー・エディタからは使えない）。
+ *       開いているスプレッドシート（getActiveSpreadsheet）では見分けない：スプレッドシートに付いたスクリプトの Webアプリでも、
+ *       そのスプレッドシートが返るため。Webアプリは DOMAIN 公開（appsscript.json）なので、画面から呼ばれたときは、ふつうは開いている人が
+ *       分かり、上の「分かるとき」の決まりで確かめます
  * e：トリガーから呼ばれたときのイベント（migrateStep など）。ほかの入口は渡さない
  */
 function guardOwner_(e) {
@@ -118,6 +125,12 @@ function guardOwner_(e) {
   try { me = U.str(Session.getEffectiveUser().getEmail()).toLowerCase(); } catch (e2) { me = ''; }
   if (!active) {
     if (fromOwnTrigger_(e)) return;
+    var owner = '';
+    try { owner = U.str(Props.get('OWNER_EMAIL')).trim().toLowerCase(); } catch (e4) { owner = ''; }
+    if (!owner) return;
+    var menu = false;
+    try { menu = !!SpreadsheetApp.getUi(); } catch (e5) { menu = false; }
+    if (me && me === owner && menu) return;
     throw deny();
   }
   if (me && active === me) return;
@@ -308,13 +321,40 @@ var Setup = {
    * forClient=true なら、画面に渡してよいものだけ（メールアドレスを除く）
    */
   maintenance: function (forClient) {
-    var v = Props.get('MAINTENANCE');
+    var v = Setup.maintenanceRaw();
     if (!v) return null;
     var m = U.parseJson(v, null);
     // 手で「1」などを入れたときも「更新中」として扱う
     if (!m || typeof m !== 'object') m = { since: '', by: '', step: '', label: '', job: '', done: 0, total: 0 };
     if (!forClient) return m;
     return { since: U.str(m.since), step: U.str(m.step), label: U.str(m.label), done: Number(m.done) || 0, total: Number(m.total) || 0 };
+  },
+
+  /** 更新中の印をキャッシュに覚えておく秒数（api() のたびにスクリプトのプロパティを読まないように。WS-B） */
+  MAINT_CACHE_S: 20,
+  MAINT_CACHE_KEY: 'maintenance-v1',
+
+  /**
+   * MAINTENANCE の中身（文字。なければ ''）。20秒キャッシュに覚える（更新の手順が付け外しするときは setMaintenance がキャッシュも書きかえる）。
+   * スクリプトのプロパティを手で書きかえたときは、20秒以内に効く
+   */
+  maintenanceRaw: function () {
+    var cache = null;
+    try {
+      cache = CacheService.getScriptCache();
+      var c = cache.get(Setup.MAINT_CACHE_KEY);
+      if (c !== null && c !== undefined) return c === '-' ? '' : c;
+    } catch (e) { cache = null; }
+    var v = U.str(Props.get('MAINTENANCE'));
+    try { if (cache) cache.put(Setup.MAINT_CACHE_KEY, v || '-', Setup.MAINT_CACHE_S); } catch (e2) { /* なし */ }
+    return v;
+  },
+
+  /** MAINTENANCE を付ける（obj）・外す（null）。キャッシュも同じに */
+  setMaintenance: function (obj) {
+    var v = obj ? JSON.stringify(obj) : '';
+    if (v) Props.set('MAINTENANCE', v); else Props.del('MAINTENANCE');
+    try { CacheService.getScriptCache().put(Setup.MAINT_CACHE_KEY, v || '-', Setup.MAINT_CACHE_S); } catch (e) { /* なし */ }
   },
 
   /** どこまで進んだか（MIGRATED_V6）→ { job, state: 'running'|'done'|'stopped', step, from, startedAt, doneAt, changed, … } / null */
@@ -547,7 +587,7 @@ var Setup = {
     };
     var save = function (maint) {
       Props.set(Setup.CURSOR, JSON.stringify(cur));
-      if (maint) Props.set('MAINTENANCE', JSON.stringify(progress()));
+      if (maint) Setup.setMaintenance(progress());
     };
     var result = function (state, extra) {
       var p = progress();
@@ -575,7 +615,7 @@ var Setup = {
           // くり返しエラーになるときは止めて、アプリをふだんどおり使えるようにする（メニューからまた始めると、ここから続ける）
           cur.state = 'stopped';
           Props.set(Setup.CURSOR, JSON.stringify(cur));
-          Props.del('MAINTENANCE');
+          Setup.setMaintenance(null);
           Setup.dropTriggers();
           Logs.op(ctx, label + 'が止まりました', '更新', '手順：' + st.label + '・エラー：' + cur.lastError);
           return result('stopped', { error: cur.lastError });
@@ -600,7 +640,7 @@ var Setup = {
       cur.step = steps.length; cur.from = 0;
       delete cur.lastError;
       Props.set(Setup.CURSOR, JSON.stringify(cur));
-      Props.del('MAINTENANCE');
+      Setup.setMaintenance(null);
       Setup.dropTriggers();
       Logs.op(ctx, label + 'が終わりました', '更新', '変えたもの：' + JSON.stringify(cur.changed));
       return result('done');

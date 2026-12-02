@@ -241,13 +241,11 @@ var Exporter = (function () {
 
   /**
    * 下の「版3・確認コード 3F9A-21C7」／「まだ確認されていない書類です」と、確認した人のコメント。
-   * 編集用のコピー（opts.editCopy）には、確認印・確認コードを書かない（書きかえられるドキュメントに、本物らしい確認コードを残さない）
+   * 編集用のコピー（opts.editCopy）には、確認印・確認コードを書かない（書きかえられるドキュメントに、本物らしい確認コードを残さない）。
+   * 本文には何も足さない（spec 1.4。編集用のコピーであることは、ファイルの名前「編集用_」と説明に書く：Exporter の editCopy）
    */
   function stampLines(w, S, noStampLine, opts) {
-    if (opts && opts.editCopy) {
-      if (S.final) soft(w.para('編集用のコピーです。確認印と確認コードは、アプリの印刷で出してください。'), 9);
-      return;
-    }
+    if (opts && opts.editCopy) return;
     if (!noStampLine && S.final) {
       var names = (S.items || []).map(function (a) { return (a.label || a.name) + '（' + U.str(a.at).slice(0, 10) + '）'; });
       if (names.length) soft(w.para('確認：' + names.join('、')), 10);
@@ -360,19 +358,29 @@ var Exporter = (function () {
 
   /* ---------- 1件の記録 ---------- */
 
-  /** Googleドキュメントで開く（編集できるコピーを作って、開いた人に編集で共有） */
+  /**
+   * 編集用のコピーの印（spec 1.4）：編集する人がほかの人に共有できないようにし、ファイルの説明に「もとにした記録の版」を書く。
+   * 文書の本文には何も足さない（保護者へのおたよりなどを、このコピーから作るため）
+   */
+  function editCopy(file, rec) {
+    // 確認済みかは確認印（Approval.stamps の final。WS-A）だけで決める
+    var final = rec.stamps ? !!rec.stamps.final : rec.status === 'approved' && (!rec.approvedVersion || Number(rec.approvedVersion) === Number(rec.version));
+    try { file.setShareableByEditors(false); } catch (e) { console.warn('編集用のコピーの再共有を止められませんでした: ' + e); }
+    try {
+      file.setDescription('ほいくAIの記録（版' + (Number(rec.version) || 1) + '・' + (final ? '確認済み' : '確認前') + '）をもとにした編集用のコピーです。正式な記録はアプリの中にあります。');
+    } catch (e2) { /* 説明を書けなくてもコピーは使える */ }
+    return file;
+  }
+
+  /** Googleドキュメントで開く（編集できるコピーを作って、開いた人に編集で共有。名前は「編集用_」から） */
   function toDoc(p, ctx) {
     var rec = Records.get({ id: p.id }, ctx);
     assertLive(rec);
     var folder = folderFor(rec);
-    var doc = buildDoc([rec], uniqueName(folder, baseName(rec) + '_編集用'), { editCopy: true });
-    var file = DriveApp.getFileById(doc.getId());
+    // 名前は「編集用_」から（spec 1.4）。本文は確認印・確認コードなしの手紙の文だけ（WS-A の editCopy）。再共有の止めと説明は editCopy()
+    var doc = buildDoc([rec], uniqueName(folder, '編集用_' + baseName(rec)), { editCopy: true });
+    var file = editCopy(DriveApp.getFileById(doc.getId()), rec);
     moveToFolder(file, folder);
-    // 編集用のコピー：アプリの記録（確認印・確認コード）とは別のファイル（WS-A）
-    try {
-      file.setDescription('ほいくAI の記録「' + U.truncate(U.str(rec.title), 60) + '」の編集用のコピーです（' + U.now().slice(0, 16).replace('T', ' ') + ' に作成）。' +
-        'ここで直しても、アプリの記録・確認印は変わりません。正式な書類は、アプリの「印刷」か「PDFで保管」を使ってください。');
-    } catch (e) { console.warn('ドキュメントの説明を書けませんでした: ' + e); }
     Shares.grant(doc.getId(), ctx.email, 'writer', { kind: 'doc', recordId: rec.id, facilityId: rec.facilityId, reason: 'ドキュメントに書き出し' });
     Records.mutate(rec.id, ctx, function (r, tx) { tx.saveRecord({ docUrl: doc.getUrl() }); });   // 記録に書くのは mutate だけ（WS-A）
     Logs.op(ctx, 'ドキュメントに書き出し', rec.id, rec.title, rec.facilityId);
@@ -409,6 +417,8 @@ var Exporter = (function () {
    */
   function openSaved(p, ctx) {
     var r = Access.assertView(ctx, Db.get('records', p.id));
+    // 削除した記録のファイルは開かない（削除したときに外した共有を、ここで付け直さないように。元に戻せば開ける）
+    if (r.deleted) throw new AppError('削除した記録です。「削除したもの」から元に戻してから開いてください。', 'DELETED');
     var kind = p.kind === 'doc' ? 'doc' : 'pdf';
     var id = fileIdOf(kind === 'doc' ? r.docUrl : r.pdfUrl);
     if (!id) throw new AppError(kind === 'doc' ? 'この記録のドキュメントはまだ作られていません。' : 'この記録のPDFはまだ保管されていません。', 'NOT_FOUND');
@@ -644,9 +654,15 @@ var Exporter = (function () {
     }
   }
 
+  /** 自動保管の失敗（記録のタイトルが入るので、記録を扱う範囲の園のものだけ。IT担当の管理者には出さない。WS-B） */
+  function issuesFor(ctx) {
+    var read = Access.readFacilities(ctx);
+    return issuesAll().filter(function (x) { return read.indexOf(x.facilityId) >= 0; });
+  }
+
   function issues(p, ctx) {
     Auth.assert(ctx.can.settings, '確認できるのは管理者です。');
-    return issuesAll();
+    return issuesFor(ctx);
   }
 
   function clearIssues(p, ctx) {
@@ -657,14 +673,14 @@ var Exporter = (function () {
   }
 
   function issueCount(ctx) {
-    return ctx && ctx.can && ctx.can.settings ? issuesAll().length : 0;
+    return ctx && ctx.can && ctx.can.settings ? issuesFor(ctx).length : 0;
   }
 
   return {
     toDoc: toDoc, toPdf: toPdf, record: record, openSaved: openSaved, bulk: bulk, list: list, autoArchive: autoArchive,
     issues: issues, clearIssues: clearIssues, issueCount: issueCount,
     moveToFolder: moveToFolder, baseName: baseName, uniqueName: uniqueName, csvText: csvText,
-    PRESETS: PRESETS, LIMITS: LIM
+    PRESETS: PRESETS, LIMITS: LIM, TEMP_FOLDER: TEMP_FOLDER, TEMP_DAYS: TEMP_DAYS
   };
 })();
 
