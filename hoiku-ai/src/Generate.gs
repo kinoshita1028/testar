@@ -52,12 +52,16 @@ var Generate = (function () {
   var REVIEW_HINT = '振り返りで書く（実際にあったこと）。入力に情報がなければ空欄';
   var REVIEW_NOTE = '（この書類は計画の確認が済んでいます。上の「振り返りで書く項目」だけを、実際にあったことから書いてください。計画の項目は返さないでください）';
 
-  /** 記録の段階：'' ＝段階のない書類、'plan'、'review'（記録は見られるものだけ。見られなければ NOT_FOUND） */
+  /**
+   * 記録の段階：'' ＝段階のない書類、'plan'、'review'（記録は見られるものだけ。見られなければ NOT_FOUND）。
+   * 計画が確認済み（planLocked。WS-A：確認済みで stage がまだ plan のときも）なら、書けるのは振り返りなので 'review'
+   * （画面の Review.stage と同じ決まり）
+   */
   function stageOf(p, ctx, dt) {
     if (!dt.stages || !dt.stages.length) return '';
     if (!p.recordId) return 'plan';
     var rec = Records.get({ id: p.recordId }, ctx);
-    return rec && rec.docType === p.docType && rec.stage === 'review' ? 'review' : 'plan';
+    return rec && rec.docType === p.docType && (rec.stage === 'review' || rec.planLocked) ? 'review' : 'plan';
   }
 
   /** その段階で AI に頼む表の列 */

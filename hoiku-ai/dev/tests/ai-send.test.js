@@ -955,6 +955,25 @@ module.exports = function (t) {
     } finally { delete g.state.fake.draft; C.Records.get = origGet; }
   });
 
+  test('計画と振り返り（WS-A の確認とあわせて）：計画を確認した直後（確認済み・stage はまだ plan）の週案も、AI には振り返りだけを頼む（画面の Review.stage と同じ）', () => {
+    fresh();
+    as('staff');
+    const s = g.api('records.status', { id: R.R6, action: 'submit' });
+    assert.strictEqual(s.status, 'submitted', JSON.stringify(s).slice(0, 300));
+    as('leader');
+    const ok = g.api('records.status', { id: R.R6, action: 'approve', version: g.api('records.get', { id: R.R6 }).version });
+    assert.strictEqual(ok.status, 'approved');
+    as('staff');
+    const rec = g.api('records.get', { id: R.R6 });
+    assert(rec.stage === 'plan' && rec.planLocked === true, JSON.stringify({ stage: rec.stage, planLocked: rec.planLocked }));
+    const n = aiMark();
+    const rev = g.api('ai.draft', { docType: 'weekly', facilityId: f1, classId: usagi, recordId: R.R6, date: rec.content.weekStart, input: '水曜は雨で室内あそびに変えた。', current: rec.content, fillMode: 'empty' });
+    const sent = sentSince(n);
+    assert.strictEqual(rev.stage, 'review');
+    assert(/key: "reflection"/.test(sent) && /計画の確認が済んでいます/.test(sent), sent.slice(0, 1500));
+    assert(!/key: "aim"/.test(sent) && !/"activity": 活動・行事/.test(sent), '計画を確認したあとで、計画の項目を頼んだ');
+  });
+
   /* ---------- 道具（F0 のテストの道具が使えること） ---------- */
   test('送ったものの記録（道具）：下書きでAIに送った文章が残り、園児の名前は入っていない', () => {
     fresh();
