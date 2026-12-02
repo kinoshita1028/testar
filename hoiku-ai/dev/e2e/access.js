@@ -4,7 +4,7 @@
  *   phone_staff_records_scope・phone_handover_monday（引き継ぎの画面は WS-D。画面がまだなければ api だけ確かめる）・
  *   pc_admin_home_banners・pc_admin_shares・pc_shares_inventory_dryrun・phone_shares_list・pc_user_editor_v6・pc_user_move_dialog・
  *   pc_access_preview・phone_away_editor・phone_user_stop_dialog（共有を外す進み具合も）・pc_class_promotes・pc_settings_visibility・
- *   pc_trial_measures・pc_feedback_list
+ *   pc_trial_measures・pc_feedback_list・pc_shares_scan_unfinished（調べるのが1回で終わらないとき）・phone_access_preview（スマホはカード）
  */
 'use strict';
 const path = require('path');
@@ -124,10 +124,28 @@ module.exports = async function (t) {
     if (!(await page.$('#sh-list [data-revoke]'))) err('ドライブの共有の一覧に「共有を外す」がない');
     if (!/アプリでは回収できません/.test(await page.textContent('#view'))) err('ドライブの共有の画面に、回収できないものの注意がない');
     await t.shot(page, 'pc_admin_shares');
+    // とても大きなドライブ：1回の押しで終わらないときは「まだ途中です」と出し、もう一度押すと続きから（ドライブを1回6秒にして、呼ぶのは1回だけ）
+    await t.server.set({ driveCallMs: 6000 });
+    await page.evaluate(() => { Shares_SCAN_CALLS = 1; });
     await page.click('#sh-dry');
     await t.waitIdle(page);
+    try {
+      await page.waitForSelector('#sh-scan-more', { timeout: 15000 });
+      const more = await page.textContent('#sh-scan-more');
+      if (!/まだ途中です。もう一度押して続けてください。/.test(more)) err('終わらなかったときの文がちがう: ' + more);
+      if (await page.$('#sh-go')) err('調べ終わっていないのに「この内容で共有を外す」が出ている');
+      await elShot(page, '#sh-scan-card', 'pc_shares_scan_unfinished');
+    } catch (e) { err('調べるのが1回で終わらないとき「まだ途中です」が出ない'); }
+    await t.server.set({ driveCallMs: 0 });
+    await page.evaluate(() => { Shares_SCAN_CALLS = 50; });
+    if (await page.$('#sh-more')) { await page.click('#sh-more'); await t.waitIdle(page); }
     await page.waitForSelector('#sh-dry-result', { timeout: 15000 });
     const dry = await page.textContent('#sh-dry-result');
+    // 「残す」の一覧は開いていて、開け閉めの印が見える
+    const keepOpen = await page.$$eval('#sh-scan-out details', ds => ds.filter(d => /^残す/.test(d.querySelector('summary').textContent.trim()))
+      .map(d => ({ open: d.open, mark: getComputedStyle(d.querySelector('summary'), '::before').content })));
+    if (!keepOpen.length) err('調べた結果に「残す」の一覧がない');
+    else if (!keepOpen[0].open || !/▶/.test(keepOpen[0].mark)) err('「残す」の一覧が閉じている・開け閉めの印がない: ' + JSON.stringify(keepOpen));
     const m = /外す予定 (\d+)件・残す (\d+)件/.exec(dry);
     if (!m) err('調べた結果に「外す予定 n件・残す n件」がない: ' + dry);
     else if (Number(m[1]) < 2 || Number(m[2]) < 1) err('外す予定（ほかの園の保育者・リンク）・残す（同じ園の主任）の数がちがう: ' + dry);
@@ -168,6 +186,20 @@ module.exports = async function (t) {
   {
     const { ctx, page } = await t.open('admin', pc);
     await t.nav(page, '/master/users');
+    // 導入の準備「1人1アカウントにする」：職員の一覧で確かめて押すと、済みになる
+    if (!(await page.$('#ms-accounts #ms-acc-ok'))) err('職員の一覧に「確かめた（1人1アカウントになっている）」がない');
+    else {
+      if (!/いま共有アカウントは \d+件です/.test(await page.textContent('#ms-accounts'))) err('1人1アカウントの案内に、共有アカウントの数がない');
+      await page.click('#ms-acc-ok');
+      await t.waitIdle(page);
+      await toast(page, /「1人1アカウントにする」を済みにしました/, '1人1アカウント');
+      if (await page.isVisible('#ms-accounts')) err('押したあとも、1人1アカウントの案内が出ている');
+      const sg = await api(page, 'settings.get', {});
+      const acc = (sg.checklist || []).find(x => x.key === 'accounts');
+      if (!acc || !acc.done) err('「1人1アカウントにする」が済みにならない: ' + JSON.stringify(acc));
+      const lab = (sg.checklist || []).find(x => x.key === 'selfTest');
+      if (!lab || lab.label !== '動作の点検をする') err('動作の点検の項目の名前: ' + JSON.stringify(lab));
+    }
     await page.click(`#ms-body [data-e="${U.staffAll}"]`);
     await page.waitForSelector('.modal #mu-ok');
     const m1 = await topModal(page).locator('.modal-body').textContent();
@@ -233,6 +265,28 @@ module.exports = async function (t) {
     const me = await api(page, 'master.load', {});
     const meRow = (me.users || []).find(u => u.email === U.director);
     if (!meRow || meRow.role !== 'director') err('園長が自分を保存したら役割が変わった: ' + (meRow && meRow.role));
+    // この人に見える範囲（スマホ）：表ではなく書類の種類ごとのカード。件数が横にすべらせずに見える
+    await t.nav(page, '/master/users');
+    await page.click(`#ms-body [data-e="${U.staff}"]`);
+    await page.waitForSelector('.modal #mu-preview');
+    await page.click('.modal #mu-preview');
+    await t.waitIdle(page);
+    try {
+      await page.waitForSelector('.modal .ap-cards li', { state: 'visible', timeout: 10000 });
+      if (await page.isVisible('.modal .ap-wide')) err('スマホなのに、この人に見える範囲が表で出ている');
+      const n = page.locator('.modal .ap-cards .ap-c-n').first();
+      const nb = await n.boundingBox();
+      if (!/見る \d+/.test(await n.textContent())) err('見える範囲のカードに「見る n」がない');
+      if (!nb || nb.x + nb.width > 390) err('見える範囲のカードの件数が画面の外にある: ' + JSON.stringify(nb));
+      await t.shot(page, 'phone_access_preview', { widths: [390, 360] });
+    } catch (e) { err('スマホの「この人に見える範囲」がカードで出ない: ' + e.message); }
+    await topModal(page).locator('[data-close]').last().click();
+    await topModal(page).locator('[data-close]').last().click();
+    // 自分の契約の終わりの日は変えられない（入れられない）
+    await page.click(`#ms-body [data-e="${U.director}"]`);
+    await page.waitForSelector('.modal #mu-left');
+    if (!(await page.isDisabled('.modal #mu-left'))) err('園長が自分の契約の終わりの日を変えられる');
+    await topModal(page).locator('[data-close]').last().click();
     // 不在のあいだ確認を任せる（自分の分）
     await t.nav(page, '/master');
     await page.waitForSelector('#ms-away');
@@ -338,8 +392,27 @@ module.exports = async function (t) {
     await t.waitIdle(page);
     await toast(page, /毎晩の自動処理を始めました/, '毎晩の自動処理を始める');
     if (/まだ始めていません/.test(await page.textContent('#st-jobs'))) err('始めたのに「まだ始めていません」のまま');
+    // 残す共有：消す人がいるときは、先に何が起きるかを知らせる（フォルダとデータのスプレッドシートの共有は外さない）
+    await page.fill('#st-keep', 'backup@example-hoiku.jp');
+    await page.click('#st-shares-save');
+    await t.waitIdle(page);
+    await toast(page, /共有の設定を保存しました/, '残す共有を足す');
+    await page.fill('#st-keep', '');
+    await page.click('#st-shares-save');
+    try {
+      await page.waitForFunction(() => /「残す共有」から外しますか？/.test((Array.from(document.querySelectorAll('.modal')).pop() || {}).textContent || ''), null, { timeout: 5000 });
+      const cm = await topModal(page).textContent();
+      if (!/backup@example-hoiku\.jp/.test(cm) || !/フォルダとデータのスプレッドシートの共有は外しません/.test(cm)) err('残す共有から外す確かめの文がちがう: ' + cm.slice(0, 200));
+      await topModal(page).locator('button', { hasText: '外す' }).last().click();
+      await t.waitIdle(page);
+      await toast(page, /共有の設定を保存しました/, '残す共有から外す');
+    } catch (e) { err('残す共有から人を消すとき、確かめが出ない'); }
     await page.locator('#st-shares').scrollIntoViewIfNeeded();
     await elShot(page, '#st-shares', 'pc_settings_shares_card');
+    // 導入の準備の項目は、押せる大きさ（44px）で、中の名前（selfTest など）を出さない
+    const ckH = await page.$$eval('.checklist li .btn', bs => bs.map(b => Math.round(b.getBoundingClientRect().height)));
+    if (ckH.some(h => h < 44)) err('導入の準備の項目のボタンが 44px より低い: ' + ckH.join(','));
+    if (/selfTest/.test(await page.textContent('.checklist').catch(() => ''))) err('導入の準備に「selfTest」の名前が出ている');
     // 休園日：今年の祝日を入れる → 保存（日付の順にそろう）
     await page.click('#st-holidays');
     const cd = await page.inputValue('#st-closed-in');
@@ -361,6 +434,20 @@ module.exports = async function (t) {
     await t.nav(page, '/settings');
     await page.waitForSelector('#st-selftest');
     await t.noOverflow(page, 'phone_settings_b', [390, 360]);
+    await ctx.close();
+  }
+  // スマホの職員の一覧：「1人1アカウントにする」の案内とボタンが、はば 360px でも画面の中におさまる（済みの印を消して出す）
+  await t.server.set({ props: { ACCOUNTS_CHECKED: null } });
+  {
+    const { ctx, page } = await t.open('admin', Object.assign({}, phone, { viewport: { width: 360, height: 780 } }));
+    await t.nav(page, '/master/users');
+    try {
+      await page.waitForSelector('#ms-accounts #ms-acc-ok', { timeout: 8000 });
+      const edge = await page.$$eval('#ms-accounts, #ms-accounts .small, #ms-acc-ok', els => Math.max.apply(null, els.map(e => e.getBoundingClientRect().right)));
+      if (edge > 360) err('はば 360px で「1人1アカウントにする」の案内が画面の外にはみ出す（右はし ' + Math.round(edge) + 'px）');
+      await page.locator('#ms-accounts').scrollIntoViewIfNeeded();
+      await t.shot(page, 'phone_users_accounts', { widths: [390, 360] });
+    } catch (e) { err('スマホの職員の一覧に「1人1アカウントにする」の案内が出ない: ' + e.message); }
     await ctx.close();
   }
 

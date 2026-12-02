@@ -1086,4 +1086,159 @@ module.exports = function (t) {
       assert(ok.items.length > 0);
     } finally { g.state.boundWebApp = false; g.as(USERS.admin); }
   });
+
+  /* ===== 2回目の指摘の直し（WS-B fix2） ===== */
+
+  test('再開は管理者だけ：止めた職員を、園長・本部が「削除して足し直す」・申請の承認・契約の終わりの日をのばす、のどれでも再開できない', () => {
+    t.fresh();
+    const userRow = (e) => { C().Db.reset(); return C().Db.get('users', e); };
+    const readd = (email, role, extra) => g.api('master.user', { item: Object.assign({ email, name: '足し直し', role, facilityId: f1, classIds: role === 'staff' ? usagi : '' }, extra || {}) });
+    // 管理者が保育者を止める → 園長が削除して足し直す：断る（止めたまま。アプリは使えない）
+    g.as(USERS.admin);
+    g.api('master.transition', { email: USERS.staff, kind: 'stop', note: '休職' });
+    g.as(USERS.director);
+    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'resume' }), 'FORBIDDEN');
+    g.api('master.delete', { kind: 'users', id: USERS.staff });
+    let e = throwsCode(() => readd(USERS.staff, 'staff'), 'FORBIDDEN');
+    assert.strictEqual(e.message, '利用を止めた職員の再開は管理者に頼んでください。');
+    assert.strictEqual(userRow(USERS.staff).status, '停止');
+    assert.strictEqual(userRow(USERS.staff).deleted, true);
+    // 本人が申請し直しても、申請中（園長が承認できる）にはならない
+    g.as(USERS.staff);
+    throwsCode(() => g.api('register.request', { name: '先生 一郎', role: 'staff', facilityId: f1 }), 'STOPPED');
+    assert.strictEqual(userRow(USERS.staff).status, '停止');
+    throwsCode(() => g.api('boot', {}), 'NOT_REGISTERED');
+    // 本部（すべての園）が、管理者の止めた園長を削除して足し直す：断る
+    g.as(USERS.admin);
+    g.api('master.transition', { email: USERS.director, kind: 'stop' });
+    g.as(USERS.hq);
+    g.api('master.delete', { kind: 'users', id: USERS.director });
+    throwsCode(() => readd(USERS.director, 'director'), 'FORBIDDEN');
+    assert.strictEqual(userRow(USERS.director).status, '停止');
+    // 管理者は足し直せる（再開と同じ）
+    g.as(USERS.admin);
+    readd(USERS.staff, 'staff');
+    assert.strictEqual(userRow(USERS.staff).status, '利用中');
+    assert.strictEqual(userRow(USERS.staff).deleted, false);
+
+    // 契約の終わりの日を過ぎた人（毎晩の自動処理の前）：削除して足し直す・日をのばす・消す、は管理者だけ
+    t.fresh();
+    g.as(USERS.admin);
+    g.api('master.user', { item: { email: USERS.staff2, name: '保育 さくら', role: 'staff', facilityId: f2, classIds: momo, leftAt: C().U.addDays(C().U.today(), 1) } });
+    days(3);
+    g.as(USERS.hq);
+    throwsCode(() => g.api('master.user', { item: { email: USERS.staff2, name: '保育 さくら', role: 'staff', facilityId: f2, classIds: momo, leftAt: C().U.addDays(C().U.today(), 30) } }), 'FORBIDDEN');
+    throwsCode(() => g.api('master.user', { item: { email: USERS.staff2, name: '保育 さくら', role: 'staff', facilityId: f2, classIds: momo, leftAt: '' } }), 'FORBIDDEN');
+    // 過ぎた日のままの保存（名前を直すなど）はできる
+    g.api('master.user', { item: { email: USERS.staff2, name: '保育 さくら（直した）', role: 'staff', facilityId: f2, classIds: momo } });
+    g.api('master.delete', { kind: 'users', id: USERS.staff2 });
+    throwsCode(() => g.api('master.user', { item: { email: USERS.staff2, name: '保育 さくら', role: 'staff', facilityId: f2, classIds: momo } }), 'FORBIDDEN');
+    g.state.now = null;
+
+    // 自分の契約の終わりの日は変えられない（過去の日にして、自分を締め出さない）
+    t.fresh();
+    g.as(USERS.director);
+    e = throwsCode(() => g.api('master.user', { item: { email: USERS.director, name: '園長 花子', role: 'director', facilityId: f1, leftAt: '2020-01-01' } }), 'FORBIDDEN');
+    assert(/自分の契約の終わりの日/.test(e.message), e.message);
+    assert.strictEqual(C().Auth.leftOver(userRow(USERS.director)), false);
+    // 今のまま（空欄）を送る保存はできる
+    g.api('master.user', { item: { email: USERS.director, name: '園長 花子', role: 'director', facilityId: f1, leftAt: '' } });
+  });
+
+  test('「残す共有」から外した人：フォルダとデータのスプレッドシートの共有は外さず「報告だけ」に戻す（設定の保存でも、毎晩でも）', () => {
+    t.fresh();
+    const backup = 'backup@example-hoiku.jp';
+    g.as(USERS.admin);
+    g.api('settings.save', { values: { keepShares: backup } });
+    installJobs();
+    const sub = C().Folders.get(['書類', 'さくら保育園']);
+    sub.addEditor(backup);
+    const dbId = g.state.props.DB_ID;
+    C().Drive.Permissions.create({ role: 'writer', type: 'user', emailAddress: backup }, dbId, { sendNotificationEmail: false });
+    nightly();
+    assert.deepStrictEqual(Array.from(rowsOf(backup), r => r.kind + ':' + r.state).sort(), ['folder:kept', 'folder:kept']);
+    // 設定の保存で「残す共有」を空に（打ちまちがいでも）→ フォルダ・データの共有はドライブに残し、報告だけに
+    g.as(USERS.admin);
+    const saved = quiet(() => g.api('settings.save', { values: { keepShares: '' } }));
+    assert.strictEqual((saved.revalidated || {}).revoked || 0, 0, JSON.stringify(saved.revalidated));
+    assert.deepStrictEqual(Array.from(rowsOf(backup), r => r.state), ['reported', 'reported']);
+    assert(peekShares(sub.getId()).some(x => x.email === backup), 'フォルダの共有を外した');
+    assert(peekShares(dbId).some(x => x.email === backup), 'データのスプレッドシートの共有を外した');
+    // 毎晩の自動処理（期限・見直し・点検）でも外さない。報告は増えない
+    nightly();
+    days(40);
+    nightly();
+    assert(peekShares(sub.getId()).some(x => x.email === backup) && peekShares(dbId).some(x => x.email === backup), '毎晩の自動処理がフォルダ・データの共有を外した');
+    assert.strictEqual(rowsOf(backup).length, 2, JSON.stringify(rowsOf(backup)));
+    g.state.now = null;
+
+    // シートで「残す共有」を直接消した（設定の保存を通らない）：毎晩の sweep・rotate も報告だけに戻す
+    t.fresh();
+    g.as(USERS.admin);
+    g.api('settings.save', { values: { keepShares: backup } });
+    installJobs();
+    C().Drive.Permissions.create({ role: 'writer', type: 'user', emailAddress: backup }, dbId, { sendNotificationEmail: false });
+    nightly();
+    assert.deepStrictEqual(Array.from(rowsOf(backup), r => r.state), ['kept']);
+    C().Db.reset(); C().Settings.reset();
+    C().Settings.set('keepShares', '');
+    const rot = quiet(() => C().Shares.rotate(60000));
+    assert.strictEqual(rot.revoked, 0, JSON.stringify(rot));
+    assert.deepStrictEqual(Array.from(rowsOf(backup), r => r.state), ['reported']);
+    nightly();
+    assert(peekShares(dbId).some(x => x.email === backup), '毎晩の自動処理がデータのスプレッドシートの共有を外した');
+    // 止めた人・登録のない人でも、見直し（revalidate）はフォルダの共有を外さない
+    const rows = C().Db.all('shares').filter(r => r.email === backup);
+    assert.strictEqual(C().Shares.unjustified(rows.map(r => Object.assign({}, r, { state: 'kept' })), null).length, 0);
+  });
+
+  test('削除した記録の「保管したPDFを開く」：共有を付け直さない（元に戻せば開ける）', () => {
+    t.fresh();
+    const { url } = r1Pdf();
+    g.as(USERS.leader);
+    g.api('export.open', { id: R.R1, kind: 'pdf' });
+    g.as(USERS.director);
+    quiet(() => g.api('records.delete', { id: R.R1, reason: 'まちがい' }));
+    assert(!peekShares(url).some(x => x.email === USERS.leader), '削除しても共有が残った');
+    g.as(USERS.leader);
+    throwsCode(() => g.api('export.open', { id: R.R1, kind: 'pdf' }), 'DELETED');
+    assert(!peekShares(url).some(x => x.email === USERS.leader), '削除した記録のファイルを共有し直した');
+    // ほかの書き出しも断る
+    throwsCode(() => g.api('export.record', { id: R.R1, format: 'drive' }), 'DELETED');
+    throwsCode(() => g.api('export.record', { id: R.R1, format: 'gdoc' }), 'DELETED');
+  });
+
+  test('異動（move）：不在のあいだの任せ（前の園の人へ）を終わりにする。職員の情報の保存で園を変えても、前の園と異動した日を残す', () => {
+    t.fresh();
+    const today = C().U.today();
+    const userRow = (e) => { C().Db.reset(); return C().Db.get('users', e); };
+    g.as(USERS.director);
+    g.api('master.user', { awayOnly: true, item: { email: USERS.director, away: [{ to: USERS.leader, from: today, until: C().U.addDays(today, 3), reason: '研修' }] } });
+    g.as(USERS.admin);
+    const dry = g.api('master.transition', { email: USERS.director, kind: 'move', facilityId: f2, dryRun: true });
+    assert(dry.preview.some(x => /不在のあいだの確認の任せ/.test(x)), JSON.stringify(dry.preview));
+    assert.strictEqual(C().U.parseJson(userRow(USERS.director).away, []).filter(a => !a.ended).length, 1, 'dryRun で変わった');
+    g.api('master.transition', { email: USERS.director, kind: 'move', facilityId: f2 });
+    const away = C().U.parseJson(userRow(USERS.director).away, []);
+    assert(away.length === 1 && away[0].ended === true, JSON.stringify(away));
+    assert(/不在のあいだの確認の任せを取り消した/.test(opsText()), '任せを終わりにしたことが操作記録にない');
+
+    // 職員の情報の保存で園を変える（本部・管理者）：異動と同じく、前の園と異動した日を残す（AIに送る前の置き換えが前の園でも続くように）
+    t.fresh();
+    g.as(USERS.hq);
+    g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f2, classIds: momo } });
+    let u = userRow(USERS.staff);
+    assert.strictEqual(u.pastFacilityIds, f1);
+    assert.strictEqual(String(u.movedAt).slice(0, 10), today);
+    // 戻しても、前の園は重ならない
+    g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: usagi } });
+    u = userRow(USERS.staff);
+    assert.deepStrictEqual(Array.from(String(u.pastFacilityIds).split(',')).sort(), [f1, f2].sort());
+    // 申請中の人の園（希望）を承認で変えたときは残さない
+    g.as('apply@example-hoiku.jp');
+    g.api('register.request', { name: '申請 さん', role: 'staff', facilityId: f2 });
+    g.as(USERS.admin);
+    g.api('master.user', { item: { email: 'apply@example-hoiku.jp', name: '申請 さん', role: 'staff', facilityId: f1, status: 'active' } });
+    assert.strictEqual(String(userRow('apply@example-hoiku.jp').pastFacilityIds || ''), '');
+  });
 };

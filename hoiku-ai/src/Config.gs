@@ -535,6 +535,8 @@ Object.keys(DOC_TYPES).forEach(function (k) {
 // ==== WS-A ====
 
 // ==== WS-B ====
+// 利用を止めた職員の再開は管理者だけ（削除して足し直す・申請の承認・契約の終わりの日を変える、のどの道でも同じ答え。spec 4.3）
+ERROR_TEXT.RESUME_ADMIN = '利用を止めた職員の再開は管理者に頼んでください。';
 
 // ==== WS-C ====
 

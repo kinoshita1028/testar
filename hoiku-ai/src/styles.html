@@ -1283,6 +1283,23 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
 .ap-total { margin: 8px 0 10px; }
 .ap-tbl td.nw { white-space: nowrap; }
 .ap-hidden { padding-left: 1.2em; margin: 4px 0 8px; }
+/* スマホ（はば 600px より下）は表をやめて、書類の種類ごとのカード（件数が横にすべらせずに見える） */
+.ap-cards { list-style: none; padding: 0; margin: 0 0 8px; display: none; }
+.ap-cards li { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1.5px dashed var(--line-strong); }
+.ap-c-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ap-c-n { flex: none; white-space: nowrap; text-align: right; font-size: 15px; }
+@media (max-width: 599px) { .ap-wide { display: none; } .ap-cards { display: block; } }
+/* 職員の一覧の「1人1アカウントにする」の案内（スマホでは、ボタンの文を折り返す） */
+#ms-accounts > div { flex: 1 1 auto; min-width: 0; }
+#ms-accounts .btn { white-space: normal; text-align: left; max-width: 100%; }
+/* 導入の準備の項目は、押せる大きさ（44px）に（ホームと設定の両方。行の中の書き方より強く） */
+.checklist li .btn { min-height: 44px !important; }
+/* たたんだ一覧（details）の開け閉めの印：summary を flex にすると、ブラウザの印が消えるので、自分で描く */
+.away-list summary, #sh-scan-card details summary { list-style: none; gap: 6px; }
+.away-list summary::-webkit-details-marker, #sh-scan-card details summary::-webkit-details-marker { display: none; }
+.away-list summary::before, #sh-scan-card details summary::before { content: "▶"; font-size: .75em; flex: none; transition: transform .15s; }
+.away-list details[open] > summary::before, #sh-scan-card details[open] > summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .away-list summary::before, #sh-scan-card details summary::before { transition: none; } }
 /* 設定：見える範囲のえらび（丸いチェック）・動作の点検の結果 */
 .radio-set { border: 0; padding: 0; margin: 0 0 4px; min-width: 0; }
 .radio-set legend { font-weight: 900; font-size: 15.5px; margin-bottom: 4px; padding: 0; }

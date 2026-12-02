@@ -158,6 +158,24 @@ module.exports = function (t) {
     assert.strictEqual(g.api('master.load', {}).users.find(u => u.email === USERS.itAdmin).scope, '', '画面には空欄で渡す');
   });
 
+  test('本部（担当する園が空欄）：記録は見えず作れない。相談でも子どもの名前はAIに送らない（spec 6.4.6）', () => {
+    t.fresh();
+    as('admin');
+    g.api('master.user', { item: { email: 'hq-empty@example-hoiku.jp', name: '本部 空', role: 'hq', facilityId: '', scope: '' } });
+    as('hq-empty@example-hoiku.jp');
+    assert.strictEqual(g.api('records.list', { limit: 999 }).total, 0);
+    ALLR.forEach(k => assert.strictEqual(tryCode(() => g.api('records.get', { id: R[k] })), 'NOT_FOUND', k));
+    throwsCode(() => g.api('records.save', { docType: 'minutes', facilityId: f1, content: fullContent('minutes') }), 'FORBIDDEN');
+    // 名前の置き換えの範囲（WS-C の Mask.scope：扱える園が空なら、利用中のすべての園）。
+    // WS-C をまとめる前のこの流れの木には Mask.scope がないので、まとめたあとに確かめる（まとめたら必ず通ること。lead の確かめ）
+    if (typeof C().Mask.scope !== 'function') { console.log('  （WS-C をまとめるまで、空欄の本部の相談の置き換えは確かめません）'); return; }
+    const n = g.state.aiCalls.length;
+    try { g.api('consult.send', { text: '山田はなちゃんのお母さんへの声かけを相談したい' }); } catch (e) { /* 送ったものだけを見る */ }
+    const sent = JSON.stringify(g.state.aiCalls.slice(n));
+    assert(sent.length > 2, 'AIに送っていない');
+    assert(!/山田|はな/.test(sent), '担当する園が空欄の本部の相談で、子どもの名前がそのままAIに送られた');
+  });
+
   test('前に担当したクラス：うさぎ組 → りす組に変えると、うさぎ組の記録は変えた日まで見え、そのあとの記録は見えない', () => {
     t.fresh();
     as('admin');

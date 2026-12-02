@@ -379,6 +379,8 @@ var Exporter = (function () {
    */
   function openSaved(p, ctx) {
     var r = Access.assertView(ctx, Db.get('records', p.id));
+    // 削除した記録のファイルは開かない（削除したときに外した共有を、ここで付け直さないように。元に戻せば開ける）
+    if (r.deleted) throw new AppError('削除した記録です。「削除したもの」から元に戻してから開いてください。', 'DELETED');
     var kind = p.kind === 'doc' ? 'doc' : 'pdf';
     var id = fileIdOf(kind === 'doc' ? r.docUrl : r.pdfUrl);
     if (!id) throw new AppError(kind === 'doc' ? 'この記録のドキュメントはまだ作られていません。' : 'この記録のPDFはまだ保管されていません。', 'NOT_FOUND');

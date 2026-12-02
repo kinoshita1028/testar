@@ -569,9 +569,11 @@ function userFieldsB(it, f) {
         p.shared = $('#mu-shared', m.el).checked;
         if (p.shared && p.role !== 'staff') { UI.toast('共有アカウント（クラスのiPadなど）は「保育者」の役割だけにできます。', true); return false; }
       } },
-    { id: 'leftAt', order: 64, html: () => `<div class="field"><label for="mu-left">契約の終わりの日（パート・派遣）</label><input class="input" type="date" id="mu-left" value="${esc(String(it.leftAt || '').slice(0, 10))}" aria-describedby="mu-left-h">
-        <div class="tiny" id="mu-left-h">この日まで使えます。次の日の朝に、毎晩の自動処理が利用を止めて、ドライブの共有を外します。今日で辞める人は「退職する」を使ってください。</div></div>`,
-      read: (m, p) => { p.leftAt = $('#mu-left', m.el).value; } },
+    // 自分の契約の終わりの日は変えられない（過去の日にすると自分が使えなくなる。サーバーも断る）。
+    // 契約の終わりの日を過ぎた人の日をのばす・消すのは、再開と同じく管理者だけ（サーバーが断る）
+    { id: 'leftAt', order: 64, html: () => `<div class="field"><label for="mu-left">契約の終わりの日（パート・派遣）</label><input class="input" type="date" id="mu-left" value="${esc(String(it.leftAt || '').slice(0, 10))}" aria-describedby="mu-left-h" ${f.self ? 'disabled' : ''}>
+        <div class="tiny" id="mu-left-h">${f.self ? '自分の契約の終わりの日は変えられません。変えるときは本部・管理者に頼んでください。' : 'この日まで使えます。次の日の朝に、毎晩の自動処理が利用を止めて、ドライブの共有を外します。今日で辞める人は「退職する」を使ってください。'}</div></div>`,
+      read: (m, p) => { if (!f.self) p.leftAt = $('#mu-left', m.el).value; } },
     { id: 'away', order: 66, show: awayOk,
       html: () => `<div class="field" id="mu-away-field"><div class="label" id="mu-away-l">不在のあいだ確認を任せる</div>${AwayEditor.html(it, S.master.users || [])}</div>`,
       bind: (m) => {
@@ -827,8 +829,12 @@ const Transition = {
   }
 };
 
-/* ---------- この人に見える範囲（access.preview。spec 1.2・V7） ---------- */
+/* ---------- この人に見える範囲（access.preview。spec 1.2・V7） ----------
+   PC・タブレットは表（書類の種類・見られる範囲・件数）。スマホ（はば 600px より下）は、件数が横にすべらせずに見えるように、
+   書類の種類ごとのカード（種類と範囲／見る n・直す n）にする（どちらを出すかは CSS の .ap-wide・.ap-cards） */
 const AccessPreview = {
+  range(r) { return esc(r.facilityName) + (r.className ? '・' + esc(r.className) : r.classId ? '' : '<span class="tiny">（園全体）</span>'); },
+  counts(r) { return `見る <b>${r.view}</b>${r.edit ? '・直す <b>' + r.edit + '</b>' : ''}${r.approve ? '・確認 <b>' + r.approve + '</b>' : ''}`; },
   async open(email) {
     try {
       const d = await run('access.preview', { email }, '見える範囲を調べています…');
@@ -845,7 +851,8 @@ const AccessPreview = {
         </div>
         ${d.stoppedNote ? `<div class="notice warn small" style="margin:10px 0">${icon('alert')}<div>${esc(d.stoppedNote)}</div></div>` : ''}
         <ul class="stat-line ap-total"><li>見られる <b>${d.total.view}件</b></li><li>直せる <b>${d.total.edit}件</b></li><li>確認できる <b>${d.total.approve}件</b></li></ul>
-        ${rows.length ? `<div class="table-wrap"><table class="tbl ap-tbl"><thead><tr><th>書類の種類</th><th>見られる範囲</th><th>件数</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.docLabel)}</b></td><td>${esc(r.facilityName)}${r.className ? '・' + esc(r.className) : r.classId ? '' : '<span class="tiny">（園全体）</span>'}</td><td class="nw">見る ${r.view}${r.edit ? '・直す ' + r.edit : ''}${r.approve ? '・確認 ' + r.approve : ''}</td></tr>`).join('')}</tbody></table></div>`
+        ${rows.length ? `<div class="table-wrap ap-wide"><table class="tbl ap-tbl"><thead><tr><th>書類の種類</th><th>見られる範囲</th><th>件数</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.docLabel)}</b></td><td>${AccessPreview.range(r)}</td><td class="nw">${AccessPreview.counts(r)}</td></tr>`).join('')}</tbody></table></div>
+          <ul class="ap-cards" aria-label="書類の種類ごとの件数">${rows.map(r => `<li><div class="ap-c-main"><b>${esc(r.docLabel)}</b><div class="tiny">${AccessPreview.range(r)}</div></div><div class="ap-c-n">${AccessPreview.counts(r)}</div></li>`).join('')}</ul>`
           : '<div class="empty small">見られる記録はありません。</div>'}
         <h3>見られない記録の例</h3>
         ${(d.hidden || []).length ? `<ul class="small ap-hidden">${d.hidden.map(h => `<li>${esc(fmtDate(h.date))}・${esc(h.facilityName)}・${esc(h.docLabel)}${h.className ? '・' + esc(h.className) : ''}：${esc(h.title)}</li>`).join('')}</ul>`
@@ -923,11 +930,27 @@ const Master = {
       // スマホ（はば 600px より下）は1人ずつのカード、タブレット・PCは表（WS-B）
       const phoneList = !!(window.matchMedia && window.matchMedia('(max-width: 599px)').matches);
       const pend = rows.filter(u => u.status === 'pending');
-      body.innerHTML = `${pend.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--accent)"><h2>${icon('user')}利用の申請（${pend.length}件）</h2>${pend.map(u => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(u.name)}</div><div class="m">${esc(u.email)}・${esc(roleLabel(u.role))}${u.note ? '・' + esc(u.note) : ''}</div></div><button class="btn btn-primary btn-sm" data-ok="${esc(u.email)}">確かめて承認</button></div>`).join('')}</div>` : ''}
+      // 導入の準備「1人1アカウントにする」：管理者が一覧を見て確かめたら押す（settings.save { confirm: 'accounts' }。WS-B）
+      const accTodo = user().role === 'admin' && (S.boot.setup || []).some(x => x.key === 'accounts' && !x.done);
+      const sharedN = d.users.filter(u => isOn(u.shared) && u.status !== 'stopped').length;
+      body.innerHTML = `${accTodo ? `<div class="notice" id="ms-accounts" style="margin-bottom:14px">${icon('user')}<div class="grow"><b>導入の準備：1人1アカウントにする</b>
+          <div class="small">職員は、1人ずつ自分のGoogleアカウントで使います（だれが書いた・確認したかを残すため）。クラスのiPadなどで使うアカウントは「共有アカウント」にします（役割は保育者だけ・確認はできません）。いま共有アカウントは ${sharedN}件です。</div>
+          <div class="small">下の一覧がそうなっていれば、押してください。</div>
+          <div class="btn-row" style="margin-top:8px"><button class="btn" id="ms-acc-ok">${icon('check')}確かめた（1人1アカウントになっている）</button></div></div></div>` : ''}${pend.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--accent)"><h2>${icon('user')}利用の申請（${pend.length}件）</h2>${pend.map(u => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(u.name)}</div><div class="m">${esc(u.email)}・${esc(roleLabel(u.role))}${u.note ? '・' + esc(u.note) : ''}</div></div><button class="btn btn-primary btn-sm" data-ok="${esc(u.email)}">確かめて承認</button></div>`).join('')}</div>` : ''}
         <div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}職員を足す</button>${aiBtn}</div>
         ${phoneList ? userCardsHtml(rows.filter(u => u.status !== 'pending'), roleLabel) : `<div class="table-wrap mu-table"><table class="tbl"><thead><tr><th>氏名</th><th>役割</th><th>担当クラス</th><th>状態</th>${user().role === 'admin' ? '<th>利用記録の確認</th>' : ''}<th></th></tr></thead><tbody>${rows.filter(u => u.status !== 'pending').map(u => `<tr><td><b>${esc(u.name)}</b><div class="tiny">${esc(u.email)}</div></td><td>${esc(roleLabel(u.role))}${u.title ? `<div class="tiny">${esc(u.title)}</div>` : ''}${isOn(u.shared) ? '<div><span class="chip">共有アカウント</span></div>' : ''}</td><td>${esc(userClassText(u))}</td><td>${userStateHtml(u)}</td>${user().role === 'admin' ? `<td>${u.auditor ? '✅ ' + esc(u.auditScope === '*' ? 'すべての園' : String(u.auditScope || '').split(',').map(facName).join('、')) : ''}</td>` : ''}<td><button class="btn btn-sm" data-e="${esc(u.email)}">${icon('edit')}変更</button></td></tr>`).join('')}</tbody></table></div>`}
         ${user().role === 'admin' ? '<p class="tiny">「利用記録の確認」は、AIへの指示や相談の内容を確認できる人です。法人が指名する経営層に、担当する園の範囲で設定してください。</p>' : ''}`;
       $$('[data-ok]', body).forEach(b => b.onclick = () => Master.editUser(d.users.find(u => u.email === b.dataset.ok), fid, true));
+      const accOk = $('#ms-acc-ok', body);
+      if (accOk) accOk.onclick = async () => {
+        try {
+          await run('settings.save', { values: {}, confirm: 'accounts' }, '保存しています…');
+          (S.boot.setup || []).forEach(x => { if (x.key === 'accounts') x.done = true; });
+          const card = $('#ms-accounts', body);
+          if (card) card.hidden = true;
+          UI.toast('「1人1アカウントにする」を済みにしました。');
+        } catch (e) { showError(e); }
+      };
     } else if (tab === 'children') {
       const rows = d.children.filter(c => c.facilityId === fid);
       body.innerHTML = `<div class="notice" style="margin-bottom:12px">${icon('shield')}<div class="small">登録した名前は、入力した文章をAIに送る前に [子ども1] のような記号に置き換えるために使います。呼び名（「はなちゃん」の「はな」など）も入れておくと確実です。登録していない名前や、写真・PDF・録音の中の名前は置き換えられず、そのままAIに送られます。</div></div>

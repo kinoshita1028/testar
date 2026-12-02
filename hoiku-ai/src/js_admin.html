@@ -491,12 +491,18 @@ function settingsCardsWsB(s, v) {
       $('#st-shares-save').onclick = async () => {
         const values = { shareDays: $('#st-sharedays').value, docShareDays: $('#st-docdays').value, auditExportDays: $('#st-auditdays').value,
           shareNoCopy: $('#st-nocopy').checked ? 'TRUE' : 'FALSE', keepShares: $('#st-keep').value };
+        // 「残す共有」から消す人がいたら、先に何が起きるかを知らせる（打ちまちがいで消してしまわないように）
+        const mails = t => String(t || '').toLowerCase().split(/[\s,、;]+/).filter(x => /@/.test(x));
+        const now = mails(values.keepShares);
+        const gone = mails(v.keepShares).filter(x => now.indexOf(x) < 0);
+        if (gone.length && !(await UI.confirm('「残す共有」から外しますか？', esc(gone.join('、')) + ' を「残す共有」から外します。フォルダとデータのスプレッドシートの共有は外しません（「報告だけ」に戻ります）。ファイルの共有は、その記録を今も見られるならふつうの期限に戻し、見られない・期限を過ぎたものは外します。', '外す'))) return;
         try {
           const r = await run('settings.save', { values }, '保存しています…');
           ['shareDays', 'docShareDays', 'auditExportDays', 'keepShares'].forEach(k => { v[k] = r.values[k]; });
           $('#st-sharedays').value = r.values.shareDays; $('#st-docdays').value = r.values.docShareDays; $('#st-auditdays').value = r.values.auditExportDays;
           $('#st-keep').value = r.values.keepShares || ''; autosize($('#st-keep'));
-          UI.toast('共有の設定を保存しました。');
+          const rv = r.revalidated;
+          UI.toast('共有の設定を保存しました。' + (rv && rv.revoked ? '理由のなくなったファイルの共有を ' + rv.revoked + '件外しました。' : ''));
         } catch (e) { showError(e); }
       };
       JobsCard.load();
@@ -706,46 +712,69 @@ function Shares_scanHtml(scan) {
     <div class="btn-row"><button class="btn btn-primary" id="sh-dry">${icon('search')}今までの共有を調べる（まだ外しません）</button></div>
     <div id="sh-scan-out" aria-live="polite"></div></div>`;
 }
+/** 今までの共有を調べる（外す）とき、1回の押しで shares.scan を呼ぶ回数（1回20秒まで。e2e が小さくして「まだ途中です」を確かめる） */
+var Shares_SCAN_CALLS = 50;
 function Shares_scanBind(el, reload) {
-  /** shares.scan を、終わるまで（cursor を付けて）呼ぶ。confirm なら外す */
-  const walk = async (confirm) => {
-    const all = { toRevoke: [], toKeep: [], reported: [], scanned: 0, result: { revoked: 0, reset: 0, failed: 0, remaining: 0 } };
-    let cursor = '';
+  /**
+   * shares.scan を、終わるまで（cursor を付けて）呼ぶ。confirm なら外す。1回の押しで呼ぶのは Shares_SCAN_CALLS 回（20秒ずつ）まで。
+   * 終わらなかったとき（とても大きなドライブ）は done:false と続きの cursor を返す（画面が「まだ途中です」と出し、もう一度押すと続きから）
+   */
+  const walk = async (confirm, prev) => {
+    const all = prev || { toRevoke: [], toKeep: [], reported: [], scanned: 0, result: { revoked: 0, reset: 0, failed: 0, remaining: 0 }, done: false, cursor: '' };
+    let cursor = all.cursor || '';
     const label = confirm ? 'ドライブの共有を外しています…' : '今までの共有を調べています（まだ外しません）…';
     UI.loading(label);
     try {
-      for (let i = 0; i < 50; i++) {
+      for (let i = 0; i < Shares_SCAN_CALLS; i++) {
         const r = await call('shares.scan', confirm ? { confirm: true, cursor } : { cursor });
         all.toRevoke = all.toRevoke.concat(r.toRevoke); all.toKeep = all.toKeep.concat(r.toKeep); all.reported = all.reported.concat(r.reported);
         all.scanned += r.scanned;
         if (r.result) Object.keys(all.result).forEach(k => { all.result[k] += Number(r.result[k]) || 0; });
         const m = $('#overlay-msg'); if (m) m.textContent = label + `（${all.scanned}件を見ました）`;
-        if (r.done || !r.cursor) break;
+        all.done = !!r.done || !r.cursor;
+        all.cursor = all.done ? '' : r.cursor;
+        if (all.done) break;
         cursor = r.cursor;
       }
     } finally { UI.loading(false); }
     return all;
   };
+  /** 終わらなかったとき：「まだ途中です」と、続きから調べる（外す）ボタン */
+  const unfinished = (out, r, confirm, next) => {
+    out.innerHTML = `<div class="notice warn" id="sh-scan-more" style="margin-top:12px">${icon('alert')}<div><b>まだ途中です。もう一度押して続けてください。</b>
+      <div class="small">${confirm ? 'ここまでに外した共有 ' + (r.result.revoked + r.result.reset) + '件' : 'ここまでに見たファイル・フォルダ ' + r.scanned + '件（まだ何も外していません）'}。とても大きなドライブでは、何回かに分けて${confirm ? '外します' : '調べます'}。</div>
+      <div class="btn-row" style="margin-top:8px"><button class="btn btn-primary" id="sh-more">${icon('next')}${confirm ? '続けて外す' : '続けて調べる'}</button></div></div></div>`;
+    $('#sh-more', el).onclick = next;
+  };
   /** 調べた結果（まだ外していない）と「この内容で共有を外す」 */
   const showDry = (r) => {
     let out = $('#sh-scan-out', el);
     if (!out) { $('#sh-scan', el).innerHTML = Shares_scanHtml(null); out = $('#sh-scan-out', el); bindDry(); }
+    if (!r.done) {
+      unfinished(out, r, false, async () => { try { showDry(await walk(false, r)); } catch (e) { showError(e); } });
+      return;
+    }
     const li = x => `<li>${esc(x.fileName || '（名前なし）')}：${esc(x.email || (x.folder ? 'リンク・組織全体' : 'リンク'))}${x.role ? '（' + esc(x.role) + '）' : ''}${x.why ? `<div class="tiny">${esc(x.why)}</div>` : ''}</li>`;
     const list = (a, title, open) => a.length ? `<details ${open ? 'open' : ''}><summary>${esc(title)}（${a.length}件）</summary><ul class="small sh-scan-list">${a.slice(0, 100).map(li).join('')}</ul>${a.length > 100 ? `<p class="tiny">ほか ${a.length - 100}件</p>` : ''}</details>` : '';
     out.innerHTML = `<div class="notice warn" id="sh-dry-result" style="margin-top:12px">${icon('alert')}<div><b>外す予定 ${r.toRevoke.length}件・残す ${r.toKeep.length}件</b>${r.reported.length ? `<div class="small">報告だけ（フォルダ・データのスプレッドシートの人への共有。アプリは外しません）${r.reported.length}件</div>` : ''}
       <div class="tiny">まだ何も外していません。</div></div></div>
-      ${list(r.toRevoke, '外す予定', true)}${list(r.toKeep, '残す', false)}${list(r.reported, '報告だけ', false)}
+      ${list(r.toRevoke, '外す予定', true)}${list(r.toKeep, '残す', r.toKeep.length <= 30)}${list(r.reported, '報告だけ', r.reported.length <= 10)}
       <div class="btn-row" style="margin-top:10px">${r.toRevoke.length ? `<button class="btn btn-danger" id="sh-go">${icon('x')}この内容で共有を外す</button>` : `<button class="btn btn-primary" id="sh-go">${icon('check')}外す共有はありません（調べ終わりにする）</button>`}</div>
       ${r.reported.length ? '<p class="tiny">フォルダとデータのスプレッドシートの人への共有は、ドライブで確かめて、いらなければ外してください。</p>' : ''}`;
+    // 外し終わったら知らせる。終わらなかったら「まだ途中です」と、続きから外すボタン
+    const finish = async (g) => {
+      if (!g.done) {
+        unfinished(out, g, true, async () => { try { await finish(await walk(true, g)); } catch (e) { showError(e); } });
+        return;
+      }
+      let done = g.result.revoked + g.result.reset, left = g.result.remaining;
+      if (left > 0) { const p = await ShareSteps.run(done, left, {}); done = p.done; left = p.left; }
+      UI.toast('今までの共有を調べ終わりました。外した共有 ' + done + '件' + (g.result.failed ? '・外せなかった共有 ' + g.result.failed + '件' : '') + (left ? '・のこりは毎晩の自動処理が外します' : '') + '。');
+      reload();
+    };
     $('#sh-go', el).onclick = async () => {
       if (r.toRevoke.length && !(await UI.confirm('この内容で共有を外しますか？', '外す予定の ' + r.toRevoke.length + '件の共有を外します。リンク・組織全体への共有は止めます。', '共有を外す', true))) return;
-      try {
-        const g = await walk(true);
-        let done = g.result.revoked + g.result.reset, left = g.result.remaining;
-        if (left > 0) { const p = await ShareSteps.run(done, left, {}); done = p.done; left = p.left; }
-        UI.toast('今までの共有を調べ終わりました。外した共有 ' + done + '件' + (g.result.failed ? '・外せなかった共有 ' + g.result.failed + '件' : '') + (left ? '・のこりは毎晩の自動処理が外します' : '') + '。');
-        reload();
-      } catch (e) { showError(e); }
+      try { await finish(await walk(true)); } catch (e) { showError(e); }
     };
   };
   const dry = async () => { try { showDry(await walk(false)); } catch (e) { showError(e); } };

@@ -775,7 +775,7 @@ var AppSettings = (function () {
       { key: 'shareScan', label: '今までの共有を調べて、いらない共有を外す', done: scanned, route: '/shares' },
       { key: 'accounts', label: '1人1アカウントにする（共有アカウント ' + shared + '件）', done: !!Props.get('ACCOUNTS_CHECKED'), route: '/master/users' },
       { key: 'v6', label: '更新の準備（v6）：v6への更新と、今までの共有を調べる', done: !!migrated && scanned, route: '/settings' },
-      { key: 'selfTest', label: '動作の点検（selfTest）をする', done: !!(st && st.ok), route: '/settings' }
+      { key: 'selfTest', label: '動作の点検をする', done: !!(st && st.ok), route: '/settings' }
     ]);
   }
 

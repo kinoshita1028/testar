@@ -409,6 +409,7 @@ var Shares = {
    *  - 一時ファイル：期限の前なら残す / 利用記録の書き出し：利用記録を確認できる人なら残す
    *  - 記録のファイル：その記録が削除されておらず、その人が今も見られる（Access の決まり）なら残す
    *  - 記録と結びつかない共有（台帳を作る前の、わからない共有）：外す
+   *  - フォルダ・データのスプレッドシートの人への共有（kind folder）：外さない（報告だけ。spec 1.4。外すのは管理者が選んだときだけ）
    */
   unjustified: function (rows, user) {
     var keep = Shares.keepList();
@@ -420,6 +421,7 @@ var Shares = {
     var recs = t && ids.length ? Db.getMany('records', ids) : {};
     var viewer = t ? Access.viewer(t, []) : null;
     return rows.filter(function (r) {
+      if (r.kind === 'folder') return false;
       if (keep.indexOf(Shares.lower(r.email)) >= 0) return false;
       if (!t) return true;
       if (r.expiresAt && U.str(r.expiresAt) <= now) return true;
@@ -654,12 +656,23 @@ var Shares = {
 
   /**
    * 「残す共有」から消された人の kept の行を見直す：理由のある共有（その記録を今も見られる・期限の前）は active に戻し（ふつうの期限と見直しで扱う）、
-   * 理由のない共有（期限切れ・止めた人・見られない記録）は外す。opts：{ by, budgetMs, ctx } → { checked, restored, revoked, remaining, failed }
+   * 理由のない共有（期限切れ・止めた人・見られない記録）は外す。
+   * フォルダ・データのスプレッドシートの共有（kind folder）は外さずに「報告だけ」（reported）に戻す（spec 1.4。「残す共有」を消しただけ・打ちまちがいで、
+   * バックアップの管理者がデータのスプレッドシートを開けなくならないように。外すのは管理者が一覧で選んだときかドライブで）。
+   * opts：{ by, budgetMs, ctx } → { checked, restored, reported, revoked, remaining, failed }
    */
   release: function (rows, opts) {
     opts = opts || {};
-    var out = { checked: rows.length, restored: 0, revoked: 0, remaining: 0, failed: 0 };
+    var out = { checked: rows.length, restored: 0, reported: 0, revoked: 0, remaining: 0, failed: 0 };
     if (!rows.length) return out;
+    var keepNow = Shares.keepList();
+    var folders = rows.filter(function (r) { return r.kind === 'folder' && keepNow.indexOf(Shares.lower(r.email)) < 0; });
+    if (folders.length) {
+      Shares.writeLedger(folders.map(function (r) { return { id: r.id, patch: { state: 'reported', revokeReason: '「残す共有」から外した（フォルダの共有は外しません）' } }; }));
+      out.reported = folders.length;
+      rows = rows.filter(function (r) { return folders.indexOf(r) < 0; });
+      if (!rows.length) return out;
+    }
     var users = {};
     Db.all('users').forEach(function (u) { users[Shares.lower(u.email)] = u; });
     var byEmail = {}, bad = [];
@@ -698,13 +711,19 @@ var Shares = {
     if (from >= live.length) from = 0;
     var part = live.slice(from, from + (max || 300));
     Props.set('SHARE_ROTATE', String(from + part.length >= live.length ? 0 : from + part.length));
+    // 「残す共有」から消された人の kept は、release と同じ扱い（フォルダの共有は「報告だけ」に戻し、外さない）
+    var released = part.filter(function (r) { return r.state === 'kept'; });
+    var started = Date.now();
+    var rel = Shares.release(released, { budgetMs: budgetMs });
+    part = part.filter(function (r) { return r.state !== 'kept'; });
+    if (budgetMs !== undefined) budgetMs = Math.max(0, budgetMs - (Date.now() - started));
     var users = {};
     Db.all('users').forEach(function (u) { users[Shares.lower(u.email)] = u; });
     var byEmail = {}, bad = [];
     part.forEach(function (r) { var k = Shares.lower(r.email); (byEmail[k] = byEmail[k] || []).push(r); });
     Object.keys(byEmail).forEach(function (k) { bad = bad.concat(Shares.unjustified(byEmail[k], users[k] || null)); });
     var r = Shares.revokeRows(bad, { reason: '毎晩の見直し（見られなくなった記録など）', by: Shares.sysCtx().email, budgetMs: budgetMs });
-    return { checked: part.length, revoked: r.done, remaining: r.remaining, failed: r.failed };
+    return { checked: part.length + released.length, revoked: r.done + rel.revoked, remaining: r.remaining + rel.remaining, failed: r.failed + rel.failed };
   },
 
   /* ---------- フォルダを歩く（今までの共有を調べる・毎晩の点検） ---------- */
