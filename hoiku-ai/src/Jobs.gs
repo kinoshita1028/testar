@@ -82,10 +82,14 @@ var Jobs = {
     catch (e) { return []; }
   },
 
-  /** 最後に動いてから 26 時間より長いか（一度も動いていないときも） */
+  /**
+   * 最後に動いてから 26 時間より長いか（一度も動いていないときも）。
+   * 始めたばかりで、まだ一度も動いていないときは、始めた時から数える（「止まっています」と出さない。WS-B 3回目）
+   */
   stale: function (s) {
     s = s || Jobs.state();
     var ms = Number(s.lastRunMs) || Shares.msOf(s.lastRun);
+    if (!(ms > 0) && s.installed && s.installedAt) ms = Shares.msOf(s.installedAt);
     return !(ms > 0) || Date.now() - ms > Jobs.STALE_MS;
   },
 
@@ -144,6 +148,7 @@ var Jobs = {
     var who = out.owner ? '・持ち主 ' + out.owner : '';
     if (!out.installed) out.text = '毎晩の自動処理：まだ始めていません';
     else if (out.stale) out.text = '毎晩の自動処理が止まっています' + (when ? '（最後 ' + when + who + '）' : '（まだ一度も動いていません' + who + '）');
+    else if (!when) out.text = '毎晩の自動処理：始めました（' + out.at + 'に、はじめて動きます' + who + '）';
     else out.text = '毎晩の自動処理：動いています（最後 ' + when + who + '）';
     return out;
   },

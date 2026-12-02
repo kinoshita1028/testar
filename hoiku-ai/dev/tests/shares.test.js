@@ -484,6 +484,9 @@ module.exports = function (t) {
     assert(!st0.installed && st0.stale && st0.text === '毎晩の自動処理：まだ始めていません', JSON.stringify(st0));
     const s1 = g.api('jobs.install', {});
     assert(s1.installed && s1.owner === USERS.admin, JSON.stringify(s1));
+    // 始めたばかりで、まだ一度も動いていないときは「止まっています」と出さない（始めた時から26時間で止まっている扱い）
+    assert(!s1.stale && /^毎晩の自動処理：始めました（2時10分ごろに、はじめて動きます・持ち主 admin@example-hoiku\.jp）$/.test(s1.text), s1.text);
+    assert(!g.api('boot', {}).banners.some(x => x.key === 'jobsStale'), '始めたばかりなのに止まっているお知らせが出る');
     g.api('jobs.install', {});
     const trig = g.state.triggers.filter(x => x.handler === 'jobsNightly');
     assert.strictEqual(trig.length, 1, '2回押してトリガーが増えた');

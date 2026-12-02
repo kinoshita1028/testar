@@ -12,7 +12,9 @@
  *   /__state                GET：メール・AIに送ったもの・トリガー・お試しデータのID など
  *                           POST（JSON）：{ reset: true }（お試しデータを入れた直後に戻す）、mailQuota・mailFail・noReply・lockBusy・
  *                           driveRefuseExpiry・driveOcrText・driveCallMs・authRequired、fake: { refineMarker, draft, geminiFreeTier }、
- *                           props: { MAINTENANCE: '1', 消すものは null }（APIキーは読めない・変えられない）
+ *                           props: { MAINTENANCE: '1', 消すものは null }（APIキーは読めない・変えられない）、
+ *                           drivePerms: [{ fileId, email, role } | { fileId, link: true }]（ドライブに直接共有を足す。台帳には書かない。
+ *                           「今までの共有を調べる」の画面の確かめ用。WS-B）
  */
 'use strict';
 const http = require('http');
@@ -148,6 +150,12 @@ const server = http.createServer((req, res) => {
         });
         // プロパティを変えたら、アプリが覚えている分（更新中の印など。CacheService）も忘れる（すぐ効くように）
         if (o.props && Object.keys(o.props).length) g.state.cache.script = {};
+        // ドライブに直接共有を足す（台帳の外の共有。e2e の「今までの共有を調べる」用。WS-B）
+        (Array.isArray(o.drivePerms) ? o.drivePerms : []).forEach(p => {
+          const { Drive, DriveApp } = g.context;
+          if (p.link) DriveApp.getFileById(p.fileId).setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+          else Drive.Permissions.create({ role: p.role || 'reader', type: 'user', emailAddress: p.email }, p.fileId, { sendNotificationEmail: false });
+        });
         sendJson(res, stateInfo());
       } catch (e) { sendJson(res, { error: String(e.message || e) }, 400); }
     });
