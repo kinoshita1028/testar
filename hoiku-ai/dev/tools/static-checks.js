@@ -33,15 +33,15 @@ const GUARDS = {
     files: /\.gs$/,
     re: /\bDb\.(all|get|getMany|search|whereEquals)\(\s*['"](records|bodies)['"]/g,
     allow: [
+      // WS-E：保存の中だけで使う（画面に返すのは、元の記録が見られるときだけ。Access.canView を通す。spec 5.6）。
+      // findRows（書類の枠・clientKey・saveId を TextFinder で探す）・storedContent（書式にない項目を残す）・create・
+      // copyState（別保存の元の記録の枠と、削除されたか）・sameContent（同じ saveId の保存で作った記録の内容と同じか）
+      'RecordSave.gs:copyState', 'RecordSave.gs:create', 'RecordSave.gs:findRows', 'RecordSave.gs:sameContent', 'RecordSave.gs:storedContent',
       'Export.gs:autoArchive', 'Export.gs:collect', 'Export.gs:listRows', 'Export.gs:openSaved',
       'Oversight.gs:incidentRows', 'Oversight.gs:list', 'Oversight.gs:overview',
       'RecordLife.gs:applyCopy', 'RecordLife.gs:body', 'RecordLife.gs:mutate', 'RecordLife.gs:remove', 'RecordLife.gs:restoreFields',
       'RecordLife.gs:review', 'RecordLife.gs:setStatus', 'RecordLife.gs:undelete', 'RecordLife.gs:writeContent',
-      'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:list', 'RecordRead.gs:suggestRefs',
-      // WS-E：保存の中だけで使う（画面に返すのは、元の記録が見られるときだけ。Access.canView を通す。spec 5.6）。
-      // findRows（書類の枠・clientKey・saveId を TextFinder で探す）・storedContent（書式にない項目を残す）・create・assertNotCopy（元の記録があるか）・
-      // copyInfo（別保存の元の記録が見られるか・削除されたかだけを返す）
-      'RecordSave.gs:assertNotCopy', 'RecordSave.gs:copyInfo', 'RecordSave.gs:create', 'RecordSave.gs:findRows', 'RecordSave.gs:storedContent'
+      'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:list', 'RecordRead.gs:suggestRefs'
     ],
     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'
   },

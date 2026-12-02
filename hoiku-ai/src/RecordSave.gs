@@ -279,7 +279,7 @@ var RecordSave = (function () {
       // 同じ保存のくり返しを見分ける（saveId のない前の画面からの保存は '' にして、前の保存とつながらないようにする）
       lastSaveId: cleanId(p.saveId), lastSaveBy: ctx.email,
       // 書類の枠は内容の日付から（読めないときは ''。今日の枠をふさがない）
-      slotKey: slotKeyOf({ docType: docType, classId: classId, conflictOf: existing ? existing.conflictOf : '' }, content)
+      slotKey: slotKeyOf({ docType: docType, classId: classId, conflictOf: existing ? existing.conflictOf : '' }, content, tpl)
     };
     if (!existing && cleanId(p.clientKey)) meta.clientKey = cleanId(p.clientKey);
     if (ctx.shared) meta.writerName = writer;
@@ -302,12 +302,13 @@ var RecordSave = (function () {
    * 別保存でない記録は、ここで書類の枠を決め直し、同じクラス・日の元の記録がもうあれば「別保存」（sameDay）にする
    * （新しい記録・削除された記録への保存など、どの道から作っても元の記録は1つ。spec 5.6）。
    * そのときは d.conflict に画面に知らせる内容（sameDayPayload）を入れる。→ 作った記録の ID
+   * 記録・記録の内容の行を新しく書くのは、ここだけ（ほかは RecordLife.mutate の tx。静的な確かめ recordsWrite）
    */
   function insertNew(d, ctx, opts) {
     opts = opts || {};
     return Db.withLock(function () {
       if (!opts.conflictOf) {
-        d.meta.slotKey = slotKeyOf(d.meta, d.content);
+        d.meta.slotKey = slotKeyOf(d.meta, d.content, d.tpl);
         var orig = d.meta.slotKey ? originalInSlot(d.meta.slotKey) : null;
         if (orig) {
           var res = saveSameDay(d, orig, ctx);
@@ -315,14 +316,6 @@ var RecordSave = (function () {
           return res.id;
         }
       }
-      return writeNew(d, ctx, opts);
-    }, ['records', 'bodies']);
-  }
-
-  /** 新しい記録の行を書く（insertNew・saveSameDay から。ロックの中） */
-  function writeNew(d, ctx, opts) {
-    opts = opts || {};
-    return Db.withLock(function () {
       var meta = d.meta;
       var id = U.id('R');
       meta.id = id;
@@ -339,7 +332,7 @@ var RecordSave = (function () {
       // 別保存のわけ（画面の「この記録は別保存です」の文。sameDay：同じ日の書類がもうあった・version：開いたあとにほかの人が保存した）
       meta.conflictReason = meta.conflictOf ? (opts.sameDay ? 'sameDay' : 'version') : '';
       // 書類の枠は元の記録だけ（別保存は枠を持たない）
-      meta.slotKey = meta.conflictOf ? '' : slotKeyOf(meta, d.content);
+      meta.slotKey = meta.conflictOf ? '' : slotKeyOf(meta, d.content, d.tpl);
       // v6 のコードが作った行なので、はじめから v6 の行（Approval.stamps が「更新中」とみなさない。spec 1.6）
       meta.schemaV = 6;
       Db.insert('bodies', { id: id, content: d.content });
@@ -386,41 +379,75 @@ var RecordSave = (function () {
     return out;
   }
 
-  /** 書類の枠の日付（週案は週のはじめの月曜、月案は月の1日）。日付でなければ '' */
-  function slotDate(docType, date) {
+  var WEEKDAYS = '日月火水木金土';
+
+  /**
+   * 週案の週のはじめの曜日（0＝日曜…6＝土曜）。書式の日ごとの表の1行目の曜日（「日」から始まる書式は日曜）。
+   * 日ごとの表がない・曜日でない書式は月曜（今までどおり）
+   */
+  function weekAnchor(tpl) {
+    var f = ((tpl && tpl.fields) || []).filter(function (x) { return x.type === 'table' && x.rows && x.rows.length; })[0];
+    var i = f ? WEEKDAYS.indexOf(U.str(f.rows[0]).trim().charAt(0)) : -1;
+    return i >= 0 ? i : 1;
+  }
+
+  /**
+   * 書類の枠の日付（週案は書式の週のはじめの曜日（ふつうは月曜）にさかのぼった日、月案は月の1日）。日付でなければ ''。
+   * anchor：週案の週のはじめの曜日（weekAnchor。省くと月曜）
+   */
+  function slotDate(docType, date, anchor) {
     var d = U.str(date).trim();
     if (/^\d{4}-\d{2}$/.test(d)) d += '-01';
     d = d.slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return '';
-    if (docType === 'weekly') return U.weekStart(d);
+    if (docType === 'weekly') {
+      var dt = U.dateUtc(d);
+      if (!dt) return '';
+      var a = anchor === undefined || anchor === null ? 1 : Number(anchor);
+      return U.addDays(d, -((dt.getUTCDay() - a + 7) % 7));
+    }
     if (docType === 'monthly') return d.slice(0, 7) + '-01';
     return d;
   }
 
+  /** 記録の書式（週案の週のはじめの曜日を知るため。書式の表は warm で読んである） */
+  function tplOfRec(rec) {
+    return Templates.resolve(rec.docType, rec.facilityId, rec.templateId);
+  }
+
   /**
-   * 書類の枠：日誌・週案・月案の元の記録は「種類|クラス|日付」（週案は週のはじめの月曜、月案は月の1日）。
-   * 別保存・削除した記録・クラスのない記録・ほかの書類は ''（RecordFind.find も同じ決まりで探す）
+   * 書類の枠：日誌・週案・月案の元の記録は「種類|クラス|日付」（週案は週のはじめの日（tpl の weekAnchor）、月案は月の1日）。
+   * 別保存・削除した記録・クラスのない記録・ほかの書類は ''（RecordFind.find も同じ決まりで探す）。
+   * tpl：記録の書式（週案だけ使う。省くと記録の書式を探す）
    */
-  function slotKey(rec) {
+  function slotKey(rec, tpl) {
     if (!rec || rec.conflictOf || U.bool(rec.deleted) || SLOT_TYPES.indexOf(rec.docType) < 0) return '';
     var cls = U.str(rec.classId).trim();
-    var day = slotDate(rec.docType, rec.date);
+    var anchor = rec.docType === 'weekly' ? weekAnchor(tpl || tplOfRec(rec)) : 1;
+    var day = slotDate(rec.docType, rec.date, anchor);
     return cls && day ? rec.docType + '|' + cls + '|' + day : '';
   }
 
   /**
    * 書類の枠を、内容の日付から決める（記録を書くときはいつもこれ）。内容の日付が空・読めないときは ''
-   * （記録の日付は今日などになっていても、今日の枠をふさがない）。content がないときは記録の日付から
+   * （記録の日付は今日などになっていても、今日の枠をふさがない）。content がないときは記録の日付から。
+   * tpl：記録の書式（週案だけ使う。省くと記録の書式を探す）
    */
-  function slotKeyOf(rec, content) {
+  function slotKeyOf(rec, content, tpl) {
     if (!rec || rec.conflictOf || U.bool(rec.deleted) || SLOT_TYPES.indexOf(rec.docType) < 0) return '';
     var day = content ? contentDay(rec.docType, content) : U.str(rec.date);
-    return day ? slotKey({ docType: rec.docType, classId: rec.classId, date: day }) : '';
+    return day ? slotKey({ docType: rec.docType, classId: rec.classId, date: day, facilityId: rec.facilityId, templateId: rec.templateId }, tpl) : '';
   }
 
   /** 記録の行にいま書いてある枠（v6 への更新の前の行は、記録の日付・クラスから） */
   function storedSlot(rec) {
     return Number(rec.schemaV) >= 6 ? U.str(rec.slotKey) : slotKey(rec);
+  }
+
+  /** 元の記録の枠（削除されていても、削除する前の枠。別保存がどの枠の別保存かを見るため） */
+  function homeSlot(orig) {
+    if (!orig) return '';
+    return Number(orig.schemaV) >= 6 ? U.str(orig.slotKey) : slotKey(Object.assign({}, orig, { deleted: false }));
   }
 
   /** その枠の元の記録（削除・別保存でないもの。exceptId の記録は除く。前の版で2つできていたときは先に作られたほう） */
@@ -479,18 +506,22 @@ var RecordSave = (function () {
   }
 
   /**
-   * 内容を直して保存するとき（RecordLife.writeContent。ロックの中）：日付・クラスを変えて、ほかの元の記録がある枠に移るなら、
-   * 上書きせずに、その元の記録の「別保存」（sameDay）にする（開いていた記録はそのまま。保存は止めない。spec 5.6）。
-   * 同じ saveId のくり返しなら、前に作った別保存を返す。枠に移らない・空いているときは null（ふつうに保存）
+   * 内容を直して保存するとき（RecordLife.writeContent。ロックの中。別保存かどうかを見たあと、書く前）：
+   *  元の記録：日付・クラスを変えて、ほかの元の記録がある枠に移るなら、上書きせずに、その元の記録の「別保存」（sameDay）にする
+   *   （開いていた記録はそのまま。保存は止めない。spec 5.6）。同じ saveId のくり返しなら、前に作った別保存を返す。
+   *  同じ日の書類の別保存（sameDay）：日付・クラスを変えて元の記録とちがう枠に移ったら、空いている枠ならこの記録を元の記録に、
+   *   ほかの元の記録がある枠なら、その元の記録の別保存にする（d.meta に書きこむので、writeContent がそのまま書く。copyMove）。
+   * ふつうに保存するときは null
    */
   function moveCheck(existing, d, ctx, p) {
+    if (existing.conflictOf) { copyMove(existing, d, ctx); return null; }
     var to = d.meta.slotKey;
     if (!to || to === storedSlot(existing)) return null;
     var orig = originalInSlot(to, existing.id);
     if (!orig) return null;
     var sid = cleanId(p && p.saveId);
     var hit = sid ? findRows('lastSaveId', sid).filter(function (r) {
-      return r.conflictOf === orig.id && !r.deleted && same(r.lastSaveBy, ctx.email);
+      return r.conflictOf === orig.id && !r.deleted && same(r.lastSaveBy, ctx.email) && sameContent(r, p, existing, ctx);
     })[0] : null;
     var res = hit ? { id: hit.id, unchanged: true, repeated: true, conflict: sameDayPayload(orig, hit.id, ctx) } : saveSameDay(d, orig, ctx);
     // 開いていた記録（日付・クラスを変える前のもの）は変えていない
@@ -498,6 +529,62 @@ var RecordSave = (function () {
     res.conflict.fromTitle = existing.title;
     return res;
   }
+
+  /**
+   * 別保存 rec を元の記録とみなしたとき、内容 content（next：これから書く日付・クラスなど）で入る枠と、元の記録との関係。
+   * → { key（入る枠。日付が読めないときは ''）, orig（元の記録）, live（元の記録があって削除されていない）,
+   *     moved（元の記録の枠とちがう枠）, other（key の枠のほかの元の記録） }
+   */
+  function copyState(rec, content, next) {
+    var cur = Object.assign({}, rec, next || {}, { conflictOf: '', deleted: false });
+    var key = slotKeyOf(cur, content);
+    var orig = rec.conflictOf ? Db.get('records', rec.conflictOf) : null;
+    var live = !!orig && !U.bool(orig.deleted);
+    var moved = key !== homeSlot(orig);
+    var other = key && (moved || !live) ? originalInSlot(key, rec.id) : null;
+    return { key: key, orig: orig, live: live, moved: moved, other: other };
+  }
+
+  /** 同じ日の書類の別保存か（version の別保存・前の版の別保存は、同じ記録を同時に直したもの） */
+  function sameDayCopy(rec) {
+    return !!rec.conflictOf && U.str(rec.conflictReason) === 'sameDay';
+  }
+
+  /** 別保存を、ほかの元の記録の別保存にする／元の記録にする、の記録（変更の記録） */
+  function copyHistory(ctx, rec, from, to) {
+    History.add(ctx, 'records', rec.id, rec.facilityId, to ? '別保存の元の記録を変更' : '元の記録に', { conflictOf: from }, { conflictOf: to }, ['conflictOf']);
+  }
+
+  /**
+   * 同じ日の書類の別保存（sameDay）を、日付・クラスを変えて保存するとき（moveCheck から。ロックの中）。
+   * 元の記録と同じ枠のまま・日付が読めないときは別保存のまま。ちがう枠に移ったら：
+   *  空いている枠 → この記録を元の記録にする（conflictOf・conflictReason を消して、枠を持つ）
+   *  ほかの元の記録がある枠 → その元の記録の別保存にする（見くらべる・反映の相手もそちら）
+   * 決めたことは d.meta に入れる。画面に知らせることは、annotate が返事に足す（slotNote）
+   */
+  function copyMove(existing, d, ctx) {
+    if (!sameDayCopy(existing)) return;
+    var st = copyState(existing, d.content, { classId: d.meta.classId, templateId: d.meta.templateId });
+    if (!st.key || !st.moved) return;
+    if (st.other) {
+      if (st.other.id === existing.conflictOf) return;
+      d.meta.conflictOf = st.other.id;
+      d.meta.conflictReason = 'sameDay';
+      d.meta.slotKey = '';
+      copyHistory(ctx, existing, existing.conflictOf, st.other.id);
+      History.add(ctx, 'records', st.other.id, st.other.facilityId, '別保存', {}, { conflictCopy: existing.id }, ['conflictCopy']);
+      slotNote = { id: existing.id, conflict: sameDayPayload(st.other, existing.id, ctx) };
+      return;
+    }
+    d.meta.conflictOf = '';
+    d.meta.conflictReason = '';
+    d.meta.slotKey = st.key;
+    copyHistory(ctx, existing, existing.conflictOf, '');
+    slotNote = { id: existing.id, promoted: { slotKey: st.key, message: '日付・クラスを変えたので、この記録は別保存ではなく、' + slotLabel(st.key) + 'になりました' } };
+  }
+
+  /** copyMove が決めたこと（同じ保存の返事に annotate が足す。{ id, conflict } か { id, promoted }。保存のはじめ（create・repeated）に消す） */
+  var slotNote = null;
 
   function userName(email) {
     if (!email) return '';
@@ -533,7 +620,7 @@ var RecordSave = (function () {
   /** 同じ枠の元の記録があったとき：自分の内容は「別保存」に（ロックの中で呼ぶ） */
   function saveSameDay(d, orig, ctx) {
     d.meta.title = U.truncate(d.meta.title, TITLE_MAX) + '（' + (d.meta.writerName || ctx.name) + 'の別保存 ' + mdhm(d.now) + '）';
-    var copyId = writeNew(d, ctx, { conflictOf: orig.id, sameDay: true });
+    var copyId = insertNew(d, ctx, { conflictOf: orig.id, sameDay: true });
     History.add(ctx, 'records', orig.id, orig.facilityId, '別保存', {}, { conflictCopy: copyId }, ['conflictCopy']);
     return { id: copyId, conflict: sameDayPayload(orig, copyId, ctx) };
   }
@@ -553,6 +640,7 @@ var RecordSave = (function () {
    * 大きさ・記入者の確かめ（prepare）は、ロックの前・何かを書く前に済ませる
    */
   function create(p, ctx) {
+    slotNote = null;
     warm();
     var d = prepare(p, ctx, null);
     return Db.withLock(function () {
@@ -580,17 +668,27 @@ var RecordSave = (function () {
   /**
    * 同じ開いた版からのくり返しを見分ける。RecordLife.writeContent が、内容を整える前に呼ぶ（ロックの中）。
    *  - 同じ saveId の保存がこの記録にもう入っている → { id, unchanged, repeated }（今の記録を返す）
-   *  - 1回目の保存が「別保存」や新しい記録になっていた（開いた版が古い・元の記録が削除された）→ その記録を返す
+   *  - 1回目の保存が、この記録の「別保存」（開いた版が古かった）か、削除されたこの記録のかわりの新しい記録になっていた → その記録を返す。
+   *    その記録が1回目の保存で作られたものと分かるときだけ（同じ人・この記録の別保存か、削除のあとに作った同じ種類の記録・
+   *    届いた内容がその記録の内容と同じ）。同じ saveId でちがう内容が届いたら（画面の不具合）、内容をなくさないように、ふつうに保存する
    * どれでもなければ null（ふつうに保存する）
    */
   function repeated(rec, p, ctx) {
+    slotNote = null;
     var sid = cleanId(p && p.saveId);
     if (!sid || !rec) return null;
     if (U.str(rec.lastSaveId) === sid && same(rec.lastSaveBy, ctx.email)) return { id: rec.id, unchanged: true, repeated: true };
     var base = p.baseVersion;
     var stale = base !== undefined && base !== null && base !== '' && Number(base) !== (Number(rec.version) || 1);
     if (!rec.deleted && !(stale && !sameSaver(rec, p, ctx))) return null;
-    var hit = findRows('lastSaveId', sid).filter(function (r) { return r.id !== rec.id && !r.deleted && same(r.lastSaveBy, ctx.email); })[0];
+    var hit = findRows('lastSaveId', sid).filter(function (r) {
+      if (r.id === rec.id || r.deleted || !same(r.lastSaveBy, ctx.email)) return false;
+      var made = rec.deleted
+        // 削除された記録への保存は、同じ場所に新しい記録（同じ日の書類があれば、その別保存）を作る
+        ? r.docType === rec.docType && r.facilityId === rec.facilityId && same(r.createdBy, ctx.email) && U.str(r.createdAt) >= U.str(rec.updatedAt)
+        : r.conflictOf === rec.id;
+      return made && sameContent(r, p, rec, ctx);
+    })[0];
     if (!hit) return null;
     var out = { id: hit.id, unchanged: true, repeated: true };
     if (hit.conflictOf === rec.id || rec.deleted) {
@@ -605,6 +703,18 @@ var RecordSave = (function () {
   }
 
   /**
+   * 届いた内容（p.content）を、記録 rec への保存として整えたもの（prepare と同じ）が、記録 hit の内容と同じか
+   * （同じ saveId の保存のくり返しかどうか。ロックの中）
+   */
+  function sameContent(hit, p, rec, ctx) {
+    var tpl = Templates.resolve(rec.docType, rec.facilityId, p.templateId || rec.templateId, ctx);
+    var c = cleanContent(tpl.fields, p.content, storedContent(rec));
+    if (rec.docType === 'weekly') snapWeek(tpl, c);
+    var b = Db.get('bodies', hit.id);
+    return U.canonicalJson(c) === U.canonicalJson(b ? b.content || {} : {});
+  }
+
+  /**
    * 開いた版が古くても、間の版がこの人の前の保存（prevSaveId）だけなら、ふつうに保存してよいか（spec 5.6）。
    * 前の保存の返事が届かなかった（時間切れ）あとに、続けて保存したとき。ほかの人が内容を直していたら false（別保存にする）
    */
@@ -615,40 +725,50 @@ var RecordSave = (function () {
   }
 
   /**
-   * 別保存は提出できない（『見くらべる』から元の記録に反映する。COPY）。
-   * 元の記録が削除されていれば、この別保存が元の記録になって提出できる（書類の枠も引きつぐ。spec 5.6）。
-   * そのあいだに同じクラス・日の元の記録がほかにできていたら、その記録の別保存にして COPY（元の記録は1つ）
+   * 提出するとき（RecordLife.mutate の中。rec はロックの中で読んだ記録、tx はその mutate の tx）：別保存は提出できない（COPY。
+   * 『見くらべる』から元の記録に反映する）。ただし、元の記録の枠にいない別保存は、ほかの日の書類として扱う：
+   *  - 元の記録が削除されている・ない、または同じ日の書類の別保存（sameDay）を、元の記録とちがう日・クラスに移してある
+   *    → その枠が空いていれば、この別保存を元の記録にして（枠を持つ）提出できる。
+   *      ほかの元の記録があれば、その元の記録の別保存にして COPY（元の記録は1つ。spec 5.6）
+   * 書くのは tx.saveRecord だけ（記録の行に書くのは RecordLife.mutate の中。静的な確かめ recordsWrite）
    */
-  function assertNotCopy(rec, ctx) {
+  function assertNotCopy(rec, tx, ctx) {
     if (!rec || !rec.conflictOf) return;
-    var orig = Db.get('records', rec.conflictOf);
-    if (orig && !orig.deleted) throw new AppError(ERROR_TEXT.COPY, 'COPY', { originalId: rec.conflictOf });
-    var res = Db.withLock(function () {
-      var cur = Db.get('records', rec.id) || rec;
-      if (!cur.conflictOf) return { key: U.str(cur.slotKey) };
-      var body = Db.get('bodies', rec.id);
-      var key = slotKeyOf(Object.assign({}, cur, { conflictOf: '' }), body ? body.content || {} : {});
-      var other = key ? originalInSlot(key, rec.id) : null;
-      if (other) {
-        // 削除された元の記録のかわりに、いまの元の記録の別保存に（見くらべる・反映の相手もそちらに）
-        Db.update('records', rec.id, { conflictOf: other.id, conflictReason: 'sameDay' });
-        return { other: other };
+    var st = copyState(rec, tx.content());
+    if (st.live && !(sameDayCopy(rec) && st.key && st.moved)) throw new AppError(ERROR_TEXT.COPY, 'COPY', { originalId: rec.conflictOf });
+    var from = rec.conflictOf;
+    if (st.other) {
+      // 削除された（ちがう枠の）元の記録のかわりに、いまの元の記録の別保存に（見くらべる・反映の相手もそちら）
+      if (st.other.id !== from) {
+        tx.saveRecord({ conflictOf: st.other.id, conflictReason: 'sameDay', slotKey: '' });
+        if (ctx) {
+          copyHistory(ctx, rec, from, st.other.id);
+          History.add(ctx, 'records', st.other.id, st.other.facilityId, '別保存', {}, { conflictCopy: rec.id }, ['conflictCopy']);
+        }
       }
-      Db.update('records', rec.id, { conflictOf: '', conflictReason: '', slotKey: key });
-      if (ctx) History.add(ctx, 'records', rec.id, rec.facilityId, '元の記録に', { conflictOf: cur.conflictOf }, { conflictOf: '' }, ['conflictOf']);
-      return { key: key };
-    }, ['records', 'bodies']);
-    if (res.other) {
-      rec.conflictOf = res.other.id;
-      throw new AppError(ERROR_TEXT.COPY, 'COPY', { originalId: res.other.id });
+      throw new AppError(ERROR_TEXT.COPY, 'COPY', { originalId: st.other.id });
     }
-    rec.conflictOf = '';
-    rec.slotKey = res.key;
+    tx.saveRecord({ conflictOf: '', conflictReason: '', slotKey: st.key });
+    if (ctx) copyHistory(ctx, rec, from, '');
+  }
+
+  /**
+   * 別保存を元の記録に反映するとき（RecordLife.applyCopy。ロックの中）→ 元の記録に書く slotKey。
+   * 同じ日の書類の別保存（sameDay）で、元の記録とちがう枠（日付・クラス。日付が読めないときも）にあるものは反映しない
+   * （COPY_MOVED。反映すると、元の記録が別の日の書類になり、その日の元の記録がなくなるため）。
+   * それ以外は slotFor（ほかの元の記録がある枠には SLOT_TAKEN）
+   */
+  function applySlot(copy, orig, next, content, ctx) {
+    if (sameDayCopy(copy) && copyState(copy, content).key !== homeSlot(orig)) {
+      throw new AppError(ERROR_TEXT.COPY_MOVED, 'COPY_MOVED', { originalId: orig.id, copyId: copy.id });
+    }
+    return slotFor(orig, next, content, ctx, 'apply');
   }
 
   /**
    * records.save の返事に足すもの（RecordLife.save が最後に呼ぶ）：
-   *  adjusted（週のはじめを月曜日にそろえた）・retried（同じ画面からの作り直しだった）・duplicateOf（同じ日の元の記録）
+   *  adjusted（週のはじめを月曜日にそろえた）・retried（同じ画面からの作り直しだった）・duplicateOf（同じ日の元の記録）・
+   *  slotMoved（同じ日の書類の別保存の日付を変えて、元の記録になった：{ slotKey, message }）・conflict（ほかの元の記録の別保存になった）
    */
   function annotate(out, p, res) {
     if (!out) return out;
@@ -658,7 +778,13 @@ var RecordSave = (function () {
       out.adjusted = { weekStart: now, from: sent, message: weekMessage(now) };
     }
     if (res && res.retried) out.retried = true;
-    if (res && res.conflict && res.conflict.reason === 'sameDay' && res.conflict.originalId) out.duplicateOf = res.conflict.originalId;
+    // 同じ日の書類の別保存の日付・クラスを変えて保存した（copyMove）：ほかの元の記録の別保存になった／元の記録になった
+    var note = slotNote && slotNote.id === out.id ? slotNote : null;
+    slotNote = null;
+    if (note && note.conflict && !out.conflict) out.conflict = note.conflict;
+    if (note && note.promoted) out.slotMoved = note.promoted;
+    var c = out.conflict || (res && res.conflict);
+    if (c && c.reason === 'sameDay' && c.originalId) out.duplicateOf = c.originalId;
     // 日誌・週案・月案の日付（月）が空・読めない：同じ日の書類が2つにならないための確かめができないので、選び直してもらう
     if (SLOT_TYPES.indexOf(out.docType) >= 0 && !out.conflictOf && !contentDay(out.docType, out.content)) {
       var dk = (DOC_TYPES[out.docType] || {}).dateKey;
@@ -671,15 +797,20 @@ var RecordSave = (function () {
 
   /**
    * 1件を開くときの「別保存」の情報（RecordRead.get が足す）：conflictReason（sameDay・version）、
-   * originalHidden（元の記録が見られない・ない・削除された：画面は「元の記録を開く」「見くらべる」を出さない）、originalDeleted
+   * originalHidden（元の記録が見られない・ない・削除された：画面は「元の記録を開く」「見くらべる」を出さない）、originalDeleted、
+   * copyMoved（同じ日の書類の別保存が、元の記録とちがう枠にある：画面は「反映する」を出さない）
    */
   function copyInfo(ctx, r, out) {
     if (!out || !r || !r.conflictOf) return out;
-    var orig = Db.get('records', r.conflictOf);
+    var st = copyState(r, out.content || {});
+    var orig = st.orig;
     out.conflictReason = U.str(r.conflictReason);
     // 元の記録が削除されていても「元の記録を開く」「見くらべる」は出さない（開いても見くらべられない）
     out.originalDeleted = !!(orig && U.bool(orig.deleted));
     out.originalHidden = !orig || out.originalDeleted || !Access.canView(ctx, orig);
+    // 同じ日の書類の別保存が、元の記録とちがう日・クラスにある（前の版で移したものなど）：反映はできない（applySlot）。
+    // 提出すると、その日の書類になる（ほかの元の記録があれば、その別保存。assertNotCopy）
+    out.copyMoved = st.live && sameDayCopy(r) && st.key !== homeSlot(orig);
     return out;
   }
 
@@ -778,7 +909,7 @@ var RecordSave = (function () {
     flatten: flatten, dateOf: dateOf, summaryOf: summaryOf, facetsOf: facetsOf,
     sizeCheck: sizeCheck, sameSaver: sameSaver, slotKey: slotKey, slotKeyOf: slotKeyOf, slotDate: slotDate, backfill: backfill, selfCheck: selfCheck,
     create: create, repeated: repeated, assertNotCopy: assertNotCopy, annotate: annotate, findRows: findRows,
-    moveCheck: moveCheck, slotFor: slotFor, copyInfo: copyInfo, contentDay: contentDay,
+    moveCheck: moveCheck, slotFor: slotFor, applySlot: applySlot, copyInfo: copyInfo, contentDay: contentDay, weekAnchor: weekAnchor,
     normalizeValue: normalizeValue,
     META_KEYS: META_KEYS, META_LABELS: META_LABELS, CONTENT_BUDGET: CONTENT_BUDGET, UNKNOWN_FIELD: UNKNOWN_FIELD
   };

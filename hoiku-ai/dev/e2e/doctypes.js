@@ -234,8 +234,16 @@ module.exports = async function (t) {
     /* ---------- 2c. 印刷のメニュー：保護者向けは「園の控え」、確認した版があれば「確認した版を印刷（版N）」 ---------- */
     await t.nav(page, '/record/' + made.notice);
     await page.waitForSelector('#ac-print');
-    // 確認した版（WS-A の records.get の previous）があるときのメニュー
-    await page.evaluate(() => { E.rec.previous = { version: 2, at: '2026-12-01 15:10', by: '園長 花子', stage: '' }; });
+    // 下書き（確認印がない）：園の控えは「まだ確認の前」と分かる名前（確認印つきの控えと取りちがえないように）
+    await page.click('#ac-print');
+    await page.waitForSelector('.modal [data-mode="archive"]');
+    const draftMenu = await page.locator('.modal').innerText();
+    if (!/園の控えを印刷（まだ確認の前）/.test(draftMenu) || /確認印つき/.test(draftMenu)) err('下書きの印刷のメニューに「確認印つき」が出ている: ' + draftMenu.slice(0, 200));
+    await t.shot(page, 'phone_print_menu_parents_draft');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    // 確認した版（WS-A の records.get の previous）と確認印（stamps.final）があるときのメニュー
+    await page.evaluate(() => { E.rec.previous = { version: 2, at: '2026-12-01 15:10', by: '園長 花子', stage: '' }; E.rec.stamps = Object.assign({}, E.rec.stamps || {}, { final: true }); });
     await page.click('#ac-print');
     await page.waitForSelector('.modal [data-mode="archive"]');
     const menu = await page.locator('.modal').innerText();
@@ -270,6 +278,18 @@ module.exports = async function (t) {
     if (!banner || !/この日のうさぎ組の.*は、もう作られていたため、上書きせずに別に保存しました/.test(banner.t) || /先に保存していたため/.test(banner.t) || !banner.open || !banner.cmp) err('同じ日の別保存の見出し: ' + JSON.stringify(banner));
     await page.evaluate(() => window.scrollTo(0, 0));
     await t.shot(page, 'phone_sameday_copy_banner');
+
+    // 別保存の日付を、まだ日誌のない日に直して保存：別保存ではなく、その日の日誌になる（見出しが消え、提出できる。spec 5.6）
+    const copyId = await page.evaluate(() => E.rec.id);
+    const free = await page.evaluate(() => addDays(todayIso(), -120));
+    await page.fill('[data-key="date"]', free);
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    const pm = await page.evaluate(() => ({ id: E.rec.id, copyOf: E.rec.conflictOf, toast: document.getElementById('toast').textContent, banner: [...document.querySelectorAll('.notice')].some(x => /別保存」です/.test(x.textContent)) }));
+    if (pm.id !== copyId || pm.copyOf || pm.banner || !/別保存ではなく、.*うさぎ組の日誌になりました/.test(pm.toast)) err('別保存を空いている日に移したとき: ' + JSON.stringify(pm));
+    await t.shot(page, 'phone_sameday_copy_moved_free');
+    const sub = await page.evaluate(async (id) => { try { return (await call('records.status', { id, action: 'submit' })).status; } catch (e) { return 'ERR ' + (e.code || e.message); } }, copyId);
+    if (sub !== 'submitted') err('空いている日に移した日誌を提出できない: ' + sub);
 
     // 日付を変えて、もう日誌のある日に移す保存：その日誌の別保存になり、開いていた日誌はそのまま
     const pair = await page.evaluate(async () => {

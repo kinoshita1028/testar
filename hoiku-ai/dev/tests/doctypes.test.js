@@ -249,6 +249,23 @@ module.exports = function (t) {
     assert.strictEqual(r3.content.weekStart, '2026-12-06');
     assert(!r3.adjusted);
     assert(printPage(r3.id, 'sheet').text.indexOf('12月6日（日）〜12月12日（土）') >= 0, '7日の週の期間');
+    // 日曜はじまりの週（12/6〜12/12）は、月曜はじまりの 11/30 の週の書類ではない（書類の枠は書式の週のはじめの曜日から）
+    assert(!r3.conflict, '日曜はじまりの週案が、前の週（11/30）の週案の別保存になった');
+    assert.strictEqual(C().Db.get('records', r3.id).slotKey, 'weekly|' + panda + '|2026-12-06');
+    // 同じ日曜はじまりの週のほかの日（12/8）で作ると、同じ週の週案なので別保存
+    const r4 = save('leader', { docType: 'weekly', facilityId: f1, classId: panda, templateId: sun.id, content: Object.assign({}, content, { weekStart: '2026-12-08' }) });
+    assert(r4.conflict && r4.conflict.reason === 'sameDay' && r4.conflictOf === r3.id, '同じ日曜はじまりの週の週案が2つできた');
+    // 月曜はじまりの 12/7 の週は、日曜はじまりの 12/6 の週とは別の書類（園の書式が日曜はじまりだけだと、それがいつもの書式になるので、月曜はじまりの書式も作る）
+    as('leader');
+    const mon = g.api('templates.save', { template: { docType: 'weekly', facilityId: f1, name: '月曜はじまりの週案', fields: C().DOC_TYPES.weekly.fields } });
+    const r5 = save('staffAll', { docType: 'weekly', facilityId: f1, classId: panda, templateId: mon.id, content: Object.assign({}, content, { weekStart: '2026-12-07' }) });
+    assert(!r5.conflict, '月曜はじまりの 12/7 の週案が、日曜はじまりの 12/6 の週の別保存になった');
+    assert.strictEqual(C().Db.get('records', r5.id).slotKey, 'weekly|' + panda + '|2026-12-07');
+    assert.strictEqual(C().RecordSave.weekAnchor(sun), 0);
+    assert.strictEqual(C().RecordSave.weekAnchor(mon), 1);
+    assert.strictEqual(C().RecordSave.weekAnchor({ fields: [] }), 1);
+    assert.strictEqual(C().RecordSave.slotDate('weekly', '2026-12-08', 0), '2026-12-06');
+    assert.strictEqual(C().RecordSave.slotDate('weekly', '2026-12-06', 1), '2026-11-30');
   });
 
   test('日付・日時・月の形をそろえて保存する（読めない値は消さずにそのまま）。月案の月は 2026-12', () => {
@@ -783,6 +800,155 @@ module.exports = function (t) {
     // 削除した元の記録は、もう戻せない（同じ日の日誌がある）
     as('staff');
     throwsCode(() => g.api('trash.restore', { entity: 'records', id: a.id }), 'SLOT_TAKEN');
+  });
+
+  test('同じ日の別保存の日付を空いている日に直すと、別保存ではなくその日の書類になり提出できる。もう書類のある日に直すと、その書類の別保存（spec 5.6）', () => {
+    fresh();
+    const O = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-09-01', children: 'A先生の9/1の記録' }) });
+    const cp = save('staffAll', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-09-01', children: 'B先生の9/2の記録' }) });
+    assert(cp.conflict && cp.conflict.reason === 'sameDay' && cp.conflictOf === O.id);
+    // 空いている日（9/2）に直して保存 → 同じ記録のまま、別保存ではなくなる（枠は 9/2・変更の記録に残る・知らせる）
+    const n = rows('記録');
+    const moved = g.api('records.save', { id: cp.id, docType: 'diary', baseVersion: cp.version, content: Object.assign({}, cp.content, { date: '2026-09-02' }), saveId: uid('s') });
+    assert.strictEqual(moved.id, cp.id);
+    assert(!moved.conflict, '空いている日に直したのに別保存の知らせが出た');
+    assert.strictEqual(moved.conflictOf, '');
+    assert.strictEqual(C().Db.get('records', cp.id).conflictReason, '');
+    assert.strictEqual(slotOf(cp.id), dkey(usagi, '2026-09-02'));
+    assert(moved.slotMoved && /別保存ではなく、9\/2のうさぎ組の日誌になりました/.test(moved.slotMoved.message), JSON.stringify(moved.slotMoved));
+    assert.strictEqual(rows('記録'), n, '記録が増えた');
+    assert(g.api('history.list', { entity: 'records', id: cp.id }).some(h => h.action === '元の記録に'), '変更の記録がない');
+    // 提出できる（COPY にならない）。9/1 の元の記録はそのまま
+    const sub = g.api('records.status', { id: cp.id, action: 'submit' });
+    assert(C().STATUS_WAITING.indexOf(sub.status) >= 0, sub.status);
+    const o2 = g.api('records.get', { id: O.id });
+    assert.deepStrictEqual([o2.date, o2.content.children, o2.version], ['2026-09-01', 'A先生の9/1の記録', 1]);
+    assert.deepStrictEqual(originals(dkey(usagi, '2026-09-01')), [O.id]);
+    assert.deepStrictEqual(originals(dkey(usagi, '2026-09-02')), [cp.id]);
+    // 反映はもうできない（別保存ではない）。主任が反映しても 9/1 の日誌は動かない
+    as('leader');
+    throwsCode(() => g.api('records.applyCopy', { id: cp.id, originalVersion: o2.version }), 'NOT_FOUND');
+    assert.strictEqual(g.api('records.get', { id: O.id }).date, '2026-09-01');
+
+    // もう書類のある日（9/3）に直す → その日の書類の別保存（見くらべる・反映の相手もそちら）。もとの日（9/1）にもどすと、9/1 の書類の別保存
+    const O3 = save('leader', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-09-03' }) });
+    const cp2 = save('staffAll', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-09-01', children: '2つ目' }) });
+    assert.strictEqual(cp2.conflictOf, O.id);
+    const to3 = g.api('records.save', { id: cp2.id, docType: 'diary', baseVersion: cp2.version, content: Object.assign({}, cp2.content, { date: '2026-09-03' }) });
+    assert.strictEqual(to3.id, cp2.id);
+    assert.strictEqual(to3.conflictOf, O3.id);
+    assert(to3.conflict && to3.conflict.reason === 'sameDay' && to3.conflict.originalId === O3.id, JSON.stringify(to3.conflict));
+    assert.strictEqual(to3.duplicateOf, O3.id);
+    assert.strictEqual(slotOf(cp2.id), '');
+    assert(g.api('history.list', { entity: 'records', id: O3.id }).some(h => h.action === '別保存'), '9/3 の書類に別保存の記録がない');
+    const e = throwsCode(() => g.api('records.status', { id: cp2.id, action: 'submit' }), 'COPY');
+    assert.strictEqual(e.detail.originalId, O3.id);
+    const back = g.api('records.save', { id: cp2.id, docType: 'diary', baseVersion: to3.version, content: Object.assign({}, to3.content, { date: '2026-09-01' }) });
+    assert.strictEqual(back.conflictOf, O.id);
+    // 同じ日のまま（中身だけ直す）は別保存のまま。日付が空・読めないときも別保存のまま（9/1 の書類のかわりにはならない）
+    const same = g.api('records.save', { id: cp2.id, docType: 'diary', baseVersion: back.version, content: Object.assign({}, back.content, { children: '直した' }) });
+    assert(same.conflictOf === O.id && !same.slotMoved);
+    const blank = g.api('records.save', { id: cp2.id, docType: 'diary', baseVersion: same.version, content: Object.assign({}, same.content, { date: '' }) });
+    assert.strictEqual(blank.conflictOf, O.id);
+    // 日付が空の別保存は、元の記録に反映しない（反映すると 9/1 の書類が枠をなくす）。画面は copyMoved で「反映する」を出さない
+    as('leader');
+    assert.strictEqual(g.api('records.get', { id: cp2.id }).copyMoved, true);
+    const e2 = throwsCode(() => g.api('records.applyCopy', { id: cp2.id, originalVersion: 1 }), 'COPY_MOVED');
+    assert(/日付かクラスがちがうため、反映できません/.test(e2.message), e2.message);
+    assert.deepStrictEqual(originals(dkey(usagi, '2026-09-01')), [O.id]);
+    assert.strictEqual(g.api('records.get', { id: O.id }).version, 1);
+    // 同じ日の別保存（日付も同じ）なら、今までどおり反映できる
+    as('staffAll');
+    const ok = g.api('records.save', { id: cp2.id, docType: 'diary', baseVersion: blank.version, content: Object.assign({}, blank.content, { date: '2026-09-01' }) });
+    as('leader');
+    assert.strictEqual(g.api('records.get', { id: cp2.id }).copyMoved, false);
+    const applied = g.api('records.applyCopy', { id: ok.id, originalVersion: 1 });
+    assert.deepStrictEqual([applied.id, applied.date, applied.content.children], [O.id, '2026-09-01', '直した']);
+  });
+
+  test('前の版で日付を移したままの同じ日の別保存：反映は COPY_MOVED（元の記録は動かない）。提出すると、空いている日ならその日の書類になる', () => {
+    fresh();
+    const O = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-09-01', children: 'A先生' }) });
+    const cp = save('staffAll', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-09-01', children: 'B先生' }) });
+    // 前の版（このしくみの前）で、日付だけ 9/4 に移っていた別保存を作る（記録の行と内容を直接書きかえる）
+    const body = C().Db.get('bodies', cp.id);
+    C().Db.update('bodies', cp.id, { content: Object.assign({}, body.content, { date: '2026-09-04' }) });
+    C().Db.update('records', cp.id, { date: '2026-09-04' });
+    as('leader');
+    const got = g.api('records.get', { id: cp.id });
+    assert.deepStrictEqual([got.conflictOf, got.copyMoved], [O.id, true]);
+    throwsCode(() => g.api('records.applyCopy', { id: cp.id, originalVersion: 1 }), 'COPY_MOVED');
+    const o = g.api('records.get', { id: O.id });
+    assert.deepStrictEqual([o.date, o.content.children, o.version], ['2026-09-01', 'A先生', 1], '元の記録が動いた');
+    assert.strictEqual(C().Db.get('records', cp.id).deleted, false);
+    // 書いた人が提出 → 9/4 は空いているので、9/4 の書類になって提出できる
+    as('staffAll');
+    const s = g.api('records.status', { id: cp.id, action: 'submit' });
+    assert(C().STATUS_WAITING.indexOf(s.status) >= 0, s.status);
+    assert.strictEqual(s.conflictOf, '');
+    assert.strictEqual(slotOf(cp.id), dkey(usagi, '2026-09-04'));
+    // 9/5 に移っていた別保存で、9/5 にほかの書類があれば、その書類の別保存にして COPY
+    const O5 = save('leader', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-09-05' }) });
+    const cp5 = save('staffAll', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-09-01', children: 'C' }) });
+    const b5 = C().Db.get('bodies', cp5.id);
+    C().Db.update('bodies', cp5.id, { content: Object.assign({}, b5.content, { date: '2026-09-05' }) });
+    const e = throwsCode(() => g.api('records.status', { id: cp5.id, action: 'submit' }), 'COPY');
+    assert.strictEqual(e.detail.originalId, O5.id);
+    assert.strictEqual(C().Db.get('records', cp5.id).conflictOf, O5.id);
+    assert.deepStrictEqual(originals(dkey(usagi, '2026-09-05')), [O5.id]);
+  });
+
+  test('保存の強さ：同じ saveId でも、1回目の保存で作った記録でなければ返さない（ちがう記録・ちがう内容の saveId のくり返しは、内容をなくさずにふつうに保存）', () => {
+    fresh();
+    const sid = uid('sv');
+    // 古い版の保存に、ほかの記録（X）の saveId が付いてきた（画面の不具合・送り直し）→ X を返さず、Y の別保存にする
+    const X = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, saveId: sid, content: t.fullDiary({ date: '2026-08-05' }) });
+    const Y = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-08-06' }) });
+    save('leader', { id: Y.id, docType: 'diary', baseVersion: 1, content: Object.assign({}, Y.content, { children: '主任' }) });
+    const r = save('staff', { id: Y.id, docType: 'diary', baseVersion: 1, saveId: sid, content: Object.assign({}, Y.content, { children: '先生が直した' }) });
+    assert.notStrictEqual(r.id, X.id, 'ほかの記録が返った（書いた内容がどこにも残らない）');
+    assert(r.conflict && r.conflictOf === Y.id && r.content.children === '先生が直した', JSON.stringify({ id: r.id, c: r.conflict }));
+    // そのやり直し（同じ saveId・同じ内容）は、その別保存を返す（別保存は1つ）
+    const n = rows('記録');
+    const again = save('staff', { id: Y.id, docType: 'diary', baseVersion: 1, saveId: sid, content: Object.assign({}, Y.content, { children: '先生が直した' }) });
+    assert.strictEqual(again.id, r.id);
+    assert.strictEqual(rows('記録'), n);
+    // 同じ saveId で、ちがう内容（画面の不具合）→ 前の別保存は返さず、内容を別保存に残す
+    const odd = save('staff', { id: Y.id, docType: 'diary', baseVersion: 1, saveId: sid, content: Object.assign({}, Y.content, { children: 'もう一度ちがう文' }) });
+    assert(odd.id !== r.id && odd.conflictOf === Y.id && odd.content.children === 'もう一度ちがう文');
+
+    // 削除された記録への保存：削除のあとに作った、ほかの記録の saveId では、その記録を返さない
+    const D = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-08-07' }) });
+    as('leader');
+    g.api('records.delete', { id: D.id });
+    const sid2 = uid('sv');
+    const N = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, saveId: sid2, content: t.fullDiary({ date: '2026-08-08', children: 'べつの日誌' }) });
+    const late = save('staff', { id: D.id, docType: 'diary', baseVersion: D.version, saveId: sid2, content: Object.assign({}, D.content, { children: '削除に気づかず書いた' }) });
+    assert.notStrictEqual(late.id, N.id, '削除のあとに作ったほかの記録が返った');
+    assert.strictEqual(late.content.children, '削除に気づかず書いた');
+    assert.strictEqual(g.api('records.get', { id: N.id }).content.children, 'べつの日誌');
+    // 削除された記録への保存のやり直し（同じ saveId・同じ内容）は、1回目に作った記録を返す
+    const sid3 = uid('sv');
+    const D2 = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-08-10' }) });
+    as('leader');
+    g.api('records.delete', { id: D2.id });
+    const q = { id: D2.id, docType: 'diary', baseVersion: D2.version, saveId: sid3, content: Object.assign({}, D2.content, { children: '1回目' }) };
+    const first = save('staff', q);
+    assert(first.id !== D2.id && first.conflict && first.conflict.originalDeleted);
+    const m = rows('記録');
+    const retry = save('staff', q);
+    assert.strictEqual(retry.id, first.id);
+    assert(retry.conflict && retry.conflict.originalDeleted);
+    assert.strictEqual(rows('記録'), m, 'やり直しで記録が増えた');
+  });
+
+  test('記録の行に書くところ：RecordSave.gs は insertNew だけ（ほかは RecordLife.mutate の tx。静的な確かめ recordsWrite と同じ見方）', () => {
+    const SC = require('../tools/static-checks');
+    const res = SC.run();
+    const mine = (res.found.recordsWrite || []).filter(k => /^RecordSave\.gs:/.test(k));
+    assert.deepStrictEqual(mine, ['RecordSave.gs:insertNew']);
+    // 別保存の提出（assertNotCopy）は、mutate の tx を受け取って tx.saveRecord で書く（ロックの中で読み直した記録に）
+    assert.strictEqual(C().RecordSave.assertNotCopy.length, 3);
   });
 
   test('変更の記録が長いため一部だけのとき：その項目は元に戻せない（HISTORY_SHRUNK・restorable:false）。表の内容はこわれない', () => {

@@ -598,6 +598,8 @@ F0 からの申し送り：`Ai.chat(messages, { feature, send })` は送った�
 - 同じクラスの同じ日の日誌（週案は同じ週、月案は同じ月）は、元の記録が1つです。ほかの人がもう作っていたら、あとから保存した内容は消さずに「別保存」になります。別保存は提出できません（「見くらべる」から元の記録に反映します）。元の記録を見られない人には、だれが作ったかなどは知らせず、「元の記録を開く」「見くらべる」も出しません。
 - 日付やクラスを変えて、もう日誌のある日（週・月）に移す保存も「別保存」になります（開いていた日誌は変えずにそのまま）。変更の記録から日付・クラスを元に戻す・削除した記録を戻す・別保存を反映するときに、その日にほかの日誌があれば「9/2のうさぎ組の日誌は、○○さんがもう作っています。…」と知らせて何も変えません。
 - 元の記録が削除された別保存は、提出すると元の記録になります（その日にほかの日誌ができていたら、その日誌の別保存になります）。
+- 同じ日の書類の別保存の日付（クラス）を、まだ書類のない日に直して保存すると、別保存ではなく、その日の書類になります（「日付・クラスを変えたので、この記録は別保存ではなく、9/2のうさぎ組の日誌になりました。」。そのまま提出できます）。もう書類のある日に直すと、その書類の別保存になります（見くらべる・反映の相手もそちら）。元の記録とちがう日・クラスにある別保存（前の版で移したもの・日付が空のもの）は、元の記録に反映できません（「この別保存は、元の記録と日付かクラスがちがうため、反映できません…」。見くらべる画面にも「反映する」は出ません）。
+- 週案の「同じ週」は、書式の日ごとの表の1行目の曜日から数えます（ふつうは月曜〜。日曜はじまりの書式なら日曜〜土曜。12/6（日）〜の週案は、11/30（月）〜の週案の別保存になりません）。
 - 別保存の見出しは、わけによって変わります：同じ日の書類がもうあったときは「この日のうさぎ組の保育日誌は、もう作られていたため…」、開いたあとにほかの人が保存したときは「同じ記録をほかの人が先に保存していたため…」。
 - 日誌・週案・月案の日付（月）が空・読めないとき（「来年1月」など）は、保存はしますが「「日付」が空です。カレンダーから選んで、もう一度保存してください」と知らせ、日付の欄に印を付けます（今日・今月の書類の場所はふさぎません）。
 - 通信が切れて保存し直しても、同じ記録が2つできたり、自分の内容が「別保存」になったりしません（同じ保存のくり返しは、いまの記録を返します）。
@@ -612,7 +614,10 @@ F0 からの申し送り：`Ai.chat(messages, { feature, send })` は送った�
 **作る人向け**
 - 新しい記録は `RecordSave.create`（`RecordLife.save` から）。ロックの中で clientKey（48時間・同じ人・同じ種類）→ 書類の枠（`slotKey`。別保存・削除した記録は枠を持たない）の順に、記録のシートを TextFinder で探します（`RecordSave.findRows`。シートをまるごと読まない）。
 - 書類の枠は **内容の日付から**（`RecordSave.slotKeyOf(rec, content)`。読めない日付・ない日は `''`）、**内容を書くたびに決め直します**：新しい記録と、削除された記録への保存（`insertNew`。枠に元の記録があれば sameDay の別保存）・日付やクラスを変えた保存（`RecordSave.moveCheck`。枠に元の記録があれば sameDay の別保存、同じ saveId のくり返しは前の別保存を返す）・元に戻す（`restoreFields`）・削除から戻す（`undelete`）・別保存の反映（`applyCopy`）（`RecordSave.slotFor`。ほかの元の記録があれば `SLOT_TAKEN` で何も書かない）。WS-A の `mutate`・`writeBody` も、内容を書く前に `slotFor`（決め直し）か `moveCheck`（ふつうの保存）を呼んでください。
-- `RecordLife` から呼ぶ入口：`RecordSave.create`（新しい記録）・`repeated`（同じ saveId のくり返し）・`sameSaver`（prevSaveId）・`assertNotCopy(rec, ctx)`（提出の COPY。元の記録が削除されていれば、この別保存を元の記録にして枠を引きつぐ）・`annotate`（返事の `adjusted`・`retried`・`duplicateOf`・`dateWarning`）・`moveCheck`・`slotFor`。記録の行には `lastSaveId`・`lastSaveBy`・`clientKey`・`slotKey`・`writerName`・`conflictReason`（別保存のわけ：`sameDay`／`version`）を書きます。`records.get` は `RecordSave.copyInfo` で `conflictReason`・`originalHidden`（元の記録が見られない・ない）・`originalDeleted` を足します。
+- `RecordLife` から呼ぶ入口：`RecordSave.create`（新しい記録）・`repeated`（同じ saveId のくり返し）・`sameSaver`（prevSaveId）・`assertNotCopy(rec, tx, ctx)`（提出の COPY。**`mutate` の中で**、その `tx` を渡す。元の記録が削除されている・同じ日の別保存が元の記録とちがう日にあるときは、その日が空いていれば元の記録にして枠を引きつぐ。ほかの元の記録があればその別保存にして COPY。書くのは `tx.saveRecord` だけ）・`annotate`（返事の `adjusted`・`retried`・`duplicateOf`・`slotMoved`・`dateWarning`）・`moveCheck`（同じ日の別保存の日付を変えた保存も、ここで元の記録にする／ほかの元の記録の別保存にする。`d.meta` に書くので、そのあと `writeContent` がそのまま書く）・`slotFor`・`applySlot`（別保存の反映。元の記録とちがう日の同じ日の別保存は `COPY_MOVED`）。
+- 記録・記録の内容の行を新しく書くのは `RecordSave.insertNew` だけです（同じ日の別保存も `insertNew` を通る）。ほかは `RecordLife.mutate` の `tx`（`doctypes.test.js` が静的な確かめの見方で確かめます。WS-A の `recordsWrite` を有効にしても通ります）。
+- 同じ saveId のくり返し（`repeated`）として返すのは、1回目の保存が作った記録だけ：この記録の別保存（古い版）か、削除されたこの記録のかわりに削除のあとで作った同じ種類の記録で、届いた内容がその記録の内容と同じとき（`sameContent`）。ほかの記録の saveId や、同じ saveId でちがう内容が届いたときは、内容をなくさないように、ふつうに保存します。
+- 週案の書類の枠は、書式の週のはじめの曜日（`RecordSave.weekAnchor(tpl)`：日ごとの表の1行目の曜日。表がない・曜日でない書式は月曜）にさかのぼった日です（`slotKeyOf(rec, content, tpl)`。tpl を省くと記録の書式を探す）。記録の行には `lastSaveId`・`lastSaveBy`・`clientKey`・`slotKey`・`writerName`・`conflictReason`（別保存のわけ：`sameDay`／`version`）を書きます。`records.get` は `RecordSave.copyInfo` で `conflictReason`・`originalHidden`（元の記録が見られない・ない）・`originalDeleted` を足します。
 - 大きさは `RecordSave.prepare` の中（何も書く前）で `sizeCheck`（`TOO_LONG` の detail に `over`：へらす字数）。変更の記録は `History.shrink(obj, budget)`（`History.BUDGET`＝45,000。切った値は `History.isShrunk` で分かる）。元に戻す前に `History.assertRestorable(entry, keys)`（切った値なら `HISTORY_SHRUNK`）、`history.list` の項目は `restorable:false`・`shrunk:true`。
 - 書き出し（`Export.gs`）：書類の見出しは「記入：記入者（なければ作った人）」、一覧の「作成者」は「記入者（端末のアカウント）」。
 - 共有の端末で記入者がないときは `WRITER_REQUIRED`、書類の枠がふさがっているときは `SLOT_TAKEN`、一部だけ残した変更の記録は `HISTORY_SHRUNK`（`Config.gs` の WS-E のブロック。`conflictReason` の列もここで足します）。
@@ -624,19 +629,28 @@ F0 からの申し送り：`Ai.chat(messages, { feature, send })` は送った�
 - クラスの共有iPad など共有の端末では、下のボタンの上に「記入者（だれが書きましたか）」が出ます。選ばないと保存しません（書いた内容は画面に残ります）。その端末で前に選んだ名前が選ぶ欄に出ます。はじめて使う端末では、そのアカウントで前に保存した記録の記入者が選ぶ欄に出ます（まだなければ「名前を書く」から入れます）。前の人の名前が残らないように、書類を開き直すたびに選び直します。
 - 前の版で作った「その他の書類」で件名がないものは、赤い枠ではなく「件名を書いておくと、一覧で見つけやすくなります。」と知らせます（そのあいだのタイトルは「11/20 その他の書類」など）。
 - 同じクラスの同じ日の書類がもうあったときは「この日のうさぎ組の保育日誌は、○○さんがもう作っていました。あなたの内容は「別保存」にしました。見くらべて反映できます。」と出ます。元の記録を見られない人には、だれが作ったかは出ません。
-- 印刷のメニュー：保護者への連絡・園だよりには「園の控えを印刷（確認印つき）」（保護者に配る紙には確認印や確認コードは出ません）、確認のあとに直した書類には「確認した版を印刷（版3）」が出ます（「ほかの操作」にも）。印刷画面では、ブラウザのメニューからではなく、画面の「印刷する」を押します。
+- 印刷のメニュー：保護者への連絡・園だよりには「園の控えを印刷（確認印つき）」（確認がすんでいないときは「園の控えを印刷（まだ確認の前）」。保護者に配る紙には確認印や確認コードは出ません）、確認のあとに直した書類には「確認した版を印刷（版3）」が出ます（「ほかの操作」にも）。印刷画面では、ブラウザのメニューからではなく、画面の「印刷する」を押します。
 - 書式の登録の「印刷の枠」に「用紙合わせ（かんたん）」（「5. 園の書式に合わせる」）。印刷画面の「用紙の枠に合わせて」「位置合わせのテスト」でも「倍率の補正（%）」を変えて、書式に保存できます。
 
 **作る人向け（画面と印刷）**
 - `js_editor.html`（骨組み）は、ほかのファイルがなくても見出し（足りない項目だけ）・下のボタン（保存・印刷・ほかの操作）・保存（`SavePath` がなければ `run('records.save')`）が動きます。ほかのファイルの部品は `editorPart(() => Review)` のように探します（途中で止まった部品は名前だけが残り、`typeof` でも止まるため）。`hooks.gate` は `try` の中で呼ぶので、部品のエラーも `showError` で伝わります。
 - 記入者：`user().shared`（WS-B が boot に入れる）か、サーバーが `WRITER_REQUIRED` を返したときに `#mk-writer` を出し、`writerName` を送ります。選んだ名前は、その端末の `localStorage`（`hoiku.writers.<メール>`、12件まで。なくなっても困らないものだけ）。その端末にまだ名前がないときは、1回だけ `records.list`（`mine`）の `writerName` から候補を作ります（`Editor.loadWriters`）。共有の端末では、ヒヤリハットの記入者の欄をアカウントの名前でうめません。
 - 保存の返事：`adjusted.message` と `dateWarning` を「保存しました。」に続けて出す（`dateWarning` のときは長めに出し、`Editor.markDate` で日付の欄に印）。`conflict.reason === 'sameDay'` は `Conflict.sameDay`（`originalId` がない短い知らせのときは、見くらべるボタンを出さない。`fromTitle` があるときは「開いていた「…」は、変えずにそのままです」）。`TOO_LONG` は `detail.key` の項目に印。
-- 別保存の見出しの文は `Conflict.reason(r)`（`conflictReason`・`originalHidden`・`originalDeleted` から）。WS-A の `js_review` の見出しは、これを使い、`originalHidden` のときは「元の記録を開く」「見くらべる」を出しません。
+- 別保存の見出しの文は `Conflict.reason(r)`（`conflictReason`・`originalHidden`・`originalDeleted`・`copyMoved` から）。`copyMoved` のときは、見くらべる画面に「反映する」を出しません。保存の返事の `slotMoved.message` は「保存しました。」に続けて出します。WS-A の `js_review` の見出しは、これを使い、`originalHidden` のときは「元の記録を開く」「見くらべる」を出しません。
 - 変更の記録の画面は、`shrunk` の項目に「（長いため一部だけ記録。元に戻せません）」と出し、チェックを出しません。
 - 印刷のメニューの URL は `Editor.printUrl(mode, version)`。確認した版は `records.get` の `previous`（WS-A）、園の控えは書類の種類の `audience === 'parents'`。開く先（`?version=N`・`mode=archive`）は WS-A の印刷画面です。
 - 印刷画面（`print.html`）：「用紙の枠に合わせて」の枠は `.fit-layer` に入れて `translate(右へmm, 下へmm) scale(倍率)` をかけます（`scaleForm`）。位置合わせのテストも、枠と四すみの十字に同じものをかけ、10cmの線とまん中の十字（`rulerHtml`）には倍率をかけません。倍率は書式の `print.scale`（0.95〜1.05。`templates.boxes` に `scale` を送って保存）。
 - 用紙合わせ（かんたん）は `js_manage.html` の `PaperFit`。倍率の補正 = 10 ÷ 測った長さ（9.9〜10.1cm のときだけ。いつも測った長さから決め、前の補正にかけ合わせない）。③のずれは「試し刷りが用紙から右・下にずれた mm」なので、位置の調整から引きます。
 - 画面の確認は `node dev/e2e.js <出力フォルダ> --only doctypes`（9種類を作る：AIの下書き → 値を入れる → 要確認を直す → 保存 → 開き直す → 印刷（書類として・切り取って貼る・用紙の枠）・390px、記入者（はじめて使う端末も）、長い項目、件名、同じ日の別保存とその見出し、もう日誌のある日に移す保存、日付が空の日誌、10cmの線が 100mm、用紙合わせの保存と倍率、部品が欠けたときの下書き保存）。提出・確認・確認印・透かしの確かめは、WS-A を取りこんだあとに足します（サーバーのテストは `doctypes.test.js` の「書類ぜんぶ：提出 → 確認 → 確認済み」が WS-A のあるなしで切りかわります）。
+
+**WS-A と合わせるとき（リードへ）**：E の `RecordLife.gs` の変更は、F0 の関数に1行ずつ入れた入口だけです。WS-A の関数には次のように入れます（字下げは変えない）。
+- `save`：新しい記録は `res = RecordSave.create(p, ctx);`（`id` は `res.id`。`res.conflict` があれば別保存）。返す前に `RecordSave.annotate(out, p, res);`。
+- `writeContent`：A の `bodySaveId` の確かめのあとに `var again = RecordSave.repeated(existing, p, ctx); if (again) return again;`。削除された記録への保存の `insertNew` のあとに `if (d.conflict) return { id: newId, conflict: d.conflict };`。`stale` に `&& !RecordSave.sameSaver(existing, p, ctx)`。別保存（stale）の判断のあと・`writeBody` の前に `var moved = RecordSave.moveCheck(existing, d, ctx, p); if (moved) return moved;`。
+- `submit`：A の「`if (rec.conflictOf) { … COPY … }`」を `RecordSave.assertNotCopy(rec, tx, ctx);` に置きかえる（ロックの中・tx で書く）。
+- `applyCopy`：内側の `mutate` の中、`writeBody` の前に `meta.slotKey = RecordSave.applySlot(copy, orig, Object.assign({}, orig, meta), content, ctx);`。
+- `undelete`：`tx.saveRecord` に `slotKey: RecordSave.slotFor(r, Object.assign({}, r, { deleted: false }), tx.content(), ctx, 'undelete')`。
+- `restoreFields`：`writeBody` の前に `patch.slotKey = RecordSave.slotFor(r, Object.assign({}, r, patch), content, ctx, 'restore');`。
+- `RecordSave.insertNew` には A の `RecordLife.contentStamp(d.content, 1)` を（`Db.insert('bodies', …)` の1か所）。
 
 F0 からの申し送りは済みました（週案の「実際・変更」の列の印刷、`TOO_LONG` の文、件名がないときのタイトルと画面、`print.scale` を印刷で使う、保存の入口の代わり）。印刷画面のツールバーの「ブラウザのメニューからではなく、この画面の『印刷する』を押してください」は、WS-A の印刷画面の変更（ツールバーの下）に入っているので、WS-E では足していません（印刷のメニューの文には入れました）。
 

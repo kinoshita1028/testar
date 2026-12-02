@@ -455,7 +455,8 @@ const Editor = {
       S.dirty = false;
       Editor.rememberWriter(payload.writerName);
       // 週案の週のはじめを月曜日にそろえた（サーバーの RecordSave。spec 5.1）
-      const adjusted = (res.adjusted && res.adjusted.message ? res.adjusted.message + '。' : '') + (res.dateWarning || '');
+      // 同じ日の書類の別保存の日付・クラスを変えて、空いている日に移した → 別保存ではなく、その日の書類になった（RecordSave.copyMove）
+      const adjusted = (res.adjusted && res.adjusted.message ? res.adjusted.message + '。' : '') + (res.slotMoved && res.slotMoved.message ? res.slotMoved.message + '。' : '') + (res.dateWarning || '');
       if (res.conflict) {
         const path = '/record/' + res.id;
         S.stack[S.stack.length - 1] = path;
@@ -612,11 +613,17 @@ const Editor = {
     const news = dt.printStyle === 'newsletter';
     const parents = dt.audience === 'parents';
     const prev = Editor.approvedPrev();
+    // 園の控え：確認印がそろっているとき（WS-A の stamps.final。前の版の確認は legacy）だけ「確認印つき」。まだのときは、そうと分かる名前で
+    const r = E.rec;
+    const stamped = !!(r && (r.stamps ? (r.stamps.final || r.stamps.legacy) : r.status === 'approved'));
+    const archive = stamped
+      ? ['園の控えを印刷（確認印つき）', '園で保管する控えです。確認印と確認コードをつけて印刷します。']
+      : ['園の控えを印刷（まだ確認の前）', 'まだ確認されていないので、確認印はつきません。確認のあとに、あらためて控えを印刷してください。'];
     const m = UI.modal('印刷・保存', `
       <h3 class="section-title out-sec">${icon('print')}印刷する</h3>
       <div class="list">
         <button class="item" data-mode="sheet"><span class="ti" style="background:var(--c-teal)">${icon('doc')}</span><div class="body"><div class="t">書類として印刷（A4）</div><div class="m">${news ? '旗かざりとクレヨンの町で飾った、おたよりの形で。' : '見やすく整えて1枚に。提出・保管・掲示に。'}${parents ? '保護者に配る紙には、確認印や確認コードは出ません。' : ''}</div></div></button>
-        ${parents ? `<button class="item" data-mode="archive"><span class="ti" style="background:var(--c-purple)">${icon('stamp')}</span><div class="body"><div class="t">園の控えを印刷（確認印つき）</div><div class="m">園で保管する控えです。確認印と確認コードをつけて印刷します。</div></div></button>` : ''}
+        ${parents ? `<button class="item" data-mode="archive"><span class="ti" style="background:var(--c-purple)">${icon('stamp')}</span><div class="body"><div class="t">${esc(archive[0])}</div><div class="m">${esc(archive[1])}</div></div></button>` : ''}
         ${prev ? `<button class="item" data-mode="sheet" data-version="${esc(prev.version)}"><span class="ti" style="background:var(--c-green)">${icon('check')}</span><div class="body"><div class="t">確認した版を印刷（版${esc(prev.version)}）</div><div class="m">確認したときの内容と確認印で印刷します${prev.at ? `（${esc(fmtAt(prev.at))}${prev.by ? '・' + esc(prev.by) : ''}）` : ''}。今の内容は、まだ確認されていません。</div></div></button>` : ''}
         <button class="item" data-mode="form" ${boxes ? '' : 'disabled style="opacity:.55"'}><span class="ti" style="background:var(--c-blue)">${icon('layout')}</span><div class="body"><div class="t">今の用紙の枠に合わせて印刷</div><div class="m">${boxes ? '週案簿・日誌の用紙に直接印刷します。文字は枠に合わせて自動で小さくなります。' : 'この書式にはまだ印刷の枠がありません。' + (can('manageTemplates') ? '「書式の登録」で設定できます。' : '主任・園長に設定を頼んでください。')}</div></div></button>
         <button class="item" data-mode="paste"><span class="ti" style="background:var(--c-orange)">${icon('copy')}</span><div class="body"><div class="t">枠ごとに切り取って貼る</div><div class="m">項目ごとに、週案簿の枠の大きさ（mm）で印刷。切って貼り付けます。</div></div></button>
@@ -775,6 +782,7 @@ const Conflict = {
       ? `${span}の${cls ? cls + 'の' : ''}${docLabel(r.docType)}は、もう作られていたため、上書きせずに別に保存しました。`
       : '同じ記録をほかの人が先に保存していたため、上書きせずに別に保存しました。';
     if (r.originalDeleted) t += '元の記録は削除されているので、このまま提出できます（提出すると、この記録が元の記録になります）。';
+    else if (r.copyMoved) t += 'いまは元の記録と日付かクラスがちがうので、元の記録には反映できません。日付とクラスを確かめて保存すると、その日の書類として扱います。';
     else if (r.originalHidden) t += '元の記録を見る権限がないため、ここでは見くらべられません。主任・園長に伝えてください。';
     return t;
   },
@@ -796,13 +804,16 @@ const Conflict = {
     const rows = fields.map(f => ({ f, a: Conflict.text(f, orig.content[f.key]), b: Conflict.text(f, copy.content[f.key]) })).filter(x => x.a.trim() !== x.b.trim());
     const mine = copy.createdBy === user().email;
     const copyName = mine ? 'あなたの別保存' : (copy.createdByName || '') + 'さんの別保存';
-    const canApply = orig.canEdit && copy.canEdit;
+    // 同じ日の書類の別保存が、元の記録とちがう日・クラスにあるときは反映しない（サーバーも COPY_MOVED で断る）
+    const canApply = orig.canEdit && copy.canEdit && !copy.copyMoved;
     const m = UI.modal('見くらべる', `
       <p class="small muted">「${esc(orig.title)}」と別保存の、ちがうところだけを並べています（${rows.length}か所）。</p>
       ${rows.length ? `<div class="cmp-head"><div class="tiny"><b>元の記録</b>（今の内容）</div><div class="tiny"><b>${esc(copyName)}</b></div></div>
         ${rows.map(x => `<div class="cmp-row"><b>${esc(x.f.label)}</b><div class="diff"><div class="b"><div class="tiny">元の記録</div>${esc(x.a) || '（空）'}</div><div class="a"><div class="tiny">${esc(copyName)}</div>${esc(x.b) || '（空）'}</div></div></div>`).join('')}`
         : '<div class="empty small">内容のちがいはありません。</div>'}
-      ${canApply ? '<p class="tiny">「反映する」と、元の記録が別保存の内容に書き換わります。書き換えたことは変更の記録に残り、あとから元に戻せます。</p>' : '<p class="tiny">元の記録を書き換える権限がないため、反映はできません。必要なときは、作成した人か主任・園長に伝えてください。</p>'}
+      ${canApply ? '<p class="tiny">「反映する」と、元の記録が別保存の内容に書き換わります。書き換えたことは変更の記録に残り、あとから元に戻せます。</p>'
+        : copy.copyMoved ? '<p class="tiny">この別保存は、元の記録と日付かクラスがちがうため、反映できません（反映すると、元の記録の日付やクラスまで変わってしまいます）。別保存の日付とクラスを確かめてから保存してください。</p>'
+        : '<p class="tiny">元の記録を書き換える権限がないため、反映はできません。必要なときは、作成した人か主任・園長に伝えてください。</p>'}
       <div class="btn-row end" style="margin-top:12px"><button class="btn" data-cf="keep">${icon('check')}別保存のままにする</button>${canApply ? `<button class="btn btn-primary" data-cf="apply">${icon('undo')}この内容を元の記録に反映する</button>` : ''}</div>`, { wide: true });
     $('[data-cf="keep"]', m.el).onclick = () => { m.close(); UI.toast('別保存のまま残しました。'); };
     const ap = $('[data-cf="apply"]', m.el);
