@@ -452,8 +452,12 @@ var Print = {
   page: function (p) {
     var ctx = Auth.context();
     var data = { mode: p.mode || 'sheet', url: Page.url(), papers: PAPERS };
+    // 園の控え（保護者向けの書類に確認印と確認コードをつける。WS-A）
+    if (p.mode === 'archive') { data.mode = 'sheet'; data.archive = true; }
     if (p.id) {
-      var rec = Records.get({ id: p.id }, ctx);
+      // 確認した版を印刷（?version=N：確認した版のシートの内容と確認印。WS-A）。開くたびに封印を確かめる（Records.get）
+      var rec = p.version ? Records.version({ id: p.id, version: p.version }, ctx).record : Records.get({ id: p.id }, ctx);
+      rec.template = Object.assign({}, rec.template, { fields: (rec.template.fields || []).concat(rec.orphans || []) });
       data.record = rec;
       data.facility = Db.get('facilities', rec.facilityId) || {};
       data.className = Records.className(rec.classId);
@@ -493,6 +497,7 @@ var AppSettings = (function () {
     out.selfTest = SelfTest.last();
     out.migration = Setup.migrationState();
     out.maintenance = Setup.maintenance(true);
+    out.mail = Notify.status();   // WS-A：設定の「メール」のカード（今日あと何通送れるか）
     return out;
   }
 
@@ -633,7 +638,7 @@ var AppSettings = (function () {
       { key: 'users', label: '職員を登録する（園長・主任・保育者）', done: users.length > 1, route: '/master/users' },
       { key: 'template', label: '書式を確認する（今の用紙に合わせる）', done: Db.all('templates').filter(function (t) { return !t.deleted && t.facilityId !== 'ALL'; }).length > 0, route: '/templates' },
       { key: 'auditor', label: '利用記録を確認する人を指名する', done: users.some(function (u) { return u.auditor && Auth.roleKey(u.role) !== 'admin'; }), route: '/master/users' }
-    ];
+    ].concat(Approval.checklist());   // WS-A：確認する人がいない園・書類（spec 1.1-4）
   }
 
   return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist };

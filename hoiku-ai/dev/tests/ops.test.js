@@ -197,7 +197,11 @@ module.exports = function (t) {
     assert.strictEqual(list.total, 10, JSON.stringify(list.items.map(x => x.id)));
     const self = h.api('records.get', { id: 'R-v5-admin-self' });
     assert.strictEqual(self.status, 'approved');
-    assert.strictEqual(self.approvals[0].email, self.createdBy, '管理者が自分で確認した日誌（移行で再確認待ちにするもの）');
+    // 画面に渡す記録には確認の記録（メールアドレスつき）を入れない（WS-A）。シートの行で見る
+    h.context.Db.reset();
+    const selfRow = h.context.Db.get('records', 'R-v5-admin-self');
+    assert.strictEqual(selfRow.approvals[0].email, selfRow.createdBy, '管理者が自分で確認した日誌（移行で再確認待ちにするもの）');
+    assert(!/@example-hoiku\.jp/.test(JSON.stringify(self.stamps)) && self.approvals === undefined, '画面に確認の記録のメールアドレスが出た');
     const sh = h.db().getSheetByName('記録');
     const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
     assert(head.indexOf('確認した版') >= 0 && head.indexOf('書類の枠') >= 0, 'v6 の列が足されていない');
@@ -250,7 +254,9 @@ module.exports = function (t) {
     assert(getBody.fullReads === 0 && getBody.rowReads === 1, '開く（記録の内容）: ' + JSON.stringify(getBody));
     assert.strictEqual(g.io('変更履歴').reads, 0);
     // 今ある記録の保存（直す）：ロックの中でシートをまるごと読まない・行を書くのは6行まで・ロックは1.5秒まで
-    const cur = run(USERS.staff, 'records.get', { id: 'RB-000001' });
+    // 直すのは下書き（RB-000005。確認済みの RB-000001 は REOPEN_REQUIRED になるため）
+    const cur = run(USERS.staff, 'records.get', { id: 'RB-000005' });
+    assert.strictEqual(cur.status, 'draft');
     run(USERS.staff, 'records.save', { id: cur.id, docType: cur.docType, baseVersion: cur.version, content: Object.assign({}, cur.content, { children: '2万件のなかで直した' }) });
     const locks = g.state.lockLog.filter(l => !l.busy);
     assert(locks.length >= 1, 'ロックを取っていない');
@@ -273,6 +279,8 @@ module.exports = function (t) {
     const names = Object.keys(C.Handlers_());
     C.MAINTENANCE_OPEN.forEach(a => assert(names.indexOf(a) >= 0, '更新中も使える操作の一覧に、ない操作があります: ' + a));
     g.as(USERS.staff);
+    // R1 は確認済みなので、先に開き直しておく（確認済みの内容は REOPEN_REQUIRED。WS-A）
+    g.api('records.reopen', { id: R.R1, reason: '更新のテストで直す', mode: 'creator' });
     const before = g.api('records.get', { id: R.R1 });
     const saveR1 = () => g.api('records.save', { id: R.R1, docType: 'diary', baseVersion: before.version, content: Object.assign({}, before.content, { children: '更新中に書いた' }) });
     g.state.props.MAINTENANCE = JSON.stringify({ since: '2026-12-01T20:00:00', by: USERS.admin, job: 'migrate', label: 'v6への更新', step: '記録', done: 30, total: 120 });
@@ -421,13 +429,15 @@ module.exports = function (t) {
     const r3 = asMenu(h, () => C.Setup.migrateV6());
     assert.strictEqual(r3.state, 'done');
     assert.strictEqual(dump(), once, 'もう一度動かしたら変わった');
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(r3.changed)), { keys: 0, settings: 0, users: 0, records: 0 });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(r3.changed)), { keys: 0, settings: 0, users: 0, records: 0, protect: 0 });
     assert.strictEqual(h.state.props.INTEGRITY_KEY, snapKey, '鍵が作り直された');
     C.Db.reset();
     assert.strictEqual(C.Db.get('records', added.id).schemaV, 6);
 
-    // 元に戻す（A の移行が作る「再確認待ち」は、ここでは手で作る）
-    ['R-v5-admin-self', 'R-v5-admin-only'].forEach(id => C.Db.update('records', id, { status: 'recheck' }));
+    // 元に戻す（確認のしるしの更新 Approval.migrate が作った「再確認待ち」：自分で確認・管理者だけの確認・確認のあとに直した）
+    C.Db.reset();
+    const RECHECK = ['R-v5-admin-self', 'R-v5-admin-only', 'R-v5-edited'];
+    RECHECK.forEach(id => assert.strictEqual(C.Db.get('records', id).status, 'recheck', id));
     const u = asMenu(h, () => h.call('menuUnmigrateV6'));
     assert.strictEqual(u.state, 'done');
     assert(/元に戻すが終わりました/.test(h.state.ui[h.state.ui.length - 1].prompt));
@@ -443,7 +453,7 @@ module.exports = function (t) {
     V5.sheets['記録'].slice(1).forEach(row => {
       head5.forEach((k, i) => {
         let want = String(row[i]);
-        if (k === '状態' && (row[0] === 'R-v5-admin-self' || row[0] === 'R-v5-admin-only')) want = 'submitted';
+        if (k === '状態' && RECHECK.indexOf(row[0]) >= 0) want = 'submitted';
         assert.strictEqual(String(now[row[0]][k]), want, row[0] + ' の「' + k + '」');
       });
     });
@@ -556,7 +566,7 @@ module.exports = function (t) {
     g.as(USERS.staff);
     const mine = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-13' }) });
     g.as(USERS.leader);
-    g.api('records.status', { id: mine.id, action: 'approve' });
+    g.api('records.status', { id: mine.id, action: 'approve', version: mine.version });
     C0.Db.reset();
     const st0 = C0.Approval.stamps(C0.Db.get('records', mine.id));
     assert.strictEqual(st0.final, true, JSON.stringify(st0));
@@ -569,7 +579,7 @@ module.exports = function (t) {
       h.as('sensei@example-hoiku.jp');
       const r = h.api('records.save', { docType: 'diary', facilityId: 'F-v5-sakura', classId: 'K-v5-usagi', submit: true, content: fullDiary({ date }) });
       h.as('shunin@example-hoiku.jp');
-      h.api('records.status', { id: r.id, action: 'approve' });
+      h.api('records.status', { id: r.id, action: 'approve', version: r.version });
       C.Db.reset();
       return C.Db.get('records', r.id);
     };

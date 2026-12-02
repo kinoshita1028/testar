@@ -20,10 +20,12 @@ var Restore = (function () {
       var r = Db.get('records', p.id);
       tpl = Templates.resolve(r.docType, r.facilityId, r.templateId, ctx);
     }
+    // 記録の変更の記録（確認・差し戻し・開き直しも入る）は、名前だけ返す（画面に確認した人のメールアドレスを出さない：spec 1.1）
+    var rec = p.entity === 'records';
     return History.listFor(p.entity, p.id).map(function (h) {
       var keys = U.list(h.fields);
       return {
-        id: h.id, part: h.part, at: h.at, name: h.name, email: h.email, action: h.action,
+        id: h.id, part: h.part, at: h.at, name: rec ? U.str(h.name) || '（名前なし）' : h.name, email: rec ? '' : h.email, action: h.action,
         items: keys.map(function (k) {
           return {
             key: k, label: p.entity === 'records' ? Records.labelOf(k, tpl) : k,
@@ -139,8 +141,16 @@ var Restore = (function () {
   /** 削除したもの */
   function trash(p, ctx) {
     var out = [];
+    // 一覧の形（slim）には削除した人・削除の理由が入らないので、記録の行から読む（Records.list が読んだ行を Db が覚えている）。
+    // 削除した人はメールアドレスではなく名前で出す（WS-A）
+    var rows = {}, names = {};
+    Db.all('records').forEach(function (x) { if (x.deleted) rows[x.id] = x; });
+    Db.all('users').forEach(function (u) { names[U.str(u.email).toLowerCase()] = u.name || u.email; });
     Records.list({ deleted: true, limit: 300 }, ctx).items.forEach(function (r) {
-      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: r.updatedBy, canRestore: r.createdBy === ctx.email || ctx.can.editOthers });
+      // 削除の理由（確認済み・提出中の書類を消したときは必ずある。WS-A）
+      var row = rows[r.id] || {};
+      var by = U.str(row.updatedBy).toLowerCase();
+      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: by ? (names[by] || by) : '', canRestore: row.id ? RecordLife.restoreRuleOf(ctx, row).can : (r.createdBy === ctx.email || ctx.can.editOthers), reason: U.str(row.deleteReason) });
     });
     Materials.list({ deleted: true }, ctx).forEach(function (m) {
       out.push({ entity: 'materials', id: m.id, title: m.title, kind: '資料', facilityId: m.facilityId, at: m.updatedAt, canRestore: m.createdBy === ctx.email || ctx.can.editOthers });

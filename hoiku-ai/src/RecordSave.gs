@@ -160,7 +160,8 @@ var RecordSave = (function () {
       // v6 のコードが作った行なので、はじめから v6 の行（Approval.stamps が「更新中」とみなさない。spec 1.6）。
       // 書類の枠（slotKey）・内容の版・指紋を保存のときに書くのは WS-E（それまでは v6への更新を動かすと埋まる）
       meta.schemaV = 6;
-      Db.insert('bodies', { id: id, content: d.content });
+      // 内容の版と指紋（bodyVersion・contentHash）は WS-A の RecordLife.contentStamp
+      Db.insert('bodies', Object.assign({ id: id, content: d.content }, RecordLife.contentStamp(d.content, 1)));
       Db.insert('records', meta);
       var flatAfter = flatten(meta, d.content);
       History.add(ctx, 'records', id, meta.facilityId, opts.conflictOf ? '作成（別保存）' : '作成', {}, flatAfter, Object.keys(flatAfter).filter(function (k) { return flatAfter[k] !== ''; }));

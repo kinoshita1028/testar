@@ -382,9 +382,33 @@ var Setup = {
       Setup.rowStep('records', 'records', '記録（確認のしるし・v6 の列）', [
         function (rec, tx) { return Approval.migrate(rec, tx); },
         function (rec, tx) { return RecordSave.backfill(rec, tx); }
-      ], { bodies: true })
-      // WS-A：シートの保護（警告だけ。spec 2.7-5）の手順は、ここに足す
+      ], { bodies: true }),
+      // WS-A：シートの保護（警告だけ。spec 2.7-5）。手でシートを書きかえようとした人に、先に注意を出す
+      { key: 'protect', label: 'シートの保護（書きかえる前の注意）', once: function () { return Setup.protectSheets(); } }
     ];
+  },
+
+  /** 保護（警告だけ）をかけるシート：記録・記録の内容・確認した版・変更履歴・AI利用記録・操作記録（年・月ごとのシートも） */
+  PROTECT: ['記録', '記録の内容', '確認した版', '変更履歴', 'AI利用記録', '操作記録'],
+
+  /**
+   * 警告だけの保護をかける（まだかかっていないシートだけ）→ かけた数。
+   * 新しい年・月のシートは、次に「v6への更新」を動かしたとき（何回動かしてもよい）にかかる
+   */
+  protectSheets: function () {
+    var n = 0;
+    var ss = Db.ss();
+    ss.getSheets().forEach(function (sh) {
+      var name = sh.getName();
+      var hit = Setup.PROTECT.some(function (b) { return name === b || name.indexOf(b + '_') === 0; });
+      if (!hit) return;
+      try {
+        if (sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) return;
+        sh.protect().setDescription('ほいくAI：アプリが書くシートです。直すときはアプリから（ここで書きかえると、確認印が外れることがあります）').setWarningOnly(true);
+        n++;
+      } catch (e) { console.warn('シートの保護をかけられませんでした（' + name + '）: ' + e); }
+    });
+    return n;
   },
 
   /** v6 の更新を元に戻す手順（spec 1.6）。v6 で足した列は残す（前の版は使わない） */

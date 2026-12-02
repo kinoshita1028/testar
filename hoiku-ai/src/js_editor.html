@@ -450,6 +450,8 @@ const Editor = {
         go('/make/' + E.docType);
       }
       if (a === 'del') {
+        // 理由が要る削除（確認済み・提出中の重なり・ほかの人の別保存）は js_review の Review.remove（WS-A）
+        if (r.deleteNeedsReason && typeof Review !== 'undefined' && Review.remove) { Review.remove(r); return; }
         if (!(await UI.confirm('この記録を削除しますか？', '削除したものは「削除したもの」から元に戻せます。', '削除する', true))) return;
         try { await run('records.delete', { id: r.id }, '削除しています…'); S.dirty = false; UI.toast('削除しました。'); go('/records'); } catch (e) { showError(e); }
       }
@@ -535,7 +537,9 @@ const Conflict = {
         const res = await run('records.applyCopy', { id: copy.id, originalVersion: orig.version }, '元の記録に反映しています…');
         m.close();
         S.dirty = false;
-        UI.toast('元の記録に反映しました。別保存は「削除したもの」に移しました。');
+        // 反映で受診が必要なけがになったヒヤリハットは、第一報を送ったか・送れなかったかも知らせる（js_review の Review.tellReport）
+        const done = '元の記録に反映しました。別保存は「削除したもの」に移しました。';
+        if (typeof Review !== 'undefined' && Review.tellReport) Review.tellReport(res.firstReport, done); else UI.toast(done);
         go('/record/' + res.id, { force: true });
         Shell.refreshCounts();
       } catch (e) { showError(e); }
@@ -561,9 +565,10 @@ const HistoryView = {
       if (!keys.length) { UI.toast('戻したい項目にチェックを入れてください。', true); return; }
       if (!(await UI.confirm('元に戻しますか？', `選んだ${keys.length}項目を、変更前の内容に戻します。今の内容は変更の記録に残るので、あとからまた戻せます。`, '元に戻す'))) return;
       try {
-        await run('history.restore', { historyId: list[i].id, part: list[i].part, keys }, '元に戻しています…');
+        const back = await run('history.restore', { historyId: list[i].id, part: list[i].part, keys }, '元に戻しています…');
         m.close();
-        UI.toast('元に戻しました。');
+        const rec = back && back.record;
+        if (rec && rec.firstReport && typeof Review !== 'undefined' && Review.tellReport) Review.tellReport(rec.firstReport, '元に戻しました。'); else UI.toast('元に戻しました。');
         S.dirty = false;
         after && after();
       } catch (e) { showError(e); }

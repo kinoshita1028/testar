@@ -192,6 +192,26 @@ table.inner td.rh { width: 9mm; text-align: center; font-weight: 700; background
 .cross::before, .cross::after { content: ""; position: absolute; background: #000; }
 .cross::before { left: 50%; top: 0; bottom: 0; width: 0.2mm; }
 .cross::after { top: 50%; left: 0; right: 0; height: 0.2mm; }
+/* ---------- 確認印・透かし・版の帯・確認コード（WS-A。spec 1.1-12・5.4） ---------- */
+.wm { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 5; }
+.wm span { font: 900 64pt/1 "Hiragino Sans", "BIZ UDPGothic", "Noto Sans JP", sans-serif; letter-spacing: .3em; color: rgba(180, 35, 24, .16); transform: rotate(-30deg); white-space: nowrap; border: 1.2mm solid rgba(180, 35, 24, .16); padding: 4mm 10mm; border-radius: 6mm; }
+.doc-band { margin: 0 0 3mm; padding: 1.2mm 3mm; border: 0.4mm solid #b8423a; color: #8e2a22; font-size: 9.5pt; font-weight: 700; border-radius: 1.5mm; }
+.doc-foot { margin-top: 4mm; padding-top: 1.5mm; border-top: 0.25mm solid #999; font-size: 8.5pt; color: #333; display: flex; justify-content: space-between; gap: 4mm; }
+.stamp-rows { display: flex; flex-direction: column; gap: 1.5mm; align-items: flex-end; }
+.stamp-rows .cap { font-size: 7.5pt; color: #444; text-align: right; }
+.stamp-mark.made { border-color: #555; color: #333; }
+.stamp-mark .k { display: block; font-size: 6pt; line-height: 1; }
+.stamp-cell { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0.5mm; }
+.stamp-cap { display: block; max-width: 22mm; margin-top: 0.6mm; font-size: 6pt; line-height: 1.15; color: #8e2a22; font-weight: 700; }
+.archive-box { margin-top: 6mm; border: 0.4mm solid #444; padding: 2.5mm 3mm; font-size: 9.5pt; break-inside: avoid; }
+.archive-box h3 { margin: 0 0 2mm; font-size: 10.5pt; }
+.mark-check { background: #ffe2b8; outline: 0.3mm solid #c8771c; border-radius: 0.8mm; }
+.mark-pending { background: #dbeafe; outline: 0.3mm dashed #2f5fa8; border-radius: 0.8mm; }
+.marks-banner { margin-top: 12px; background: #fff3d6; color: #6b4a00; border: 2px solid #e5b24a; border-radius: 14px; padding: 8px 14px; font-size: 15px; font-weight: 700; }
+.marks-banner:empty { display: none; }
+@media print {
+  .marks-banner { display: none !important; }
+}
 @media print {
   body { background: #fff; }
   .toolbar { display: none !important; }
@@ -251,7 +271,12 @@ function innerTable(f, rows) {
   const fixed = !!(f.rows && f.rows.length);
   if (!rows.length && !fixed) return '';
   const data = fixed ? f.rows.map((r, i) => Object.assign({ row: r }, rows[i] || {})) : rows;
-  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${f.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${f.columns.map(c => `<td>${esc(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${f.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${f.columns.map(c => `<td>${mk(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+/** 文章を表示用に（「要確認」「確認中」の印に色をつける。spec 5.4） */
+function mk(s) {
+  return esc(s).replace(/[（(【]\s*要確認[^）)】\n]*[）)】]|※\s*要確認(?:\s*[：:][^\s。、）)】]*)?|要確認\s*[：:][^\n。）)】]*/g, m => `<span class="mark-check">${m}</span>`)
+    .replace(/[（(]\s*確認中[^）)\n]*[）)]/g, m => `<span class="mark-pending">${m}</span>`);
 }
 function paperSize(name, orientation) {
   const s = D.papers[name] || D.papers.A4;
@@ -274,18 +299,66 @@ function fit(el, max, min) {
 
 /* ---------- 書類として ---------- */
 function stampsHtml() {
+  // 確認印は、サーバーの Approval.stamps（1つの出どころ）。保護者向けの手紙・園だよりは、園の控えのときだけ
+  const S = (R && R.stamps) || {};
+  if (S.parents && !D.archive) return '';
   const labels = (P.stamps && P.stamps.length) ? P.stamps : ['園長', '主任', '担任'];
-  const ap = (R && R.approvals || []).filter(a => a.type === 'approve');
-  const cell = lab => {
-    let who = null;
-    if (/園長/.test(lab)) who = ap.filter(a => a.role === 'director' || a.role === 'admin').slice(-1)[0];
-    else if (/主任/.test(lab)) who = ap.filter(a => a.role === 'leader').slice(-1)[0];
-    else if (/担任|記録|作成/.test(lab) && R && (R.status === 'submitted' || R.status === 'approved')) who = { name: R.createdByName, at: R.updatedAt };
-    if (!who) return '<td></td>';
-    const n = String(who.name || '').split(/\s|　/)[0];
-    return `<td><span class="stamp-mark">${esc(n.slice(0, 4))}<br>${esc(String(who.at || '').slice(5, 10).replace('-', '/'))}</span></td>`;
+  // 印の丸：上の小さな字は「作成」「代」か役職の呼び名（副園長など・列の名前とちがうとき）。
+  // 丸の下に「修正して確認」「確認（園長作成のため）」「園長代理」（spec 1.1-2 の印のマス）
+  const mark = (x, lab) => {
+    const n = String(x.name || '').split(/\s|　/).filter(Boolean)[0] || '';
+    const title = String(x.title || '');
+    const k = x.created ? '作成' : x.mark === '代' ? '代' : title && String(lab || '').indexOf(title) < 0 ? title.slice(0, 4) : '';
+    const dele = /（([^（）]*代理)）$/.exec(String(x.label || ''));
+    const cap = [x.check || '', x.edited ? '修正して確認' : '', dele ? dele[1] : ''].filter(Boolean).join('・');
+    return `<span class="stamp-cell"><span class="stamp-mark${x.created ? ' made' : ''}">${k ? `<span class="k">${esc(k)}</span>` : ''}${esc(n.slice(0, 4))}<br>${esc(String(x.at || '').slice(5, 10).replace('-', '/'))}</span>${cap ? `<span class="stamp-cap">${esc(cap)}</span>` : ''}</span>`;
   };
-  return `<table class="stamps"><tr>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${labels.map(cell).join('')}</tr></table>`;
+  const table = (cells) => {
+    const cell = lab => {
+      let list = [];
+      if (/園長/.test(lab)) list = cells.director || [];
+      else if (/主任/.test(lab)) list = cells.leader || [];
+      else if (/担任|記録|作成/.test(lab) && cells.creator) list = [cells.creator];
+      return `<td>${list.map(x => mark(x, lab)).join(' ')}</td>`;
+    };
+    return `<table class="stamps"><tr>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${labels.map(cell).join('')}</tr></table>`;
+  };
+  const rows = S.rows || [];
+  if (rows.length) return `<div class="stamp-rows">${rows.map(r => `<div><div class="cap">${esc(r.label)}${r.done ? '' : '（まだ）'}</div>${table(r.cells || {})}</div>`).join('')}</div>`;
+  return table(S.cells || {});
+}
+/** 確認した人のコメント（確認印と同じ出どころ。メールアドレスはない） */
+function commentsHtml() {
+  const S = (R && R.stamps) || {};
+  return (S.items || []).filter(a => a.comment).map(a => `<div style="margin-top:3mm;font-size:9.5pt"><b>${esc(a.label || a.name)}より：</b>${esc(a.comment)}</div>`).join('');
+}
+/** 版の帯（確認した版を印刷・振り返りが確認前）と、下の「版3・確認コード」 */
+function bandHtml() {
+  const S = (R && R.stamps) || {};
+  return S.band ? `<div class="doc-band">${esc(S.band)}</div>` : '';
+}
+function footHtml() {
+  const S = (R && R.stamps) || {};
+  if (S.parents && !D.archive) return '';
+  return S.footer ? `<div class="doc-foot"><span>${esc(S.footer)}</span><span>${esc(D.facility && D.facility.name || '')}</span></div>` : '';
+}
+/** 園の控え（保護者向けの書類に、確認印と確認コードをつける） */
+function archiveHtml() {
+  const S = (R && R.stamps) || {};
+  if (!S.parents || !D.archive) return '';
+  return `<div class="archive-box"><h3>園の控え（確認印つき）</h3>${stampsHtml()}${commentsHtml()}<div style="margin-top:2mm">${esc(S.footer || '')}</div></div>`;
+}
+/** 確認前・下書きの透かし（確認が済んで、確認した版が今の版のときだけ出さない） */
+function watermarkHtml() {
+  const S = (R && R.stamps) || {};
+  return S.watermark ? `<div class="wm" aria-hidden="true"><span>${esc(S.watermark)}</span></div>` : '';
+}
+/** 「要確認」が残っているか（画面だけの知らせ） */
+function marksBanner() {
+  const t = JSON.stringify((R && R.content) || {});
+  const check = /[（(【]\s*要確認|※\s*要確認|要確認\s*[：:]/.test(t);
+  const pend = /[（(]\s*確認中/.test(t);
+  return check ? '要確認が残っています（オレンジの印）。確かめてから印刷してください。' : pend ? '「確認中」の項目があります（青の印）。' : '';
 }
 /* 園だよりのタイトル：一文字ずつクレヨンの色を変える（色はどれも白い紙で読める濃さ） */
 function crayonTitle(s) {
@@ -307,9 +380,9 @@ function renderSheet() {
     const used = ['date', 'audience', 'subject', 'body', 'deadline', 'contact', 'kind'];
     h = `<div class="letter"><div class="date">${esc(dateJa(c.date))}</div><div>${esc(c.audience || '')}</div>
       <div class="from">${esc(fac.name || '')}${fac.director ? '<br>園長　' + esc(fac.director) : ''}</div>
-      <div class="subject">${esc(c.subject || R.title)}</div><div class="body">${esc(c.body || '')}</div>
+      <div class="subject">${esc(c.subject || R.title)}</div><div class="body">${mk(c.body || '')}</div>
       ${c.deadline ? `<div class="box"><b>締切・期日：</b>${esc(c.deadline)}</div>` : ''}
-      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => `<div class="box"><b>${esc(f.label)}：</b>${f.type === 'table' ? innerTable(f, c[f.key]) : esc(val(f, c[f.key]))}</div>`).join('')}
+      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => `<div class="box"><b>${esc(f.label)}：</b>${f.type === 'table' ? innerTable(f, c[f.key]) : mk(val(f, c[f.key]))}</div>`).join('')}
       ${c.contact ? `<div style="text-align:right;margin-top:8mm">お問い合わせ：${esc(c.contact)}</div>` : ''}</div>`;
   } else if (isNews) {
     const fac = D.facility || {};
@@ -328,7 +401,7 @@ function renderSheet() {
       ${c.greeting ? `<div class="nl-sec"><div class="tx">${esc(c.greeting)}</div></div>` : ''}
       ${sec(lab('schedule'), innerTable(fields.find(f => f.key === 'schedule') || { columns: [{ key: 'date', label: '日にち' }, { key: 'event', label: '行事' }] }, c.schedule))}
       <div class="nl-cols">${(Array.isArray(c.classes) ? c.classes : []).filter(r => r.text).map(r => sec(r.class, `<div class="tx">${esc(r.text)}</div>`)).join('')}
-      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => sec(f.label, f.type === 'table' ? innerTable(f, c[f.key]) : `<div class="tx">${esc(val(f, c[f.key]))}</div>`)).join('')}</div>
+      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => sec(f.label, f.type === 'table' ? innerTable(f, c[f.key]) : `<div class="tx">${mk(val(f, c[f.key]))}</div>`)).join('')}</div>
       ${c.closing ? `<div class="nl-sec" style="margin-top:4mm"><div class="tx">${esc(c.closing)}</div></div>` : ''}
       <svg class="nl-town" viewBox="0 0 1140 72" aria-hidden="true" focusable="false"><use href="#pr-town"/></svg></div>`;
   } else {
@@ -337,12 +410,14 @@ function renderSheet() {
     h = `<div class="doc-head"><div><h1>${esc(D.docLabel)}</h1><div class="doc-meta">${esc(R.title)}<br>${esc(meta)}</div></div>${stampsHtml()}</div>
       <table class="ft"><tbody>${fields.map(f => {
         if (f.type === 'table') return `<tr><th>${esc(f.label)}</th><td style="padding:1mm">${innerTable(f, c[f.key]) || ''}</td></tr>`;
-        return `<tr><th>${esc(f.label)}</th><td>${esc(fieldText(f, c))}</td></tr>`;
+        return `<tr><th>${esc(f.label)}</th><td>${mk(fieldText(f, c))}</td></tr>`;
       }).join('')}</tbody></table>
-      ${(R.approvals || []).filter(a => a.comment).map(a => `<div style="margin-top:3mm;font-size:9.5pt"><b>${esc(a.roleLabel)}（${esc(a.name)}）より：</b>${esc(a.comment)}</div>`).join('')}`;
+      ${commentsHtml()}${footHtml()}`;
   }
+  if (style === 'letter' || isNews) h += (R.stamps || {}).parents ? archiveHtml() : footHtml();
+  h = bandHtml() + h;
   const inner = size.w - 24;
-  $('#pages').innerHTML = `<div class="sheet" style="width:${size.w}mm;padding:${isNews ? '5mm 12mm 11mm' : '11mm 12mm'};font-size:${st.sheetFont}pt"><div style="width:${inner}mm">${h}</div></div>`;
+  $('#pages').innerHTML = `<div class="sheet" style="width:${size.w}mm;padding:${isNews ? '5mm 12mm 11mm' : '11mm 12mm'};font-size:${st.sheetFont}pt"><div style="width:${inner}mm">${h}</div></div>${watermarkHtml()}`;
   if (isNews) fitTown(inner, size.h - 22, oldBanner);
   $('#warns').innerHTML = '';
 }
@@ -376,11 +451,11 @@ function boxContent(b, c) {
       const r = rows[b.row] || {};
       const col = b.col ? [b.col] : f.columns.map(x => x.key);
       const txt = col.map(k => r[k] || '').filter(Boolean).join('\n');
-      return { html: esc(txt), label: f.label + '：' + ((f.rows || [])[b.row] || '') + (b.col ? '・' + ((f.columns.find(x => x.key === b.col) || {}).label || '') : ''), table: false };
+      return { html: mk(txt), label: f.label + '：' + ((f.rows || [])[b.row] || '') + (b.col ? '・' + ((f.columns.find(x => x.key === b.col) || {}).label || '') : ''), table: false };
     }
     return { html: innerTable(f, c[f.key]), label: f.label, table: true };
   }
-  return { html: esc(fieldText(f, c)), label: f.label };
+  return { html: mk(fieldText(f, c)), label: f.label };
 }
 function renderForm() {
   const size = paperSize(P.paper, P.orientation);
@@ -391,7 +466,7 @@ function renderForm() {
   $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${boxes.map((b, i) => {
     const bc = boxContent(b, c);
     return `<div class="fbox ${showFrame ? 'frame' : ''} ${showLabel ? 'haslbl' : ''}" data-i="${i}" style="left:${b.x + st.ox}mm;top:${b.y + st.oy}mm;width:${b.w}mm;height:${b.h}mm">${showLabel ? `<span class="lbl">${esc(bc.label)}</span>` : ''}<div class="tx">${bc.html}</div></div>`;
-  }).join('')}</div>`;
+  }).join('')}${showFrame && (R.stamps || {}).footer && !(R.stamps || {}).parents ? `<div style="position:absolute;left:8mm;right:8mm;bottom:4mm;font-size:7.5pt;color:#333">${esc(R.stamps.footer)}</div>` : ''}</div>${watermarkHtml()}`;
   const warns = [];
   document.querySelectorAll('.fbox').forEach(el => {
     const b = boxes[+el.dataset.i];
@@ -438,9 +513,9 @@ function renderPaste() {
   });
   $('#pages').innerHTML = pages.map(pg => `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${pg.map((p, i) => {
     const f = p.it.f;
-    const html = f.type === 'table' ? innerTable(f, c[f.key]) : esc(fieldText(f, c));
+    const html = f.type === 'table' ? innerTable(f, c[f.key]) : mk(fieldText(f, c));
     return `<div class="cut" style="left:${p.x}mm;top:${p.y}mm;width:${p.w}mm;height:${p.h}mm">${st.pasteLabels ? `<span class="cap">✂ ${esc(f.label)}（${p.w}×${p.h}mm）</span>` : ''}<div class="fbox" style="left:0;top:0;width:${p.w}mm;height:${p.h}mm" data-k="${esc(f.key)}"><div class="tx">${html}</div></div></div>`;
-  }).join('')}</div>`).join('');
+  }).join('')}</div>`).join('') + watermarkHtml();
   const warns = [];
   document.querySelectorAll('.cut .fbox').forEach(el => { if (!fit(el.querySelector('.tx'), st.fontMax, st.fontMin)) { el.classList.add('over'); warns.push((TPL.fields.find(f => f.key === el.dataset.k) || {}).label); } });
   $('#warns').innerHTML = warns.length ? `⚠ 入りきらない項目があります：<b>${warns.map(esc).join('、')}</b>。枠を大きくするか、アプリで文章を短くしてください。` : '';
@@ -464,6 +539,9 @@ function renderTest() {
 /* ---------- ツールバー ---------- */
 function toolbar() {
   const modes = R ? [['sheet', '書類として（A4）'], ['form', '用紙の枠に合わせて'], ['paste', '枠ごとに切り取って貼る']] : [['test', '位置合わせのテスト']];
+  // 保護者向けの手紙・園だより：園の控え（確認印つき）も選べる（WS-A）
+  if (R && (R.stamps || {}).parents) modes.splice(1, 0, ['archive', '園の控え（確認印つき）']);
+  const cur = D.archive && st.mode === 'sheet' ? 'archive' : st.mode;
   const hasBoxes = (P.boxes || []).length > 0;
   let opts = '';
   if (st.mode === 'sheet') {
@@ -482,13 +560,19 @@ function toolbar() {
       <span class="hint">白い紙に印刷し、実際の用紙と重ねて光にすかしてずれを測り、「位置の調整」に入れます。</span>`;
   }
   $('#toolbar').innerHTML = `<div class="tb-head"><svg class="tb-moja${toolbar.drawn ? '' : ' hop'}" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><use href="#m-mojapo"/></svg><h1>印刷：${esc(R ? R.title : TPL.name)}</h1><span class="tb-say" aria-hidden="true">きれいに でますように！</span></div>
-    <div class="tb-row"><div class="seg" role="group" aria-label="印刷のしかた">${modes.map(m => `<button data-mode="${m[0]}" class="${st.mode === m[0] ? 'on' : ''}" aria-pressed="${st.mode === m[0]}">${m[1]}</button>`).join('')}</div>
+    <div class="tb-row"><div class="seg" role="group" aria-label="印刷のしかた">${modes.map(m => `<button data-mode="${m[0]}" class="${cur === m[0] ? 'on' : ''}" aria-pressed="${cur === m[0]}">${m[1]}</button>`).join('')}</div>
       <button class="btn pri" id="o-print">${ICON_PRINT}印刷する</button><span class="hint">印刷の設定で「倍率：100%（実際のサイズ）」「余白：なし」を選んでください。PDFに保存もできます。</span></div>
     <div class="tb-row">${opts}</div>
     ${st.mode === 'paste' ? '<div class="paste-list" id="paste-list"></div>' : ''}
-    <div class="warns" id="warns" role="status"></div>`;
+    <div class="warns" id="warns" role="status"></div>
+    ${R ? `<div class="marks-banner" role="status">${esc(marksBanner())}</div>` : ''}
+    <p class="hint" style="margin:8px 0 0">ブラウザのメニューからではなく、この画面の『印刷する』を押してください。</p>`;
   toolbar.drawn = true;
-  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { st.mode = b.dataset.mode; draw(); });
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+    D.archive = b.dataset.mode === 'archive';
+    st.mode = D.archive ? 'sheet' : b.dataset.mode;
+    draw();
+  });
   document.querySelectorAll('[data-on]').forEach(b => b.onclick = () => { st.onForm = b.dataset.on === '1'; draw(); });
   const on = (id, ev, fn) => { const e = document.getElementById(id); if (e) e[ev] = fn; };
   on('o-print', 'onclick', () => window.print());
@@ -536,6 +620,8 @@ function draw() {
   else renderTest();
 }
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw); else draw();
+// 戻るボタンで前の印刷画面がそのまま出たとき（確認印が古いままにならないように）読み直す
+window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 </script>
 </body>
 </html>

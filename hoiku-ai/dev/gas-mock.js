@@ -222,6 +222,19 @@ function createGas(opts) {
     insertRowsAfter(a, n) { this.maxRows += n; return this; }
     insertColumnsAfter(a, n) { this.maxCols += n; return this; }
     setFrozenRows() { return this; }
+    // シートの保護（WS-A：警告だけの保護。spec 2.7-5）
+    protect() {
+      const pr = { desc: '', warningOnly: false };
+      const o = {
+        setDescription(d) { pr.desc = String(d); return o; }, getDescription() { return pr.desc; },
+        setWarningOnly(w) { pr.warningOnly = !!w; return o; }, isWarningOnly() { return pr.warningOnly; },
+        remove() { this_.protections = this_.protections.filter(x => x !== o); }
+      };
+      const this_ = this;
+      this.protections = (this.protections || []).concat([o]);
+      return o;
+    }
+    getProtections(type) { return String(type) === 'SHEET' ? (this.protections || []).slice() : []; }
     setTabColor() { return this; }
     setColumnWidth() { return this; }
     clear() { this.data = []; return this; }
@@ -282,6 +295,7 @@ function createGas(opts) {
     getActiveSpreadsheet() { return state.callContext === 'menu' ? (spreadsheets[state.containerId || state.props.DB_ID] || null) : null; },
     create(name) { return new Spreadsheet(name); },
     flush() {},
+    ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
     getUi() {
       if (state.callContext !== 'menu') throw new Error('Cannot call SpreadsheetApp.getUi() from this context.');
       return uiApi();

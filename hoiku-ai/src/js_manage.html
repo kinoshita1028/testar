@@ -77,6 +77,50 @@ route('/template/:id', '書式の編集', async (el, p) => {
 });
 
 const TplEditor = {
+  /* ----- WS-A：独自の書式の確認の流れ・振り返りで書く項目（計画と振り返りのある週案・月案・行事） ----- */
+  routeHtml(t) {
+    if (t.docType !== 'custom') return '';
+    const opts = [['', '法人の決まり（設定の「確認の流れ」の「その他の書類」）'], ['any', '主任か園長のどちらか1人が確認したら完了'], ['director', '園長が確認したら完了（主任は途中で確認できます）'], ['both', '主任と園長の両方が確認したら完了']];
+    return `<div class="field" style="margin-top:8px"><label for="te-route">この書式の書類の確認の流れ</label><select class="input" id="te-route">${opts.map(o => `<option value="${o[0]}" ${String(t.route || '') === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
+      <div class="tiny">保健日誌・延長保育日誌など、書式ごとに変えられます。作った人は、自分の書類を確認できません。</div></div>`;
+  },
+  twoStage() { return (((S.boot.docTypes || {})[T.tpl.docType] || {}).stages || []).length > 0; },
+  reviewCols(x) { return (x.columns || []).filter(c => c.stage === 'review'); },
+  reviewChip(x) {
+    if (!TplEditor.twoStage()) return '';
+    if (x.stage === 'review') return ' <span class="chip tf-review">振り返りで書く</span>';
+    const cols = TplEditor.reviewCols(x);
+    return cols.length ? ` <span class="chip tf-review">振り返りの列：${esc(cols.map(c => c.label).join('・'))}</span>` : '';
+  },
+  /** 「振り返りで書く項目」の説明（計画の確認のあとでも書ける項目・列） */
+  reviewNote() {
+    if (!TplEditor.twoStage()) return '';
+    const f = T.tpl.fields || [];
+    const names = f.filter(x => x.stage === 'review').map(x => x.label)
+      .concat(f.filter(x => x.type === 'table' && TplEditor.reviewCols(x).length).map(x => x.label + 'の「' + TplEditor.reviewCols(x).map(c => c.label).join('」「') + '」'));
+    return `<div class="notice" style="margin-bottom:12px">${icon('book')}<div><b>振り返りで書く項目</b><br><span class="small">${names.length ? esc(names.join('、')) : 'まだありません'}。計画を確認したあとでも書け、計画の確認印はそのままです（雨や体調で変えたことも、ここに書きます）。項目の「変更」で決められます。</span></div></div>`;
+  },
+  reviewFieldHtml(x) {
+    if (!TplEditor.twoStage()) return '';
+    const std = ((S.boot.docTypes[T.tpl.docType] || {}).fields || []).find(s => s.key === x.key) || {};
+    const fixed = std.stage === 'review';
+    const cols = x.type === 'table' ? (x.columns || []) : [];
+    const stdCols = (std.columns || []).filter(c => c.stage === 'review').map(c => c.key);
+    return `<label class="check"><input type="checkbox" id="ef-review" ${x.stage === 'review' ? 'checked' : ''} ${fixed ? 'disabled' : ''}>振り返りで書く項目にする（計画の確認のあとに書く。計画の確認印はそのまま）</label>
+      ${fixed ? '<div class="tiny">法人の標準の「振り返りで書く項目」です。</div>' : ''}
+      ${cols.length ? `<div class="field"><div class="label">振り返りで書く列</div><div class="tf-cols">${cols.map(c => `<label class="check"><input type="checkbox" data-revcol="${esc(c.key)}" ${c.stage === 'review' ? 'checked' : ''} ${stdCols.indexOf(c.key) >= 0 ? 'disabled' : ''}>${esc(c.label)}</label>`).join('')}</div>
+        <div class="tiny">「実際・変更」のように、計画のあとで書く列に印をつけます。新しく足した列は、保存してからもう一度「変更」で選べます。</div></div>` : ''}`;
+  },
+  reviewFieldRead(x, root, revCols) {
+    if (!TplEditor.twoStage()) return;
+    const box = $('#ef-review', root);
+    if (box && !box.disabled) { if (box.checked) x.stage = 'review'; else delete x.stage; }
+    if (x.type === 'table' && Array.isArray(x.columns)) {
+      const locked = $$('[data-revcol]:disabled', root).map(c => c.dataset.revcol);
+      x.columns.forEach(c => { if (revCols.indexOf(c.key) >= 0 || locked.indexOf(c.key) >= 0) c.stage = 'review'; else delete c.stage; });
+    }
+  },
+
   render(el) {
     const t = T.tpl;
     el.innerHTML = `
@@ -86,12 +130,14 @@ const TplEditor = {
           <div class="field"><div class="label">種類・使う園</div><div style="min-height:46px;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="chip">${esc(docLabel(t.docType))}</span><span class="chip">${esc(facName(t.facilityId))}</span></div></div>
         </div>
         <label class="check"><input type="checkbox" id="te-def" ${t.isDefault ? 'checked' : ''}>この園でいつも使う書式にする</label>
+        ${TplEditor.routeHtml(t)}
       </div>
       <div class="tabs" style="margin-top:14px"><button data-tab="fields">${icon('file')}項目</button><button data-tab="print">${icon('print')}印刷の枠</button><button data-tab="ai">${icon('sparkle')}用紙の写真から読み取る</button></div>
       <div id="te-body"></div>
       <div class="actionbar">${t.id ? `<button class="btn" id="te-hist">${icon('history')}変更の記録</button><button class="btn btn-danger" id="te-del">${icon('trash')}削除</button>` : ''}<span class="spacer"></span><button class="btn btn-primary" id="te-save">${icon('check')}保存する</button></div>`;
     $('#te-name').oninput = e => { T.tpl.name = e.target.value; S.dirty = true; };
     $('#te-def').onchange = e => { T.tpl.isDefault = e.target.checked; S.dirty = true; };
+    const rt = $('#te-route'); if (rt) rt.onchange = e => { T.tpl.route = e.target.value; S.dirty = true; };
     $$('[data-tab]', el).forEach(b => b.onclick = () => { T.tab = b.dataset.tab; TplEditor.renderTab(); });
     $('#te-save').onclick = () => TplEditor.save();
     const h = $('#te-hist'); if (h) h.onclick = () => HistoryView.open('templates', t.id, t.name, () => render('/template/' + t.id));
@@ -114,8 +160,9 @@ const TplEditor = {
   renderFields(body) {
     const f = T.tpl.fields;
     body.innerHTML = `<p class="small muted">園の用紙にある欄の名前に変えたり、欄を足したりできます。並び順は入力画面と書類の印刷に使われます。</p>
+      ${TplEditor.reviewNote()}
       <div class="field-list">${f.map((x, i) => `<div class="fl-item">
-        <div class="grow"><b>${esc(x.label)}</b> ${x.required ? '<span class="chip req">必須</span>' : ''}${x.locked ? '<span class="chip std">法人の標準項目</span>' : ''}<div class="tiny">${esc(FIELD_TYPES[x.type] || x.type)}${x.type === 'table' ? '（' + (x.columns || []).map(c => c.label).join('・') + (x.rows ? '／行：' + x.rows.join('・') : '') + '）' : ''}${x.type === 'select' ? '（' + (x.options || []).join('・') + '）' : ''}</div></div>
+        <div class="grow"><b>${esc(x.label)}</b> ${x.required ? '<span class="chip req">必須</span>' : ''}${x.locked ? '<span class="chip std">法人の標準項目</span>' : ''}${TplEditor.reviewChip(x)}<div class="tiny">${esc(FIELD_TYPES[x.type] || x.type)}${x.type === 'table' ? '（' + (x.columns || []).map(c => c.label).join('・') + (x.rows ? '／行：' + x.rows.join('・') : '') + '）' : ''}${x.type === 'select' ? '（' + (x.options || []).join('・') + '）' : ''}</div></div>
         <button class="btn btn-sm btn-ghost" data-up="${i}" ${i ? '' : 'disabled'} aria-label="上へ">${icon('up')}</button><button class="btn btn-sm btn-ghost" data-down="${i}" ${i < f.length - 1 ? '' : 'disabled'} aria-label="下へ">${icon('down')}</button>
         <button class="btn btn-sm" data-edit="${i}">${icon('edit')}変更</button></div>`).join('')}</div>
       <button class="btn" id="tf-add">${icon('plus')}項目を足す</button>`;
@@ -135,6 +182,7 @@ const TplEditor = {
       <div class="field"><label>入力のヒント（任意）</label><input class="input" id="ef-hint" value="${esc(x.hint || '')}" placeholder="例：在籍○名／出席○名"></div>
       <div class="field"><label>AIへの書き方のお願い（任意）</label><input class="input" id="ef-ai" value="${esc(x.aiHint || '')}" placeholder="例：箇条書きで3つまで"></div>
       <label class="check"><input type="checkbox" id="ef-req" ${x.required ? 'checked' : ''} ${x.locked ? 'disabled' : ''}>必ず書く項目にする</label>
+      ${TplEditor.reviewFieldHtml(x)}
       <div class="btn-row end" style="margin-top:12px">${x.locked ? '<span class="tiny" style="margin-right:auto">法人の標準項目は消せません</span>' : `<button class="btn btn-danger" id="ef-del" style="margin-right:auto">${icon('trash')}この項目を消す</button>`}<button class="btn" data-close>やめる</button><button class="btn btn-primary" id="ef-ok">決める</button></div>`);
     const sync = () => { const ty = $('#ef-type', m.el).value; $('#ef-opt-wrap', m.el).hidden = ty !== 'select'; $('#ef-table-wrap', m.el).hidden = ty !== 'table'; };
     $('#ef-type', m.el).onchange = sync; sync();
@@ -145,6 +193,7 @@ const TplEditor = {
       if (!x.locked) { x.type = $('#ef-type', m.el).value; x.required = $('#ef-req', m.el).checked; }
       x.hint = $('#ef-hint', m.el).value.trim();
       x.aiHint = $('#ef-ai', m.el).value.trim();
+      const revCols = $$('[data-revcol]:checked', m.el).map(c => c.dataset.revcol);
       if (x.type === 'select') x.options = $('#ef-opt', m.el).value.split('\n').map(s => s.trim()).filter(Boolean);
       if (x.type === 'table' && !x.locked) {
         const old = x.columns || [];
@@ -153,8 +202,9 @@ const TplEditor = {
         x.rows = rows.length ? rows : undefined;
       } else if (x.type === 'table' && x.locked) {
         const labels = $('#ef-cols', m.el).value.split('\n').map(s => s.trim()).filter(Boolean);
-        x.columns = x.columns.map((c, j) => ({ key: c.key, label: labels[j] || c.label }));
+        x.columns = x.columns.map((c, j) => Object.assign({}, c, { key: c.key, label: labels[j] || c.label }));
       }
+      TplEditor.reviewFieldRead(x, m.el, revCols);
       S.dirty = true; m.close(); TplEditor.renderTab();
     };
   },

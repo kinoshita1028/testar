@@ -1,97 +1,823 @@
 <script>
-/* ===== 書類の確認：見出し（状態・確認印）・確認の操作・提出の前の確かめ・確認待ちの一覧（WS-A のファイル） =====
-   書類の画面（js_editor）からは Editor.hooks の head・actions・gate・init として、使うときに呼ばれます */
+/* ===== 書類の確認：見出し（状態・確認印・確認の流れ）・確認の操作・提出の前の確かめ・確かめること・確認待ちの一覧（WS-A のファイル） =====
+   書類の画面（js_editor）からは Editor.hooks の head・actions・gate・init として、使うときに呼ばれます。
+   決まり（spec 1.1）：提出の前に「要確認」・AIからの確認・必須の空欄を確かめる（このまま提出はない）。確認は開いた版（version）にだけ。
+   確認済みは内容を直せない（理由を書いて「直す（確認をやり直す）」）。週案・月案・行事は「計画」と「振り返り」の2段。
+   保存の返事（第一報・提出中に直した・開いているあいだに確認された）を見るために、保存の送り口（Editor.hooks.send）を包みます（Review.wrapSend）。 */
 
 /** 確認した人のはんこ（一覧の小さな行に） */
 function approverStamps(r) {
-  if (r.status !== 'approved') return '';
-  return (r.approvals || []).filter(a => a.type === 'approve').slice(-2).map(a => ` <span class="stamp">${esc(a.roleLabel || '')} ${esc(a.name || '')} <small>${esc(String(a.at || '').slice(5, 10).replace('-', '/'))}</small></span>`).join('');
+  // 一覧の確認印は、記録の行の値だけ（サーバーの Approval.listStamps）。確認した版が今の版のときだけ出す
+  // 名前は封印に入る確認の記録から（stamps.by）。「確認した人」の列（approvedBy）はアプリの外で書きかえられるので使わない
+  if (r.status !== 'approved' || !r.stamps || !r.stamps.final || !r.stamps.by) return '';
+  return ` <span class="stamp">${esc(r.stamps.by)}${r.stamps.code ? ` <small>${esc(r.stamps.code)}</small>` : ''}</span>`;
+}
+
+/**
+ * 文章の中の「要確認」「確認中」の印（サーバーの Approval.scanMarkers と同じ決まり。spec 5.2）→ [{ kind: 'marker'|'pending', text, note }]
+ * （要確認：○○）（要確認）(要確認) 【要確認】 ※要確認 要確認：○○ は印。「要確認事項」のような文は印ではない
+ */
+const MARK_SRC = '[（(]\\s*要確認\\s*(?:[：:]\\s*([^）)\\n]*?))?\\s*[）)]|【\\s*要確認\\s*(?:[：:]\\s*([^】\\n]*?))?\\s*】|※\\s*要確認(?:\\s*[：:]\\s*([^\\s。．、，,）)】]*))?|要確認\\s*[：:]\\s*([^\\n。．）)】]*)|[（(]\\s*確認中\\s*(?:[：:]\\s*([^）)\\n]*?))?\\s*[）)]';
+function scanMarks(text) {
+  const s = String(text || '');
+  const out = [];
+  if (s.indexOf('要確認') < 0 && s.indexOf('確認中') < 0) return out;
+  const re = new RegExp(MARK_SRC, 'g');
+  let m;
+  while ((m = re.exec(s))) {
+    const note = [m[1], m[2], m[3], m[4], m[5]].filter(x => x !== undefined)[0];
+    out.push({ kind: /^[（(]\s*確認中/.test(m[0]) ? 'pending' : 'marker', text: m[0], note: String(note || '').trim() });
+    if (!m[0].length) re.lastIndex++;
+  }
+  return out;
 }
 
 const Review = {
-  /** 見出し（状態・確認印・別保存や差し戻しのお知らせ・確認の操作・足りない項目）。box は #mk-head */
+  /** 理由の文字数（スペース・句読点・かっこ・記号は数えない。サーバーの Approval.reasonLen と同じ） */
+  reasonLen(s) {
+    return String(s || '').replace(/[\s\u3000!-\/:-@\[-`{-~\u3001-\u3003\u3008-\u3011\u3014-\u301f\u30fb\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u2010-\u2027\u2030-\u205e]/g, '').length;
+  },
+  /** 「12/03」 */
+  md(at) { return String(at || '').slice(5, 10).replace('-', '/'); },
+  /** 「12/03 15:10」 */
+  mdhm(at) { const s = String(at || ''); return Review.md(s) + (s.length > 15 ? ' ' + s.slice(11, 16) : ''); },
+  /** 「主任 美香さん・園長 花子さん」（HTML） */
+  names(list) { return (list || []).filter(Boolean).map(n => esc(n) + 'さん').join('・'); },
+  status(st) { return ((S.boot.statuses || {})[st] || {}).label || st; },
+  twoStage() { return (((S.boot.docTypes || {})[E.docType] || {}).stages || []).length > 0; },
+  /** いま書いている段階（計画が確認済みなら、書けるのは振り返り） */
+  stage() {
+    const r = E.rec;
+    if (!Review.twoStage()) return '';
+    if (r && (r.stage === 'review' || r.planLocked)) return 'review';
+    return 'plan';
+  },
+
+  /* ---------- 見出し（#mk-head） ---------- */
   head(box) {
     const r = E.rec;
     let h = '';
     if (r) {
-      const stamps = (r.approvals || []).filter(a => a.type === 'approve');
-      const lastReturn = (r.approvals || []).filter(a => a.type === 'return').slice(-1)[0];
-      // 提出した人のはんこ（提出・確認済みのとき）
-      const subAt = r.submittedAt ? String(r.submittedAt).slice(5, 10).replace('-', '/') : '';
-      const mine = (r.status === 'submitted' || r.status === 'approved') && r.createdByName ? `<span class="stamp mine">${r.classId ? '担任' : '作成'} ${esc(r.createdByName)}${subAt ? ` <small>${esc(subAt)}</small>` : ''}</span>` : '';
-      h += `<div class="card doc-head" style="margin-bottom:12px"><div class="btn-row" style="justify-content:space-between">
-          <div class="btn-row">${statusChip(r.status)}<span class="small muted">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}・作成 ${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</span></div>
-          ${stamps.length || mine ? `<div class="stamp-row">${mine}${stamps.map(a => `<span class="stamp">${esc(a.roleLabel)} ${esc(a.name)} <small>${esc(String(a.at).slice(5, 10).replace('-', '/'))}</small></span>`).join('')}</div>` : ''}
-        </div>
-        ${r.conflictOf && !r.deleted ? `<div class="notice" style="margin-top:10px">${icon('copy')}<div><b>この記録は「別保存」です</b><br><span class="small">同じ記録をほかの人が先に保存していたため、上書きせずに別に保存しました。</span>
-          <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" id="cf-open">${icon('file')}元の記録を開く</button><button class="btn btn-sm btn-primary" id="cf-cmp">${icon('copy')}見くらべる</button></div></div></div>` : ''}
-        ${r.status === 'returned' && lastReturn ? `<div class="notice danger" style="margin-top:10px">${icon('undo')}<div><b>${esc(lastReturn.name)}さんから差し戻されました</b><br>${nl2br(lastReturn.comment)}</div></div>` : ''}
-        ${stamps.filter(a => a.comment).map(a => `<div class="notice ok" style="margin-top:10px">${icon('chat')}<div><b>${esc(a.name)}さんのコメント</b><br>${nl2br(a.comment)}</div></div>`).join('')}
-        ${r.canApprove ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="field"><label for="ap-comment">コメント（差し戻すときは理由を）</label><textarea class="input" id="ap-comment" rows="2" placeholder="例：よく書けています／健康面の記録を足してください"></textarea></div>
-          <div class="btn-row"><button class="btn btn-primary" id="ap-ok">${icon('stamp')}確認しました</button><button class="btn btn-danger" id="ap-ret">${icon('undo')}差し戻す</button></div></div>` : ''}
+      h += `<div class="card doc-head" style="margin-bottom:12px">
+        ${Review.topRow(r)}
+        ${Review.routeStrip(r)}
+        ${Review.notices(r)}
+        ${Review.diffCard(r)}
+        ${Review.nextHtml(r)}
         ${sticker('snail', 'snail')}
       </div>`;
+    } else {
+      h += '<div class="rv-newbar" id="rv-newbar" hidden><button type="button" class="chip mark-chip" id="rv-markchip" hidden></button></div>';
     }
-    const miss = Editor.missing();
-    h += EditorInput.notice();
-    if (miss.length && (r || Object.keys(E.aiFilled || {}).length)) {
-      h += `<div class="notice" style="margin-bottom:12px">${icon('file')}<div>まだ書かれていない必須の項目：<b>${miss.map(esc).join('、')}</b></div></div>`;
-    }
+    // AIの下書きで出た「確かめること」（E.aiMissing）は、下の「確かめること（n）」にまとめて出す（EditorInput.notice と同じものを2回出さない）
+    h += '<div id="rv-checks"></div>';
     box.innerHTML = h;
-    const ok = $('#ap-ok'), ret = $('#ap-ret');
-    const cfo = $('#cf-open'), cfc = $('#cf-cmp');
-    if (cfo) cfo.onclick = () => go('/record/' + r.conflictOf);
-    if (cfc) cfc.onclick = () => Conflict.compare(r.id);
-    if (ok) ok.onclick = () => Review.approve('approve');
-    if (ret) ret.onclick = () => Review.approve('return');
+    const on = (id, fn) => { const b = $('#' + id, box); if (b) b.onclick = fn; };
+    on('cf-open', () => go('/record/' + r.conflictOf));
+    on('cf-cmp', () => Conflict.compare(r.id));
+    on('rv-plan-reopen', () => Review.reopenDialog());
+    on('rv-alert', () => Review.alert());
+    on('rv-prev', () => Review.showVersion(r.previous.version));
+    on('rv-next', () => { const n = Review._next; Review._next = null; Review._flow = true; go('/record/' + n.id); });
+    on('rv-back', () => { Review._next = null; go('/review'); });
+    on('rv-markchip', () => Review.jump());
+    on('rv-hl-close', () => { Review._hl = null; $$('.rv-hl').forEach(x => x.classList.remove('rv-hl')); const n = $('#rv-hl-note'); if (n) n.remove(); });
+    Review.refreshMarks();
   },
-  /** 下のボタン（保存・提出・取り消し・印刷・ほかの操作）。box は #mk-actions */
+
+  /** 見出しの1段目：状態（週案などは計画・振り返りの2つ）・要確認の数・書類の名前・確認印 */
+  topRow(r) {
+    const ss = r.stageStatus;
+    const chips = ss && Review.twoStage()
+      ? `<span class="chip stage-chip ${esc(ss.plan)}">計画：${esc(Review.status(ss.plan))}</span><span class="chip stage-chip ${esc(ss.review === 'notyet' ? 'draft' : ss.review)}">振り返り：${ss.review === 'notyet' ? (ss.plan === 'approved' ? '下書き' : 'まだ') : esc(Review.status(ss.review))}</span>`
+      : statusChip(r.status);
+    return `<div class="btn-row rv-top" style="justify-content:space-between">
+        <div class="btn-row">${chips}<button type="button" class="chip mark-chip" id="rv-markchip" hidden></button><span class="small muted">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}・作成 ${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</span></div>
+        ${Review.stampRow(r)}
+      </div>`;
+  },
+
+  /** 確認印（サーバーの Approval.stamps だけ。今の版・今回の提出の確認） */
+  stampRow(r) {
+    const st = r.stamps || {};
+    const waiting = r.status === 'submitted' || r.status === 'recheck';
+    const subAt = r.submittedAt ? Review.md(r.submittedAt) : '';
+    const mine = (waiting || r.status === 'approved') && r.createdByName ? `<span class="stamp mine">${r.classId ? '担任' : '作成'} ${esc(r.writerName || r.createdByName)}${subAt ? ` <small>${esc(subAt)}</small>` : ''}</span>` : '';
+    let list = (st.items || []).map(a => ({ a, pre: '' }));
+    // 振り返りの段階：計画の確認印も見せる
+    if ((st.rows || []).length > 1 && r.stage === 'review' && st.rows[0].done) {
+      const c = st.rows[0].cells || {};
+      const plan = [].concat(c.leader || [], c.director || []).filter(x => !x.created).map(a => ({ a, pre: '計画 ' }));
+      list = plan.concat(list);
+    }
+    const one = x => `<span class="stamp${x.a.edited ? ' edited' : ''}">${esc(x.pre)}${esc(x.a.label || ((x.a.roleLabel || '') + ' ' + (x.a.name || '')))}${x.a.edited ? '<span class="stamp-note">修正して確認</span>' : ''} <small>${esc(Review.md(x.a.at))}</small></span>`;
+    return mine || list.length ? `<div class="stamp-row">${mine}${list.map(one).join('')}</div>` : '';
+  },
+
+  /** 確認の流れ「提出 12/02 → 主任 美香 ✓ 12/02 → 園長（まだ）」 */
+  routeStrip(r) {
+    const steps = (r.route && r.route.steps) || [];
+    const waiting = r.status === 'submitted' || r.status === 'recheck';
+    if (!steps.length || !(waiting || r.status === 'approved') || r.deleted) return '';
+    const li = s => {
+      if (s.state === 'done') return `<li class="rs done"><span class="rs-mark" aria-hidden="true">✓</span>${esc((s.names || [])[0] || s.label)} <small>${esc(Review.md(s.at))}</small><span class="sr-only">（確認済み）</span></li>`;
+      if (s.state === 'waived') return s.waivedText ? `<li class="rs waived">${esc(s.label)}：${esc(s.waivedText)}</li>` : '';
+      if (!s.required) return r.status === 'approved' ? '' : `<li class="rs opt">${esc(s.label)}（なくてもよい）</li>`;
+      const names = s.names || [];
+      const who = names.slice(0, 4).join('・') + (names.length > 4 ? ' ほか' : '');
+      return `<li class="rs wait">${esc(s.label)}（まだ）${who ? `<span class="rs-who">${esc(who)}</span>` : ''}</li>`;
+    };
+    const sub = `<li class="rs done">${r.status === 'recheck' ? '再提出' : '提出'} <small>${esc(Review.md(r.submittedAt))}</small></li>`;
+    return `<div class="route-wrap"><ol class="route-strip" aria-label="確認の流れ">${sub}${steps.map(li).join('')}</ol>
+      ${r.route.label ? `<p class="tiny rs-rule">確認の決まり：${esc(r.route.label)}</p>` : ''}</div>`;
+  },
+
+  /** 見出しのお知らせ（別保存・差し戻し・確認済み・計画が確認済み・アプリの外での書きかえ・確認できない理由・コメント・第一報） */
+  notices(r) {
+    const waiting = r.status === 'submitted' || r.status === 'recheck';
+    const who = Review.names(r.candidates);
+    let h = '';
+    if (r.conflictOf && !r.deleted) h += `<div class="notice" style="margin-top:10px">${icon('copy')}<div><b>この記録は「別保存」です</b><br><span class="small">同じ記録をほかの人が先に保存していたため、上書きせずに別に保存しました。</span>
+          <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" id="cf-open">${icon('file')}元の記録を開く</button><button class="btn btn-sm btn-primary" id="cf-cmp">${icon('copy')}見くらべる</button></div></div></div>`;
+    if (r.status === 'returned' && r.lastReturn) h += `<div class="notice danger" style="margin-top:10px">${icon('undo')}<div><b>${esc(r.lastReturn.name)}さんから差し戻されました（${esc(Review.mdhm(r.lastReturn.at))}）</b><br>${nl2br(r.lastReturn.comment)}</div></div>`;
+    if (r.integrity === 'changed-outside') h += `<div class="notice danger" style="margin-top:10px" role="alert">${icon('alert')}<div><b>確認したあとに、アプリの外で内容が変わっています。</b><br><span class="small">確認印と確認コードは出していません。管理者に知らせてください（操作記録に残っています）。</span></div></div>`;
+    if (r.locked && r.status === 'approved') h += Review.lockedNotice(r);
+    if (r.planLocked) h += Review.planNotice(r);
+    if (r.editedByApprover) h += `<div class="notice" style="margin-top:10px">${icon('stamp')}<div><b>確認する人が内容を直して確認しました。</b><br><span class="small">直したところは「ほかの操作」→「変更の記録・元に戻す」で見られます。</span></div></div>`;
+    if (waiting && r.noApprover) h += `<div class="notice warn" style="margin-top:10px">${icon('alert')}<div>この書類を確認できる人がまだ登録されていません。管理者に知らせました。</div></div>`;
+    if (waiting && !r.canApprove) {
+      if (r.approveBlock === 'own') h += `<p class="small muted rv-why">自分で作った書類は、自分では確認できません。${who ? '確認する人：' + who : ''}</p>`;
+      else if (r.approveBlock === 'shared') h += `<p class="small muted rv-why">共有アカウントでは確認できません。</p>`;
+      else if (r.approveBlock === 'done') h += `<p class="small muted rv-why">この版は、もう確認しました。${who ? 'ほかの確認を待っています：' + who : ''}</p>`;
+      else if (r.approveBlock === 'edited') h += `<p class="small muted rv-why">あなたが書いた・直した・代わりに提出した内容は、ほかの確認者の確認が必要です。${who ? '確認する人：' + who : ''}</p>`;
+      else if (r.approveBlock === 'not-eligible' && can('approve')) h += `<p class="small muted rv-why">この書類を確認するのは、${who || '確認の流れで決まった人'}です。</p>`;
+    }
+    if (r.approveEdited && r.canApprove) h += `<p class="small rv-why">${icon('edit')}この版には、あなたが書いた・直した・代わりに提出したところがあります。確認すると、印は「修正して確認」になり、作成した${esc(r.createdByName || '')}さんに知らせます。</p>`;
+    ((r.stamps && r.stamps.items) || []).filter(a => a.comment).forEach(a => {
+      h += `<div class="notice ok" style="margin-top:10px">${icon('chat')}<div><b>${esc(a.label || a.name)}さんのコメント</b><br>${nl2br(a.comment)}</div></div>`;
+    });
+    // ヒヤリハット：受診が必要なけがは、すぐに園長・主任へ（第一報）。確認とは別に、いつでも送れる
+    if (r.docType === 'incident' && !r.deleted && (r.status === 'draft' || r.status === 'returned') && (r.canEdit || r.createdBy === user().email)) {
+      h += `<div class="notice warn rv-alert" style="margin-top:10px">${icon('alert')}<div><span class="small">${r.escalatedAt ? `第一報を送りました（${esc(Review.mdhm(r.escalatedAt))}）。` : 'けががあったときは、書き終わる前でも園長・主任に知らせられます。'}</span>
+        <div class="btn-row" style="margin-top:6px"><button class="btn btn-sm btn-wrap" id="rv-alert">${icon('mail')}園長・主任に知らせる（第一報）</button></div></div></div>`;
+    }
+    if (r.templatePinned && Review.templateMoved(r)) h += `<p class="tiny rv-why">確認したときの書式で表示しています（いまの書式とは項目がちがいます）。</p>`;
+    const hl = Review._hl;
+    if (hl && hl.id === r.id) h += `<div class="notice warn" id="rv-hl-note" style="margin-top:10px" role="status">${icon('alert')}<div><b>確認しているあいだに${hl.byName ? ' ' + esc(hl.byName) + 'さんが内容を直しました' : '内容が直されました'}${hl.at ? '（' + esc(Review.mdhm(hl.at)) + '）' : ''}。</b><br><span class="small">${hl.keys.length ? '色のついた項目が変わりました。' : ''}新しい内容を確かめてから確認してください。</span>
+      <div class="btn-row" style="margin-top:6px"><button class="btn btn-sm" id="rv-hl-close">わかりました</button></div></div></div>`;
+    return h;
+  },
+
+  /** 確認したときの書式が、いまの書式と項目（名前・並び）でちがうか */
+  templateMoved(r) {
+    const cur = (S.boot.templates || []).find(t => t.id === r.templateId) || (S.boot.builtins || []).find(t => t.id === r.templateId);
+    if (!cur) return false;
+    const sig = fs => (fs || []).map(f => f.key + ':' + f.label).join('|');
+    return sig(cur.fields) !== sig((r.template || {}).fields);
+  },
+  /** 確認済み：内容は固定。直すのは下の「直す（確認をやり直す）」 */
+  lockedNotice(r) {
+    // 確認した人は、封印で確かめた確認印から（サーバーの approvedBy も確認印から作る）
+    const by = ((r.stamps && r.stamps.items) || []).map(i => i.label || i.name).filter(Boolean).join('・') || r.approvedBy || '';
+    const ask = !r.canReopen && r.reopenBy === 'approver' && r.createdBy === user().email ? '<br><span class="small">この書類を直すには、園長・主任に『直す』を押してもらってください。</span>' : '';
+    const how = r.canReopen ? '<br><span class="small">直すときは、下の「直す（確認をやり直す）」を押します（理由が要ります）。</span>' : '';
+    const code = r.stamps && r.stamps.final && r.stamps.code ? `<br><span class="small">版${esc(r.version)}・確認コード <b class="nw">${esc(r.stamps.code)}</b></span>` : '';
+    return `<div class="notice ok rv-locked" style="margin-top:10px">${icon('shield')}<div>確認済みの書類です（${esc(Review.md(r.approvedAt))} ${esc(by)}${by ? 'さん' : ''}）。内容は固定されています。${code}${ask}${how}</div></div>`;
+  },
+
+  /** 週案・月案・行事：計画が確認済み（振り返りの項目・列だけ書ける） */
+  planNotice(r) {
+    const plan = r.reopenKind === 'plan' && r.canReopen;
+    const writing = r.canEdit && ['approved', 'draft', 'returned'].indexOf(r.status) >= 0;
+    const when = r.docType === 'event' ? '行事のあとに' : r.docType === 'monthly' ? '月の終わりに' : '週の終わりに';
+    const what = r.docType === 'event' ? '振り返り' : '評価・反省';
+    const hint = r.docType === 'weekly' ? '雨や体調で変えたことは、日ごとの表の「実際・変更」に書けば、計画の確認印はそのままです。'
+      : r.docType === 'event' ? '当日に変えたことは「当日の変更」に書けば、計画の確認印はそのままです。' : '振り返りの項目だけを書けば、計画の確認印はそのままです。';
+    return `<div class="notice ok rv-plannote${plan ? ' has-btn' : ''}" style="margin-top:10px">${icon('shield')}<div><b>計画は確認済みです。</b><span class="small">計画の部分（ねらい・内容など）は固定されています。${plan ? '直すときは「計画を直す」を押します。' : ''}</span>
+        ${plan ? `<div class="btn-row" style="margin-top:6px"><button class="btn btn-sm" id="rv-plan-reopen">${icon('undo')}計画を直す</button></div>` : ''}</div></div>
+      ${writing ? `<div class="rv-weekend">${icon('book')}<div><b>${when}：${what}を書いて『振り返りを提出する』</b><div class="small muted">${hint}</div></div></div>` : ''}`;
+  },
+
+  /**
+   * 確認する人の欄は、内容のあと（下のボタンの上）に置く（スマホで、読む前に確認のボタンが出ないように）。
+   * 下のボタンの「確認する」で、ここへ移る。書いたコメント・差し戻しの理由は、画面をかき直しても残す（Review._comment）
+   */
+  panelBox() {
+    const r = E.rec;
+    let box = $('#rv-panel-box');
+    if (!r || !r.canApprove || r.deleted) { if (box) box.remove(); return; }
+    if (!box) {
+      const bar = $('#mk-actions');
+      if (!bar) return;
+      bar.insertAdjacentHTML('beforebegin', '<section class="card rv-panel-card" id="rv-panel-box" aria-labelledby="rv-panel-h"></section>');
+      box = $('#rv-panel-box');
+    }
+    box.innerHTML = Review.panel(r);
+    const on = (id, fn) => { const b = $('#' + id, box); if (b) b.onclick = fn; };
+    on('ap-ok', () => Review.approve('approve'));
+    on('ap-ret', () => Review.approve('return'));
+    const ack = $('#ap-ack', box);
+    if (ack) ack.onchange = () => { const e = $('#ap-err'); if (e && ack.checked) e.hidden = true; };
+    const ta = $('#ap-comment', box);
+    if (ta) {
+      autosize(ta);
+      ta.addEventListener('input', () => { Review._comment = { id: r.id, text: ta.value }; const ce = $('#ap-cerr'); if (ce && Review.reasonLen(ta.value)) ce.hidden = true; });
+    }
+  },
+  /** 下のボタンの「確認する」：確認する人の欄へ */
+  toPanel() {
+    const box = $('#rv-panel-box');
+    if (!box) return;
+    // 欄の下（コメントと2つのボタン）が、下のボタンの帯の上に見えるように。小さい画面では見出しが上に隠れることがある
+    box.scrollIntoView({ block: 'end', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const h = $('#rv-panel-h');
+    if (h) setTimeout(() => { try { h.focus({ preventScroll: true }); } catch (e) { h.focus(); } }, 60);
+  },
+  /** 確認する人の欄（確認中の項目・コメント・この内容で確認しました・差し戻す） */
+  panel(r) {
+    const pend = r.pending || [];
+    const kept = Review._comment && Review._comment.id === r.id ? Review._comment.text : '';
+    return `<h2 id="rv-panel-h" tabindex="-1">${icon('stamp')}確認する</h2>
+      <p class="small muted rv-panel-lead">上の内容（版${esc(r.version)}）を読んでから押してください。</p>
+      <div class="rv-panel">
+      ${pend.length ? `<div class="notice warn" style="margin-bottom:10px">${icon('alert')}<div><b>確認中のまま提出された項目</b>：${pend.map(p => esc(String(p.label || '').replace(/^AIからの確認：/, '')) + '（' + esc(p.text) + '）').join('、')}
+        <label class="check rv-ack"><input type="checkbox" id="ap-ack">確認中の項目があることを確かめました</label>
+        <p class="field-err" id="ap-err" role="alert" hidden>確認中の項目があることを確かめて、チェックを入れてください。</p></div></div>` : ''}
+      <div class="field"><label for="ap-comment">コメント（差し戻すときは理由を）</label><textarea class="input" id="ap-comment" rows="2" placeholder="例：よく書けています／健康面の記録を足してください">${esc(kept)}</textarea>
+        <p class="field-err" id="ap-cerr" role="alert" hidden>差し戻す理由を書いてください。</p></div>
+      <div class="btn-row"><button class="btn btn-primary" id="ap-ok">${icon('stamp')}この内容で確認しました</button><button class="btn btn-danger" id="ap-ret">${icon('undo')}差し戻す</button></div>
+      <p class="tiny" style="margin:6px 0 0">確認印は、いま開いている内容（版${esc(r.version)}）に押されます。</p></div>`;
+  },
+
+  /** 確認・差し戻しのあと：次の書類へ（のこり n件）／ぜんぶ見終わりました */
+  nextHtml(r) {
+    const n = Review._next;
+    if (!n || n.after !== r.id) return '';
+    if (n.id) return `<div class="rv-next"><button class="btn btn-primary btn-lg" id="rv-next">${icon('next')}次の書類へ（のこり${esc(n.left)}件）</button></div>`;
+    return `<div class="rv-next"><p class="rv-done">${icon('check')}ぜんぶ見終わりました。</p><button class="btn" id="rv-back">${icon('back')}確認・承認の一覧へ</button></div>`;
+  },
+
+  /** 前に確認した版から変わったところ（再確認待ち・開き直したあと） */
+  diffCard(r) {
+    const p = r.previous;
+    if (!p || !(r.status === 'recheck' || (r.reopenedAs && r.status !== 'approved'))) return '';
+    const rows = r.sinceApproved || [];
+    return `<div class="rv-diff"><h3>${icon('history')}前に確認した版（版${esc(p.version)}）から変わったところ（${rows.length}か所）</h3>
+      ${r.reopenReason ? `<p class="small rv-reason"><b>訂正の理由：</b>${esc(r.reopenReason)}</p>` : ''}
+      ${rows.length ? rows.map(x => `<div class="rv-drow"><b>${esc(x.label)}</b><div class="diff"><div class="b"><div class="tiny">版${esc(p.version)}（確認済み）</div>${esc(x.before) || '（空）'}</div><div class="a"><div class="tiny">いまの内容</div>${esc(x.after) || '（空）'}</div></div></div>`).join('')
+        : '<p class="small muted">まだ変わったところはありません。</p>'}
+      <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" id="rv-prev">${icon('file')}前の版をぜんぶ見る</button><span class="tiny">${esc(Review.md(p.at))} ${esc(p.by || '')}</span></div></div>`;
+  },
+
+  /* ---------- 要確認の印・確かめること（#rv-checks）。項目を描いたあとと、書きかえるたびに ---------- */
+
+  /** 画面の項目の中の印 → [{ kind, key, field, label, text, note, el, box, fbox }] */
+  scanDom() {
+    const box = $('#mk-fields');
+    const out = [];
+    if (!box || !E.template) return out;
+    (E.template.fields || []).forEach(f => {
+      const fb = box.querySelector(`[data-fbox="${f.key}"]`);
+      if (!fb) return;
+      if (f.type === 'table') {
+        $$('tbody tr', fb).forEach((tr, i) => $$('[data-col]', tr).forEach(ta => {
+          const col = (f.columns || []).find(c => c.key === ta.dataset.col) || {};
+          const rowLabel = f.rows && f.rows.length ? (f.rows[i] || '') : (i + 1) + '行目';
+          scanMarks(ta.value).forEach(m => out.push({ kind: m.kind, key: f.key + '.' + i + '.' + ta.dataset.col, field: f.key, label: f.label + '（' + rowLabel + '）' + (col.label || ''), text: m.text, note: m.note, el: ta, box: ta.closest('td') || fb, fbox: fb }));
+        }));
+      } else if (f.type === 'text' || f.type === 'textarea' || !f.type) {
+        const el = fb.querySelector(`[data-key="${f.key}"]`);
+        if (el) scanMarks(el.value).forEach(m => out.push({ kind: m.kind, key: f.key, field: f.key, label: f.label, text: m.text, note: m.note, el, box: fb, fbox: fb }));
+      }
+    });
+    return out;
+  },
+  /** 振り返りの中心の項目（週案なら「評価・反省」）。振り返りの段階では、書式で必須でなくても要る */
+  reviewMainKey() {
+    const fields = (E.template && E.template.fields) || [];
+    return (fields.find(f => f.stage === 'review' && f.type !== 'table') || {}).key || '';
+  },
+  /**
+   * 計画が確認済みで、振り返りはまだ書いている途中（『振り返りを提出する』をまだ押していない）か。
+   * このあいだは、振り返りの空欄を赤い「確かめること」に出さない（週のはじめに「まだ書かれていません」と出ると、まちがえたように見える）。
+   * 振り返りを書くことは、上の「週の終わりに」のお知らせで伝える。差し戻されたあとは、いつもどおり出す
+   */
+  reviewLater() {
+    const r = E.rec;
+    return !!(r && r.planLocked && Review.stage() === 'review' && (r.status === 'approved' || r.status === 'draft') && Review._reviewAsked !== r.id);
+  },
+  /** 必須なのに空の項目（いまの段階の項目だけ。サーバーの Approval.missingRequired と同じ決まり） */
+  requiredMissing() {
+    const st = Review.stage();
+    const c = Editor.read();
+    const fields = (E.template && E.template.fields) || [];
+    const main = st === 'review' ? Review.reviewMainKey() : '';
+    return fields.filter(f => {
+      if (st === 'plan' && f.stage === 'review') return false;
+      if (!f.required && !(main && f.key === main)) return false;
+      const v = c[f.key];
+      if (f.type === 'table') {
+        const cols = (f.columns || []).filter(col => !(st === 'plan' && col.stage === 'review'));
+        return !(Array.isArray(v) ? v : []).some(row => cols.some(col => String((row || {})[col.key] || '').trim()));
+      }
+      return !String(v === undefined || v === null ? '' : v).trim();
+    });
+  },
+  /** 印の色（オレンジの枠・「要確認」の札）・見出しの「要確認 2か所」・「確かめること（n）」を、いまの画面の内容でかき直す */
+  refreshMarks() {
+    const box = $('#mk-fields');
+    const editable = !E.rec || E.rec.canEdit;
+    if (box) {
+      $$('.mk-ring, .mk-pend', box).forEach(x => x.classList.remove('mk-ring', 'mk-pend'));
+      $$('.mk-chip', box).forEach(x => x.remove());
+    }
+    const marks = Review.scanDom();
+    Review._marks = marks;
+    const chipped = {};
+    marks.forEach(m => {
+      m.box.classList.add(m.kind === 'marker' ? 'mk-ring' : 'mk-pend');
+      const k = m.field + ':' + m.kind;
+      if (chipped[k]) return;
+      chipped[k] = true;
+      const head = $('.fhead', m.fbox);
+      if (head) head.insertAdjacentHTML('beforeend', m.kind === 'marker' ? '<span class="chip mk-chip mk">要確認</span>' : '<span class="chip mk-chip pd">確認中</span>');
+    });
+    const open = marks.filter(m => m.kind === 'marker');
+    const chip = $('#rv-markchip');
+    if (chip) {
+      chip.hidden = !open.length;
+      chip.innerHTML = open.length ? `${icon('alert')}要確認 ${open.length}か所` : '';
+      if (open.length) chip.setAttribute('aria-label', `要確認 ${open.length}か所。押すと次の場所へ移ります`); else chip.removeAttribute('aria-label');
+    }
+    const nb = $('#rv-newbar');
+    if (nb) nb.hidden = !open.length;
+    const card = $('#rv-checks');
+    if (card) { card.innerHTML = editable ? Review.checksHtml(marks) : ''; Review.bindChecks(card); }
+  },
+  /** 「確かめること（n）」のカード */
+  checksHtml(marks) {
+    const r = E.rec;
+    const rows = [];
+    Review._citems = [];
+    const add = (cls, html, item, btns) => { Review._citems.push(item); const i = Review._citems.length - 1; rows.push(`<li class="rv-ci ${cls}"><span class="rv-ct">${html}</span>${btns ? `<span class="btn-row">${btns(i)}</span>` : ''}</li>`); };
+    const seen = {};
+    marks.filter(m => m.kind === 'marker').forEach(m => {
+      if (seen[m.key]) return;
+      seen[m.key] = true;
+      add('mk', `『${esc(m.label)}』に「要確認」があります`, m, i => `<button type="button" class="btn btn-sm" data-cgo="${i}">この項目へ</button>`);
+    });
+    const checks = r ? (r.checks || []).filter(c => c.source !== 'pending') : [];
+    checks.filter(c => !c.done && !c.pending).forEach(c => add('ai', `AIからの確認：${esc(c.text)}`, c, i => `<button type="button" class="btn btn-sm" data-cdone="${i}">確かめた</button>`));
+    const fresh = (E.aiMissing && E.aiMissing.length ? E.aiMissing : (Review._checksAdd || [])).filter(t => !checks.some(c => c.text === t));
+    fresh.forEach(t => add('ai', `AIからの確認：${esc(t)}<span class="tiny" style="display:block">保存すると「確かめた」を押せます</span>`, { text: t }));
+    if (r || Object.keys(E.aiFilled || {}).length) {
+      // 必須の空欄は1行にまとめる（書きはじめの下書きで、長い一覧にならないように）。「この項目へ」は1つめの空欄へ
+      const later = Review.reviewLater(), main = later ? Review.reviewMainKey() : '';
+      const req = Review.requiredMissing().filter(f => !later || (f.stage !== 'review' && f.key !== main));
+      if (req.length === 1) add('req', `『${esc(req[0].label)}』がまだ書かれていません`, { key: req[0].key, field: req[0].key, label: req[0].label }, i => `<button type="button" class="btn btn-sm" data-cgo="${i}">この項目へ</button>`);
+      else if (req.length) add('req', `まだ書かれていない必須の項目（${req.length}）：${req.map(f => esc(f.label)).join('、')}`, { key: req[0].key, field: req[0].key, label: req[0].label }, i => `<button type="button" class="btn btn-sm" data-cgo="${i}">はじめの項目へ</button>`);
+    }
+    const open = rows.length;
+    const pend = marks.filter(m => m.kind === 'pending').map(m => `<li class="rv-ci pd"><span class="rv-ct">確認中：『${esc(m.label)}』${m.note ? '（' + esc(m.note) + '）' : ''}</span></li>`);
+    checks.filter(c => c.pending).forEach(c => pend.push(`<li class="rv-ci pd"><span class="rv-ct">確認中：AIからの確認「${esc(c.text)}」${c.reason ? '（' + esc(c.reason) + '）' : ''}</span></li>`));
+    const done = checks.filter(c => c.done).map(c => `<li class="rv-ci ok"><span class="rv-ct">${icon('check')}${esc(c.text)}<span class="tiny">（${esc(c.doneName || '')}${c.doneAt ? ' ' + esc(Review.mdhm(c.doneAt)) : ''}）</span></span></li>`);
+    const aiNote = E.aiNote && (E.aiMissing || []).length ? `<p class="small rv-csub">${esc(E.aiNote)}</p>` : '';
+    if (!open && !pend.length && !done.length) return '';
+    const title = open ? `確かめること（${open}）` : 'ぜんぶ確かめました';
+    return `<div class="card rv-checks${open ? '' : ' clear'}"><h2>${icon(open ? 'alert' : 'check')}${title}</h2>
+      ${open ? `<ul class="rv-clist">${rows.join('')}</ul>` : ''}${aiNote}
+      ${pend.length ? `<p class="tiny rv-csub">確認中のまま提出できます（確認する人に伝わります）</p><ul class="rv-clist">${pend.join('')}</ul>` : ''}
+      ${done.length ? `<details class="rv-done-list" ${open ? '' : 'open'}><summary class="small">確かめたこと（${done.length}）</summary><ul class="rv-clist">${done.join('')}</ul></details>` : ''}</div>`;
+  },
+  bindChecks(card) {
+    $$('[data-cgo]', card).forEach(b => b.onclick = () => Review.focusItem(Review._citems[+b.dataset.cgo]));
+    $$('[data-cdone]', card).forEach(b => b.onclick = () => {
+      const c = Review._citems[+b.dataset.cdone];
+      Review.check({ id: c.id, kind: 'check', text: c.text }, 'done');
+    });
+  },
+  /** 見出しの「要確認 2か所」：押すたびに次の印の場所へ */
+  jump() {
+    const open = (Review._marks || []).filter(m => m.kind === 'marker');
+    if (!open.length) return;
+    Review._jumpAt = ((Review._jumpAt === undefined ? -1 : Review._jumpAt) + 1) % open.length;
+    Review.focusItem(open[Review._jumpAt]);
+  },
+  /** その項目へ（表のマスなら、そのマスへ） */
+  focusItem(it) {
+    if (!it) return;
+    let el = it.el && document.contains(it.el) ? it.el : null;
+    if (!el) {
+      const parts = String(it.key || '').split('.');
+      const fb = $(`[data-fbox="${parts[0]}"]`);
+      if (!fb) return;
+      if (parts.length === 3) { const tr = $$('tbody tr', fb)[+parts[1]]; el = tr ? $(`[data-col="${parts[2]}"]`, tr) : null; }
+      el = el || $('textarea:not([disabled]), input:not([disabled]), select:not([disabled])', fb) || fb;
+    }
+    el.scrollIntoView({ block: 'center' });
+    if (el.focus) setTimeout(() => { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }, 60);
+    const fb = el.closest ? el.closest('.fbox') : null;
+    if (fb) { fb.classList.remove('rv-flash'); void fb.offsetWidth; fb.classList.add('rv-flash'); }
+  },
+
+  /* ---------- 下のボタン（#mk-actions） ---------- */
   actions(box) {
     const r = E.rec;
     const editable = !r || r.canEdit;
     let h = '';
     if (editable) {
       h += `<button class="btn" id="ac-save">${icon('check')}${r ? '保存' : '下書き保存'}</button>`;
-      if (!r || ['draft', 'returned'].includes(r.status)) h += `<button class="btn btn-primary" id="ac-submit">${icon('send')}${r && r.status === 'returned' ? '直して再提出' : '提出する'}</button>`;
-      if (r && r.status === 'submitted' && r.createdBy === user().email) h += `<button class="btn" id="ac-withdraw">${icon('undo')}提出を取り消す</button>`;
+      const planDone = r && r.status === 'approved' && r.planLocked;
+      if (!r || ['draft', 'returned'].indexOf(r.status) >= 0 || planDone) {
+        const label = r && (r.stage === 'review' || planDone) ? '振り返りを提出する' : r && r.status === 'returned' ? '直して再提出' : '提出する';
+        h += `<button class="btn btn-primary" id="ac-submit">${icon('send')}${label}</button>`;
+      }
+      if (r && (r.status === 'submitted' || r.status === 'recheck') && r.createdBy === user().email) h += `<button class="btn" id="ac-withdraw">${icon('undo')}提出を取り消す</button>`;
     }
+    if (r && r.locked && r.canReopen) h += `<button class="btn" id="ac-reopen">${icon('edit')}直す（確認をやり直す）</button>`;
+    // 確認する人：確認する人の欄（内容のあと）へ移る
+    if (r && r.canApprove && !r.deleted) h += `<button class="btn btn-primary" id="ac-approve">${icon('stamp')}確認する</button>`;
     h += `<span class="spacer"></span><button class="btn" id="ac-print">${icon('print')}印刷</button><button class="btn btn-icon" id="ac-more" aria-label="ほかの操作">${icon('more')}</button>`;
     box.innerHTML = h;
-    const on = (id, fn) => { const b = $('#' + id); if (b) b.onclick = fn; };
+    const on = (id, fn) => { const b = $('#' + id, box); if (b) b.onclick = fn; };
     on('ac-save', () => Editor.save(false));
-    on('ac-submit', () => Editor.save(true));
-    on('ac-withdraw', () => Review.status('withdraw'));
+    on('ac-submit', () => Review.submit());
+    on('ac-withdraw', () => Review.act('withdraw'));
+    on('ac-reopen', () => Review.reopenDialog());
+    on('ac-approve', () => Review.toPanel());
     on('ac-print', () => Editor.printMenu());
     on('ac-more', () => Editor.moreMenu());
   },
-  /** 保存・提出の前の確かめ（足りない項目・確認済みの書類を直すとき）。続けてよければ true */
+
+  /**
+   * 保存・提出の前の確かめ（Editor.save から）。続けてよければ true。
+   * 提出は Review.submit（下書きとして保存 → 確かめ → 提出）がするので、ここからは送らない
+   */
   async gate(submit) {
-    if (submit) {
-      const miss = Editor.missing();
-      if (miss.length) {
-        const ok = await UI.confirm('まだ書かれていない項目があります', `必須の項目：<b>${miss.map(esc).join('、')}</b><br><br>このまま提出しますか？`, 'このまま提出する');
-        if (!ok) return false;
-      }
-    }
-    // 直すと「下書き」に戻る人だけに聞く（確認できる人と管理者は、今までどおり状態のまま。サーバーの RecordLife.keepsStatusOnEdit と同じ）
-    if (E.rec && E.rec.status === 'approved' && !can('approve') && user().role !== 'admin' && S.dirty) {
-      const ok = await UI.confirm('確認済みの書類です', '内容を変えると「下書き」に戻り、もう一度提出が必要になります。保存しますか？', '保存する');
-      if (!ok) return false;
-    }
-    return true;
+    // AIの下書きで出た「確かめること」は、保存のあとで記録に足す（init）
+    if (E.aiMissing && E.aiMissing.length) Review._checksAdd = E.aiMissing.slice();
+    if (!submit) return true;
+    setTimeout(() => Review.submit(), 0);
+    return false;
   },
-  /** 書類の画面を描いたあとの準備 */
-  init(el) {}, // WS-A fills this in（確認の流れ・確かめのシート など）
-  async status(action, comment) {
+
+  /** 提出する：書いた内容を先に保存し（なくさない）、サーバーが確かめた「まだのところ」があれば、確かめのシートを出して止める */
+  async submit() {
+    if (Review._submitting) return;
+    Review._submitting = true;
     try {
-      const res = await run('records.status', { id: E.rec.id, action, comment }, '更新しています…');
-      E.rec = res; E.content = res.content;
-      if (action !== 'approve') UI.toast({ return: '差し戻しました。', withdraw: '提出を取り消しました。', submit: '提出しました。' }[action]);
-      Editor.render($('#view'));
-      if (action === 'approve') Review.stampIn();
+      if (typeof Editor.writerReady === 'function' && !Editor.writerReady()) return;
+      if (!E.rec || S.dirty) {
+        const saved = await Editor.save(false, true);
+        if (!saved || !E.rec || E.rec.conflict) return;
+      }
+      if (Review._flushP) await Review._flushP;
+      await Review.flushChecks();
+      const r = E.rec;
+      if (r.readiness && !r.readiness.ok) { Review.sheet(r.readiness.items, true); return; }
+      const res = await run('records.status', { id: r.id, action: 'submit' }, '提出しています…');
+      Review.apply(res);
+      Review._fromSubmit = false;
+      if (res.noApprover) UI.alert('提出しました', 'この書類を確認できる人がまだ登録されていません。管理者に知らせました。');
+      else if (res.already) UI.toast('提出してあります。');
+      else {
+        const who = Review.names(res.candidates);
+        UI.celebrate({ role: user().role, message: (who ? '確認する人：' + who + '<br>' : '') + (user().role === 'staff' ? 'きょうも おつかれさま！' : 'おつかれさまでした。') });
+        const live = $('#live');
+        if (live) setTimeout(() => { live.textContent = '提出しました。' + (res.candidates && res.candidates.length ? '確認する人：' + res.candidates.join('、') : ''); }, 60);
+      }
+      Shell.refreshCounts();
+    } catch (e) {
+      if (e && e.code === 'NEEDS_CHECK') {
+        await Review.reload();
+        Review.sheet((e.detail && e.detail.items) || (E.rec && E.rec.readiness && E.rec.readiness.items) || [], true);
+        return;
+      }
+      if (e && e.code === 'COPY') {
+        UI.alert('別保存のままでは提出できません', esc(e.message), [{ label: 'とじる' }, { label: '見くらべる', primary: true, fn: () => Conflict.compare(E.rec.id) }]);
+        return;
+      }
+      showError(e);
+    } finally { Review._submitting = false; }
+  },
+
+  /** 保存のあとで「確かめること」を記録に足す（内容は変えない保存） */
+  flushChecks() {
+    const add = Review._checksAdd;
+    if (!add || !add.length || !E.rec || !E.rec.canEdit) return Promise.resolve();
+    Review._checksAdd = null;
+    const id = E.rec.id;
+    Review._flushP = call('records.save', { id, docType: E.rec.docType, untouched: true, content: {}, checksAdd: add })
+      .then(res => { if (E.rec && E.rec.id === id && !S.dirty) { E.rec = res; Editor.renderHead(); } })
+      .catch(() => { Review._checksAdd = add; })
+      .then(() => { Review._flushP = null; });
+    return Review._flushP;
+  },
+
+  /** 書類の画面を描いたあとの準備（Editor.hooks.init） */
+  init(el) {
+    Review.wrapSend();
+    Review.panelBox();
+    if (Review._checksAdd && E.rec && !S.dirty) Review.flushChecks();
+    Review.lockPlan();
+    Review.orphans();
+    Review.highlight();
+    Review.refreshMarks();
+    const box = $('#mk-fields');
+    if (box && !box.dataset.rvMarks) {
+      box.dataset.rvMarks = '1';
+      box.addEventListener('input', debounce(() => Review.refreshMarks(), 350));
+    }
+    // 保存の返事のお知らせ（第一報・提出中に直した など）は、画面を描いたあとに出す（「保存しました」より後に）
+    const note = Review._note;
+    if (note && E.rec && note.id === E.rec.id) {
+      Review._note = null;
+      const show = () => {
+        if (note.text) UI.toast(note.text);
+        const sheet = note.sheet && note.sheet.length ? () => setTimeout(() => Review.sheet(note.sheet, true), 250) : null;
+        if (note.mailFailed) Review.mailFailed(sheet);
+        else if (sheet) sheet();
+      };
+      // later：このあとに開くシート（別保存のお知らせ）より上に出す
+      if (note.later) setTimeout(show, 60); else show();
+    }
+  },
+  REPORT_SENT: '園長・主任にメールで第一報を送りました。口頭でもすぐ伝えてください。',
+  /**
+   * 別保存の反映・変更の記録から戻したときの返事の第一報を、すぐに知らせる（js_editor から呼ぶ）。
+   * done：いつものお知らせ（「元に戻しました。」など）。送れなかったときは「口頭で伝えて」のシート
+   */
+  tellReport(f, done) {
+    if (f && f.sent > 0) { UI.toast((done || '') + Review.REPORT_SENT); return; }
+    if (done) UI.toast(done);
+    if (f && f.failed) Review.mailFailed();
+  },
+
+  /** 計画が確認済み：計画の項目・列は書けない（振り返りの項目と「実際・変更」などの列だけ） */
+  lockPlan() {
+    const r = E.rec;
+    if (!r || !r.planLocked || !r.canEdit) return;
+    const parts = r.reviewParts || { fields: [], cols: {} };
+    const box = $('#mk-fields');
+    if (!box) return;
+    (E.template.fields || []).forEach(f => {
+      const fb = box.querySelector(`[data-fbox="${f.key}"]`);
+      if (!fb) return;
+      if ((parts.fields || []).indexOf(f.key) >= 0) { fb.classList.add('rv-review-part'); return; }
+      const cols = (parts.cols || {})[f.key] || [];
+      $$('input, textarea, select', fb).forEach(x => {
+        if (cols.length && x.dataset.col && cols.indexOf(x.dataset.col) >= 0) { const td = x.closest('td'); if (td) td.classList.add('rv-review-cell'); return; }
+        x.disabled = true;
+      });
+      $$('.ftools, [data-addrow], [data-delrow]', fb).forEach(x => { x.hidden = true; });
+      const head = $('.fhead', fb);
+      if (head) head.insertAdjacentHTML('beforeend', '<span class="chip rv-lockchip">計画（確認済み）</span>');
+      fb.classList.add(cols.length ? 'rv-mixed' : 'rv-plan-locked');
+      if (cols.length) {
+        const labels = cols.map(k => ((f.columns || []).find(c => c.key === k) || {}).label || k);
+        fb.insertAdjacentHTML('beforeend', `<p class="rv-hint">${icon('bulb')}<span>雨や体調で変えたことは、「${esc(labels.join('」「'))}」に書けば計画の確認印はそのままです</span></p>`);
+      }
+    });
+  },
+  /** 今の書式にない項目（確認したときの内容は消さずに見せる。書きかえはできない） */
+  orphans() {
+    const r = E.rec;
+    const box = $('#mk-fields');
+    if (!r || !box || !(r.orphans || []).length) return;
+    box.insertAdjacentHTML('beforeend', r.orphans.map(f => `<div class="fbox rv-orphan"><div class="fhead"><span class="rv-olabel">${esc(f.label)}</span></div><div class="prewrap small">${esc(Review.valueText(f, (E.content || {})[f.key]))}</div></div>`).join(''));
+  },
+  /** 項目の値を文にする（表は行ごとに） */
+  valueText(f, v) {
+    if (Array.isArray(v)) return v.map(row => (row && row.row ? row.row + '：' : '') + ((f && f.columns) || []).map(c => (row || {})[c.key]).filter(Boolean).join(' ／ ')).filter(x => x.replace(/^.*：$/, '')).join('\n');
+    return String(v === undefined || v === null ? '' : v);
+  },
+  /** 確認しているあいだに直された項目に色をつける（CHANGED のあと） */
+  highlight() {
+    const hl = Review._hl;
+    if (!hl || !E.rec || hl.id !== E.rec.id) return;
+    hl.keys.forEach(k => { const fb = $(`[data-fbox="${k}"]`); if (fb) fb.classList.add('rv-hl'); });
+  },
+
+  /* ---------- 保存の返事を見る（Editor.hooks.send を包む） ---------- */
+  wrapSend() {
+    const h = Editor.hooks;
+    if (!h || !h.send || h.send._review) return;
+    const orig = h.send;
+    const wrapped = (payload, message) => Promise.resolve(orig(Review.markSeen(payload), message)).then(
+      res => { try { Review.afterSave(res, payload || {}); } catch (e) { console.warn(e); } return res; },
+      err => {
+        // 開いているあいだに確認された：理由を聞いて開き直し、同じ内容で保存し直す（その結果を、もとの保存の結果にする）
+        const again = Review.saveFailed(err, payload || {}, orig, message);
+        if (again) return again;
+        throw err;
+      });
+    wrapped._review = true;
+    h.send = wrapped;
+  },
+  /**
+   * 保存に「この画面が見ている『確認中』への書きかえ」（確かめることのID）を入れる。
+   * サーバーは、これがない古い画面からの保存で、書きかえ（版は上がらない）を消さないようにする（RecordLife.keepMarkerFixes）
+   */
+  markSeen(payload) {
+    try {
+      if (payload && payload.id && !payload.pendSeen && E.rec && E.rec.id === payload.id) {
+        payload.pendSeen = (E.rec.checks || []).filter(c => c.source === 'pending').map(c => c.id);
+      }
+    } catch (e) { /* 見ているものが分からなくても保存はする */ }
+    return payload;
+  },
+  afterSave(res, payload) {
+    if (!res) return;
+    if (res.conflict) {
+      // 別保存になっても、受診が必要なけがの第一報は別保存の記録で送る。知らせは「別保存」のシートの上に出す（later）
+      const f = res.firstReport;
+      if (f && (f.sent > 0 || f.failed)) Review._note = { id: res.id, text: f.sent > 0 ? Review.REPORT_SENT : '', sheet: null, mailFailed: !!f.failed, later: true };
+      return;
+    }
+    const notes = [];
+    if (res.firstReport && res.firstReport.sent > 0) notes.push(Review.REPORT_SENT);
+    const changed = payload.id && Number(res.version) > Number(payload.baseVersion || 0) && !payload.untouched;
+    if (changed && (res.status === 'submitted' || res.status === 'recheck') && !payload.submit) notes.push('提出中の書類を直しました。確認する人は、直したあとの内容を確認します。');
+    if (res.stageMoved) notes.push('振り返りの下書きにしました。計画の確認印はそのままです。');
+    // 受診が必要なけがの第一報を送れなかった（送信の上限・メールの不具合・宛先がいない）：口頭で伝えてもらう
+    const mailFailed = !!(res.firstReport && res.firstReport.failed);
+    if (notes.length || mailFailed || (res.submitBlocked && res.submitBlocked.length)) Review._note = { id: res.id, text: notes.join(''), sheet: res.submitBlocked || null, mailFailed };
+  },
+  /**
+   * 開いているあいだに確認された（REOPEN_REQUIRED）：書いた内容は画面に残したまま、直す理由を聞く。
+   * → 開き直して保存し直したときの記録を返す Promise（やめたときは、もとのエラーで終わる）。ほかのエラーは null
+   */
+  saveFailed(e, payload, send, message) {
+    if (!e || e.code !== 'REOPEN_REQUIRED' || !payload.id || !send) return null;
+    e.shown = true; // このシートで知らせる（同じことをもう一度は出さない）
+    return Review.approvedWhileEditing(e, payload, send, message);
+  },
+  approvedWhileEditing(e, payload, send, message) {
+    return new Promise((resolve, reject) => {
+      const d = e.detail || {};
+      const who = d.approvedByName ? d.approvedByName + 'さん' : '確認する人';
+      const lead = `開いているあいだに ${who}が確認しました。直すと確認印が外れ、もう一度確認が必要になります。`;
+      const kept = '書いた内容は、この画面に残っています。';
+      call('records.get', { id: payload.id }).catch(() => null).then(fresh => {
+        const modes = (fresh && fresh.reopenModes) || [];
+        if (!modes.length) {
+          const why = (d.reopenBy || (fresh && fresh.reopenBy)) === 'approver' ? 'この書類を直すには、園長・主任に『直す』を押してもらってください。' : 'この書類を直す権限がありません。';
+          UI.alert('開いているあいだに確認されました', `<p style="margin-top:0">${esc(lead)}</p><p>${esc(why)}書いた内容は、この画面に残っています。</p>`,
+            [{ label: '書いた内容をコピー', fn: () => UI.copy(Editor.plainText()) }, { label: 'とじる', primary: true }]);
+          reject(e);
+          return;
+        }
+        Review.reopenDialog({
+          record: fresh, modes: [modes.indexOf('creator') >= 0 ? 'creator' : 'self'], single: true, title: '開いているあいだに確認されました', lead: lead + kept,
+          onCancel: () => reject(e),
+          after: async (res) => {
+            // 画面の内容（書いた文）はそのままにして、開き直した記録の版で保存し直す
+            const p2 = Object.assign({}, payload, { baseVersion: res.record.version, untouched: false });
+            try { const saved = await send(p2, message); Review.afterSave(saved, p2); resolve(saved); } catch (x) { reject(x); }
+          }
+        });
+      });
+    });
+  },
+
+  /* ---------- 提出の前の確かめのシート ---------- */
+  /** 「提出の前に、ここだけ確かめてください」（閉じるだけ。このまま提出する、はない） */
+  sheet(items, fromSubmit) {
+    items = items || ((E.rec && E.rec.readiness && E.rec.readiness.items) || []);
+    if (!items.length) return;
+    if (fromSubmit) {
+      Review._fromSubmit = true;
+      // 『振り返りを提出する』を押した：ここからは、振り返りの空欄も「確かめること」に出す（Review.reviewLater）
+      if (E.rec && Review.stage() === 'review' && Review._reviewAsked !== E.rec.id) { Review._reviewAsked = E.rec.id; setTimeout(() => Review.refreshMarks(), 0); }
+    }
+    const row = (it, i) => {
+      if (it.kind === 'marker') return `<div class="gate-row mk"><p>『${esc(it.label)}』に「要確認」が残っています。確かめて、文を直してください。</p><div class="btn-row"><button class="btn btn-sm" data-go="${i}">この項目へ</button><button class="btn btn-sm" data-pend="${i}">いまは分からない</button></div></div>`;
+      if (it.kind === 'required') return `<div class="gate-row req"><p>『${esc(it.label)}』がまだ書かれていません。なければ「なし」と書けます。</p><div class="btn-row"><button class="btn btn-sm" data-go="${i}">この項目へ</button></div></div>`;
+      if (it.kind === 'pending') return `<div class="gate-row pd"><p>『${esc(it.label)}』は確認中です（${esc(it.text)}）。</p></div>`;
+      return `<div class="gate-row ai"><p>AIからの確認：${esc(it.text)}</p><div class="btn-row"><button class="btn btn-sm" data-done="${i}">確かめた</button></div></div>`;
+    };
+    const old = $('.modal .gate-sheet');
+    if (old) old.closest('.modal').remove();
+    const m = UI.modal('提出の前に、ここだけ確かめてください', `<div class="stack gate-sheet">${items.map(row).join('')}
+      <p class="tiny" style="margin:0">ぜんぶ確かめると「提出する」で出せます。分からないことは「いまは分からない」で「確認中」として残せます。</p>
+      <div class="btn-row end"><button class="btn" data-close>閉じる</button></div></div>`);
+    $$('[data-go]', m.el).forEach(b => b.onclick = () => { m.close(); Review.focusItem(items[+b.dataset.go]); });
+    $$('[data-done]', m.el).forEach(b => b.onclick = () => { m.close(); Review.check(items[+b.dataset.done], 'done'); });
+    $$('[data-pend]', m.el).forEach(b => b.onclick = async () => {
+      m.close();
+      const reason = await UI.prompt('いまは分からないとき', '分からない理由（例：受診結果待ち）', '', { ok: '確認中として残す' });
+      if (reason === null) return;
+      if (!String(reason).trim()) { UI.toast('分からない理由を書いてください（例：受診結果待ち）。', true); return; }
+      Review.check(items[+b.dataset.pend], 'pending', reason);
+    });
+  },
+  /** 確かめた／確認中として残す（版は変わらない） */
+  async check(it, action, reason) {
+    try {
+      // 書きかけの内容があれば先に保存する（確かめの印の場所がずれないように・書いた内容をなくさないように）
+      if (S.dirty) { const saved = await Editor.save(false, true); if (!saved) return; }
+      const res = await run('records.check', { id: E.rec.id, checkId: it.id, action, reason: reason || '', text: it.kind === 'marker' ? it.text : '' }, '記録しています…');
+      Review.apply(res.record);
+      const said = action === 'done' ? '確かめた、と記録しました。' : '「確認中」として残しました。';
+      if (res.readiness && !res.readiness.ok) {
+        UI.toast(said);
+        setTimeout(() => Review.sheet(res.readiness.items, Review._fromSubmit), 250);
+      } else {
+        UI.toast(said + (Review._fromSubmit ? 'ぜんぶ確かめました。「提出する」を押すと提出できます。' : ''));
+      }
+    } catch (e) {
+      if (e && (e.code === 'INVALID_STATE' || e.code === 'NOT_FOUND')) await Review.reload();
+      showError(e);
+    }
+  },
+
+  /* ---------- 確認・差し戻し・取り消し ---------- */
+  /** 記録をこの画面に入れて、かき直す */
+  apply(rec) {
+    E.rec = rec; E.content = rec.content || {};
+    if (rec.template) E.template = rec.template;
+    S.dirty = false;
+    Editor.render($('#view'));
+  },
+  async reload() {
+    try { const fresh = await call('records.get', { id: E.rec.id }); Review.apply(fresh); } catch (e) { /* 開き直しは画面から */ }
+  },
+  async act(action, comment, extra) {
+    // 提出を取り消す前に、書きかけの内容を保存する（なくさない）。保存で下書きに戻ったときは、取り消しは要らない
+    if (action === 'withdraw' && S.dirty) {
+      const saved = await Editor.save(false, true);
+      if (!saved || !E.rec || E.rec.conflict) return;
+      if (E.rec.status !== 'submitted' && E.rec.status !== 'recheck') { UI.toast('保存しました。下書きに戻っています。'); return; }
+    }
+    const before = E.rec;
+    if (action === 'approve' || action === 'return') Review._comment = { id: before.id, text: comment || '' };
+    try {
+      const payload = Object.assign({ id: before.id, action, comment }, extra || {});
+      // 確認・差し戻しは、開いた版にだけ（サーバーがくらべる）
+      if (action === 'approve' || action === 'return') payload.version = before.version;
+      const res = await run('records.status', payload, { approve: '確認しています…', 'return': '差し戻しています…', withdraw: '提出を取り消しています…' }[action] || '更新しています…');
+      if (action === 'approve' || action === 'return') Review._comment = null;
+      Review.apply(res);
+      if (action === 'approve') { Review.stampIn(); UI.toast(Review.approvedText(res)); }
+      else if (action === 'return') UI.toast(`差し戻しました。作成した${res.createdByName ? res.createdByName + 'さん' : '人'}の画面に理由が出ます。`);
+      else if (action === 'withdraw') UI.toast('提出を取り消しました。下書きに戻りました。');
       if (res.autoPdf && !res.autoPdf.ok) UI.toast('確認しました。' + res.autoPdf.message, true);
       Shell.refreshCounts();
-    } catch (e) { showError(e); }
+      if (action === 'approve' || action === 'return') Review.afterDecision(res.id);
+    } catch (e) {
+      if (e && e.code === 'CHANGED') {
+        const d = e.detail || {};
+        UI.toast('内容が直されました', true);
+        try {
+          const fresh = await call('records.get', { id: before.id });
+          Review._hl = { id: before.id, keys: Review.changedKeys(before.content, fresh.content), byName: d.byName || '', at: d.at || '' };
+          Review.apply(fresh);
+        } catch (e2) { /* 開き直しは画面から */ }
+        return;
+      }
+      if (e && (e.code === 'STALE_CLIENT' || e.code === 'INVALID_STATE')) { UI.toast(e.message, true); await Review.reload(); return; }
+      if (e && e.code === 'SELF_APPROVE') {
+        const who = Review.names((e.detail && e.detail.candidates) || before.candidates);
+        UI.alert('自分では確認できません', `${esc(e.message)}${who ? '<br>確認する人：' + who : ''}`);
+        return;
+      }
+      if (e && e.code === 'NEEDS_CHECK') {
+        const items = (e.detail && e.detail.items) || [];
+        if (items.length && items.every(i => i.kind === 'pending')) {
+          const err = $('#ap-err'); if (err) err.hidden = false;
+          const ack = $('#ap-ack'); if (ack) ack.focus();
+          return;
+        }
+        UI.alert('まだ確かめていないところがあります', `<p style="margin-top:0">提出されたあとに「要確認」などが入りました。作成した人に直してもらうときは「差し戻す」を押してください。</p>${items.map(i => `・${esc(i.label)}${i.text ? '：' + esc(i.text) : ''}`).join('<br>')}`);
+        return;
+      }
+      showError(e);
+    }
+  },
+  /** 「確認しました。あとは 園長（園長 花子）の確認です。」 */
+  approvedText(res) {
+    if (res.status === 'approved') return res.stage === 'plan' && Review.twoStage() ? '計画を確認しました。振り返りは、あとで作成した人が書きます。' : '確認しました。この書類は「確認済み」になりました。';
+    const left = ((res.route && res.route.steps) || []).filter(s => s.state === 'waiting' && s.required)
+      .map(s => s.label + ((s.names || []).length ? '（' + s.names.slice(0, 3).join('・') + '）' : ''));
+    return '確認しました。' + (left.length ? 'あとは ' + left.join('・') + ' の確認です。' : '');
+  },
+  /** 2つの内容で、ちがう項目のキー */
+  changedKeys(a, b) {
+    a = a || {}; b = b || {};
+    const keys = {};
+    Object.keys(a).concat(Object.keys(b)).forEach(k => { keys[k] = true; });
+    return Object.keys(keys).filter(k => JSON.stringify(a[k] === undefined ? '' : a[k]) !== JSON.stringify(b[k] === undefined ? '' : b[k]));
+  },
+  /** 確認・差し戻しのあと：確認待ちがまだあれば「次の書類へ」 */
+  async afterDecision(id) {
+    let items = [];
+    try { items = ((await call('records.review')).items || []).filter(x => x.id !== id); } catch (e) { items = null; }
+    if (!items || !E.rec || E.rec.id !== id) return;
+    if (!items.length && !Review._flow) return;
+    Review._next = { after: id, id: items.length ? items[0].id : '', left: items.length };
+    Editor.renderHead();
+    const b = $('#rv-next') || $('#rv-back');
+    if (b) b.scrollIntoView({ block: 'nearest' });
   },
   /** 確認印がぽんと押される（動きを減らす設定のときは動かない） */
   stampIn() {
@@ -103,21 +829,319 @@ const Review = {
     const live = $('#live');
     if (live) { live.textContent = ''; setTimeout(() => { live.textContent = '確認印をおしました'; }, 30); }
   },
-  approve(kind) {
+  async approve(kind) {
+    if (Review._deciding) return;
     const c = $('#ap-comment').value;
-    if (kind === 'return' && !c.trim()) { UI.toast('差し戻す理由をコメントに書いてください。', true); $('#ap-comment').focus(); return; }
-    Review.status(kind, c);
+    const cerr = $('#ap-cerr');
+    if (kind === 'return' && !Review.reasonLen(c)) { if (cerr) cerr.hidden = false; $('#ap-comment').focus(); return; }
+    if (cerr) cerr.hidden = true;
+    const ack = $('#ap-ack');
+    if (kind === 'approve' && ack && !ack.checked) { const err = $('#ap-err'); if (err) err.hidden = false; ack.focus(); return; }
+    const extra = kind === 'approve' && ack ? { ackPending: true } : null;
+    Review._deciding = true;
+    try {
+      // 画面で直したところ（まだ保存していない）があるとき：聞かずに古い版へ印を押したり、直した文を消したりしない
+      if (S.dirty) {
+        Review._comment = { id: E.rec.id, text: c };
+        const choice = await Review.dirtyChoice(kind);
+        if (!choice) return;
+        if (choice === 'save') {
+          const saved = await Editor.save(false, true);
+          if (!saved || !E.rec || E.rec.conflict) return;
+          const r = E.rec;
+          if (r.status !== 'submitted' && r.status !== 'recheck') {
+            UI.alert('保存しました', '確かめが必要なところ（要確認・まだ書いていない項目）があるので、下書きに戻りました。作成した人に直してもらうときは、内容を見て伝えてください。');
+            return;
+          }
+          if (kind === 'approve' && !r.canApprove) {
+            UI.alert('保存しました', r.approveBlock === 'edited'
+              ? 'あなたが直した内容は、ほかの確認者の確認が必要です（この法人の設定）。' + (Review.names(r.candidates) ? '確認する人：' + esc(Review.names(r.candidates)) : '')
+              : 'この版は、いまは確認できません。');
+            return;
+          }
+        }
+      }
+      await Review.act(kind, c, extra);
+    } finally { Review._deciding = false; }
+  },
+  /**
+   * 確認・差し戻しの前に、画面で直したところ（まだ保存していない）をどうするか聞く
+   * → 'save'（保存してから。確認なら印は「修正して確認」）/ 'discard'（直したところを消して、保存されている版で）/ null（やめる）
+   */
+  dirtyChoice(kind) {
+    return new Promise(resolve => {
+      const r = E.rec || {};
+      const ret = kind === 'return';
+      const maker = r.createdByName ? r.createdByName + 'さん' : '作成した人';
+      const lead = ret
+        ? '直したところが、まだ保存されていません。保存してから差し戻すと、直した内容のまま作成した人に戻ります。'
+        : `直したところが、まだ保存されていません。保存してから確認すると、印は「修正して確認」になり、${maker}に知らせます。`
+          + (r.editStrict ? 'この法人の設定では、直した人は確認できないので、保存したあとは、ほかの確認者に確認してもらいます。' : '');
+      let done = false;
+      const m = UI.modal(ret ? '直した内容を保存してから差し戻しますか' : '直した内容を保存してから確認しますか', `<div class="stack dirty-choice"><p style="margin:0">${esc(lead)}</p>
+        <p class="tiny" style="margin:0">「直したところを消す」を押すと、画面で直した文は消え、保存されている内容（版${esc(r.version)}）で${ret ? '差し戻します' : '確認します'}。</p>
+        <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn" id="dc-discard">直したところを消す</button><button class="btn btn-primary" id="dc-save">${icon('check')}保存して${ret ? '差し戻す' : '確認する'}</button></div></div>`,
+      { onClose: () => { if (!done) { done = true; resolve(null); } } });
+      const pick = (v) => { if (done) return; done = true; m.close(); resolve(v); };
+      $('#dc-save', m.el).onclick = () => pick('save');
+      $('#dc-discard', m.el).onclick = () => pick('discard');
+    });
+  },
+
+  /* ---------- 確認済みを直す（理由は4文字以上） ---------- */
+  /** o：{ record, modes, single（「直す」の1つのボタンだけ）, title, lead（はじめの文）, after(res)（開き直したあと。なければ画面をかき直す） } */
+  reopenDialog(o) {
+    o = o || {};
+    const r = o.record || E.rec;
+    const modes = o.modes || r.reopenModes || [];
+    if (!modes.length) return null;
+    const approver = modes.indexOf('self') >= 0 && !o.single;
+    const plan = r.reopenKind === 'plan';
+    const maker = r.createdByName ? r.createdByName + 'さん' : '作成した人';
+    const title = o.title || (plan ? (approver ? '計画を直します' : '計画を直しますか？') : approver ? '確認済みの書類を直します' : '確認済みの書類を直しますか？');
+    const lead = o.lead ? o.lead
+      : plan ? '計画の確認印が外れて、計画の下書きに戻ります。直したら、もう一度「提出する」を押してください。前に確認された計画は「確認した版」として残ります。'
+        : approver ? '直す理由を書いて、直し方を選んでください。前に確認された内容は「確認した版」として残ります。'
+          : '直すと確認印が外れて「下書き」に戻ります。直したら、もう一度「提出する」を押してください。前に確認された内容は「確認した版」として残ります。';
+    const btns = approver
+      ? `<div class="ro-choice"><button class="btn btn-primary btn-block btn-wrap" data-mode="self">${icon('edit')}自分で直す（再確認待ちにする）</button><p class="tiny">直すと確認印が外れて「再確認待ち」になります。作成した${esc(maker)}に、直したところが知らされます。</p></div>
+         <div class="ro-choice"><button class="btn btn-block btn-wrap" data-mode="return">${icon('undo')}作成した人に直してもらう（差し戻す）</button><p class="tiny">理由が差し戻しのコメントになり、${esc(maker)}に知らせます。</p></div>
+         <div class="btn-row end"><button class="btn" data-close>やめる</button></div>`
+      : `<div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" data-mode="${esc(modes[0])}">${icon('edit')}直す</button></div>`;
+    let acted = false;
+    const m = UI.modal(title, `<div class="stack reopen-sheet"><p style="margin:0">${esc(lead)}</p>
+      <div class="field"><label for="ro-reason">直す理由（4文字以上・必ず書きます）</label><textarea class="input" id="ro-reason" rows="2" placeholder="例：欠席の人数のまちがい" aria-describedby="ro-err"></textarea>
+        <p class="field-err" id="ro-err" role="alert" hidden>理由を4文字以上で書いてください（記号やスペースだけでは数えません）。</p></div>
+      ${btns}</div>`, { onClose: () => { if (!acted && o.onCancel) o.onCancel(); } });
+    const input = $('#ro-reason', m.el), err = $('#ro-err', m.el);
+    input.addEventListener('input', () => { if (Review.reasonLen(input.value) >= 4) err.hidden = true; });
+    $$('[data-mode]', m.el).forEach(b => b.onclick = async () => {
+      const reason = input.value.trim();
+      if (Review.reasonLen(reason) < 4) { err.hidden = false; input.focus(); return; }
+      acted = true;
+      m.close();
+      try {
+        // 振り返りを書いているところ（まだ保存していない）は、先に保存する（開き直して画面をかき直しても、なくさない）。
+        // 確認済みで直せない画面（o.after：保存し直すのは呼んだ側）のときは保存しない
+        if (S.dirty && !o.after && E.rec && E.rec.id === r.id && E.rec.canEdit) {
+          const saved = await Editor.save(false, true);
+          if (!saved || !E.rec || E.rec.conflict) { if (o.onCancel) o.onCancel(); return; }
+        }
+        const typed = S.dirty && !o.after && E.rec && E.rec.id === r.id ? Editor.read() : null;
+        const res = await run('records.reopen', { id: r.id, reason, mode: b.dataset.mode }, '開き直しています…');
+        Review._next = null;
+        if (o.after) { await o.after(res); Shell.refreshCounts(); return; }
+        Review.apply(res.record);
+        // 保存できない画面で書いていた文（確認済みのまま書いていたなど）は、開き直したあとの画面に戻す（保存は「保存」で）
+        if (typed && res.record.canEdit) Review.keepTyped(typed);
+        UI.toast(b.dataset.mode === 'return' ? `作成した人に差し戻しました。${maker}に知らせます。`
+          : b.dataset.mode === 'self' ? '「再確認待ち」にしました。直したら「保存」を押し、内容を確かめてから確認してください。'
+            : '直せるようになりました。直したら、もう一度「提出する」を押してください。');
+        Shell.refreshCounts();
+      } catch (e) { if (o.onCancel) o.onCancel(); showError(e); }
+    });
+    return m;
+  },
+
+  /** 画面で書いていた内容を、かき直した画面に戻す（まだ保存していない印をつける） */
+  keepTyped(content) {
+    E.content = Object.assign({}, E.content || {}, content || {});
+    Editor.render($('#view'));
+    S.dirty = true;
+  },
+
+  /** 前に確認した版をぜんぶ見る（確認した版の行から。封印を確かめた内容） */
+  async showVersion(v) {
+    let res;
+    try { res = await run('records.version', { id: E.rec.id, version: v }, '確認した版を読んでいます…'); } catch (e) { showError(e); return; }
+    const rec = res.record || {};
+    const fields = ((res.template && res.template.fields) || []).concat(rec.orphans || []);
+    const c = res.content || {};
+    const by = (res.approvers || []).map(a => a.label || a.name).filter(Boolean).join('・');
+    const m = UI.modal(`確認した版（版${v}）`, `
+      <p class="small muted" style="margin-top:0">${esc(Review.md(res.at))} ${esc(by)}${res.code ? '・確認コード ' + esc(res.code) : ''}${res.integrity !== 'ok' ? '<br><b>この版の行は、アプリの外で書きかえられています。</b>' : ''}</p>
+      <div class="rv-version">${fields.filter(f => Editor.hasValue(c[f.key])).map(f => `<div class="rv-vrow"><b>${esc(f.label)}</b><div class="prewrap small">${esc(Review.valueText(f, c[f.key]))}</div></div>`).join('') || '<p class="small muted">内容がありません。</p>'}</div>
+      <div class="btn-row end" style="margin-top:12px"><button class="btn" data-close>とじる</button><button class="btn btn-primary" id="rv-vprint">${icon('print')}この版を印刷</button></div>`, { wide: true });
+    $('#rv-vprint', m.el).onclick = () => { m.close(); UI.openTab(`${S.boot.app.url}?page=print&id=${encodeURIComponent(E.rec.id)}&mode=sheet&version=${encodeURIComponent(v)}`, '確認した版の印刷画面を開く'); };
+  },
+
+  /** ヒヤリハットの第一報を、園長・主任にメールで（records.alert） */
+  async alert() {
+    try {
+      if (S.dirty || !E.rec) { const saved = await Editor.save(false, true); if (!saved) return; }
+      const res = await run('records.alert', { id: E.rec.id }, '園長・主任に知らせています…');
+      await Review.reload();
+      if (res.failed) Review.mailFailed();
+      else UI.toast(res.sent ? Review.REPORT_SENT : 'このけがの程度の第一報は、もう送ってあります。口頭でもすぐ伝えてください。');
+    } catch (e) { if (e && e.code === 'INVALID_STATE') await Review.reload(); showError(e); }
+  },
+  /** 第一報のメールを送れなかった（送信の上限・宛先がいない・メールの不具合）：口頭で伝えてもらう */
+  mailFailed(then) {
+    UI.alert('メールを送れませんでした', 'すぐに口頭で園長・主任に伝えてください。<br><span class="small">（メールの1日の上限・メールの不具合・知らせる園長・主任が登録されていない、のどれかです。管理者に知らせてください）</span>', [{ label: 'わかりました', primary: true, fn: then || null }]);
+  },
+
+  /** 理由が要る削除（確認済み・提出中の重なり・ほかの人の別保存）。js_editor の「この記録を削除する」から */
+  remove(r) {
+    const once = r.status === 'approved' || Number(r.approvedVersion) > 0;
+    const waiting = r.status === 'submitted' || r.status === 'recheck';
+    const lead = once ? '確認済みの書類です。削除すると、監査のときに説明が必要になります。削除する理由を書いてください。'
+      : waiting ? '重なって作られた書類を削除します。理由を書いてください。'
+        : '別保存の書類を削除します。理由を書いてください。';
+    const m = UI.modal('この記録を削除しますか？', `<div class="stack"><p style="margin:0">${lead}</p>
+      <div class="field"><label for="rm-reason">削除する理由（4文字以上）</label><textarea class="input" id="rm-reason" rows="2" placeholder="例：同じ日の日誌が2つできていたため"></textarea>
+        <p class="field-err" id="rm-err" role="alert" hidden>理由を4文字以上で書いてください（記号やスペースだけでは数えません）。</p></div>
+      <p class="tiny" style="margin:0">削除したものは「削除したもの」から元に戻せます。理由は変更の記録と操作記録に残ります。</p>
+      <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-danger" id="rm-ok">${icon('trash')}削除する</button></div></div>`);
+    $('#rm-ok', m.el).onclick = async () => {
+      const reason = $('#rm-reason', m.el).value.trim();
+      if (Review.reasonLen(reason) < 4) { $('#rm-err', m.el).hidden = false; $('#rm-reason', m.el).focus(); return; }
+      m.close();
+      try { await run('records.delete', { id: r.id, reason }, '削除しています…'); S.dirty = false; UI.toast('削除しました。'); go('/records'); } catch (e) { showError(e); }
+    };
+  },
+
+  /* ---------- 確認待ちの一覧（/review） ---------- */
+  rowHtml(r) {
+    const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
+    const wait = r.waitDays > 1 ? r.waitDays + '日前に' : r.waitDays === 1 ? 'きのう' : '今日';
+    return `<button class="item rv-row" data-id="${esc(r.id)}"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
+      <div class="body"><div class="t">${esc(r.title)}${r.recheck ? ' <span class="chip recheck">再確認待ち</span>' : ''}${r.serious ? ' <span class="chip returned">受診が必要なけが</span>' : ''}</div>
+      ${r.preview ? `<div class="s rv-preview">${esc(r.preview)}</div>` : ''}
+      <div class="m">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}・${esc(r.createdByName || '')}・<b>${wait}${r.recheck ? '再提出' : '提出'}</b></div>
+      <div class="rv-meta">${r.stepLabel ? `<span class="rv-step">${esc(r.stepLabel)}</span>` : ''}<span class="chip rv-badge mk ${r.openChecks ? 'on' : ''}">要確認 ${esc(r.openChecks || 0)}</span><span class="chip rv-badge pd ${r.pendingCount ? 'on' : ''}">確認中 ${esc(r.pendingCount || 0)}</span></div></div></button>`;
+  },
+
+  /* ---------- ホーム・クラスと職員の画面に足すもの（ほかの画面の部品は変えずに、描いたあとに足す） ---------- */
+
+  /** ほかのファイルの画面（ホーム '/'・クラスと職員 '/master/:tab'）を描いたあとに、確認のお知らせを足す。何回呼んでもよい */
+  hookRoutes() {
+    if (typeof ROUTES === 'undefined') return;
+    const wrap = (pattern, after) => {
+      const r = ROUTES.find(x => x.pattern === pattern);
+      if (!r || r.rvWrapped) return;
+      const view = r.view;
+      r.view = async (el, params) => {
+        await view(el, params);
+        try { await after(el, params || {}); } catch (e) { console.warn('確認のお知らせを出せませんでした', e); }
+      };
+      r.rvWrapped = true;
+    };
+    wrap('/', el => Review.homeExtras(el));
+    wrap('/master/:tab', (el, p) => Review.masterExtras(el, p));
+  },
+
+  /**
+   * ホーム（spec 4.1・4.2・4.3）：
+   *  管理者「確認したあとに、アプリの外で内容が変わった書類があります（n件）」・不在のあいだの代わり「12/3〜12/5 は …さんが園長の確認を代わりにします」
+   *  ・今日のところ「直された書類 n件」（ホームの部品にもうあれば、行き先を直された書類の一覧にする）
+   */
+  homeExtras(el) {
+    const c = S.boot.counts || {};
+    const hello = $('.hello', el);
+    const put = (html) => {
+      const at = $('.today-strip', el) || $('.section-title', el);
+      if (at) at.insertAdjacentHTML('beforebegin', html);
+      else if (hello) hello.insertAdjacentHTML('afterend', html);
+      else el.insertAdjacentHTML('afterbegin', html);
+    };
+    $$('.rv-home', el).forEach(x => x.remove());
+    if (c.integrity && can('settings')) {
+      // 管理者へのお知らせは、あいさつのすぐ下に（導入の準備より上）
+      const top = (html) => { if (hello) hello.insertAdjacentHTML('afterend', html); else put(html); };
+      top(`<div class="notice danger rv-home" role="alert" id="rv-home-int">${icon('alert')}<div><b>確認したあとに、アプリの外で内容が変わった書類があります（${esc(c.integrity)}件）</b>
+        <div class="small">確認印と確認コードは出していません。スプレッドシートを直接書きかえていないか確かめてください。</div>
+        <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" data-rvgo="/review/integrity">${icon('search')}一覧を見る</button></div></div></div>`);
+    }
+    const seen = {};
+    (c.delegations || []).forEach(d => {
+      if (!d || !d.text || seen[d.text]) return;
+      seen[d.text] = true;
+      put(`<div class="notice rv-home rv-away" role="status">${icon('users')}<div>${esc(d.text)}${d.me ? '<div class="small">あなたが代わりに確認します。「確認・承認」に出ます。</div>' : ''}</div></div>`);
+    });
+    if (c.edited) {
+      const items = $$('.today-item', el);
+      const have = items.find(b => /直された書類/.test(b.textContent));
+      if (have) have.dataset.path = '/review/edited';
+      else {
+        const item = `<button class="today-item rv-home" data-rvgo="/review/edited">${icon('stamp')}<div><b>直された書類 ${esc(c.edited)}件</b><div class="tiny">確認する人が直して確認しました</div></div></button>`;
+        const strip = $('.today-strip', el);
+        if (strip) strip.insertAdjacentHTML('afterbegin', item);
+        else put(`<div class="today-strip rv-home" style="margin-bottom:16px">${item}</div>`);
+      }
+    }
+    $$('[data-rvgo]', el).forEach(b => { b.onclick = () => go(b.dataset.rvgo); });
+  },
+
+  /** クラスと職員（spec 1.1-4）：確認する人がいない書類のある園に「確認する人がいない書類があります」 */
+  async masterExtras(el, p) {
+    const tab = (p && p.tab) || '';
+    if (['users', 'facilities'].indexOf(tab) < 0) return;
+    if (!(can('manageUsers') || can('manageFacilities') || can('settings'))) return;
+    const now = Date.now();
+    let cov = Review._cov && now - Review._cov.at < 60000 ? Review._cov.list : null;
+    if (!cov) {
+      try { cov = ((await call('records.review', { kind: 'coverage' })) || {}).facilities || []; } catch (e) { return; }
+      Review._cov = { at: now, list: cov };
+    }
+    if (!cov.length || !document.contains(el)) return;
+    $$('.rv-cov', el).forEach(x => x.remove());
+    const names = cov.map(f => `${esc(f.facilityName)}（${esc(f.count)}種類）`).join('・');
+    el.insertAdjacentHTML('afterbegin', `<div class="notice warn rv-cov" role="status">${icon('alert')}<div><b>確認する人がいない書類があります</b>
+      <div class="small">${names}。提出はできますが、確認されないままになります。主任・園長を登録するか、「確認の流れ」を見直してください。</div>
+      ${can('settings') ? `<div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" data-rvgo="/settings">${icon('settings')}確認の流れを見る</button></div>` : ''}</div></div>`);
+    // 園の一覧：その園の行に札
+    cov.forEach(f => {
+      const b = $$('[data-e]', el).find(x => x.dataset.e === f.facilityId);
+      const row = b ? b.closest('.item') : null;
+      const t = row ? $('.t', row) : null;
+      if (t && !$('.rv-covchip', t)) t.insertAdjacentHTML('beforeend', ' <span class="chip rv-covchip">確認する人がいない書類があります</span>');
+    });
+    $$('[data-rvgo]', el).forEach(b => { b.onclick = () => go(b.dataset.rvgo); });
+  },
+
+  /** 直された書類・アプリの外で変わった書類の一覧の1行 */
+  markedRow(r) {
+    const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
+    return `<button class="item" data-id="${esc(r.id)}"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
+      <div class="body"><div class="t">${esc(r.title)}</div>
+      <div class="m">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}${r.facilityId ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</div></div></button>`;
   }
 };
 
 /* ---------- 確認・承認 ---------- */
 route('/review', '確認・承認', async (el) => {
   const res = await call('records.review');
-  el.innerHTML = `<p class="muted small review-intro">提出された書類です。開いて内容を確かめ、「確認しました」または「差し戻す」を押してください。</p>
-    <div class="list">${res.items.length ? res.items.map(recordItem).join('') : `<div class="empty">${icon('check')}<p>確認待ちの書類はありません。</p></div>`}</div>`;
-  $$('[data-id]', el).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
+  Review._next = null;
+  el.innerHTML = `<p class="muted small review-intro">提出された書類のうち、あなたが確認する書類です。確認印は1件ずつ、内容を開いて押します。押した内容（版）が記録に残ります。</p>
+    ${res.items.length ? `<p class="small rv-count"><b>確認待ち ${res.items.length}件</b>（受診が必要なけが → 再確認待ち → 提出の古い順）</p>` : ''}
+    <div class="list rv-list">${res.items.length ? res.items.map(Review.rowHtml).join('') : `<div class="empty">${icon('check')}<p>確認待ちの書類はありません。</p></div>`}</div>`;
+  $$('[data-id]', el).forEach(b => b.onclick = () => { Review._flow = true; go('/record/' + b.dataset.id); });
   Shell.refreshCounts();
 });
+
+/* ---------- ホームのお知らせから開く一覧：直された書類（作った人）・アプリの外で内容が変わった書類（管理者） ---------- */
+route('/review/:kind', '確認・承認', async (el, p) => {
+  const kind = p.kind === 'integrity' ? 'integrity' : 'edited';
+  const res = await call('records.review', { kind });
+  const title = kind === 'edited' ? '直された書類' : 'アプリの外で内容が変わった書類';
+  setTitle(title);
+  const intro = kind === 'edited'
+    ? '確認する人が内容を直して確認した、あなたの書類です。開くと、このお知らせから消えます。直したところは、書類の「ほかの操作」→「変更の記録・元に戻す」で見られます。'
+    : '確認したあとに、アプリの外（スプレッドシート）で内容が変わった書類です。確認印と確認コードは出していません。シートを元に戻すと、確認印はまた出ます。内容を直すときは、書類を開いて「直す（確認をやり直す）」を押します。';
+  const items = res.items || [];
+  el.innerHTML = `<p class="muted small review-intro">${esc(intro)}</p>
+    ${items.length ? `<p class="small rv-count"><b>${esc(title)} ${items.length}件</b></p>` : ''}
+    <div class="list rv-list">${items.length ? items.map(Review.markedRow).join('') : `<div class="empty">${icon('check')}<p>いまは ありません。</p></div>`}</div>
+    <div class="btn-row" style="margin-top:14px"><button class="btn" id="rv-home">${icon('home')}ホームへ</button></div>`;
+  $$('[data-id]', el).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
+  $('#rv-home', el).onclick = () => go('/');
+  Shell.refreshCounts();
+});
+
+// ホーム・クラスと職員の画面に足す（ほかの部品が読みこまれたあとにも、もう一度）
+Review.hookRoutes();
+document.addEventListener('DOMContentLoaded', () => Review.hookRoutes());
+window.addEventListener('load', () => Review.hookRoutes());
 /* この行までが js_review。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
 (window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_review'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_review = '6.0.0';
 </script>

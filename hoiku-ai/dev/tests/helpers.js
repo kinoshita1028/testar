@@ -174,7 +174,9 @@ function makeHelpers(s) {
         id, facilityId: fid, classId: cls ? cls.id : '', docType, templateId: '', date, title: date + ' ' + X.DOC_TYPES[docType].label + (cls ? ' ' + cls.name : ''),
         summary: 'たくさんの記録 ' + (i + 1), facets: {}, status, approvals: status === 'approved' ? [{ type: 'approve', role: 'leader', roleLabel: '主任', name: '主任 美香', email: USERS.leader, at, comment: '' }] : [],
         createdBy: author, createdByName: '作成 者', createdAt: at, updatedBy: author, updatedAt: at, deleted: false, version: 1,
-        submittedAt: status === 'draft' ? '' : at, contentBy: author, contentAt: at, conflictOf: ''
+        submittedAt: status === 'draft' ? '' : at, contentBy: author, contentAt: at, conflictOf: '',
+        // シートに直接書いた行（封印がない）。v6への更新のあとなので、確認済みは「アプリの外で変わった」と分かっている扱い（WS-A。spec 1.1-8）
+        sealState: status === 'approved' ? 'changed' : ''
       }));
       bodyRows.push(enc('bodies', hb, { id, content: docType === 'diary' ? fullDiary({ date, children: '記録 ' + (i + 1) + ' の子どもの姿' }) : { date, body: '記録 ' + (i + 1) } }));
     }

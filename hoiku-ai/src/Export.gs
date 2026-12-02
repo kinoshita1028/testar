@@ -189,13 +189,24 @@ var Exporter = (function () {
     }
   }
 
-  /** 1件の記録をドキュメントに書く（rec は Records.get の結果） */
-  function writeRecord(w, rec) {
+  /**
+   * 1件の記録をドキュメントに書く（rec は Records.get か Records.version の結果）。
+   * 確認印は Approval.stamps（rec.stamps）だけを使う（WS-A。spec 1.1-12）：
+   *  園の中の書類：確認済み（final）なら「確認：…」と「版3・確認コード …」、まだなら上に【下書き】【確認前】と「まだ確認されていない書類です」
+   *  保護者向け（連絡・園だより）：確認印・確認コードは書かない（確認前なら上に【確認前】）。編集用のコピー（opts.editCopy）は手紙の文だけ
+   * 書式は rec.template（確認済みは確認したときの書式）。今の書式にない項目（rec.orphans）も落とさずに書く
+   */
+  function writeRecord(w, rec, opts) {
+    opts = opts || {};
     var tpl = rec.template || { fields: [] };
+    var fields = (tpl.fields || []).concat(rec.orphans || []);
     var fac = Db.get('facilities', rec.facilityId) || {};
     var style = (DOC_TYPES[rec.docType] || {}).printStyle;
     var c = rec.content || {};
+    var S = rec.stamps || {};
     var H = DocumentApp.ParagraphHeading, A = DocumentApp.HorizontalAlignment;
+    if (S.watermark && !opts.editCopy) soft(w.para('【' + S.watermark + '】この書類はまだ確認されていません'), 10);
+    if (S.band && !opts.editCopy) soft(w.para(S.band), 10);
     if (style === 'letter') {
       w.para(valueText({ type: 'date' }, c.date)).setAlignment(A.RIGHT);
       w.para(U.str(c.audience));
@@ -205,27 +216,54 @@ var Exporter = (function () {
       w.lines(c.body);
       if (c.deadline) w.para('締切・期日：' + c.deadline);
       if (c.contact) w.para('お問い合わせ：' + c.contact);
-      tpl.fields.forEach(function (f) {
+      fields.forEach(function (f) {
         if (['date', 'audience', 'subject', 'body', 'deadline', 'contact', 'kind'].indexOf(f.key) >= 0) return;
         appendField(w, f, c[f.key]);
       });
+      if (!S.parents) stampLines(w, S, false, opts);
       return;
     }
     var title = w.para(rec.title).setHeading(style === 'newsletter' ? H.TITLE : H.HEADING1);
     if (style === 'newsletter') title.setAlignment(A.CENTER);
     var meta = [fac.name || '', rec.classId ? Records.className(rec.classId) : '', rec.createdByName ? '作成：' + rec.createdByName : '',
       (STATUS_DEFS[rec.status] || {}).label || ''].filter(String).join('　');
-    if (meta) soft(w.para(meta), 10);
-    var stamps = (rec.approvals || []).filter(function (a) { return a.type === 'approve'; });
-    if (stamps.length) soft(w.para('確認：' + stamps.map(function (a) { return a.roleLabel + ' ' + a.name + '（' + U.str(a.at).slice(0, 10) + '）'; }).join('、')), 10);
-    tpl.fields.forEach(function (f) {
+    if (meta && !S.parents) soft(w.para(meta), 10);
+    if (!S.parents && S.final && !opts.editCopy) {
+      var names = (S.items || []).map(function (a) { return (a.label || a.name) + (a.edited ? '（修正して確認）' : '') + '（' + U.str(a.at).slice(0, 10) + '）'; });
+      if (names.length) soft(w.para('確認：' + names.join('、')), 10);
+    }
+    fields.forEach(function (f) {
       if (style === 'newsletter' && f.key === 'title') return;
       appendField(w, f, c[f.key]);
     });
+    if (!S.parents) stampLines(w, S, true, opts);
+  }
+
+  /**
+   * 下の「版3・確認コード 3F9A-21C7」／「まだ確認されていない書類です」と、確認した人のコメント。
+   * 編集用のコピー（opts.editCopy）には、確認印・確認コードを書かない（書きかえられるドキュメントに、本物らしい確認コードを残さない）
+   */
+  function stampLines(w, S, noStampLine, opts) {
+    if (opts && opts.editCopy) {
+      if (S.final) soft(w.para('編集用のコピーです。確認印と確認コードは、アプリの印刷で出してください。'), 9);
+      return;
+    }
+    if (!noStampLine && S.final) {
+      var names = (S.items || []).map(function (a) { return (a.label || a.name) + '（' + U.str(a.at).slice(0, 10) + '）'; });
+      if (names.length) soft(w.para('確認：' + names.join('、')), 10);
+    }
+    (S.items || []).filter(function (a) { return a.comment; }).forEach(function (a) { soft(w.para((a.label || a.name) + 'より：' + a.comment), 10); });
+    if (S.footer) soft(w.para(S.footer), 9);
+  }
+
+  /** ファイルの名前のうしろ：確認済み「_版3_確認済み」、まだ「_確認前」（spec 3.2・SEC-02） */
+  function stampSuffix(rec) {
+    var S = rec.stamps || {};
+    return S.final ? '_版' + (Number(rec.version) || 1) + '_確認済み' : '_確認前';
   }
 
   /** 記録（1件または複数）を書いた Googleドキュメントを作る。複数のときは1件ごとに改ページ */
-  function buildDoc(recs, name) {
+  function buildDoc(recs, name, opts) {
     var doc = DocumentApp.create(name);
     var body = doc.getBody();
     body.setPageWidth(A4.w).setPageHeight(A4.h);
@@ -233,7 +271,7 @@ var Exporter = (function () {
     var w = writer(body);
     recs.forEach(function (rec) {
       w.pageBreak();
-      writeRecord(w, rec);
+      writeRecord(w, rec, opts);
     });
     doc.saveAndClose();
     return doc;
@@ -327,11 +365,16 @@ var Exporter = (function () {
     var rec = Records.get({ id: p.id }, ctx);
     assertLive(rec);
     var folder = folderFor(rec);
-    var doc = buildDoc([rec], uniqueName(folder, baseName(rec)));
+    var doc = buildDoc([rec], uniqueName(folder, baseName(rec) + '_編集用'), { editCopy: true });
     var file = DriveApp.getFileById(doc.getId());
     moveToFolder(file, folder);
+    // 編集用のコピー：アプリの記録（確認印・確認コード）とは別のファイル（WS-A）
+    try {
+      file.setDescription('ほいくAI の記録「' + U.truncate(U.str(rec.title), 60) + '」の編集用のコピーです（' + U.now().slice(0, 16).replace('T', ' ') + ' に作成）。' +
+        'ここで直しても、アプリの記録・確認印は変わりません。正式な書類は、アプリの「印刷」か「PDFで保管」を使ってください。');
+    } catch (e) { console.warn('ドキュメントの説明を書けませんでした: ' + e); }
     Shares.grant(doc.getId(), ctx.email, 'writer', { kind: 'doc', recordId: rec.id, facilityId: rec.facilityId, reason: 'ドキュメントに書き出し' });
-    Db.update('records', rec.id, { docUrl: doc.getUrl() });
+    Records.mutate(rec.id, ctx, function (r, tx) { tx.saveRecord({ docUrl: doc.getUrl() }); });   // 記録に書くのは mutate だけ（WS-A）
     Logs.op(ctx, 'ドキュメントに書き出し', rec.id, rec.title, rec.facilityId);
     return { url: doc.getUrl(), name: file.getName(), place: placeOf(rec) };
   }
@@ -344,13 +387,13 @@ var Exporter = (function () {
   function archive(rec, ctx, auto) {
     assertLive(rec);
     var folder = folderFor(rec);
-    var name = uniqueName(folder, baseName(rec) + '.pdf');
+    var name = uniqueName(folder, baseName(rec) + stampSuffix(rec) + '.pdf');
     var blob = withTempDoc([rec], name, function (id) { return pdfBlob(id, name); });
     var file = folder.createFile(blob);
     var meta = { kind: 'archive', recordId: rec.id, facilityId: rec.facilityId, reason: auto ? 'PDFを自動で保管' : 'PDFで保管' };
     Shares.grant(file.getId(), ctx.email, 'reader', meta);
     if (auto && rec.createdBy && rec.createdBy !== ctx.email) Shares.grant(file.getId(), rec.createdBy, 'reader', meta);
-    Db.update('records', rec.id, { pdfUrl: file.getUrl() });
+    Records.mutate(rec.id, ctx, function (r, tx) { tx.saveRecord({ pdfUrl: file.getUrl() }); });   // 記録に書くのは mutate だけ（WS-A）
     Logs.op(ctx, auto ? 'PDFを自動で保管' : 'PDFで保管', rec.id, rec.title + '（' + file.getName() + '）', rec.facilityId);
     return { url: file.getUrl(), name: file.getName(), place: placeOf(rec) };
   }
@@ -380,12 +423,20 @@ var Exporter = (function () {
   /** 1件を PDF・Word・ドキュメント・ドライブ保管で */
   function record(p, ctx) {
     var format = p.format;
+    // 確認した版を書き出す（{ version }：確認した版のシートの内容と確認印。WS-A）
+    if (p.version && (format === 'pdf' || format === 'docx')) {
+      var vr = Records.version({ id: p.id, version: p.version }, ctx).record;
+      var vname = baseName(vr) + '_版' + vr.version + '_確認した版' + (format === 'pdf' ? '.pdf' : '.docx');
+      var vblob = withTempDoc([vr], vname, function (id) { return format === 'pdf' ? pdfBlob(id, vname) : docxBlob(id, vname); });
+      Logs.op(ctx, '確認した版を書き出し', vr.id, vr.title + '（版' + vr.version + '）', vr.facilityId);
+      return deliver(vblob, ctx, deliveryOf(p));
+    }
     if (format === 'gdoc') return toDoc(p, ctx);
     if (format === 'drive') return toPdf({ id: p.id }, ctx);
     if (format !== 'pdf' && format !== 'docx') throw new AppError('ファイルの形式が正しくありません。');
     var rec = Records.get({ id: p.id }, ctx);
     assertLive(rec);
-    var name = baseName(rec) + (format === 'pdf' ? '.pdf' : '.docx');
+    var name = baseName(rec) + stampSuffix(rec) + (format === 'pdf' ? '.pdf' : '.docx');
     var blob = withTempDoc([rec], name, function (id) { return format === 'pdf' ? pdfBlob(id, name) : docxBlob(id, name); });
     Logs.op(ctx, (format === 'pdf' ? 'PDF' : 'Word') + 'でダウンロード', rec.id, rec.title, rec.facilityId);
     return deliver(blob, ctx, deliveryOf(p));
@@ -461,7 +512,7 @@ var Exporter = (function () {
     if (format === 'zip') {
       var used = {};
       var blobs = recs.map(function (rec) {
-        var name = uniqueIn(used, baseName(rec) + '.pdf');
+        var name = uniqueIn(used, baseName(rec) + stampSuffix(rec) + '.pdf');   // 1件ずつの名前にも「_確認前」「_版3_確認済み」（WS-A）
         return withTempDoc([rec], name, function (id) { return pdfBlob(id, name); });
       });
       blob = Utilities.zip(blobs, base + '.zip');
@@ -513,7 +564,7 @@ var Exporter = (function () {
     var rows = items.map(function (r) {
       var row = [r.date, (DOC_TYPES[r.docType] || {}).label || r.docType, r.title, facNames[r.facilityId] || r.facilityId, Records.className(r.classId),
         (STATUS_DEFS[r.status] || {}).label || r.status, r.createdByName, U.str(r.submittedAt).replace('T', ' '),
-        (r.approvals || []).filter(function (a) { return a.type === 'approve'; }).map(function (a) { return a.roleLabel + ' ' + a.name; }).join('、'),
+        r.stamps && r.stamps.final ? U.str(r.stamps.by) : '',   // 確認した人：確認した版が今の版のときだけ。封印に入る確認の記録から（WS-A。Approval.listStamps）
         U.str(r.updatedAt).replace('T', ' '), r.summary, r.id];
       if (fields.length) {
         var c = bodies[r.id] ? bodies[r.id].content || {} : {};

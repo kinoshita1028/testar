@@ -104,6 +104,22 @@ var History = (function () {
     return entry;
   }
 
+  /**
+   * 記録の状態の変わりめ（提出・確認・差し戻し・開き直し など）を残す（WS-A。spec 2.4）。
+   * 画面の「変更の記録」には「状態」の1項目として出し、くわしいこと（版・提出の回・確認した人）は after に入れる。メールアドレスは入れない
+   * extra.approval：{ type, roleLabel, title, name, at, comment, step, edited, reason }
+   */
+  function addStatus(ctx, rec, action, fromStatus, toStatus, extra) {
+    var after = { status: toStatus };
+    Object.keys(extra || {}).forEach(function (k) { if (extra[k] !== undefined) after[k] = extra[k]; });
+    var entry = {
+      id: U.id('H'), at: U.now(), email: ctx.email, name: ctx.name, entity: 'records', entityId: rec.id,
+      facilityId: rec.facilityId || '', action: action, fields: 'status', before: { status: fromStatus }, after: shrink(after)
+    };
+    Db.insert('history', entry);
+    return entry;
+  }
+
   function shrink(obj) {
     var s = JSON.stringify(obj || {});
     if (s.length < Db.CELL_LIMIT - 1000) return obj;
@@ -137,7 +153,7 @@ var History = (function () {
     return null;
   }
 
-  return { diff: diff, add: add, listFor: listFor, getEntry: getEntry, LABELS: ENTITY_LABELS };
+  return { diff: diff, add: add, addStatus: addStatus, listFor: listFor, getEntry: getEntry, LABELS: ENTITY_LABELS };
 })();
 
 /** ドライブのフォルダ */

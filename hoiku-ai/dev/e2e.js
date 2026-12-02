@@ -128,6 +128,26 @@ async function waitIdle(page) {
   await page.waitForFunction(() => document.getElementById('overlay').hidden, null, { timeout: 20000 });
   await page.waitForTimeout(150);
 }
+/**
+ * 提出の前の確かめ（WS-A。spec 4.1-6）：「提出の前に、ここだけ確かめてください」が出たら、
+ * AIからの確認は「確かめた」、要確認は「いまは分からない」（確認中：受診結果待ち）にする。出ていなければ何もしない → 出たか
+ */
+async function passGate(page) {
+  let shown = false;
+  for (let i = 0; i < 10; i++) {
+    await page.waitForTimeout(400);
+    const sheet = page.locator('.modal .gate-sheet');
+    if (!(await sheet.count())) return shown;
+    shown = true;
+    const done = sheet.locator('[data-done]').first(), pend = sheet.locator('[data-pend]').first();
+    if (await done.count()) { await done.click(); await waitIdle(page); continue; }
+    if (await pend.count()) { await pend.click(); await page.fill('#pr-in', '受診結果待ち'); await page.click('#pr-ok'); await waitIdle(page); continue; }
+    errors.push('提出の前の確かめに、必須の空欄が残っている: ' + (await sheet.textContent()).slice(0, 120));
+    await page.click('.modal [data-close]');
+    return shown;
+  }
+  return shown;
+}
 async function nav(page, label) {
   await page.evaluate(p => go(p, { force: true }), label);
   await page.waitForTimeout(300);
@@ -164,9 +184,10 @@ async function mainFlow(browser) {
     const allText = await page.evaluate(() => JSON.stringify(Editor.read()));
     if (!/はな/.test(allText) || /\[(子ども|職員)\d/.test(allText)) errors.push('名前の置き換えが元に戻っていない: ' + allText.slice(0, 200));
     await page.click('#ac-submit');
-    await page.waitForTimeout(300);
-    const confirmBtn = page.locator('.modal button:has-text("このまま提出する")');
-    if (await confirmBtn.count()) await confirmBtn.click();
+    await waitIdle(page);
+    // v6：要確認・AIからの確認が残っていると「提出の前に、ここだけ確かめてください」（このまま提出する、はない）
+    if (!(await passGate(page))) errors.push('AIの下書きの要確認があるのに、提出の前の確かめが出ない');
+    await page.click('#ac-submit');
     await waitIdle(page);
     /* 提出のお祝い：ダイアログが出て、「とじる」で記録に戻れる */
     await page.waitForSelector('.celebrate[role="dialog"][aria-modal="true"]', { timeout: 5000 });
@@ -227,9 +248,8 @@ async function mainFlow(browser) {
     await page.click('#mk-draft');
     await waitIdle(page);
     await page.click('#ac-submit');
-    await page.waitForTimeout(300);
-    if (await confirmBtn.count()) await confirmBtn.click();
     await waitIdle(page);
+    if (await passGate(page)) { await page.click('#ac-submit'); await waitIdle(page); }
     await page.waitForSelector('.celebrate', { timeout: 5000 });
     await page.keyboard.press('Escape');
     await page.waitForSelector('.celebrate', { state: 'detached', timeout: 3000 });
@@ -272,8 +292,10 @@ async function mainFlow(browser) {
     await page.locator('.item').first().click();
     await page.waitForSelector('#ap-ok');
     await waitIdle(page);
-    const order = await page.evaluate(() => document.getElementById('ap-ok').getBoundingClientRect().top < document.getElementById('mk-fields').getBoundingClientRect().top);
-    if (!order) errors.push('確認のボタンが項目より下にある');
+    // 確認する人の欄は内容のあと（読む前に確認のボタンが出ない。WS-A fix1）。下のボタンの「確認する」でそこへ移る
+    const order = await page.evaluate(() => document.getElementById('ap-ok').getBoundingClientRect().top > document.getElementById('mk-fields').getBoundingClientRect().top);
+    if (!order) errors.push('確認のボタンが内容より上にある（読む前に押せてしまう）');
+    if (!(await page.isVisible('#ac-approve'))) errors.push('下のボタンに「確認する」がない');
     await shot(page, 'tablet_review_open');
     await page.fill('#ap-comment', 'よく見ています。');
     await page.click('#ap-ok');
