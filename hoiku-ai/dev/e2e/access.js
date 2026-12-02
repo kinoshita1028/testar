@@ -230,7 +230,7 @@ module.exports = async function (t) {
     await page.selectOption('.modal #tr-fac', st.seed.f2);
     await page.waitForSelector('.modal .tr-prev li', { timeout: 10000 });
     const prev = await page.textContent('.modal .tr-prev');
-    if (!/の記録は見られなくなります（担任だった期間の記録は、前のクラスとして残ります）/.test(prev)) err('異動の確かめに「…の記録は見られなくなります」がない: ' + prev);
+    if (!/の記録は見られなくなります（記録はアプリに残ります）/.test(prev)) err('異動の確かめに「…の記録は見られなくなります」がない: ' + prev);
     if (!/ドライブで共有しているファイル/.test(prev)) err('異動の確かめに、ドライブの共有の文がない: ' + prev);
     if (await page.isDisabled('.modal #tr-ok')) err('異動の確かめのあとも「異動する」が押せない');
     await t.shot(page, 'pc_user_move_dialog');

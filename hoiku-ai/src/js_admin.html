@@ -855,9 +855,10 @@ route('/shares', 'ドライブの共有', async (el) => {
   };
   const pb = $('#sh-person'); if (pb) pb.onclick = () => byPerson([st.email], 'この人の共有をすべて外しますか？');
   const ob = $('#sh-offall'); if (ob) ob.onclick = async () => {
-    // 止めた職員（userOff）の共有。一覧に出ていない分もあるので、止めた人ごとにまとめて外す
+    // 止めた職員（userOff）の共有。一覧（新しい500件まで）に出ていない分もあるので、サーバーが台帳ぜんぶから数えた
+    // 止めた人（stoppedEmails）ごとにまとめて外す
     const all = await call('shares.list', { state: 'live' });
-    const emails = all.items.filter(x => x.userOff).map(x => x.email).filter((x, i, a) => x && a.indexOf(x) === i);
+    const emails = (all.stoppedEmails || all.items.filter(x => x.userOff).map(x => x.email)).filter((x, i, a) => x && a.indexOf(x) === i);
     if (!emails.length) { UI.toast('止めた職員に残っている共有はありません。'); reload(); return; }
     byPerson(emails, '止めた職員に残っている共有をすべて外しますか？');
   };
@@ -875,7 +876,7 @@ function Shares_rowHtml(x) {
   return `<div class="item sh-row ${x.userOff && live ? 'sh-off' : ''}"><div class="body">
       <div class="t">${esc(x.fileName || '（名前のないファイル）')} <span class="chip">${esc(x.kindLabel)}</span></div>
       <div class="m">${esc(x.name || x.email)}${x.name ? `<span class="tiny">（${esc(x.email)}）</span>` : ''}${x.userOff && /@/.test(x.email || '') ? ' <span class="chip st-bad">止めた職員</span>' : ''}・${esc(x.roleLabel)}${x.facilityName ? '・' + esc(x.facilityName) : ''}</div>
-      <div class="m">${x.grantedAt ? esc(fmtAt(x.grantedAt)) + 'から' : ''}${until ? '・' + esc(fmtDate(until)) + 'まで' : ''}${x.driveExpiry ? '（ドライブも期限つき）' : ''}${x.revokedAt ? '・' + esc(fmtAt(x.revokedAt)) + 'に外した' : ''}</div>
+      <div class="m">${[x.grantedAt ? esc(fmtAt(x.grantedAt)) + 'から' : '', until ? esc(fmtDate(until)) + 'まで' + (x.driveExpiry ? '（ドライブも期限つき）' : '') : '', x.revokedAt ? esc(fmtAt(x.revokedAt)) + 'に外した' : ''].filter(Boolean).join('・')}</div>
       ${(x.error || x.revokeReason || (x.reason !== x.kindLabel ? x.reason : '')) ? `<div class="tiny">${esc(x.error || x.revokeReason || x.reason)}</div>` : ''}
     </div>
     <div class="sh-act"><span class="chip ${x.state === 'active' ? 'ok' : x.state === 'error' ? 'st-bad' : x.state === 'revoking' ? 'st-warn' : ''}">${esc(x.stateLabel)}</span>

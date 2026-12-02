@@ -272,9 +272,12 @@ module.exports = function (t) {
     const tmp = g.api('export.record', { id: R.R1, format: 'pdf', delivery: 'link' });   // 一時ファイル（temp）はそのまま
     g.as(USERS.admin);
     const dry = g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: momo, dryRun: true });
+    // 異動したあとは前の園の記録は見られない（Access）ので、「前のクラスとして残ります」とは書かない（統合のときの見直し）。
+    // 「今までの共有を調べる」をまだ確かめていないので、前の版の共有は外れないことも知らせる
     assert.deepStrictEqual(dry.preview, [
-      'さくら保育園の記録は見られなくなります（担任だった期間の記録は、前のクラスとして残ります）。',
-      'ドライブで共有しているファイル 1件の共有を外します。'
+      'さくら保育園の記録は見られなくなります（記録はアプリに残ります）。',
+      'ドライブで共有しているファイル 1件の共有を外します。',
+      '「今までの共有を調べる」がまだなので、前の版のときに共有したファイルは、この手続きでは外れません。設定の「ドライブの共有」で、今までの共有を調べて外してください。'
     ]);
     throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: usagi }), 'ERROR');
     const res = g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: momo });
@@ -417,6 +420,9 @@ module.exports = function (t) {
     g.api('shares.scan', { confirm: true });
     assert.strictEqual(ledger().length, n, '2回目で台帳が増えた');
     assert(g.api('settings.get', {}).checklist.find(c => c.key === 'shareScan').done, '進み具合が「調べた」にならない');
+    // 調べて外したあとの職員の手続きの確かめには「今までの共有を調べる」がまだ、の知らせは出ない
+    const dryStop = g.api('master.transition', { email: USERS.staff, kind: 'stop', dryRun: true });
+    assert(!dryStop.preview.some(x => /今までの共有を調べる」がまだ/.test(x)), JSON.stringify(dryStop.preview));
     // 保育者は使えない
     g.as(USERS.staff);
     throwsCode(() => g.api('shares.scan', { dryRun: true }), 'FORBIDDEN');
@@ -1481,5 +1487,112 @@ module.exports = function (t) {
     assert.strictEqual(g.api('shares.list', {}).counts.stoppedReported, 1, '止めた職員のフォルダの共有を数えていない');
     assert(peekShares(root.getId()).some(x => x.email === USERS.leader), 'フォルダの共有はアプリでは外さない（spec 1.4）');
     assert(!g.api('master.transition', { email: USERS.leader, kind: 'resume', dryRun: true }).preview.some(x => /フォルダかデータのスプレッドシート/.test(x)));
+  });
+
+  test('毎晩の自動処理：期間の終わった「不在のあいだ確認を任せる」に終わった印をつける（WS-A の Approval.expireAway。操作記録に1回）', () => {
+    t.fresh();
+    installJobs();
+    const X = C();
+    const today = X.U.today();
+    const y = new Date(today + 'T00:00:00Z'); y.setUTCDate(y.getUTCDate() - 2);
+    const past = y.toISOString().slice(0, 10);
+    X.Db.update('users', USERS.director, { away: [{ to: USERS.leader, from: past, until: past, reason: '研修' }] });
+    X.Db.reset();
+    nightly();
+    X.Db.reset();
+    const away = X.Db.get('users', USERS.director).away;
+    assert(Array.isArray(away) && away[0] && away[0].ended === true, '毎晩の自動処理で任せが終わらない: ' + JSON.stringify(away));
+    const st = g.api('jobs.status', {});
+    assert(/終えた確認の任せ 1件/.test(opsText()), '毎晩の自動処理の操作記録に、終えた任せの数がない');
+    assert(st, 'jobs.status');
+  });
+
+  test('変更の記録から職員の状態・担当クラスを元に戻す：手続きと同じく共有を見直し（止めたら外す）、操作記録に残し、担当クラスの移り変わり（前に担当したクラス）も職員の情報の保存と同じ', () => {
+    t.fresh();
+    g.as(USERS.admin);
+    g.api('master.transition', { email: USERS.staff, kind: 'stop', note: 'テスト' });
+    g.api('master.transition', { email: USERS.staff, kind: 'resume' });
+    const { url } = r1Pdf();   // 再開したあとに保管・共有した PDF
+    assert(peekShares(url).some(x => x.email === USERS.staff), '準備：共有がない');
+    g.as(USERS.admin);
+    const hist = g.api('history.list', { entity: 'users', id: USERS.staff });
+    const resume = hist.find(h => h.items.some(i => i.key === 'status' && /停止/.test(String(i.before))));
+    assert(resume, '再開の変更の記録がない: ' + JSON.stringify(hist.map(h => h.items.map(i => [i.key, i.before, i.after]))));
+    g.api('history.restore', { historyId: resume.id, part: resume.part, keys: ['status'] });
+    C().Db.reset();
+    assert.strictEqual(C().Auth.statusKey(C().Db.get('users', USERS.staff).status), 'stopped');
+    assert(!peekShares(url).some(x => x.email === USERS.staff), '元に戻して止めたのに、ドライブの共有が残った');
+    assert(/利用の停止（変更の記録から元に戻す）/.test(opsText()), '操作記録に残らない');
+    // 担当クラス：園長がうさぎ組 → りす組にして、元に戻す → りす組は「前に担当したクラス」に残る
+    g.as(USERS.admin);
+    g.api('master.transition', { email: USERS.staff, kind: 'resume' });
+    const u0 = g.api('master.load', {}).users.find(u => u.email === USERS.staff);
+    g.as(USERS.director);
+    g.api('master.user', { item: Object.assign({}, u0, { classIds: risu, status: undefined }) });
+    const h2 = g.api('history.list', { entity: 'users', id: USERS.staff }).find(h => h.items.some(i => i.key === 'classIds'));
+    g.api('history.restore', { historyId: h2.id, part: h2.part, keys: ['classIds'] });
+    C().Db.reset();
+    const u1 = C().Db.get('users', USERS.staff);
+    assert.strictEqual(u1.classIds, usagi);
+    // 職員の情報の保存と同じ決まり（Master.classHistory）：戻したクラスに始めた日の印。今日足して今日外したりす組は残さない
+    assert((u1.pastClasses || []).some(pc => pc.classId === usagi && pc.since === C().U.today()), '元に戻したクラスに始めた日の印がない: ' + JSON.stringify(u1.pastClasses));
+    assert(!(u1.pastClasses || []).some(pc => pc.classId === risu), JSON.stringify(u1.pastClasses));
+  });
+
+  test('自動で保管したPDF：作った人が今もその記録を見られるときだけ、作った人に共有する（異動したあとに確認された書類は共有しない）', () => {
+    t.fresh();
+    g.as(USERS.admin);
+    g.api('settings.save', { values: { autoPdf: 'TRUE' } });
+    g.as(USERS.staff);
+    const d = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: t.fullDiary({ date: '2026-10-14' }) });
+    g.as(USERS.admin);
+    g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: momo });
+    g.as(USERS.leader);
+    const ap = g.api('records.status', { id: d.id, action: 'approve', version: g.api('records.get', { id: d.id }).version });
+    assert(ap.autoPdf && ap.autoPdf.url, '自動で保管されない: ' + JSON.stringify(ap.autoPdf));
+    assert(peekShares(ap.autoPdf.url).some(x => x.email === USERS.leader), '確認した人に共有されない');
+    assert(!peekShares(ap.autoPdf.url).some(x => x.email === USERS.staff), '見られなくなった作った人に共有した');
+    // 見られる作った人には共有する
+    g.as(USERS.staffAll);
+    const e = g.api('records.save', { docType: 'diary', facilityId: f1, classId: risu, submit: true, content: t.fullDiary({ date: '2026-10-15' }) });
+    g.as(USERS.leader);
+    const ap2 = g.api('records.status', { id: e.id, action: 'approve', version: g.api('records.get', { id: e.id }).version });
+    assert(ap2.autoPdf && ap2.autoPdf.url, '自動で保管されない（2）');
+    assert(peekShares(ap2.autoPdf.url).some(x => x.email === USERS.staffAll), '見られる作った人に共有しない');
+  });
+
+  test('編集用のドキュメント：30日の共有が切れたあと「保存したドキュメントを開く」と、コピーを作った人には編集で共有し直す（ほかの人は閲覧）', () => {
+    t.fresh();
+    g.as(USERS.staff);
+    const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-10-16' }) });
+    const gd = g.api('export.record', { id: r.id, format: 'gdoc' });
+    installJobs();
+    days(31);
+    nightly();
+    assert(!peekShares(gd.url).some(x => x.email === USERS.staff), '準備：30日の共有が外れていない');
+    g.as(USERS.staff);
+    g.api('export.open', { id: r.id, kind: 'doc' });
+    const mine = peekShares(gd.url).find(x => x.email === USERS.staff);
+    assert(mine && mine.role === 'writer', 'コピーを作った人に編集で共有し直さない: ' + JSON.stringify(mine));
+    g.as(USERS.leader);
+    g.api('export.open', { id: r.id, kind: 'doc' });
+    assert.strictEqual(peekShares(gd.url).find(x => x.email === USERS.leader).role, 'reader');
+  });
+
+  test('「止めた職員に残っている共有をすべて外す」の相手は台帳ぜんぶから（一覧の500件の外にある、止めた職員の古い共有も入る）', () => {
+    t.fresh();
+    const X = C();
+    const rows = [];
+    for (let i = 0; i < 520; i++) rows.push({ id: 'SH-new-' + i, fileId: 'file-new-' + i, fileName: 'new' + i, kind: 'open', email: USERS.leader, role: 'reader', grantedAt: '2026-12-01 10:' + String(i % 60).padStart(2, '0'), state: 'active' });
+    rows.push({ id: 'SH-old-1', fileId: 'file-old-1', fileName: 'old', kind: 'open', email: USERS.staff2, role: 'reader', grantedAt: '2025-01-01 09:00', state: 'active' });
+    X.Db.insertMany('shares', rows);
+    X.Db.update('users', USERS.staff2, { status: X.USER_STATUS.stopped });
+    X.Db.reset();
+    g.as(USERS.admin);
+    const list = g.api('shares.list', { state: 'live' });
+    assert.strictEqual(list.items.length, 500);
+    assert(!list.items.some(x => x.email === USERS.staff2), '準備：古い共有が一覧に入っている');
+    assert(list.counts.stoppedUsers >= 1);
+    assert.deepStrictEqual(Array.from(list.stoppedEmails), [USERS.staff2]);
   });
 };

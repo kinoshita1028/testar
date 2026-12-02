@@ -240,6 +240,8 @@ var Jobs = {
     var left = function (cap) { return Math.max(0, Math.min(cap, until - Date.now())); };
     var steps = [
       { key: 'leavers', label: '契約の終わりの日で利用を止める', run: function () { return Jobs.stopLeavers(left(60000)); } },
+      // 期間の終わった「不在のあいだ確認を任せる」に終わった印をつける（WS-A。ホームの件数を出すときの1日1回の片づけと同じ）
+      { key: 'away', label: '期間の終わった確認の任せを終える', run: function () { return { ended: Approval.expireAway(ctx) }; } },
       { key: 'expire', label: '期限の切れた共有を外す', run: function () { return Shares.sweep(left(90000)); } },
       { key: 'rotate', label: '共有の見直し（順番に）', run: function () { return Shares.rotate(left(30000)); } },
       { key: 'temp', label: '一時ファイルの片づけ', run: function () { return Jobs.trashOld(Exporter.TEMP_FOLDER, Shares.TEMP_DAYS, 'temp', left(30000)); } },
@@ -265,7 +267,7 @@ var Jobs = {
     Jobs.save({ lastRun: U.now(), lastRunMs: Date.now(), ok: !errors.length, steps: out, errors: errors, revoked: revoked, failed: failed, owner: Jobs.me() });
     Logs.op(ctx, '毎晩の自動処理', '自動処理',
       (errors.length ? 'エラー ' + errors.length + '件・' : '') + '利用を止めた ' + n('leavers', 'stopped') + '人・外した共有 ' + revoked + '件・外せなかった ' + failed + '件・' +
-      '一時ファイル ' + n('temp', 'removed') + '件・書き出し ' + n('audit', 'removed') + '件・リンクを止めた ' + n('links', 'reset') + '件・メモ ' + n('memos', 'deleted') + '件');
+      '終えた確認の任せ ' + n('away', 'ended') + '件・一時ファイル ' + n('temp', 'removed') + '件・書き出し ' + n('audit', 'removed') + '件・リンクを止めた ' + n('links', 'reset') + '件・メモ ' + n('memos', 'deleted') + '件');
     return { ok: !errors.length, steps: out, errors: errors };
   },
 

@@ -84,6 +84,14 @@ const TplEditor = {
     return `<div class="field" style="margin-top:8px"><label for="te-route">この書式の書類の確認の流れ</label><select class="input" id="te-route">${opts.map(o => `<option value="${o[0]}" ${String(t.route || '') === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
       <div class="tiny">保健日誌・延長保育日誌など、書式ごとに変えられます。作った人は、自分の書類を確認できません。</div></div>`;
   },
+  /* ----- WS-B：独自の書式の見られる範囲（spec 1.2・2.4。担当クラスの書類にすると、作るときにクラスを選ぶ） ----- */
+  viewHtml(t) {
+    if (t.docType !== 'custom') return '';
+    const v = t.view === 'class' ? 'class' : 'facility';
+    const opts = [['facility', '園全体の書類（園の職員みんなが見られる）'], ['class', '担当クラスの書類（そのクラスの担任と主任・園長が見られる。作るときにクラスを選ぶ）']];
+    return `<div class="field" style="margin-top:8px"><label for="te-view">この書式の書類を見られる人</label><select class="input" id="te-view">${opts.map(o => `<option value="${o[0]}" ${v === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
+      <div class="tiny">保健日誌・個人の記録など、担当クラスの先生だけに見せたい書式は「担当クラスの書類」にします。</div></div>`;
+  },
   twoStage() { return (((S.boot.docTypes || {})[T.tpl.docType] || {}).stages || []).length > 0; },
   reviewCols(x) { return (x.columns || []).filter(c => c.stage === 'review'); },
   reviewChip(x) {
@@ -131,6 +139,7 @@ const TplEditor = {
         </div>
         <label class="check"><input type="checkbox" id="te-def" ${t.isDefault ? 'checked' : ''}>この園でいつも使う書式にする</label>
         ${TplEditor.routeHtml(t)}
+        ${TplEditor.viewHtml(t)}
       </div>
       <div class="tabs" style="margin-top:14px"><button data-tab="fields">${icon('file')}項目</button><button data-tab="print">${icon('print')}印刷の枠</button><button data-tab="ai">${icon('sparkle')}用紙の写真から読み取る</button></div>
       <div id="te-body"></div>
@@ -138,6 +147,7 @@ const TplEditor = {
     $('#te-name').oninput = e => { T.tpl.name = e.target.value; S.dirty = true; };
     $('#te-def').onchange = e => { T.tpl.isDefault = e.target.checked; S.dirty = true; };
     const rt = $('#te-route'); if (rt) rt.onchange = e => { T.tpl.route = e.target.value; S.dirty = true; };
+    const vw = $('#te-view'); if (vw) vw.onchange = e => { T.tpl.view = e.target.value; S.dirty = true; };
     $$('[data-tab]', el).forEach(b => b.onclick = () => { T.tab = b.dataset.tab; TplEditor.renderTab(); });
     $('#te-save').onclick = () => TplEditor.save();
     const h = $('#te-hist'); if (h) h.onclick = () => HistoryView.open('templates', t.id, t.name, () => render('/template/' + t.id));
@@ -756,7 +766,7 @@ function userFieldsB(it, f) {
       bind: (m) => { $('#mu-preview', m.el).onclick = () => AccessPreview.open(it.email); } },
     { id: 'approveScope', group: 'admin', order: 30, show: f.isAdmin,
       html: () => `<div class="field" id="mu-approve-field"><div class="label" id="mu-approve-l">確認できる園（代理で確認するとき）</div>${approvePickHtml('mu-approve', it.approveScope || '', 'mu-approve-l')}
-        <div class="tiny">本部・管理者が、園の確認（承認）を代わりにするときだけ選びます。「本部の書類」は、園長会・法人研修の記録や法人全体のお知らせの確認です。</div></div>`,
+        <div class="tiny">本部・管理者が、園の確認（承認）を代わりにするときだけ選びます。「本部の書類」は、園長会・法人研修の記録や法人全体のお知らせの確認です。「担当する園」（記録を扱う範囲）にない園は、選んでも確認しません（記録を開けないため）。</div></div>`,
       bind: (m) => { scopePickBind($('#mu-approve-field', m.el)); const sync = () => { $('#mu-approve-field', m.el).hidden = ['hq', 'admin'].indexOf(roleOf(m)) < 0; }; $('#mu-role', m.el).addEventListener('change', sync); sync(); },
       read: (m, p) => {
         if (['hq', 'admin'].indexOf(p.role) < 0) { if (it.approveScope) p.approveScope = ''; return; }

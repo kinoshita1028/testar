@@ -49,6 +49,7 @@ var Shares = {
   /** 一時ファイル（ダウンロード用）の日数（決まった値） */
   TEMP_DAYS: 14,
   FOLDER_MIME: 'application/vnd.google-apps.folder',
+  DOC_MIME: 'application/vnd.google-apps.document',
   /** 利用記録の書き出しを置くフォルダ（Oversight.gs の Audit.exportSheet と同じ名前） */
   AUDIT_FOLDER: '利用記録の書き出し',
   /** アプリでは回収できないもの（画面に出す決まった文。spec 1.4） */
@@ -592,6 +593,8 @@ var Shares = {
     };
     // stoppedReported：止めた職員への、フォルダ・データのスプレッドシートの共有（報告だけ。アプリは外さないので、管理者がドライブで外す）
     var counts = { active: 0, stoppedUsers: 0, waiting: 0, reported: 0, errors: 0, kept: 0, stoppedReported: 0 };
+    // 共有が残っている止めた職員（一覧は新しい500件までなので、「止めた職員に残っている共有をすべて外す」はこちらを使う）
+    var stoppedEmails = [];
     all.forEach(function (r) {
       var off = r.email && userOff(r.email);
       if (r.state === 'active') {
@@ -601,7 +604,11 @@ var Shares = {
       if (r.state === 'revoking') counts.waiting++;
       if (r.state === 'kept') counts.kept++;
       // 止めた職員に、まだドライブの共有が残っている（残す共有 kept もふくむ。止めた人は「残す共有」に入っていても数える）
-      if (off && Shares.HELD.indexOf(r.state) >= 0) counts.stoppedUsers++;
+      if (off && Shares.HELD.indexOf(r.state) >= 0) {
+        counts.stoppedUsers++;
+        var se = Shares.lower(r.email);
+        if (/@/.test(se) && stoppedEmails.indexOf(se) < 0) stoppedEmails.push(se);
+      }
       if (r.state === 'reported') { counts.reported++; if (off) counts.stoppedReported++; }
       if (r.state === 'error') counts.errors++;
     });
@@ -632,7 +639,7 @@ var Shares = {
     });
     var job = Jobs.state();
     return {
-      items: items, total: total, counts: counts,
+      items: items, total: total, counts: counts, stoppedEmails: stoppedEmails,
       lastCheck: job.lastRun ? { at: job.lastRun, revoked: Number(job.revoked) || 0, failed: Number(job.failed) || 0, ok: !!job.ok } : null,
       scan: Shares.scanState(), limitText: Shares.LIMIT_TEXT
     };
@@ -903,7 +910,9 @@ var Shares = {
       var rec = env.records[f.id];
       if (rec) {
         Object.assign(base, { kind: 'legacy', recordId: rec.id, facilityId: rec.facilityId });
-        if (t && !rec.deleted && t.v.can(rec)) out.push(Object.assign(base, { action: 'keep', why: 'その記録を今も見られる人', expiresAt: Shares.stamp(Date.now() + Shares.daysFor('open') * 86400000) }));
+        // 前の版の編集用のドキュメント（Google ドキュメント）は、ドキュメントの共有の日数（docShareDays）で
+        var keepDays = f.mimeType === Shares.DOC_MIME ? Shares.daysFor('doc') : Shares.daysFor('open');
+        if (t && !rec.deleted && t.v.can(rec)) out.push(Object.assign(base, { action: 'keep', why: 'その記録を今も見られる人', expiresAt: Shares.stamp(Date.now() + keepDays * 86400000) }));
         else out.push(Object.assign(base, { action: 'revoke', why: !t ? '利用中でない人' : (rec.deleted ? '削除した記録' : 'その記録を見られない人') }));
         return;
       }

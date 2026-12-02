@@ -680,8 +680,12 @@ module.exports = function (t) {
       assert(!JSON.parse(g.state.props.SELFTEST_LAST).ok);
     } finally { g.state.lockBusy = 0; }
     // 権限の確認（authorize_）：使うサービスにさわって、すべて使える
+    // アプリの持ち主（OWNER_EMAIL）がまだなければ、権限の確認を実行した人が持ち主になる（持ち主が空のすき間を閉じる。統合のときの見直し）
+    delete g.state.props.OWNER_EMAIL;
     const a = g.call('authorize_');
     assert(a.ok, a.text);
+    assert(g.state.props.OWNER_EMAIL, '権限の確認のあとも、アプリの持ち主が空');
+    assert(a.items.some(x => /アプリの持ち主/.test(x)), a.text);
     assert(a.items.some(x => /トリガー/.test(x)) && a.items.some(x => /メール/.test(x)) && a.items.some(x => /ドライブ/.test(x)));
     // エディタ・メニューの名前（selfTest・authorize・migrateStep）は、Webアプリの画面から職員が呼ぶと断る
     const entries = ['setup', 'setupSampleData', 'menuSetApiKey', 'selfTest', 'authorize', 'migrateStep', 'menuMigrateV6', 'menuUnmigrateV6'];

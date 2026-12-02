@@ -104,6 +104,9 @@ function authorize_() {
   t('ロック', function () { var l = LockService.getScriptLock(); if (l.tryLock(10000)) l.releaseLock(); });
   t('キャッシュ', function () { CacheService.getScriptCache().get('authorize'); });
   t('計算（指紋・封印）', function () { U.sha256Hex('authorize'); });
+  // アプリの持ち主（OWNER_EMAIL）と封印の鍵：まだなければ、ここで実行した人（デプロイするアカウント）を持ち主にする。
+  // 持ち主が空のあいだの「だれでも通れる」すき間を、v6 への更新の前に閉じる（統合のときの見直し。WS-B の guardOwner_）
+  t('アプリの持ち主と確認の封印の鍵', function () { Setup.ensureKeys(); if (!U.str(Props.get('OWNER_EMAIL')).trim()) throw new Error('持ち主のメールアドレスを読めませんでした'); });
   var ok = lines.every(function (x) { return x.charAt(0) === '○'; });
   var text = (ok ? '権限の確認：すべて使えます。次に selfTest（動作の点検）を実行してください。' : '権限の確認：使えないものがあります。') + '\n' + lines.join('\n');
   var me = '';

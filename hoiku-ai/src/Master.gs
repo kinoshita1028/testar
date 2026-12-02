@@ -355,6 +355,44 @@ var Master = (function () {
   }
 
   /**
+   * 変更の記録から職員の項目を元に戻すとき（Restore.apply）に、一緒に書く項目（職員の情報の保存と同じ決まり）→ patch に足すもの
+   *  担当クラス・所属する園：前に担当したクラス（pastClasses）。所属する園が変わったら、前の園と異動した日
+   *  状態を「利用中」に戻した：過ぎた契約の終わりの日は消す（毎晩また止まらないように）
+   */
+  function restorePatch(row, patch) {
+    var out = {};
+    var newFac = patch.facilityId !== undefined ? U.str(patch.facilityId) : U.str(row.facilityId);
+    var newCls = patch.classIds !== undefined ? U.list(patch.classIds) : U.list(row.classIds);
+    if (patch.classIds !== undefined || patch.facilityId !== undefined) {
+      var hist = classHistory(row.pastClasses, U.str(row.facilityId), U.list(row.classIds), newFac, newCls, U.today(), Auth.statusKey(row.status) !== 'pending');
+      if (hist !== null) out.pastClasses = hist;
+      var oldFac = U.str(row.facilityId);
+      if (oldFac && oldFac !== newFac) {
+        var pastFacs = U.list(row.pastFacilityIds);
+        if (pastFacs.indexOf(oldFac) < 0) pastFacs.push(oldFac);
+        out.pastFacilityIds = pastFacs.join(',');
+        out.movedAt = U.today();
+      }
+    }
+    if (patch.status !== undefined && Auth.statusKey(patch.status) === 'active' && Auth.statusKey(row.status) !== 'active') {
+      var la = U.str(row.leftAt).slice(0, 10);
+      if (la && la <= U.today()) out.leftAt = '';
+    }
+    return out;
+  }
+
+  /** 元に戻したあと（ロックの外で）：状態を変えたら操作記録、見られる範囲が変わったらドライブの共有を見直す */
+  function afterRestore(ctx, row, patch) {
+    var email = U.str(row.email).toLowerCase();
+    var st0 = Auth.statusKey(row.status), st1 = patch.status !== undefined ? Auth.statusKey(patch.status) : st0;
+    if (st1 !== st0) Logs.op(ctx, '職員の手続き：' + (st1 === 'active' ? '利用の再開' : '利用の停止') + '（変更の記録から元に戻す）', email, U.str(row.name), U.str(row.facilityId));
+    var keys = ['role', 'classIds', 'facilityId', 'scope', 'auditor', 'status'];
+    if (keys.some(function (k) { return patch[k] !== undefined && U.str(patch[k]) !== U.str(row[k]); })) {
+      try { Shares.revalidate(email, '職員の情報を元に戻した', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
+    }
+  }
+
+  /**
    * 担当クラスの移り変わり（users.pastClasses。spec 1.2-7）→ 新しい pastClasses（変わらなければ null）
    *  - 外したクラス：{ classId, facilityId, from, until }。from は担当を始めた日（印のない、前からの担当でわからないときは書かない＝さかのぼって見られる）。
    *    Access は from〜until の日付の記録だけを見せる（「担任だった期間の分だけ見られます」）
@@ -728,7 +766,8 @@ var Master = (function () {
         patch.away = JSON.parse(JSON.stringify(U.parseJson(u.away, []))).map(function (a) { if (a && !a.ended) a.ended = true; return a; });
         preview.push('不在のあいだの確認の任せ（前の園の人へ）は、終わりにします。');
       }
-      preview.push(facName(u.facilityId) + 'の記録は見られなくなります（担任だった期間の記録は、前のクラスとして残ります）。');
+      // 異動したあとは、前の園の記録は見られない（Access：読める園は異動先だけ）。記録そのものはアプリに残る
+      preview.push(facName(u.facilityId) + 'の記録は見られなくなります（記録はアプリに残ります）。');
     } else if (kind === 'stop') {
       if (st === 'stopped') throw new AppError('この職員の利用は、もう止まっています。', 'INVALID_STATE');
       patch.status = USER_STATUS.stopped;
@@ -759,6 +798,13 @@ var Master = (function () {
       preview.push('この人には、アプリのフォルダかデータのスプレッドシートの共有が ' + folderShares.length + '件あります。これはアプリでは外しません。' +
         (ctx.role === 'admin' ? 'いらなければ、ドライブで外してください（「ドライブの共有」の画面の「報告だけ」）。' : 'いらなければ、管理者にドライブで外してもらってください。'));
     }
+    // 「今までの共有を調べる」をまだ確かめていない：台帳のない前の版の共有（ファイルの共有）は、この手続きでは外れない（先に知らせる。
+    // 「0件」だけを見て、もう見られないと思わないように。統合のときの見直し）
+    var scan = kind === 'resume' ? null : Shares.scanState();
+    if (kind !== 'resume' && !(scan && scan.confirmedAt)) {
+      preview.push('「今までの共有を調べる」がまだなので、前の版のときに共有したファイルは、この手続きでは外れません。' +
+        (ctx.role === 'admin' ? '設定の「ドライブの共有」で、今までの共有を調べて外してください。' : '管理者に、設定の「ドライブの共有」で今までの共有を調べてもらってください。'));
+    }
     if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: bad.length, folderShares: folderShares.length, revoked: 0, remaining: 0 };
 
     // 職員の行（ロックの中で短く）。変更の記録には、変えた項目だけを残す
@@ -785,7 +831,7 @@ var Master = (function () {
   }
 
   return {
-    load: load, saveFacility: saveFacility, saveClass: saveClass, saveChild: saveChild, saveUser: saveUser,
+    load: load, saveFacility: saveFacility, saveClass: saveClass, saveChild: saveChild, saveUser: saveUser, restorePatch: restorePatch, afterRestore: afterRestore,
     remove: remove, requestAccess: requestAccess, aiImport: aiImport, bulkSave: bulkSave, savePrefs: savePrefs,
     transition: transition, KIND_DEFS: KIND_DEFS, SCOPE_NONE: SCOPE_NONE, assignableRoles: assignableRoles
   };

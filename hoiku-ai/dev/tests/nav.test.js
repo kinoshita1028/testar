@@ -44,6 +44,24 @@ module.exports = function (t) {
     assert.deepStrictEqual(g.api('records.find', {}), {});
   });
 
+  test('同じ書類を探す（WS-D × WS-E）：日曜はじまりの週案の園では、週のどの日で探しても、保存（sameDay）と同じ週の週案が見つかる', () => {
+    fresh();
+    g.as(USERS.leader);
+    const days = ['日', '月', '火', '水', '木', '金', '土'];
+    const sun = g.api('templates.save', { template: { docType: 'weekly', facilityId: f1, name: '日曜はじまりの週案', isDefault: true,
+      fields: C().DOC_TYPES.weekly.fields.map(f => (f.key === 'days' ? Object.assign({}, f, { rows: days }) : f)) } });
+    g.as(USERS.staff);
+    const w = g.api('records.save', { docType: 'weekly', facilityId: f1, classId: usagi, templateId: sun.id, content: { weekStart: '2026-12-06', aim: '日曜はじまり' } });
+    assert.strictEqual(C().Db.get('records', w.id).slotKey, 'weekly|' + usagi + '|2026-12-06');
+    // 書式を渡さないとき（新しい週案の画面）は、その園のいつもの書式（日曜はじまり）の週で探す
+    ['2026-12-06', '2026-12-08', '2026-12-12'].forEach(d => {
+      const m = g.api('records.find', { docType: 'weekly', classId: usagi, facilityId: f1, date: d }).match;
+      assert(m && m.id === w.id, d + ' で日曜はじまりの週案が見つからない: ' + JSON.stringify(m));
+    });
+    // 前の週の土曜（12/5）は別の週
+    assert.deepStrictEqual(g.api('records.find', { docType: 'weekly', classId: usagi, facilityId: f1, date: '2026-12-05' }), {});
+  });
+
   test('同じ書類を探す：見られない記録・削除した記録・別保存は「ない」のと同じ。元の記録を返す', () => {
     fresh();
     g.as(USERS.staff);

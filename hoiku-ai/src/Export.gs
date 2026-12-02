@@ -414,10 +414,21 @@ var Exporter = (function () {
     var file = folder.createFile(blob);
     var meta = { kind: 'archive', recordId: rec.id, facilityId: rec.facilityId, reason: auto ? 'PDFを自動で保管' : 'PDFで保管' };
     Shares.grant(file.getId(), ctx.email, 'reader', meta);
-    if (auto && rec.createdBy && rec.createdBy !== ctx.email) Shares.grant(file.getId(), rec.createdBy, 'reader', meta);
+    // 作った人にも共有するのは、作った人が今もこの記録を見られるときだけ（異動・利用の停止のあとに確認された書類を、
+    // ドライブの「共有アイテム」に出さないように。統合のときの見直し）
+    if (auto && rec.createdBy && U.str(rec.createdBy).toLowerCase() !== ctx.email && creatorCanView(rec)) Shares.grant(file.getId(), rec.createdBy, 'reader', meta);
     Records.mutate(rec.id, ctx, function (r, tx) { tx.saveRecord({ pdfUrl: file.getUrl() }); });   // 記録に書くのは mutate だけ（WS-A）
     Logs.op(ctx, auto ? 'PDFを自動で保管' : 'PDFで保管', rec.id, rec.title + '（' + file.getName() + '）', rec.facilityId);
     return { url: file.getUrl(), name: file.getName(), place: placeOf(rec) };
+  }
+
+  /** 作った人が、今この記録を見られるか（利用中で、Access の決まりで見られる） */
+  function creatorCanView(rec) {
+    try {
+      var u = Db.get('users', U.str(rec.createdBy).toLowerCase()) || Db.get('users', rec.createdBy);
+      if (!u || u.deleted || Auth.statusKey(u.status) !== 'active' || Auth.leftOver(u)) return false;
+      return Access.canView(Auth.build(u), rec);
+    } catch (e) { return false; }
   }
 
   /** 画面からの「ドライブに保管」。自動保管の扱い（silent など）は画面からは選べない */
@@ -439,7 +450,11 @@ var Exporter = (function () {
     var file = null;
     try { file = DriveApp.getFileById(id); if (file.isTrashed()) file = null; } catch (e) { file = null; }
     if (!file) throw new AppError('ファイルが見つかりませんでした。ドライブで削除されたかもしれません。「印刷・保存」からもう一度作ってください。', 'NOT_FOUND');
-    Shares.grant(id, ctx.email, 'reader', { kind: 'open', recordId: r.id, facilityId: r.facilityId, reason: kind === 'doc' ? '保存したドキュメントを開く' : '保管したPDFを開く' });
+    // 編集用のドキュメントは、そのコピーを作った人（台帳の doc の行）が今もこの記録を直せるなら、編集で共有し直す
+    // （30日の共有が切れたあとも、保護者への手紙などの続きを書けるように）。ほかの人・PDF は閲覧で（統合のときの見直し）
+    var maker = kind === 'doc' && Db.all('shares').some(function (x) { return x.fileId === id && U.str(x.email).toLowerCase() === ctx.email && x.kind === 'doc'; });
+    if (maker && Access.canEdit(ctx, r)) Shares.grant(id, ctx.email, 'writer', { kind: 'doc', recordId: r.id, facilityId: r.facilityId, reason: '保存したドキュメントを開く（編集）' });
+    else Shares.grant(id, ctx.email, 'reader', { kind: 'open', recordId: r.id, facilityId: r.facilityId, reason: kind === 'doc' ? '保存したドキュメントを開く' : '保管したPDFを開く' });
     Logs.op(ctx, kind === 'doc' ? '保存したドキュメントを開く' : '保管したPDFを開く', r.id, r.title + '（' + file.getName() + '）', r.facilityId);
     return { url: file.getUrl(), name: file.getName() };
   }

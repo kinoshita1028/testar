@@ -66,7 +66,7 @@ var RecordFind = (function () {
         date: r.date, title: r.title, status: r.status,
         // 「先生 二郎さんがもう作っています」：共有アカウントで書いたときは記入者の名前
         byName: U.str(r.writerName).trim() || r.createdByName || '',
-        mine: r.createdBy === ctx.email, updatedAt: r.updatedAt || ''
+        mine: Access.mine_(ctx, r), updatedAt: r.updatedAt || ''
       }
     };
   }

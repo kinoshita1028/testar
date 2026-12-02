@@ -16,6 +16,14 @@
  * ほかのファイルの関数は、呼ばれたときに参照します。
  */
 var Access = {
+
+  /**
+   * 自分で作った記録か（メールアドレスは大文字・小文字をくらべない。v5 の行には大文字のまじったアドレスがあるため。
+   * RecordLife・Approval と同じくらべ方）
+   */
+  mine_: function (ctx, rec) {
+    return !!ctx && !!rec && !!ctx.email && U.str(rec.createdBy).trim().toLowerCase() === U.str(ctx.email).trim().toLowerCase();
+  },
   /** 本部の書類にできる種類（園長会・法人研修＝会議・研修の記録、法人全体のお知らせ、その他の書類） */
   CORP_TYPES: ['minutes', 'notice', 'custom'],
 
@@ -110,7 +118,7 @@ var Access = {
         if (role === 'hq' || role === 'admin') return scope.indexOf('ALL') >= 0 ? '本部の書類' : '';
         if (role === 'leader' || role === 'director') return '本部の書類';
         if (rec.docType === 'notice') return '本部のお知らせ';
-        return rec.createdBy === ctx.email ? '自分で作った' : '';
+        return Access.mine_(ctx, rec) ? '自分で作った' : '';
       }
       if (role === 'leader' || role === 'director') return '自分の園';   // 1
       if (role !== 'staff') return '担当する園';                         // 2：本部・管理者は範囲の園（read＝範囲）
@@ -130,7 +138,7 @@ var Access = {
         if (pc) return '前のクラス（' + U.md(pc.until) + 'まで）';
         if (date && lastFiscalYear(date) && promotes(cid)) return '進級（前の年度）';  // 8
       }
-      if (rec.createdBy === ctx.email) return '自分で作った';           // 5
+      if (Access.mine_(ctx, rec)) return '自分で作った';           // 5
       if (rec.conflictOf && !depth) {                // 9
         var o = original(rec);
         return !!o && o.facilityId === rec.facilityId && why(o, 1) ? '別保存（元の記録が見られる）' : '';
@@ -182,7 +190,7 @@ var Access = {
       return new AppError('本部の書類を直せるのは、本部・管理者です。', 'FORBIDDEN');
     }
     if (role === 'hq' && !Access.hqEdit()) return new AppError(Access.HQ_READONLY, 'FORBIDDEN');
-    if (rec.createdBy === ctx.email) return null;
+    if (Access.mine_(ctx, rec)) return null;
     if (role !== 'staff') return null;   // 主任・園長・本部（hqEdit）・管理者は、範囲の記録を直せる
     var cid = U.str(rec.classId);
     var ids = ctx.classIds || [];
@@ -207,7 +215,7 @@ var Access = {
   /** 削除・削除したものの復元ができるか（作った人、または直せる主任・園長・本部・管理者） */
   canDelete: function (ctx, rec) {
     if (!rec || !Access.canView(ctx, rec)) return false;
-    if (rec.createdBy === ctx.email) return true;
+    if (Access.mine_(ctx, rec)) return true;
     return !!(ctx.can && ctx.can.editOthers) && !Access.editRefusal(ctx, rec);
   },
 

@@ -1145,4 +1145,36 @@ module.exports = function (t) {
     assert(g.api('records.list', { limit: 999 }).items.some(x => x.id === R.R1));
     t.fresh();
   });
+
+  /* ===================== 統合のときの見直し（WS-B の残り） ===================== */
+
+  test('確認できる園は、記録を見られる園だけ：記録を扱う範囲のない管理者を「確認できる園」に指名しても、確認の段の候補にも確認する人の点検にも入らない', () => {
+    t.fresh();
+    const X = C();
+    // IT 担当の管理者（記録を扱う範囲なし）を f1 の確認できる人に指名
+    X.Db.update('users', USERS.itAdmin, { approveScope: f1 });
+    X.Db.reset(); X.Auth.reset();
+    const ctx = ctxOf('itAdmin');
+    assert.deepStrictEqual(plain(ctx.recordScope), []);
+    assert.deepStrictEqual(plain(ctx.approveFacilities), [], '見られない園が確認できる園に入った');
+    // 記録を扱う範囲に f1 があれば、確認できる園にも入る
+    X.Db.update('users', USERS.itAdmin, { scope: f1 });
+    X.Db.reset(); X.Auth.reset();
+    assert.deepStrictEqual(plain(ctxOf('itAdmin').approveFacilities), [f1]);
+    t.fresh();
+  });
+
+  test('自分で作った記録かは、メールアドレスの大文字・小文字をくらべない（v5 の行）：下書きを消せる・一覧の「自分の」に出る', () => {
+    t.fresh();
+    const X = C();
+    as('staff');
+    const d = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-06-11' }) });
+    X.Db.update('records', d.id, { createdBy: USERS.staff.toUpperCase() });
+    X.Db.reset();
+    as('staff');
+    assert(g.api('records.list', { mine: 1, limit: 999 }).items.some(x => x.id === d.id), '大文字の作成者の記録が「自分の」に出ない');
+    assert.strictEqual(g.api('records.get', { id: d.id }).canDelete, true, '大文字の作成者の下書きを消せない');
+    assert.strictEqual(g.api('records.delete', { id: d.id }), true);
+    t.fresh();
+  });
 };

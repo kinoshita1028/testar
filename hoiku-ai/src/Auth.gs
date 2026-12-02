@@ -133,7 +133,9 @@ var Auth = (function () {
     var approveFacilities = [];
     if (shared) approveFacilities = [];
     else if (role === 'leader' || role === 'director') approveFacilities = facilities.slice(0, 1);
-    else if (role === 'hq' || role === 'admin') approveFacilities = parseApproveScope(u.approveScope, allIds);
+    // 本部・管理者は、確認できる園（approveScope）のうち、記録を見られる園（記録を扱う範囲）だけ。見られない園を確認できる人に
+    // 数えると、確認の段の候補・確認する人の点検（Approval.coverage）に入るのに、開けずに確認できないため（統合のときの見直し）
+    else if (role === 'hq' || role === 'admin') approveFacilities = parseApproveScope(u.approveScope, allIds).filter(function (id) { return readFacilities.indexOf(id) >= 0; });
     return {
       email: U.str(u.email).toLowerCase(),
       name: u.name || u.email,

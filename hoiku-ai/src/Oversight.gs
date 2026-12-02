@@ -131,6 +131,10 @@ var Restore = (function () {
         : '担当していない園へは元に戻せません。その項目を外して、もう一度お試しください。', 'FORBIDDEN');
     }
     if (!Object.keys(patch).length) throw new AppError('元に戻せる項目がありません。');
+    // 職員の項目：職員の情報の保存（Master.saveUser）と同じ片づけを足す（担当クラス・所属する園を戻したら「前に担当したクラス」を残す、
+    // 状態を戻したら手続きと同じ片づけと操作記録、見られる範囲が変わったらドライブの共有を見直す。統合のときの見直し。
+    // 前はシートの行だけを書きかえていたので、止めても共有が外れなかった）
+    if (entry.entity === 'users') Object.assign(patch, Master.restorePatch(row, patch));
     patch.updatedAt = U.now();
     patch.updatedBy = ctx.email;
     if (entry.entity === 'templates') patch.version = (Number(row.version) || 1) + 1;
@@ -144,6 +148,7 @@ var Restore = (function () {
       });
     }
     History.add(ctx, entry.entity, entry.entityId, row.facilityId || row.id, '復元', flatBefore, flatAfter, Object.keys(flatBefore));
+    if (entry.entity === 'users') Master.afterRestore(ctx, row, patch);
     Logs.op(ctx, (History.LABELS[entry.entity] || entry.entity) + 'の項目を元に戻す', entry.entityId, Object.keys(flatBefore).join(','), row.facilityId || row.id);
     return { ok: true };
   }

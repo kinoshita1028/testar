@@ -42,6 +42,13 @@ function capacityOf(tpl, key) {
   const pt = 9 * 0.3528;
   return Math.max(10, Math.floor(Math.floor(b.w / pt) * Math.floor(b.h / (pt * 1.4)) * 0.85));
 }
+/** 担当クラスの書類か（日誌・週案・月案。独自の書式は、書式の「見られる範囲」が担当クラスの書類のとき。WS-B の Access.typeView と同じ） */
+function classViewOf(docType, tpl) {
+  const dt = (S.boot.docTypes || {})[docType] || {};
+  if (docType === 'custom' && tpl && (tpl.view === 'class' || tpl.view === 'facility')) return tpl.view === 'class';
+  return !!dt.perClass;
+}
+
 function defaultContent(docType, classId) {
   const t = todayIso();
   const c = {};
@@ -67,8 +74,9 @@ route('/make/:type', '', async (el, p) => {
   const qFid = q.facilityId === 'ALL' || (S.boot.facilities || []).some(f => f.id === q.facilityId) ? q.facilityId : '';
   const tid = pend.templateId || q.templateId || '';
   const fid = pend.facilityId || qFid || user().facilityId || ((S.boot.facilities || [])[0] || {}).id || '';
-  const classId = pend.classId || q.classId || (S.boot.docTypes[docType].perClass || docType === 'incident' ? ((user().classIds || []).find(id => classesOf(fid).some(c => c.id === id)) || '') : '');
   const tpl = resolveTemplate(docType, fid, tid);
+  // 担当クラスの書類（日誌・週案など。独自の書式で「担当クラスの書類」にしたものも）とヒヤリハットは、自分のクラスを先に選んでおく
+  const classId = pend.classId || q.classId || (classViewOf(docType, tpl) || docType === 'incident' ? ((user().classIds || []).find(id => classesOf(fid).some(c => c.id === id)) || '') : '');
   Object.assign(E, {
     rec: null, docType, facilityId: fid, classId, template: tpl, templateId: tpl ? tpl.id : '',
     content: Object.assign(defaultContent(docType, classId), pend.content || {}),
@@ -162,10 +170,11 @@ const Editor = {
     const dt = S.boot.docTypes[E.docType];
     const facs = S.boot.facilities || [];
     const tpls = templatesFor(E.docType, E.facilityId);
-    const showClass = dt.perClass || ['incident', 'notice', 'event', 'newsletter'].includes(E.docType);
+    const perClass = classViewOf(E.docType, E.template);
+    const showClass = perClass || ['incident', 'notice', 'event', 'newsletter'].includes(E.docType);
     return `<div class="row">
           ${(facs.length > 1 || E.facilityId === 'ALL') && isNew ? `<div class="field"><label for="mk-fac">園</label><select class="input" id="mk-fac">${facilityOptions(E.facilityId, { all: E.facilityId === 'ALL' })}</select></div>` : ''}
-          ${showClass ? `<div class="field"><label for="mk-class">クラス</label><select class="input" id="mk-class">${classOptions(E.facilityId, E.classId, dt.perClass ? 'クラスを選ぶ' : '（クラスを指定しない）')}</select></div>` : ''}
+          ${showClass ? `<div class="field"><label for="mk-class">クラス</label><select class="input" id="mk-class">${classOptions(E.facilityId, E.classId, perClass ? 'クラスを選ぶ' : '（クラスを指定しない）')}</select></div>` : ''}
           ${tpls.length > 1 ? `<div class="field"><label for="mk-tpl">書式</label><select class="input" id="mk-tpl">${tpls.map(t => `<option value="${esc(t.id)}" ${t.id === E.templateId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>` : ''}
         </div>`;
   },
@@ -179,7 +188,12 @@ const Editor = {
     const cls = $('#mk-class');
     if (cls) cls.onchange = () => { E.classId = cls.value; S.dirty = true; Editor.inputPart('loadRefs'); };
     const tp = $('#mk-tpl');
-    if (tp) tp.onchange = () => { E.content = Editor.read(); E.template = resolveTemplate(E.docType, E.facilityId, tp.value); E.templateId = E.template.id; S.dirty = true; Editor.renderFields(); };
+    if (tp) tp.onchange = () => {
+      const before = classViewOf(E.docType, E.template);
+      E.content = Editor.read(); E.template = resolveTemplate(E.docType, E.facilityId, tp.value); E.templateId = E.template.id; S.dirty = true;
+      // 独自の書式の「担当クラスの書類」と「園全体の書類」を行き来したら、クラスの欄も出し直す
+      if (before !== classViewOf(E.docType, E.template)) Editor.render($('#view')); else Editor.renderFields();
+    };
   },
 
   hasValue(v) {

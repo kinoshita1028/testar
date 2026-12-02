@@ -55,7 +55,7 @@ var RecordRead = (function () {
     if (p.facilityId) rows = rows.filter(function (r) { return r.facilityId === p.facilityId; });
     if (p.classId) rows = rows.filter(function (r) { return r.classId === p.classId; });
     if (p.status) rows = rows.filter(function (r) { return r.status === p.status; });
-    if (p.mine) rows = rows.filter(function (r) { return r.createdBy === ctx.email; });
+    if (p.mine) rows = rows.filter(function (r) { return Access.mine_(ctx, r); });
     if (p.from) rows = rows.filter(function (r) { return r.date >= p.from; });
     if (p.to) rows = rows.filter(function (r) { return r.date <= p.to; });
     if (p.q) {
