@@ -20,10 +20,12 @@ var Restore = (function () {
       var r = Db.get('records', p.id);
       tpl = Templates.resolve(r.docType, r.facilityId, r.templateId, ctx);
     }
+    // 記録の変更の記録（確認・差し戻し・開き直しも入る）は、名前だけ返す（画面に確認した人のメールアドレスを出さない：spec 1.1）
+    var rec = p.entity === 'records';
     return History.listFor(p.entity, p.id).map(function (h) {
       var keys = U.list(h.fields);
       return {
-        id: h.id, part: h.part, at: h.at, name: h.name, email: h.email, action: h.action,
+        id: h.id, part: h.part, at: h.at, name: rec ? U.str(h.name) || '（名前なし）' : h.name, email: rec ? '' : h.email, action: h.action,
         items: keys.map(function (k) {
           return {
             key: k, label: p.entity === 'records' ? Records.labelOf(k, tpl) : k,

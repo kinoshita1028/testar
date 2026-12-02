@@ -48,13 +48,28 @@ var RecordLife = (function () {
           return b;
         }
       };
+      var sealed0 = U.str(rec.sealState) === 'changed' && !rec.deleted;
       mutating++;
       try {
-        return fn(rec, tx);
+        var out = fn(rec, tx);
+        // 「アプリの外で内容が変わった」書類の数が変わった：管理者のお知らせの印（Setup.banner('integrity')）も合わせる
+        if (sealed0 !== (U.str(rec.sealState) === 'changed' && !rec.deleted)) integrityBanner();
+        return out;
       } finally {
         mutating--;
       }
     }, ['records', 'bodies']);
+  }
+
+  /**
+   * 管理者のお知らせの印 integrity：{ at, count }（count は今の数。0 になったら消す）。
+   * ホームのお知らせ（home.counts の integrity）と同じ数え方。WS-B の設定のお知らせ（Code.gs integrityFlag）はこの印を読む
+   */
+  function integrityBanner() {
+    try {
+      var n = Db.all('records').filter(function (r) { return !r.deleted && U.str(r.sealState) === 'changed'; }).length;
+      Setup.banner('integrity', n ? { at: U.now(), count: n } : null);
+    } catch (e) { console.error('お知らせの印を書けませんでした: ' + e); }
   }
 
   /** いま mutate の中か（記録の内容を mutate の外で書いていないかを確かめるため） */
@@ -425,11 +440,13 @@ var RecordLife = (function () {
     // 計画が確認済みで、振り返りも書いてある：そのまま「振り返りを提出」できる（submit が振り返りの段階にする）
     out.canSubmitReview = two && r.status === 'approved' && stage === 'plan' && out.canEdit && !!Approval.planSealOf(body);
     var plan = Approval.progress(r, Approval.plan(r));
-    var pick = waiting && !r.deleted && !mine && !ctx.shared ? Approval.pick(plan, ctx.email) : {};
+    // 共有アカウントで書いた書類の記入者（名前）も「自分の書類」（Approval.writtenBy）
+    var own = mine || Approval.writtenBy(r, ctx);
+    var pick = waiting && !r.deleted && !own && !ctx.shared ? Approval.pick(plan, ctx.email) : {};
     var strict = U.str(Settings.get('approverEdit')).trim() === 'strict';
     var edited = jsonList(body && body.cycleEditors).indexOf(ctx.email) >= 0;
     out.canApprove = !!pick.slot && !(strict && edited);
-    out.approveBlock = !waiting || r.deleted || out.canApprove ? '' : ctx.shared ? 'shared' : mine ? 'own' : pick.already ? 'done' : pick.slot ? 'edited' : 'not-eligible';
+    out.approveBlock = !waiting || r.deleted || out.canApprove ? '' : ctx.shared ? 'shared' : own ? 'own' : pick.already ? 'done' : pick.slot ? 'edited' : 'not-eligible';
     out.approveEdited = !!pick.slot && edited;
     // 直した人は確認できない設定（approverEdit=strict）か。確認する人の画面で「保存して確認」の前に知らせる
     out.editStrict = strict;
@@ -524,9 +541,13 @@ var RecordLife = (function () {
       RecordSave.warm();
       res = mutate(p.id, ctx, function (rec, tx) {
         // ヒヤリハット：保存の前のけがの程度（「受診が必要なけが」に変わったときに第一報を送るため）
-        var oldLevel = rec.docType === 'incident' && !rec.deleted ? U.str(tx.content().level) : '';
+        var inc = rec.docType === 'incident';
+        var prev = inc ? { level: U.str(tx.content().level), escalatedAt: U.str(rec.escalatedAt) } : null;
         var r = writeContent(p, ctx, rec, tx);
-        if (!r.conflict) r.report = firstReportDue(rec, tx, oldLevel);
+        if (!inc) return r;
+        // 内容を受けとった記録で第一報を決める：ふつうは元の記録。別保存（開いたあとにほかの人が保存・削除していた）なら別保存の記録
+        if (!r.conflict) r.report = firstReportDue(rec, tx, prev.level);
+        else r.report = mutate(r.id, ctx, function (copy, txc) { return firstReportDue(copy, txc, '', prev); });
         return r;
       });
     } else {
@@ -584,11 +605,18 @@ var RecordLife = (function () {
    *  先に軽い程度で「園長・主任に知らせる（第一報）」を送っていても、あとで「受診が必要なけが」に変えたら【至急】を送る
    *  （escalatedAt だけで決めない。同じ程度の第一報は、通知のシートの重なり防止のキーで1回だけ）。
    *  oldLevel：保存の前のけがの程度（新しい記録は ''）。前から「受診が必要なけが」だったときは送らない（もう送った）
+   *  from：この内容が来た（または分かれた）もう1つの記録の { level, escalatedAt }（別保存とその元の記録）。
+   *        そちらが「受診が必要なけが」で第一報を送ってあれば、同じけがの【至急】は2回送らず、第一報の日時だけ引きつぐ
+   *  内容を書くところ（保存・別保存・別保存の反映・変更の記録から戻す）は、内容を受けとった記録でこれを呼ぶ
    */
-  function firstReportDue(rec, tx, oldLevel) {
+  function firstReportDue(rec, tx, oldLevel, from) {
     if (rec.docType !== 'incident' || rec.deleted) return null;
     var c = tx.content();
     if (U.str(c.level) !== Approval.SERIOUS_LEVEL) return null;
+    if (from && U.str(from.level) === Approval.SERIOUS_LEVEL && U.str(from.escalatedAt)) {
+      if (!U.str(rec.escalatedAt)) tx.saveRecord({ escalatedAt: U.str(from.escalatedAt) });
+      return null;
+    }
     var first = !U.str(rec.escalatedAt);
     if (!first && U.str(oldLevel) === Approval.SERIOUS_LEVEL) return null;
     if (first) tx.saveRecord({ escalatedAt: U.now() });
@@ -705,12 +733,12 @@ var RecordLife = (function () {
    */
   function applyCopy(p, ctx) {
     RecordSave.warm();
-    var origId = mutate(p.id, ctx, function (copy, txc) {
+    var res = mutate(p.id, ctx, function (copy, txc) {
       if (copy.deleted || !copy.conflictOf) throw new AppError('別保存の記録が見つかりません。', 'NOT_FOUND');
       Access.assertView(ctx, copy);
       var content = clone(txc.content());
       var oid = copy.conflictOf;
-      mutate(oid, ctx, function (orig, tx) {
+      var report = mutate(oid, ctx, function (orig, tx) {
         if (orig.deleted) throw new AppError('元の記録が見つかりません（削除されたかもしれません）。', 'NOT_FOUND');
         Auth.assert(Access.canEdit(ctx, orig), '元の記録を書き換える権限がありません。');
         var cur = Number(orig.version) || 1;
@@ -727,20 +755,27 @@ var RecordLife = (function () {
         var before = RecordSave.flatten(orig, tx.content());
         var after = RecordSave.flatten(Object.assign({}, orig, meta), content);
         var changed = History.diff(before, after);
+        var oldLevel = U.str(tx.content().level);
         writeBody(orig, tx, ctx, {
           action: '別保存から反映', before: before, after: after, changed: changed, meta: meta, content: content, tpl: tpl,
           editors: [copy.createdBy, copy.contentBy]
         });
         Logs.op(ctx, '別保存の内容を元の記録に反映', orig.id, orig.title + '（' + changed.length + '項目・別保存 ' + copy.id + '）', orig.facilityId);
+        // ヒヤリハット：反映で「受診が必要なけが」になった（別保存で第一報を送ってあれば、日時だけ引きつぐ）
+        return firstReportDue(orig, tx, oldLevel, { level: U.str(content.level), escalatedAt: U.str(copy.escalatedAt) });
       });
       // 反映した別保存は「削除したもの」へ（あとから戻せる）
       if (lower(copy.createdBy) === ctx.email || ctx.can.editOthers) {
         History.add(ctx, 'records', copy.id, copy.facilityId, '削除（反映済み）', { deleted: false }, { deleted: true }, ['deleted']);
         txc.saveRecord({ deleted: true, updatedAt: U.now(), updatedBy: ctx.email });
       }
-      return oid;
+      return { id: oid, report: report };
     });
-    return RecordRead.get({ id: origId }, ctx);
+    // 第一報はロックを外してから
+    var sent = res.report ? Notify.firstReport(res.report.rec, ctx, res.report.level, res.report.occurredAt) : null;
+    var out = RecordRead.get({ id: res.id }, ctx);
+    if (sent !== null) out.firstReport = reportOut(sent);
+    return out;
   }
 
   /* ---------- 状態を変える（records.status） ---------- */
@@ -882,9 +917,10 @@ var RecordLife = (function () {
         if (rec.status === 'approved' && Number(p.version) === (Number(rec.version) || 1) && Approval.current(rec).some(mine)) return { already: true };
         throw invalid(rec);
       }
-      // だれが：自分の書類・共有アカウント・確認の段の候補でない人は、版より先に断る
+      // だれが：自分の書類・共有アカウント・記入者・確認の段の候補でない人は、版より先に断る
       if (lower(rec.createdBy) === ctx.email) throw new AppError(ERROR_TEXT.SELF_APPROVE, 'SELF_APPROVE', { candidates: Approval.candidates(rec) });
       if (ctx.shared) throw new AppError(APPROVAL_TEXT.SHARED, 'FORBIDDEN');
+      if (Approval.writtenBy(rec, ctx)) throw new AppError(APPROVAL_TEXT.SELF_WRITER, 'SELF_APPROVE', { candidates: Approval.candidates(rec), writer: true });
       var plan = Approval.progress(rec, Approval.plan(rec));
       if (!Approval.inPlan(plan, ctx.email)) throw new AppError(APPROVAL_TEXT.NOT_APPROVER + (Approval.candidates(rec, plan).join('・') || 'まだ登録されていません'), 'FORBIDDEN');
       // どの版を：開いた版だけ
@@ -1079,14 +1115,16 @@ var RecordLife = (function () {
    *  確認済み（一度でも確認された）：園長・本部・管理者だけ、理由が要る
    *  確認待ち・再確認待ち：作った人は先に「提出を取り消す」。主任・園長（本部・管理者）は理由を書いて片づけられる
    *  下書き・差し戻し：作った人か、主任・園長など（別保存を作った人でない人が消すときは理由が要る）
+   * どれも、この記録を書きかえられる人（作った人か Access.canEdit）だけ。見るだけの本部（WS-B の hqEdit なし）は消せないし、戻せない
    */
   function deleteRuleOf(ctx, r) {
     var mine = lower(r.createdBy) === ctx.email;
-    if (r.status === 'approved' || Number(r.approvedVersion) > 0) return { can: ['director', 'hq', 'admin'].indexOf(ctx.role) >= 0, reason: true, kind: 'approved' };
+    var edit = mine || Access.canEdit(ctx, r);
+    if (r.status === 'approved' || Number(r.approvedVersion) > 0) return { can: edit && ['director', 'hq', 'admin'].indexOf(ctx.role) >= 0, reason: true, kind: 'approved', edit: edit };
     // 提出中の重なりを片づけられるのは、その園の主任・園長だけ（spec 1.1 の表。本部・管理者・ほかの園の人は消せない）
     var facStaff = (ctx.role === 'leader' || ctx.role === 'director') && U.str(ctx.facilityId) === U.str(r.facilityId) && !ctx.shared;
-    if (STATUS_WAITING.indexOf(r.status) >= 0) return { can: !mine && facStaff, reason: true, kind: mine ? 'own-waiting' : 'waiting' };
-    return { can: mine || !!ctx.can.editOthers, reason: !mine && !!r.conflictOf, kind: 'draft' };
+    if (STATUS_WAITING.indexOf(r.status) >= 0) return { can: !mine && facStaff && edit, reason: true, kind: mine ? 'own-waiting' : 'waiting', edit: edit };
+    return { can: edit && (mine || !!ctx.can.editOthers), reason: !mine && !!r.conflictOf, kind: 'draft', edit: edit };
   }
 
   function remove(p, ctx) {
@@ -1095,7 +1133,7 @@ var RecordLife = (function () {
       live(ctx, r);
       var rule = deleteRuleOf(ctx, r);
       if (rule.kind === 'own-waiting') throw new AppError(APPROVAL_TEXT.DELETE_SUBMITTED, 'INVALID_STATE', { status: r.status });
-      Auth.assert(rule.can, rule.kind === 'approved' ? APPROVAL_TEXT.DELETE_APPROVED : rule.kind === 'waiting' ? APPROVAL_TEXT.DELETE_WAITING : '削除できるのは作成した人か、主任・園長です。');
+      Auth.assert(rule.can, !rule.edit ? APPROVAL_TEXT.DELETE_NO_EDIT : rule.kind === 'approved' ? APPROVAL_TEXT.DELETE_APPROVED : rule.kind === 'waiting' ? APPROVAL_TEXT.DELETE_WAITING : '削除できるのは作成した人か、主任・園長です。');
       if (rule.reason) Approval.assertReason(reason);
       var now = U.now();
       History.add(ctx, 'records', r.id, r.facilityId, '削除', { deleted: false }, { deleted: true, deleteReason: reason }, reason ? ['deleted', 'deleteReason'] : ['deleted']);
@@ -1113,8 +1151,7 @@ var RecordLife = (function () {
    */
   function restoreRuleOf(ctx, r) {
     var rule = deleteRuleOf(ctx, r);
-    var can = rule.kind === 'approved' || rule.kind === 'waiting' || rule.kind === 'own-waiting' ? rule.can : (lower(r.createdBy) === ctx.email || !!ctx.can.editOthers);
-    return { can: can, kind: rule.kind };
+    return { can: rule.can, kind: rule.kind, edit: rule.edit };
   }
 
   /** 削除した記録を戻す（状態と版はそのまま。確認済みなら確認済みのまま） */
@@ -1122,7 +1159,7 @@ var RecordLife = (function () {
     mutate(p.id, ctx, function (r, tx) {
       Access.assertView(ctx, r);
       var rule = restoreRuleOf(ctx, r);
-      Auth.assert(rule.can, rule.kind === 'approved' ? APPROVAL_TEXT.RESTORE_APPROVED : rule.kind === 'draft' ? '元に戻せるのは作成した人か、主任・園長です。' : APPROVAL_TEXT.RESTORE_WAITING);
+      Auth.assert(rule.can, !rule.edit ? APPROVAL_TEXT.RESTORE_NO_EDIT : rule.kind === 'approved' ? APPROVAL_TEXT.RESTORE_APPROVED : rule.kind === 'draft' ? '元に戻せるのは作成した人か、主任・園長です。' : APPROVAL_TEXT.RESTORE_WAITING);
       if (!r.deleted) return;
       History.add(ctx, 'records', r.id, r.facilityId, '復元', { deleted: true }, { deleted: false }, ['deleted']);
       tx.saveRecord({ deleted: false, updatedAt: U.now(), updatedBy: ctx.email });
@@ -1134,7 +1171,7 @@ var RecordLife = (function () {
   /** 選んだ項目だけ元に戻す（確認済みは REOPEN_REQUIRED。確認待ちは状態のまま版が上がる） */
   function restoreFields(entry, keys, ctx) {
     RecordSave.warm();
-    mutate(entry.entityId, ctx, function (r, tx) {
+    var report = mutate(entry.entityId, ctx, function (r, tx) {
       Access.assertView(ctx, r);
       Auth.assert(Access.canEdit(ctx, r), 'この記録を元に戻す権限がありません。');
       if (r.status === 'approved' && !(twoStage(r) && Approval.stageOf(r) === 'plan')) throw reopenRequired(r);
@@ -1166,11 +1203,17 @@ var RecordLife = (function () {
       Object.assign(patch, contentGate(r, tx.body(), oldContent, content, patch, tpl));
       var after = RecordSave.flatten(Object.assign({}, r, patch), content);
       var changed = History.diff(before, after);
-      if (!changed.length) return;
+      if (!changed.length) return null;
+      var oldLevel = U.str(oldContent.level);
       writeBody(r, tx, ctx, { action: '復元', before: before, after: after, changed: changed, meta: patch, content: content, tpl: tpl });
       Logs.op(ctx, '記録の項目を元に戻す', r.id, r.title + '：' + changed.map(function (k) { return RecordSave.labelOf(k, tpl); }).join('、'), r.facilityId);
+      // ヒヤリハット：けがの程度を「受診が必要なけが」に戻した
+      return firstReportDue(r, tx, oldLevel);
     });
-    return RecordRead.get({ id: entry.entityId }, ctx);
+    var sent = report ? Notify.firstReport(report.rec, ctx, report.level, report.occurredAt) : null;
+    var out = RecordRead.get({ id: entry.entityId }, ctx);
+    if (sent !== null) out.firstReport = reportOut(sent);
+    return out;
   }
 
   /* ---------- 確認待ちの一覧・件数 ---------- */

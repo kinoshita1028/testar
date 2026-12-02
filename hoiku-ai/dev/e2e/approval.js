@@ -338,6 +338,26 @@ module.exports = async function (t) {
     if (!mails.length || !mails.every(x => /第一報/.test(x.subject))) err('第一報のメールが送られていない: ' + JSON.stringify(mails.map(x => x.subject)));
     if (!(await S1.page.isVisible('#rv-alert'))) err('ヒヤリハットの下書きに「園長・主任に知らせる（第一報）」がない');
     await t.shot(S1.page, 'phone_incident_first_report', { widths: [390, 360] });
+    // 開いているあいだに主任が保存していた → 「受診が必要なけが」の保存は別保存。それでも第一報は送り、別保存のお知らせの上に知らせる
+    {
+      const today = await S1.page.evaluate(() => todayIso());
+      const inc = await api(S1.page, 'records.save', { docType: 'incident', facilityId: st.seed.f1, classId: st.seed.usagi, content: { occurredAt: today + 'T09:40', level: '軽いけが（園内で手当て）', situation: '園庭で転んだ' } });
+      await t.nav(S1.page, '/record/' + inc.id);
+      await S1.page.waitForSelector('[data-key="level"]');
+      const lv = await api(L.page, 'records.get', { id: inc.id });
+      await api(L.page, 'records.save', { id: inc.id, docType: 'incident', baseVersion: lv.version, content: Object.assign({}, lv.content, { response: '主任が先に書いた手当て' }) });
+      const m0 = (await t.server.state()).mails.length;
+      await S1.page.selectOption('[data-key="level"]', '受診が必要なけが');
+      await S1.page.click('#ac-save');
+      await idle(S1.page);
+      await S1.page.waitForTimeout(500);
+      if (!/ほかの人が先に保存していました/.test(await text(S1.page, '.modal'))) err('別保存のお知らせが出ない');
+      const tc = await toast(S1.page);
+      if (!/第一報を送りました/.test(tc)) err('別保存になったとき、第一報のお知らせが出ない: ' + tc);
+      const mc = (await t.server.state()).mails.slice(m0);
+      if (!mc.length || !mc.every(x => /^【至急】受診が必要なけがの第一報/.test(x.subject))) err('別保存になったとき【至急】の第一報が送られない: ' + JSON.stringify(mc.map(x => x.subject)));
+      await S1.page.keyboard.press('Escape');
+    }
     await S1.ctx.close();
     await L.ctx.close();
   }
@@ -366,7 +386,19 @@ module.exports = async function (t) {
     const after = await api(S1.page, 'records.get', { id: R.R6 });
     if (after.stage !== 'review' || !((after.stamps.rows || [])[0] || {}).done) err('「実際・変更」だけ書いたのに、計画の確認印が外れた: ' + after.stage);
     await S1.page.waitForTimeout(400);
+    // 週のはじめ：振り返りの空欄は「週の終わりに」のお知らせで伝え、赤い「確かめること」には出さない
+    if (/評価・反省[^』]*』がまだ書かれていません/.test(await text(S1.page, '#rv-checks'))) err('計画の確認のすぐあとに、振り返りの空欄が「確かめること」に出た');
+    // スマホ：「計画は確認済みです」の文は横いっぱい（ひよこで細くならない）
+    const ratio = await S1.page.evaluate(() => { const n = document.querySelector('.rv-plannote'); const d = n && n.querySelector(':scope > div'); return n && d ? d.getBoundingClientRect().width / n.getBoundingClientRect().width : 0; });
+    if (ratio < 0.74) err('「計画は確認済みです」の文が細い（' + Math.round(ratio * 100) + '%）');
     await t.shot(S1.page, 'phone_weekly_review_stage', { widths: [390, 360] });
+    // 『振り返りを提出する』を押すと、評価・反省がまだのことを知らせ、「確かめること」にも出す
+    await S1.page.click('#ac-submit');
+    await S1.page.waitForSelector('.gate-sheet', { timeout: 8000 }).catch(() => err('振り返りを提出するで、確かめのシートが出ない'));
+    if (!/評価・反省/.test(await text(S1.page, '.gate-sheet'))) err('確かめのシートに評価・反省がない');
+    await S1.page.keyboard.press('Escape');
+    await S1.page.waitForTimeout(300);
+    if (!/評価・反省[^』]*』がまだ書かれていません/.test(await text(S1.page, '#rv-checks'))) err('『振り返りを提出する』のあと、評価・反省が「確かめること」に出ない');
     await S1.ctx.close();
   }
 

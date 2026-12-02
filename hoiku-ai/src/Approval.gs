@@ -211,7 +211,9 @@ var Approval = {
     var P = Approval.pools_(rec.facilityId);
     var creator = U.str(rec.createdBy).toLowerCase();
     var creatorRole = Approval.roleOf(creator);
-    var excl = function (list) { return list.filter(function (x) { return x.email !== creator; }); };
+    // 共有アカウントで書いた書類は、記入者として名前を選んだ人も段に入れない（Approval.writtenBy と同じくらべ方）
+    var writer = Approval.squash_(rec.writerName);
+    var excl = function (list) { return list.filter(function (x) { return x.email !== creator && !(writer && Approval.squash_(x.name) === writer); }); };
     var L = excl(P.leaders), D = excl(P.directors), H = excl(P.proxies);
     var hqFirst = U.str(Settings.get('directorDocCheck')).trim() === 'hq';
     // 「確認」の段と、園長のいない園の園長の段：leader（標準）なら主任 → 代理の本部、hq なら本部 → 主任。どちらもいなければ確認できる人なし
@@ -278,11 +280,16 @@ var Approval = {
 
   /**
    * この人が今の版で埋められる段 → { slot, person } / { already: true }（この版でもう確認した）/ {}（埋められる段がない）
-   * 必ず要る段を先に、同じなら 確認 → 園長 → どちらか → 主任 の順
+   * 必ず要る段を先に、同じなら 確認 → 園長 → どちらか → 主任 の順。ただし、この人がその段を埋めると、残りの必ず要る段を
+   * ほかの人で埋められなくなるときは、次の段にする（例：主任が園長に任せていて、園長が2人いる「両方」の流れ。
+   * 先に確認した園長は主任の段（主任代理）を埋め、園長の段は副園長が埋める）。
+   * 同じ人が自分の役割と任された人の両方で入っているときは、自分の役割で（「どちらか」の段で、主任の確認を園長代理にしない）
    */
   pick: function (plan, email) {
     email = U.str(email).toLowerCase();
-    if ((plan.entries || []).some(function (e) { return U.str(e.email).toLowerCase() === email; })) return { already: true };
+    var done = {};
+    (plan.entries || []).forEach(function (e) { done[U.str(e.email).toLowerCase()] = true; });
+    if (done[email]) return { already: true };
     var open = plan.slots.filter(function (s) {
       return !s.waived && !s.entry && s.pool.some(function (x) { return x.email === email; });
     });
@@ -291,8 +298,32 @@ var Approval = {
       return Approval.STEP_RANK[a.step] - Approval.STEP_RANK[b.step];
     });
     if (!open.length) return {};
-    var s = open[0];
-    return { slot: s, person: s.pool.filter(function (x) { return x.email === email; })[0] };
+    var need = plan.slots.filter(function (s) { return !s.waived && !s.entry && s.required; });
+    var s = open.filter(function (c) {
+      return Approval.fillable_(need.filter(function (x) { return x !== c; }), email, done);
+    })[0] || open[0];
+    var mine = s.pool.filter(function (x) { return x.email === email; });
+    return { slot: s, person: mine.filter(function (x) { return !x.proxy; })[0] || mine[0] };
+  },
+
+  /**
+   * 段（slots）を、それぞれちがう人で埋められるか。except と done（この版でもう確認した人）は数えない。
+   * 段は多くても3つなので、小さな組み合わせの探し方（増加道）で十分
+   */
+  fillable_: function (slots, except, done) {
+    var match = {};
+    var place = function (i, seen) {
+      var pool = slots[i].pool;
+      for (var k = 0; k < pool.length; k++) {
+        var e = pool[k].email;
+        if (e === except || done[e] || seen[e]) continue;
+        seen[e] = true;
+        if (match[e] === undefined || place(match[e], seen)) { match[e] = i; return true; }
+      }
+      return false;
+    };
+    for (var i = 0; i < slots.length; i++) if (!place(i, {})) return false;
+    return true;
   },
 
   /** この人は、この記録のどれかの段の候補か（すでに埋まった段も入れる。差し戻し・提出の取り消しの判断用） */
@@ -333,10 +364,23 @@ var Approval = {
     return out;
   },
 
-  /** この人がこの記録を、いま確認できるか（見られる・作った人でない・共有アカウントでない・埋められる段がある） */
+  /**
+   * 共有アカウント（クラスのiPadなど）で書いた書類の記入者が、この人か（記入者は名前で残る：WS-E の writerName）。
+   * 作った人（createdBy）は iPad なので、記入者として名前を選んだ人も「自分の書類」として確認させない。名前は空白をのぞいてくらべる
+   */
+  writtenBy: function (rec, ctx) {
+    var w = Approval.squash_(rec && rec.writerName);
+    return !!w && !!ctx && w === Approval.squash_(ctx.name);
+  },
+  /** 名前をくらべる形（空白をのぞく） */
+  squash_: function (v) {
+    return U.str(v).replace(/[\s\u3000]+/g, '');
+  },
+
+  /** この人がこの記録を、いま確認できるか（見られる・作った人でない・記入者でない・共有アカウントでない・埋められる段がある） */
   canApprove: function (ctx, rec) {
     if (!rec || !ctx || rec.deleted || ctx.shared) return false;
-    if (U.str(rec.createdBy).toLowerCase() === ctx.email) return false;
+    if (U.str(rec.createdBy).toLowerCase() === ctx.email || Approval.writtenBy(rec, ctx)) return false;
     if (!Access.canView(ctx, rec)) return false;
     var plan = Approval.progress(rec, Approval.plan(rec));
     return !!Approval.pick(plan, ctx.email).slot;
@@ -1162,8 +1206,14 @@ var Approval = {
     try { return Approval.expireAway(null); } catch (e3) { console.error('終わった任せを片づけられませんでした: ' + e3); return 0; }
   },
 
-  /** 期間の終わった「確認を任せる」に印をつけて、操作記録に残す（毎晩の自動処理・expireAwayDaily から呼ぶ）→ 終わった数 */
+  /**
+   * 期間の終わった「確認を任せる」に印をつけて、操作記録に残す（毎晩の自動処理・expireAwayDaily から呼ぶ）→ 終わった数
+   * 職員の表のロックの中で読み直してから書く（ホームを同時に開いた2人が2回書く・職員の画面の保存を上書きする、をしない）
+   */
   expireAway: function (ctx) {
+    return Db.withLock(function () { return Approval.expireAwayLocked_(ctx); }, ['users']);
+  },
+  expireAwayLocked_: function (ctx) {
     var today = U.today();
     var n = 0;
     var P = Approval.people_();

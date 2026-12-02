@@ -246,6 +246,83 @@ module.exports = function (t) {
     assert.strictEqual(X.RecordLife.setStatus({ id, action: 'approve', version: 1 }, ctx).status, 'approved');
   });
 
+  test('不在のあいだの代理と段の選び方：「両方」で主任が園長に任せ、園長が2人いても止まらない。「どちらか」では任された主任も自分の役割で確認', () => {
+    t.fresh();
+    const X = C();
+    const today = X.U.today();
+    // 「両方」の流れ・主任は1人（もう1人の主任は利用停止）で、その主任が園長に任せている。園長は 園長 と 副園長 の2人
+    setting({ 'approveRoute.diary': 'both' });
+    X.Db.update('users', USERS.leader2, { status: 'stopped' });
+    X.Db.update('users', USERS.leader, { away: [{ to: USERS.director, from: today, until: today, reason: '研修' }] });
+    const a = submitNew('staff', 'diary');
+    // 先に確認した園長は、主任の段（主任代理）を埋める。園長の段は副園長が埋められる
+    const r1 = approve('director', a.id);
+    assert.strictEqual(r1.status, 'submitted');
+    const steps = r1.route.steps.map(x => x.step + ':' + x.state);
+    assert.deepStrictEqual(steps, ['leader:done', 'director:waiting'], JSON.stringify(r1.route.steps));
+    assert(/主任代理/.test(r1.route.steps[0].names[0]), r1.route.steps[0].names[0]);
+    as('director2');
+    assert.strictEqual(get(a.id).canApprove, true, '副園長が確認できない（止まった）');
+    const r2 = approve('director2', a.id);
+    assert.strictEqual(r2.status, 'approved');
+    assert.strictEqual(r2.stamps.final, true);
+    // 副園長が先に確認しても同じように完了する（園長の段 → 園長は主任代理）
+    const b = submitNew('staff', 'diary');
+    assert.strictEqual(approve('director2', b.id).status, 'submitted');
+    assert.strictEqual(approve('director', b.id).status, 'approved');
+
+    // 「どちらか」：園長が主任に任せていても、主任のふつうの確認は主任の欄（園長代理にしない）
+    t.fresh();
+    C().Db.update('users', USERS.director, { away: [{ to: USERS.leader, from: today, until: today, reason: '出張' }] });
+    const c = submitNew('staff', 'diary');
+    const done = approve('leader', c.id);
+    assert.strictEqual(done.status, 'approved');
+    assert.deepStrictEqual(done.stamps.items.map(i => [i.step, i.proxy || '']), [['leader', '']], JSON.stringify(done.stamps.items));
+    assert.strictEqual(done.stamps.cells.director.length, 0, '園長の欄に主任の印が出た');
+    // 「両方」で園長の段を任された主任は、主任の段はほかの主任に残して、園長の段（園長代理）を埋める
+    t.fresh();
+    setting({ 'approveRoute.diary': 'both' });
+    C().Db.update('users', USERS.director, { away: [{ to: USERS.leader, from: today, until: today, reason: '出張' }] });
+    C().Db.update('users', USERS.director2, { status: 'stopped' });
+    const d = submitNew('staff', 'diary');
+    const d1 = approve('leader', d.id);
+    assert.strictEqual(d1.status, 'submitted');
+    assert.deepStrictEqual(d1.route.steps.map(x => x.step + ':' + x.state), ['leader:waiting', 'director:done']);
+    assert.strictEqual(approve('leader2', d.id).status, 'approved');
+  });
+
+  test('共有アカウント（クラスのiPad）で書いた書類：記入者として名前を選んだ人は、自分の書類として確認できない（WS-E の writerName）', () => {
+    t.fresh();
+    const X = C();
+    const s = submitNew('staff', 'diary');
+    X.Db.reset();
+    const ctx = X.Auth.build(X.Db.get('users', USERS.leader));
+    const rec = X.Db.get('records', s.id);
+    assert.strictEqual(X.Approval.canApprove(ctx, rec), true);
+    // 記入者が「主任 美香」（空白のちがいは同じとみなす）
+    ['主任 美香', '主任　美香', '主任美香'].forEach(w => {
+      const r = Object.assign({}, rec, { writerName: w });
+      assert.strictEqual(X.Approval.writtenBy(r, ctx), true, w);
+      assert.strictEqual(X.Approval.canApprove(ctx, r), false, w + ' の書類を確認できた');
+    });
+    assert.strictEqual(X.Approval.writtenBy(Object.assign({}, rec, { writerName: '小林 ゆり' }), ctx), false);
+    // 確認する人の候補（名前・メール・確認する人がいるか）にも入れない
+    const withWriter = Object.assign({}, rec, { writerName: '主任 美香' });
+    assert(X.Approval.candidates(withWriter).indexOf('主任 美香') < 0, X.Approval.candidates(withWriter).join('・'));
+    assert(X.Approval.candidates(rec).indexOf('主任 美香') >= 0);
+    assert.strictEqual(X.Approval.writtenBy(Object.assign({}, rec, { writerName: '' }), ctx), false);
+    // 確認の入口（records.status approve）でも断る：記録の行に記入者がある形にして確かめる
+    const orig = X.Db.get;
+    X.Db.get = function (table, id) { const r = orig.apply(this, arguments); return table === 'records' && id === s.id && r ? Object.assign(r, { writerName: '主任 美香' }) : r; };
+    try {
+      as('leader');
+      const e = throwsCode(() => g.api('records.status', { id: s.id, action: 'approve', version: s.version }), 'SELF_APPROVE');
+      assert(/記入者/.test(e.message), e.message);
+      assert.strictEqual(get(s.id).approveBlock, 'own');
+    } finally { X.Db.get = orig; }
+    assert.strictEqual(approve('leader', s.id).status, 'approved');
+  });
+
   test('不在のあいだの代理：園長が主任に任せた日は、主任が園長の段を確認（「園長代理」）。期間の外は主任だけでは完了しない', () => {
     t.fresh();
     setting({ notifySubmit: 'TRUE' });
@@ -905,6 +982,9 @@ module.exports = function (t) {
       look(who + ' version', g.api('records.version', { id: s.id }));
       look(who + ' print', printData(s.id));
       look(who + ' counts', g.api('home.counts', {}));
+      // 変更の記録（確認・差し戻しも入る）も名前だけ
+      look(who + ' history', g.api('history.list', { entity: 'records', id: s.id }));
+      look(who + ' history（差し戻し）', g.api('history.list', { entity: 'records', id: s2.id }));
     });
     as('admin');
     assert(JSON.stringify(g.api('settings.get', {})).indexOf(key) < 0, '設定に封印の鍵');
@@ -1412,6 +1492,9 @@ module.exports = function (t) {
     assert.strictEqual(g.api('records.list', { limit: 200 }).items.find(x => x.id === d.id).stamps.final, false);
     assert.strictEqual(opsCount(OP) - ops0, 1, '操作記録に残っていない');
     assert.strictEqual(dbRec(d.id).sealState, 'changed');
+    // 管理者のお知らせの印（Setup.banner('integrity')。WS-B の設定のお知らせが読む）も今の数
+    const flag = () => (C().Setup.banners().integrity || { count: 0 }).count;
+    assert.strictEqual(flag(), 1);
     // 2) 封印した書類の内容を書きかえ、データの版を空にした
     const a = approveAll('leader', 'diary');
     C().Db.update('bodies', a, { content: Object.assign({}, dbBody(a).content, { children: 'シートで書きかえた' }) });
@@ -1423,17 +1506,27 @@ module.exports = function (t) {
     assert.strictEqual(g2.stamps.code, '');
     assert.strictEqual(g2.stamps.watermark, '確認前');
     assert.strictEqual(opsCount(OP) - ops0, 2);
+    assert.strictEqual(flag(), 2);
     // 3) データの版だけを空にした（内容はそのまま）：更新のあとなので印は出さない。元に戻すと、また確認印
     const b = approveAll('leader', 'diary');
     C().Db.update('records', b, { schemaV: '' });
     as('staff');
     assert.strictEqual(get(b).integrity, 'changed-outside');
+    assert.strictEqual(flag(), 3);
     C().Db.update('records', b, { schemaV: 6 });
     as('staff');
     const g3 = get(b);
     assert.strictEqual(g3.integrity, 'ok');
     assert.strictEqual(g3.stamps.final, true);
     assert.strictEqual(dbRec(b).sealState, 'ok', '元に戻したのに印が changed のまま');
+    assert.strictEqual(flag(), 2, '元に戻したのにお知らせの数が減らない');
+    // 管理者が「直す」で開き直した・削除した書類は数えない（0 になったらお知らせの印を消す）
+    as('director');
+    g.api('records.reopen', { id: a, reason: 'シートの書きかえを確かめる', mode: 'self' });
+    assert.strictEqual(flag(), 1);
+    as('admin');
+    g.api('records.delete', { id: d.id, reason: 'シートで書きかえられていたため' });
+    assert.strictEqual(C().Setup.banners().integrity, null);
     // 4) v6への更新を始める前でも、v6 が書いた行（記録の内容の版・指紋がある）は schemaV に関係なく確かめる
     const keep = g.state.props.MIGRATED_V6;
     delete g.state.props.MIGRATED_V6;
@@ -1534,6 +1627,110 @@ module.exports = function (t) {
     const r4 = g.api('records.save', { id: d.id, docType: 'incident', baseVersion: r3.version, content: Object.assign({}, r3.content, { level: '軽いけが（園内で手当て）' }) });
     g.api('records.save', { id: d.id, docType: 'incident', baseVersion: r4.version, content: Object.assign({}, r4.content, { level: '受診が必要なけが' }) });
     assert.strictEqual(g.state.mails.length, m1);
+  });
+
+  test('ヒヤリハット：「受診が必要なけが」が別保存で届いても【至急】を送り、反映（applyCopy）では2回送らない。日時は元の記録に引きつぐ', () => {
+    t.fresh();
+    const urgent = (list) => list.filter(x => /^【至急】受診が必要なけがの第一報/.test(x.subject));
+    const d = make('staff', 'incident', { level: '軽いけが（園内で手当て）' });
+    as('leader');
+    const gl = get(d.id);
+    g.api('records.save', { id: d.id, docType: 'incident', baseVersion: gl.version, content: Object.assign({}, gl.content, { place: '園庭' }) });
+    // 古い画面（版1）から「受診が必要なけが」で保存 → 別保存。別保存の記録で【至急】を送り、画面に firstReport を返す
+    as('staff');
+    const m0 = g.state.mails.length;
+    const c = g.api('records.save', { id: d.id, docType: 'incident', baseVersion: d.version, content: Object.assign({}, d.content, { level: '受診が必要なけが' }) });
+    assert(c.conflict && c.id !== d.id, '別保存にならなかった');
+    assert(c.firstReport && c.firstReport.sent === 4, JSON.stringify(c.firstReport));
+    assert(c.escalatedAt, '別保存に第一報の日時がない');
+    assert.strictEqual(urgent(mailsSince(m0)).length, 4, mailsSince(m0).map(x => x.subject).join(' / '));
+    // 元の記録に反映：同じけがの【至急】は2回送らない。第一報の日時は引きつぐ
+    const m1 = g.state.mails.length;
+    const a = g.api('records.applyCopy', { id: c.id, originalVersion: get(d.id).version });
+    assert.strictEqual(a.id, d.id);
+    assert.strictEqual(a.content.level, '受診が必要なけが');
+    assert.strictEqual(a.escalatedAt, c.escalatedAt, '第一報の日時を引きつがなかった');
+    assert.strictEqual(a.firstReport, undefined, JSON.stringify(a.firstReport));
+    assert.strictEqual(g.state.mails.length, m1, '反映で【至急】をもう一度送った');
+    // 提出しても【至急】は増えない（提出のお知らせだけ）
+    g.api('records.status', { id: d.id, action: 'submit' });
+    assert.strictEqual(urgent(mailsSince(m1)).length, 0);
+  });
+
+  test('ヒヤリハット：別保存の時点では軽いけが → 反映のときに「受診が必要なけが」なら、反映した人の返事で【至急】を送る。変更の記録から戻したときも送る', () => {
+    t.fresh();
+    const urgent = (list) => list.filter(x => /^【至急】受診が必要なけがの第一報/.test(x.subject));
+    // 別保存（「受診が必要なけが」は前の版にはない）を作る：別保存に第一報の日時がない古いデータの形にする
+    const d = make('staff', 'incident', { level: '軽いけが（園内で手当て）' });
+    as('leader');
+    const gl = get(d.id);
+    g.api('records.save', { id: d.id, docType: 'incident', baseVersion: gl.version, content: Object.assign({}, gl.content, { place: '園庭' }) });
+    as('staff');
+    const c = g.api('records.save', { id: d.id, docType: 'incident', baseVersion: d.version, content: Object.assign({}, d.content, { response: '冷やした' }) });
+    assert(c.conflict && !c.firstReport);
+    // 別保存の画面で程度を「受診が必要なけが」に（別保存の記録の第一報）。その日時を消して、第一報のない別保存にしておく
+    const c2 = g.api('records.save', { id: c.id, docType: 'incident', baseVersion: c.version, content: Object.assign({}, c.content, { level: '受診が必要なけが' }) });
+    assert(c2.firstReport && c2.firstReport.sent === 4);
+    C().Db.update('records', c.id, { escalatedAt: '' });
+    C().Db.reset();
+    const m0 = g.state.mails.length;
+    const a = g.api('records.applyCopy', { id: c.id, originalVersion: get(d.id).version });
+    assert(a.firstReport && a.firstReport.sent === 4, JSON.stringify(a.firstReport));
+    assert(a.escalatedAt, '元の記録に第一報の日時がない');
+    assert.strictEqual(urgent(mailsSince(m0)).length, 4);
+    // 変更の記録から、けがの程度を「受診が必要なけが」に戻す：同じ記録・同じ程度の【至急】は送ってあるので「もう送ってあります」（2回は送らない）
+    const t2 = make('staff', 'incident', { level: '受診が必要なけが' });
+    as('staff');
+    g.api('records.save', { id: t2.id, docType: 'incident', baseVersion: t2.version, content: Object.assign({}, t2.content, { level: '軽いけが（園内で手当て）' }) });
+    const h = g.api('history.list', { entity: 'records', id: t2.id }).find(x => x.action === '更新');
+    assert(h, '変更の記録がない');
+    const m1 = g.state.mails.length;
+    const back = g.api('history.restore', { historyId: h.id, part: h.part, keys: ['c.level'] });
+    assert.strictEqual(back.record.content.level, '受診が必要なけが');
+    assert(back.record.firstReport && back.record.firstReport.already === true, JSON.stringify(back.record.firstReport));
+    assert.strictEqual(g.state.mails.length, m1);
+    // 第一報を送っていない「受診が必要なけが」（前の版のデータなど）を、変更の記録から戻した：【至急】を送る
+    const t3 = make('staff', 'incident', { level: '軽いけが（園内で手当て）' });
+    as('staff');
+    const r3 = g.api('records.save', { id: t3.id, docType: 'incident', baseVersion: t3.version, content: Object.assign({}, t3.content, { level: '受診が必要なけが' }) });
+    assert(r3.firstReport && r3.firstReport.sent === 4);
+    g.api('records.save', { id: t3.id, docType: 'incident', baseVersion: r3.version, content: Object.assign({}, r3.content, { level: '軽いけが（園内で手当て）' }) });
+    // 送った記録（通知のシート）と第一報の日時を消して、第一報のない記録にする
+    const sh = g.db().getSheetByName(C().Db.partName('notices', C().U.month()));
+    const col = sh.data[0].indexOf('記録ID');
+    assert(col >= 0, '通知のシートに記録IDの列がない');
+    sh.data = sh.data.filter((row, i) => i === 0 || row[col] !== t3.id);
+    C().Db.update('records', t3.id, { escalatedAt: '' });
+    C().Db.reset();
+    const h3 = g.api('history.list', { entity: 'records', id: t3.id }).filter(x => x.action === '更新')[0];
+    const m2 = g.state.mails.length;
+    const back3 = g.api('history.restore', { historyId: h3.id, part: h3.part, keys: ['c.level'] });
+    assert.strictEqual(back3.record.content.level, '受診が必要なけが');
+    assert(back3.record.firstReport && back3.record.firstReport.sent === 4, JSON.stringify(back3.record.firstReport));
+    assert(back3.record.escalatedAt, '第一報の日時がない');
+    assert.strictEqual(urgent(mailsSince(m2)).length, 4);
+  });
+
+  test('ヒヤリハット：開いているあいだに元の記録が削除されていた（新しい記録として残す）。「受診が必要なけが」なら新しい記録で【至急】、元で送ってあれば送らない', () => {
+    t.fresh();
+    const urgent = (list) => list.filter(x => /^【至急】受診が必要なけがの第一報/.test(x.subject));
+    const d = make('staff', 'incident', { level: '軽いけが（園内で手当て）' });
+    as('staff');
+    g.api('records.delete', { id: d.id });
+    const m0 = g.state.mails.length;
+    const c = g.api('records.save', { id: d.id, docType: 'incident', baseVersion: d.version, content: Object.assign({}, d.content, { level: '受診が必要なけが' }) });
+    assert(c.conflict && c.conflict.originalDeleted && c.id !== d.id);
+    assert(c.firstReport && c.firstReport.sent === 4, JSON.stringify(c.firstReport));
+    assert.strictEqual(urgent(mailsSince(m0)).length, 4);
+    // 元で【至急】を送ってあった：古い画面から保存して新しい記録になっても、同じけがの【至急】は送らない
+    const e = make('staff', 'incident', { level: '受診が必要なけが' });
+    as('staff');
+    g.api('records.delete', { id: e.id });
+    const m1 = g.state.mails.length;
+    const c3 = g.api('records.save', { id: e.id, docType: 'incident', baseVersion: e.version, content: Object.assign({}, e.content, { response: '受診した' }) });
+    assert(c3.conflict && !c3.firstReport, JSON.stringify(c3.firstReport));
+    assert(c3.escalatedAt, '第一報の日時を引きつがなかった');
+    assert.strictEqual(urgent(mailsSince(m1)).length, 0);
   });
 
   test('本部・管理者：提出中の書類を消せるのはその園の主任・園長だけ。見るだけの本部は確認済みを開き直せない。理由は記号・スペースだけでは数えない', () => {
@@ -1786,6 +1983,45 @@ module.exports = function (t) {
     assert(io2.rowReads <= 4 && io2.fullReads === 0, JSON.stringify(io2));
   });
 
+  test('削除と元に戻すは、書きかえられる人だけ：見るだけの本部（WS-B の hqEdit なし）は確認済みも下書きも消せず、戻せない', () => {
+    t.fresh();
+    const X = C();
+    const orig = X.Access.canEdit;
+    // WS-B の決まり（hqEdit がなければ、本部は園の記録を見るだけ）を、ここでは Access.canEdit で同じにする
+    X.Access.canEdit = function (ctx, rec) { return ctx.role === 'hq' && rec.facilityId !== 'ALL' ? false : orig.call(X.Access, ctx, rec); };
+    try {
+      as('hq');
+      const r1 = get(R.R1);
+      assert.strictEqual(r1.canEdit, false);
+      assert.strictEqual(r1.canDelete, false, '見るだけの本部に「削除」を出した');
+      assert.strictEqual(get(R.R6).canDelete, false);
+      const e1 = throwsCode(() => g.api('records.delete', { id: R.R1, reason: '本部の判断で削除' }), 'FORBIDDEN');
+      assert(/書きかえる権限がないため/.test(e1.message), e1.message);
+      throwsCode(() => g.api('records.delete', { id: R.R6, reason: '本部の判断で削除' }), 'FORBIDDEN');
+      throwsCode(() => g.api('records.reopen', { id: R.R1, reason: '本部で直したい', mode: 'self' }), 'FORBIDDEN');
+      // 園長が消した確認済みと、保育者が消した下書きを、見るだけの本部は戻せない
+      as('director');
+      g.api('records.delete', { id: R.R1, reason: '重複していたため削除' });
+      as('staff');
+      const d = make('staff', 'diary');
+      as('staff');
+      g.api('records.delete', { id: d.id });
+      as('hq');
+      const tl = g.api('trash.list', {});
+      [R.R1, d.id].forEach(id => {
+        const row = tl.find(x => x.id === id);
+        assert(!row || row.canRestore === false, JSON.stringify(row));
+        const code = tryCode(() => g.api('trash.restore', { entity: 'records', id }));
+        assert(code === 'FORBIDDEN' || code === 'NOT_FOUND', id + ' を見るだけの本部が戻せた: ' + code);
+      });
+    } finally { X.Access.canEdit = orig; }
+    // 書きかえられる本部（今の決まり）は、理由を書けば確認済みを消せる
+    t.fresh();
+    as('hq');
+    assert.strictEqual(get(R.R1).canDelete, true);
+    assert.strictEqual(g.api('records.delete', { id: R.R1, reason: '本部の判断で削除' }), true);
+  });
+
   test('削除した確認済み・提出中の書類を戻せるのは、消せる人だけ（保育者・主任は園長が消した確認済みを戻せない）', () => {
     t.fresh();
     as('director');
@@ -1892,6 +2128,31 @@ module.exports = function (t) {
     Object.keys(reads).forEach(k => assert(reads[k] <= (k === 'MAINTENANCE' ? 2 : 1), k + ' を ' + reads[k] + ' 回読んだ'));
     assert(reads.INTEGRITY_KEY === 1, '封印の鍵を読んでいない（確かめていない）: ' + JSON.stringify(reads));
   });
+  test('期間の終わった任せの片づけは、職員の表のロックの中で読み直す（ほかの人が同時に片づけた・職員の画面で任せ直した、を上書きしない）', () => {
+    t.fresh();
+    const X = C();
+    const today = X.U.today();
+    const d = new Date(today + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1);
+    const yesterday = d.toISOString().slice(0, 10);
+    X.Db.update('users', USERS.director, { away: [{ to: USERS.leader, from: yesterday, until: yesterday, reason: '研修' }] });
+    const before = opsCount('不在のあいだの確認の任せが終わった');
+    X.Db.reset();
+    X.Db.all('users');   // ロックの前に読んだ（ホームの件数の「終わった任せがあるか」）
+    // ロックを待っているあいだに、ほかの人が片づけて、職員の画面で新しく任せ直した
+    g.state.onLock = [() => {
+      g.as(USERS.admin);
+      X.Db.update('users', USERS.director, { away: [{ to: USERS.leader, from: yesterday, until: yesterday, reason: '研修', ended: true }, { to: USERS.leader, from: today, until: today, reason: '出張' }] });
+    }];
+    let n;
+    try { n = X.Approval.expireAway(null); } finally { g.state.onLock = []; }
+    assert.strictEqual(n, 0, 'もう片づいていた任せを、また片づけた');
+    X.Db.reset();
+    const away = X.Db.get('users', USERS.director).away;
+    assert.strictEqual(away.length, 2, '任せ直したことを上書きした: ' + JSON.stringify(away));
+    assert.strictEqual(opsCount('不在のあいだの確認の任せが終わった'), before);
+    assert(g.state.lockLog.some(l => !l.busy), 'ロックを取っていない');
+  });
+
   test('期間の終わった「確認を任せる」は、その日はじめてホームの件数を出したときに終わった印をつけ、操作記録に1回だけ残す', () => {
     t.fresh();
     const X = C();

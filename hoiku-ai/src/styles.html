@@ -1327,6 +1327,12 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .rv-hint .icon { width: 18px; height: 18px; flex: none; margin-top: 2px; }
 .rv-weekend { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: var(--info-soft); border: 2px solid var(--info); }
 .rv-weekend > .icon { width: 24px; height: 24px; flex: none; }
+/* スマホ：「計画は確認済みです」の文を横いっぱいに（ひよこは下の余白に） */
+@media (max-width: 520px) {
+  .notice.rv-plannote { padding-right: 16px; padding-bottom: 38px; }
+  .notice.rv-plannote.has-btn { padding-bottom: 14px; }
+  .notice.rv-plannote.has-btn .btn-row { padding-right: 48px; }
+}
 /* 確認しているあいだに直された項目 */
 .fbox.rv-hl { box-shadow: 0 0 0 3px var(--warn), 0 0 0 7px var(--warn-soft); }
 .fbox.rv-hl .fhead label::before { content: "変わった項目"; display: inline-block; margin-right: 8px; padding: 0 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); border: 2px solid var(--warn); font-size: 13px; }

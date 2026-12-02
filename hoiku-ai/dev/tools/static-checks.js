@@ -38,8 +38,9 @@ const GUARDS = {
       // Oversight.trash：Records.list（Access.filter を通る）が返した削除済みの記録の、削除した人と理由だけを行から読む（WS-A）
       'Oversight.gs:trash',
       // RecordLife：mutate（ロックの中で読み直す）・body（その中の記録の内容）・review（Access.filter を通す）・
-      // submit（別保存の元の記録があるかだけを、ロックの中で見る。中身は返さない）
-      'RecordLife.gs:body', 'RecordLife.gs:mutate', 'RecordLife.gs:review', 'RecordLife.gs:submit',
+      // submit（別保存の元の記録があるかだけを、ロックの中で見る。中身は返さない）・
+      // integrityBanner（「アプリの外で変わった」書類の数だけを数えて管理者のお知らせの印に。記録は返さない）
+      'RecordLife.gs:body', 'RecordLife.gs:integrityBanner', 'RecordLife.gs:mutate', 'RecordLife.gs:review', 'RecordLife.gs:submit',
       'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:list', 'RecordRead.gs:suggestRefs'
     ],
     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'
