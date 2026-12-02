@@ -227,7 +227,7 @@ var Exporter = (function () {
     }
     var title = w.para(rec.title).setHeading(style === 'newsletter' ? H.TITLE : H.HEADING1);
     if (style === 'newsletter') title.setAlignment(A.CENTER);
-    var meta = [fac.name || '', rec.classId ? Records.className(rec.classId) : '', rec.createdByName ? '作成：' + rec.createdByName : '',
+    var meta = [fac.name || '', rec.classId ? Records.className(rec.classId) : '', writerLine(rec),
       (STATUS_DEFS[rec.status] || {}).label || ''].filter(String).join('　');
     if (meta) soft(w.para(meta), 10);
     var stamps = (rec.approvals || []).filter(function (a) { return a.type === 'approve'; });
@@ -502,6 +502,22 @@ var Exporter = (function () {
     return valueText(f, v);
   }
 
+  /**
+   * 書いた人（WS-E。spec 5.1・H1）：共有の端末（クラスのiPadなど）では記入者。印刷の「記入：…」と同じ。
+   * 書類の見出しは「記入：山田 花子」、一覧の「作成者」の列は「山田 花子（うさぎ組 iPad）」（どの端末で書いたかも残す）
+   */
+  function writerOf(rec) {
+    return U.str(rec.writerName).trim() || U.str(rec.createdByName);
+  }
+  function writerLine(rec) {
+    var w = writerOf(rec);
+    return w ? '記入：' + w : '';
+  }
+  function writerCell(rec) {
+    var w = U.str(rec.writerName).trim();
+    return w ? w + (rec.createdByName && rec.createdByName !== w ? '（' + rec.createdByName + '）' : '') : U.str(rec.createdByName);
+  }
+
   /** 表計算ソフトで式として動かないように */
   function safeCell(v) {
     v = U.str(v);
@@ -544,7 +560,7 @@ var Exporter = (function () {
     Db.all('facilities').forEach(function (f) { facNames[f.id] = f.name; });
     var rows = items.map(function (r) {
       var row = [r.date, (DOC_TYPES[r.docType] || {}).label || r.docType, r.title, facNames[r.facilityId] || r.facilityId, Records.className(r.classId),
-        (STATUS_DEFS[r.status] || {}).label || r.status, r.createdByName, U.str(r.submittedAt).replace('T', ' '),
+        (STATUS_DEFS[r.status] || {}).label || r.status, writerCell(r), U.str(r.submittedAt).replace('T', ' '),
         (r.approvals || []).filter(function (a) { return a.type === 'approve'; }).map(function (a) { return a.roleLabel + ' ' + a.name; }).join('、'),
         U.str(r.updatedAt).replace('T', ' '), r.summary, r.id];
       if (byType) {

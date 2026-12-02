@@ -144,6 +144,17 @@ var History = (function () {
     return s.length >= SHRINK_MARK.length && s.slice(s.length - SHRINK_MARK.length) === SHRINK_MARK;
   }
 
+  /**
+   * 元に戻す前の確かめ（Restore.apply）：選んだ項目の「変更前」が shrink で切った値なら HISTORY_SHRUNK
+   * （切れた値で上書きすると、表の項目がこわれたり、長い文が短くなったりするため。WS-E。spec 5.7）
+   */
+  function assertRestorable(entry, keys) {
+    var cut = (keys || []).filter(function (k) { return isShrunk(((entry && entry.before) || {})[k]); });
+    if (!cut.length) return;
+    var more = cut.length < (keys || []).length ? 'ほかの項目は、この項目を外すと元に戻せます。' : '';
+    throw new AppError(ERROR_TEXT.HISTORY_SHRUNK + more, 'HISTORY_SHRUNK', { keys: cut });
+  }
+
   /** ある対象の変更履歴（新しい順） */
   function listFor(entity, entityId) {
     var out = [];
@@ -168,7 +179,7 @@ var History = (function () {
 
   return {
     diff: diff, add: add, listFor: listFor, getEntry: getEntry, LABELS: ENTITY_LABELS,
-    shrink: shrink, isShrunk: isShrunk, BUDGET: BUDGET, SHRINK_MARK: SHRINK_MARK
+    shrink: shrink, isShrunk: isShrunk, assertRestorable: assertRestorable, BUDGET: BUDGET, SHRINK_MARK: SHRINK_MARK
   };
 })();
 

@@ -49,10 +49,11 @@ function defaultContent(docType, classId) {
   if (docType === 'diary') c.date = t;
   if (docType === 'weekly') c.weekStart = dow >= 3 ? addDays(weekStart(t), 7) : weekStart(t);
   if (docType === 'monthly') { const d = dUtc(t); if (d.getUTCDate() >= 20) d.setUTCMonth(d.getUTCMonth() + 1); c.month = d.toISOString().slice(0, 7); }
-  if (docType === 'incident') { c.occurredAt = nowLocalInput(); if (classId) c.child = className(classId); c.reporter = user().name; }
+  // 記入者：共有の端末（クラスのiPadなど）ではアカウントの名前を入れない（保存のときに、選んだ記入者が入る。RecordSave.prepare）
+  if (docType === 'incident') { c.occurredAt = nowLocalInput(); if (classId) c.child = className(classId); c.reporter = user().shared || S.sharedAccount ? '' : user().name; }
   if (docType === 'notice') { c.date = t; c.audience = (classId ? className(classId) + 'の' : '') + '保護者の皆さま'; const f = (S.boot.facilities || []).find(x => x.id === user().facilityId); if (f && f.tel) c.contact = f.name + '（' + f.tel + '）'; }
-  if (docType === 'newsletter' || docType === 'minutes' || docType === 'custom') { c.issueDate = t; c.date = t; }
-  if (docType === 'newsletter') { delete c.date; const d = dUtc(t); c.volume = (d.getUTCMonth() + 1) + '月号'; }
+  if (docType === 'minutes' || docType === 'custom') c.date = t;
+  if (docType === 'newsletter') { c.issueDate = t; const d = dUtc(t); c.volume = (d.getUTCMonth() + 1) + '月号'; }
   return c;
 }
 
@@ -454,7 +455,7 @@ const Editor = {
       S.dirty = false;
       Editor.rememberWriter(payload.writerName);
       // 週案の週のはじめを月曜日にそろえた（サーバーの RecordSave。spec 5.1）
-      const adjusted = res.adjusted && res.adjusted.message ? res.adjusted.message + '。' : '';
+      const adjusted = (res.adjusted && res.adjusted.message ? res.adjusted.message + '。' : '') + (res.dateWarning || '');
       if (res.conflict) {
         const path = '/record/' + res.id;
         S.stack[S.stack.length - 1] = path;
@@ -473,13 +474,24 @@ const Editor = {
         try { google.script.history.replace({ path }, {}, path); } catch (e) { /* 履歴なし */ }
       }
       setTitle(res.title);
-      if (!quiet && !submit) UI.toast((res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。') + adjusted);
-      else if (adjusted) UI.toast(adjusted);
+      // 日付（月）が空・読めない（dateWarning）ときは、長めに出して日付の欄に印をつける（保存はできている）
+      if (!quiet && !submit) UI.toast((res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。') + adjusted, !!res.dateWarning);
+      else if (adjusted) UI.toast(adjusted, !!res.dateWarning);
       Editor.render($('#view'));
+      if (res.dateWarning) Editor.markDate();
       if (submit && !quiet) UI.celebrate({ role: user().role });
       Shell.refreshCounts();
       return res;
     } catch (e) { Editor.saveError(e); return null; }
+  },
+  /** 日付（月）の欄に印をつけて見せる（日誌・週案・月案の日付が空・読めないまま保存したとき。RecordSave.annotate の dateWarning） */
+  markDate() {
+    const dk = (S.boot.docTypes[E.docType] || {}).dateKey;
+    const box = dk ? $(`[data-fbox="${dk}"]`) : null;
+    if (!box) return;
+    box.classList.add('missing');
+    box.addEventListener('change', () => box.classList.remove('missing'), { once: true });
+    box.scrollIntoView({ block: 'center' });
   },
   /** 保存できなかったとき。記入者がない・長すぎるときは、その場所を示す */
   saveError(e) {
@@ -515,10 +527,27 @@ const Editor = {
     const list = [name].concat(Editor.writerNames().filter(x => x !== name)).slice(0, 12);
     store.set(Editor.writerStoreKey(), JSON.stringify(list));
   },
+  /**
+   * はじめて使う端末（この端末で選んだ名前がまだない）：この共有のアカウントで前に保存した記録の記入者を、選ぶ欄に足す
+   * （1回だけ・画面を止めずに。名前だけで、メールアドレスは使わない）。何も選んでいなければ、欄を描き直す
+   */
+  loadWriters() {
+    if (S.writerFetched || Editor.writerNames().length) return;
+    S.writerFetched = true;
+    call('records.list', { mine: true, limit: 60 }).then(res => {
+      const seen = [];
+      ((res && res.items) || []).forEach(r => { const n = String(r.writerName || '').trim(); if (n && seen.indexOf(n) < 0) seen.push(n); });
+      if (!seen.length || Editor.writerNames().length) return;
+      store.set(Editor.writerStoreKey(), JSON.stringify(seen.slice(0, 12)));
+      const sel = $('#mk-writer-sel');
+      if (sel && !sel.value) Editor.renderWriter();
+    }).catch(() => { /* 名前の候補がなくても、名前を書けば保存できる */ });
+  },
   renderWriter() {
     const box = $('#mk-writer');
     if (!box) return;
     if (!Editor.isShared() || (E.rec && !E.rec.canEdit)) { box.innerHTML = ''; return; }
+    Editor.loadWriters();
     const names = Editor.writerNames();
     const cur = E.writerName || '';
     const other = !!cur && names.indexOf(cur) < 0;
@@ -704,7 +733,9 @@ const Conflict = {
     const span = E.docType === 'weekly' ? 'この週' : E.docType === 'monthly' ? 'この月' : 'この日';
     const cls = c.className || className(E.classId) || '';
     const what = (cls ? cls + 'の' : '') + (c.docLabel || docLabel(E.docType));
-    const sub = opts.submitted ? '<br><b>提出はまだしていません。</b>見くらべて元の記録に反映してから、元の記録を提出してください。' : '';
+    const sub = (opts.submitted ? '<br><b>提出はまだしていません。</b>見くらべて元の記録に反映してから、元の記録を提出してください。' : '') +
+      // 日付・クラスを変えて、もうある書類の日に移したとき：開いていた記録は変えていない
+      (c.fromTitle ? `<br>開いていた「${esc(c.fromTitle)}」は、変えずにそのままです。` : '');
     if (!c.originalId) {
       UI.modal('同じ書類が、もう作られていました', `
         <div class="conflict-msg">
@@ -732,6 +763,20 @@ const Conflict = {
       if (b.dataset.cf === 'orig') go('/record/' + c.originalId);
       if (b.dataset.cf === 'copy' && S.route !== '/record/' + c.copyId) go('/record/' + c.copyId);
     });
+  },
+  /**
+   * 「この記録は別保存です」のわけ（js_review の見出しが使う）。r は records.get の結果
+   * （conflictReason：sameDay・version、originalHidden：元の記録が見られない、originalDeleted）
+   */
+  reason(r) {
+    const span = r.docType === 'weekly' ? 'この週' : r.docType === 'monthly' ? 'この月' : 'この日';
+    const cls = className(r.classId);
+    let t = r.conflictReason === 'sameDay'
+      ? `${span}の${cls ? cls + 'の' : ''}${docLabel(r.docType)}は、もう作られていたため、上書きせずに別に保存しました。`
+      : '同じ記録をほかの人が先に保存していたため、上書きせずに別に保存しました。';
+    if (r.originalDeleted) t += '元の記録は削除されているので、このまま提出できます（提出すると、この記録が元の記録になります）。';
+    else if (r.originalHidden) t += '元の記録を見る権限がないため、ここでは見くらべられません。主任・園長に伝えてください。';
+    return t;
   },
   /** 表に出すための文字にする */
   text(f, v) {
@@ -784,7 +829,7 @@ const HistoryView = {
     const m = UI.modal('変更の記録：' + title, `
       <p class="small muted">いつ・だれが・どの項目を変えたかの記録です。戻したい項目にチェックを入れて「元に戻す」を押すと、その項目だけが<b>変更前</b>の内容に戻ります。</p>
       <div class="list">${list.length ? list.map((h, i) => `<details class="card" style="padding:10px 12px" ${i === 0 ? 'open' : ''}><summary style="cursor:pointer"><b>${esc(fmtAt(h.at))}</b>　${esc(h.name || h.email)}　<span class="chip">${esc(h.action)}</span> <span class="tiny nw">${h.items.length}項目</span></summary>
-        <div style="margin-top:10px">${h.items.map((it, j) => `<div style="margin-bottom:10px"><label class="check" style="min-height:30px">${it.restorable && h.action !== '作成' ? `<input type="checkbox" data-h="${i}" data-k="${esc(it.key)}">` : ''}<b>${esc(it.label)}</b></label>
+        <div style="margin-top:10px">${h.items.map((it, j) => `<div style="margin-bottom:10px"><label class="check" style="min-height:30px">${it.restorable && h.action !== '作成' ? `<input type="checkbox" data-h="${i}" data-k="${esc(it.key)}">` : ''}<b>${esc(it.label)}</b>${it.shrunk ? ' <span class="tiny muted">（長いため一部だけ記録。元に戻せません）</span>' : ''}</label>
           <div class="diff"><div class="b"><div class="tiny">変更前</div>${esc(show(it.before, it.key))}</div><div class="a"><div class="tiny">変更後</div>${esc(show(it.after, it.key))}</div></div></div>`).join('')}
         ${h.items.some(it => it.restorable) && h.action !== '作成' ? `<button class="btn btn-primary btn-sm" data-restore="${i}">${icon('undo')}選んだ項目を変更前に戻す</button>` : ''}</div></details>`).join('') : '<div class="empty">変更の記録はまだありません。</div>'}</div>`, { wide: true });
     $$('[data-restore]', m.el).forEach(b => b.onclick = async () => {

@@ -1,10 +1,15 @@
 /**
  * 書類の種類ごとの作成・印刷の確認 — 担当：WS-E（spec 6.5 Document types）
  *
- *  1. 書類9種類：/make/<種類> で作る → 項目をうめる（dev/fixtures/doc-types.js の値）→ 下書き保存 → 開き直す（値が残る）
+ *  1. 書類9種類：/make/<種類> で作る → AIの下書き（黄色の欄・「確かめてください」）→ 項目をうめる（dev/fixtures/doc-types.js の値）
+ *     → 残った「（要確認：…）」を直す → 下書き保存（要確認が残っていない）→ 開き直す（値が残る）
  *     → 印刷画面（書類として）に書いた値がすべて出る・390px で横にはみ出さない。入力の画面と印刷のスクリーンショット
+ *     → 切り取って貼る：書式のどの項目も一覧にあり、値のある項目だけチェック（日付・選ぶ項目ははじめはチェックなし）、切る枠に値
+ *     → 用紙の枠に合わせて：値のある項目に枠をつけた書式にすると、枠に値が出る（どの種類も）
+ *     （提出・確認・確認印・透かしは WS-A を取りこんだあとに足す。spec 6.5）
  *     週案はわざと水曜日を入れ、「11月30日（月）〜12月5日（土）」と「週のはじめを月曜日（11/30）にそろえました」を確かめる
- *  2. 長すぎる項目（2万字）の知らせ・前の版の「その他の書類」の件名（赤い枠にしない）・印刷のメニュー・同じ日の書類（別保存の知らせ）
+ *  2. 長すぎる項目（2万字）の知らせ・前の版の「その他の書類」の件名（赤い枠にしない）・印刷のメニュー・同じ日の書類（別保存の知らせと、
+ *     閉じたあとの「この日のうさぎ組の…は、ほかの人がもう作っていた」）・日付を変えて、もう日誌のある日に移す保存（開いていた記録はそのまま）
  *  3. 共有の端末：記入者を選ばないと保存しない → 選ぶと保存でき、印刷に「記入：…」
  *  4. 用紙合わせ：位置合わせのテストの10cmの線が 100mm（= 100×96/25.4 px）、用紙合わせ（かんたん）で倍率を保存、用紙の枠の印刷に倍率がかかる
  *  5. js_review・js_input が欠けていても「下書き保存」ができる
@@ -15,6 +20,21 @@ const FIX = require('../fixtures/doc-types');
 
 const TYPES = ['diary', 'weekly', 'monthly', 'notice', 'newsletter', 'event', 'incident', 'minutes', 'custom'];
 const MM = 96 / 25.4; // 1mm の CSS px
+/** AIの下書きに渡すメモ（種類ごと） */
+const AI_MEMO = {
+  diary: '今日は園庭で砂遊び。はなちゃんがスコップで山を作れた。欠席は1名',
+  weekly: '来週は発表会の練習が中心。ごっこ遊びを広げたい',
+  monthly: '12月は発表会とクリスマス会。寒さに負けず外遊びも',
+  notice: '来週金曜に芋ほり遠足。軍手とタオルを持ってきてほしい',
+  newsletter: '12月号。発表会のお知らせと、かぜの予防',
+  event: '発表会の計画。10時から遊戯室で。担当は各クラスの担任',
+  incident: '10時半ごろ園庭のすべり台の階段で足をすべらせそうになった。けがはなし',
+  minutes: '職員会議。発表会の役割分担と、かぜの予防について話した',
+  custom: '避難訓練。10時に地震の想定で園庭へ避難。3分で全員そろった'
+};
+const MARK = /（要確認[^）]*）/g;
+/** 値があるか（表は、行の名前のほかに何か書いてある行があるか） */
+const hasValue = (v) => Array.isArray(v) ? v.some(r => Object.keys(r || {}).some(k => k !== 'row' && String(r[k] == null ? '' : r[k]).trim())) : !!String(v == null ? '' : v).trim();
 
 module.exports = async function (t) {
   const err = (m) => t.errors.push('[doctypes] ' + m);
@@ -71,6 +91,14 @@ module.exports = async function (t) {
       await page.waitForSelector('#mk-fields .fbox');
       const title = await page.locator('#page-title').innerText().catch(() => '');
       if (!/をつくる/.test(title)) err(`${type}: 「〜をつくる」の画面にならない（${title}）`);
+      // AIの下書き：メモから下書き → 黄色の欄と「確かめてください」
+      await page.fill('#mk-input', AI_MEMO[type]);
+      await page.click('#mk-draft');
+      await t.waitIdle(page);
+      const ai = await page.evaluate(() => ({ filled: Object.keys(E.aiFilled || {}).length, yellow: document.querySelectorAll('.filled-ai').length, missing: (E.aiMissing || []).length, notice: !!document.querySelector('.notice.warn') }));
+      if (!ai.filled || !ai.yellow) err(`${type}: AIの下書きが入らない: ${JSON.stringify(ai)}`);
+      if (!ai.missing || !ai.notice) err(`${type}: AIの「確かめてください」が出ない: ${JSON.stringify(ai)}`);
+      if (type === 'diary' || type === 'weekly') await t.shot(page, `phone_doc_${type}_ai_draft`);
       if (type === 'weekly') {
         // 水曜日を入れても、期間は月曜日から。保存で月曜日にそろえると先に知らせる
         await fill(page, Object.assign({}, vals, { weekStart: '2026-12-02' }));
@@ -80,6 +108,16 @@ module.exports = async function (t) {
       } else {
         await fill(page, vals);
       }
+      // AIが入れた「（要確認：…）」がまだ残っている欄を直す（文の欄は1つずつ書き直す。表は内容を直して描き直す）
+      const marked = await page.evaluate(() => { const c = Editor.read(); return Object.keys(c).filter(k => JSON.stringify(c[k] === undefined ? '' : c[k]).indexOf('要確認') >= 0).map(k => ({ k, table: Array.isArray(c[k]), v: c[k] })); });
+      for (const m of marked) {
+        if (m.table) {
+          const rows = m.v.map(r => { const o = {}; Object.keys(r || {}).forEach(x => { o[x] = String(r[x] == null ? '' : r[x]).replace(MARK, ''); }); return o; });
+          await page.evaluate(([k, v]) => { E.content = Object.assign(Editor.read(), { [k]: v }); Editor.renderFields(); S.dirty = true; }, [m.k, rows]);
+        } else {
+          await page.fill(`#mk-fields [data-key="${m.k}"]`, String(m.v).replace(MARK, '').trim() || '確かめて直しました');
+        }
+      }
       await t.shot(page, `phone_doc_${type}_editor`);
       await page.click('#ac-save');
       await t.waitIdle(page);
@@ -87,6 +125,8 @@ module.exports = async function (t) {
       const id = await page.evaluate(() => (E.rec && !E.rec.conflict ? E.rec.id : ''));
       if (!id) { err(`${type}: 下書き保存ができない（${toast}）`); continue; }
       if (!/保存しました/.test(toast)) err(`${type}: 「保存しました」が出ない: ${toast}`);
+      const leftMark = await page.evaluate(() => JSON.stringify(E.rec.content).indexOf('要確認') >= 0);
+      if (leftMark) err(`${type}: 直したのに「要確認」が保存された`);
       if (type === 'weekly') {
         if (!/週のはじめを月曜日（11\/30）にそろえました/.test(toast)) err('週案：月曜日にそろえた知らせがない: ' + toast);
         const ws = await page.inputValue('[data-key="weekStart"]');
@@ -120,23 +160,53 @@ module.exports = async function (t) {
       const ov = await overflow(pr);
       if (ov > 1) err(`${type}: 印刷画面が 390px で横にはみ出している（${ov}px）`);
       await t.shot(pr, `print_doc_${type}_sheet`);
+
+      // 切り取って貼る：書式のどの項目も一覧にある。値のある項目だけチェックつき（日付・日時・月・選ぶ項目は、はじめはチェックなし）。切る枠に値が出る
+      await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(id)}&mode=paste`);
+      await pr.waitForSelector('#paste-list [data-ps]');
+      const ps = await pr.evaluate(() => ({
+        list: [...document.querySelectorAll('[data-ps]')].map(x => ({ k: x.dataset.ps, on: x.checked })),
+        cuts: [...document.querySelectorAll('#pages .cut .fbox')].map(x => ({ k: x.dataset.k, n: x.textContent.trim().length })),
+        content: R.content
+      }));
+      const TYPED = ['date', 'datetime', 'month', 'select'];
+      const lack = fields.filter(f => !ps.list.some(x => x.k === f.key)).map(f => f.label);
+      if (lack.length) err(`${type}: 切り貼りの一覧にない項目: ${lack.join('、')}`);
+      const wantOn = fields.filter(f => TYPED.indexOf(f.type) < 0 && hasValue(ps.content[f.key])).map(f => f.key).sort();
+      const isOn = ps.list.filter(x => x.on).map(x => x.k).sort();
+      if (wantOn.join() !== isOn.join()) err(`${type}: 切り貼りのはじめのチェック: ${isOn.join(',')}（ほしいのは ${wantOn.join(',')}）`);
+      if (ps.cuts.map(c => c.k).sort().join() !== isOn.join() || ps.cuts.some(c => !c.n)) err(`${type}: 切る枠に値が出ていない: ${JSON.stringify(ps.cuts)}`);
       if (type === 'incident') {
-        // 切り取って貼る：日時・場所・種類・けがの程度も一覧にある（はじめはチェックなし）
-        await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(id)}&mode=paste`);
-        await pr.waitForSelector('#paste-list [data-ps]');
-        const typed = await pr.evaluate(() => ['occurredAt', 'place', 'category', 'level'].map(k => { const x = document.querySelector(`[data-ps="${k}"]`); return x ? (x.checked ? 'on' : 'off') : 'none'; }));
+        const typed = ['occurredAt', 'place', 'category', 'level'].map(k => { const x = ps.list.find(y => y.k === k); return x ? (x.on ? 'on' : 'off') : 'none'; });
         if (typed.join() !== 'off,off,off,off') err('ヒヤリハットの切り貼りの一覧（日時・場所・種類・けがの程度）: ' + typed.join());
-        if (await overflow(pr) > 1) err('ヒヤリハットの切り貼りの画面が横にはみ出している');
-        await t.shot(pr, 'print_doc_incident_paste');
       }
-      if (type === 'diary') {
-        // 用紙の枠に合わせて：枠は、位置の調整と倍率の補正をかける入れ物の中
-        await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(id)}&mode=form`);
-        await pr.waitForSelector('#pages .page');
-        const layer = await pr.evaluate(() => { const l = document.querySelector('#pages .fit-layer'); return l ? { n: l.querySelectorAll('.fbox').length, tf: l.style.transform } : null; });
-        if (!layer || !layer.n || !/scale\(1\)/.test(layer.tf)) err('用紙の枠の印刷に倍率の入れ物がない: ' + JSON.stringify(layer));
-      }
+      if (await overflow(pr) > 1) err(`${type}: 切り貼りの画面が横にはみ出している`);
+      if (type === 'incident' || type === 'weekly') await t.shot(pr, `print_doc_${type}_paste`);
+
+      // 用紙の枠に合わせて：値のある項目（3つまで）に枠をつけた書式（園の書式・ふだんは使わない）にすると、枠に値が出る。
+      // 枠は、位置の調整と倍率の補正をかける入れ物（fit-layer）の中
+      const fm = await page.evaluate(async ({ id, type }) => {
+        const r = await call('records.get', { id });
+        const has = (v) => Array.isArray(v) ? v.some(x => Object.keys(x || {}).some(k => k !== 'row' && String(x[k] == null ? '' : x[k]).trim())) : !!String(v == null ? '' : v).trim();
+        const pick = r.template.fields.filter(f => has(r.content[f.key])).slice(0, 3);
+        const tpl = await call('templates.save', { template: { docType: type, facilityId: r.facilityId, name: r.template.name + '（用紙の確かめ）', isDefault: false, fields: r.template.fields,
+          print: { paper: 'A4', orientation: 'portrait', boxes: pick.map((f, i) => ({ field: f.key, x: 15, y: 20 + i * 70, w: 175, h: 60 })) } } });
+        const saved = await call('records.save', { id, docType: type, templateId: tpl.id, baseVersion: r.version, content: r.content });
+        return { n: pick.length, tpl: tpl.id, now: saved.templateId, conflict: !!saved.conflict, version: saved.version };
+      }, { id, type });
+      if (fm.conflict || fm.now !== fm.tpl) err(`${type}: 枠のある書式に変えられない: ${JSON.stringify(fm)}`);
+      await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(id)}&mode=form`);
+      await pr.waitForSelector('#pages .page');
+      const layer = await pr.evaluate(() => { const l = document.querySelector('#pages .fit-layer'); return l ? { n: l.querySelectorAll('.fbox').length, empty: [...l.querySelectorAll('.fbox .tx')].filter(x => !x.textContent.trim()).length, tf: l.style.transform } : null; });
+      if (!layer || layer.n !== fm.n || layer.empty || !/scale\(1\)/.test(layer.tf)) err(`${type}: 用紙の枠の印刷（枠 ${fm.n}）: ` + JSON.stringify(layer));
+      if (type === 'diary') await t.shot(pr, 'print_doc_diary_form');
       await pr.close();
+      // 確かめ用の書式は削除しておく（このあとに作る書類の書式にならないように。この記録は、削除した書式のまま開ける）
+      await page.evaluate((tid) => call('templates.delete', { id: tid }), fm.tpl);
+      // 版を合わせる（このあとの画面の確かめで、古い版から保存して別保存にならないように）
+      await page.reload();
+      await page.waitForSelector('#mk-fields .fbox');
+      await t.waitIdle(page);
     }
 
     /* ---------- 2a. 長すぎる項目の知らせ（2万字から） ---------- */
@@ -194,6 +264,46 @@ module.exports = async function (t) {
     if (!/この日のうさぎ組の.*は、先生 一郎さんがもう作っていました/.test(msg) || !/別保存」にしました。見くらべて反映できます/.test(msg)) err('同じ日の書類の知らせがちがう: ' + msg.slice(0, 160));
     await t.shot(page, 'phone_sameday_copy');
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    // 閉じたあとの見出し：別保存のわけは「同じ日の書類がもうあった」（開いたあとにほかの人が保存した、ではない。自分で2つ作ったときもあるので「ほかの人」とは言わない）
+    const banner = await page.evaluate(() => { const n = [...document.querySelectorAll('.notice')].find(x => /別保存」です/.test(x.textContent)); return n ? { t: n.textContent, open: !!n.querySelector('#cf-open'), cmp: !!n.querySelector('#cf-cmp') } : null; });
+    if (!banner || !/この日のうさぎ組の.*は、もう作られていたため、上書きせずに別に保存しました/.test(banner.t) || /先に保存していたため/.test(banner.t) || !banner.open || !banner.cmp) err('同じ日の別保存の見出し: ' + JSON.stringify(banner));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await t.shot(page, 'phone_sameday_copy_banner');
+
+    // 日付を変えて、もう日誌のある日に移す保存：その日誌の別保存になり、開いていた日誌はそのまま
+    const pair = await page.evaluate(async () => {
+      const cls = (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id;
+      const d1 = addDays(todayIso(), -60), d2 = addDays(todayIso(), -59);
+      const a = await call('records.save', { docType: 'diary', facilityId: user().facilityId, classId: cls, content: { date: d1, activities: '60日前の日誌' } });
+      const b = await call('records.save', { docType: 'diary', facilityId: user().facilityId, classId: cls, content: { date: d2, activities: '59日前の日誌' } });
+      return { a: a.id, b: b.id, d1, aConflict: !!a.conflict, bConflict: !!b.conflict };
+    });
+    if (pair.aConflict || pair.bConflict) err('日付を移す確かめの日誌が作れない: ' + JSON.stringify(pair));
+    await t.nav(page, '/record/' + pair.b);
+    await page.waitForSelector('[data-key="date"]');
+    await page.fill('[data-key="date"]', pair.d1);
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    await page.waitForSelector('.modal .conflict-msg', { timeout: 5000 }).catch(() => {});
+    const mv = await page.locator('.modal').innerText().catch(() => '');
+    if (!/もう作っていました/.test(mv) || !/変えずにそのままです/.test(mv)) err('もう日誌のある日に移したときの知らせ: ' + mv.slice(0, 200));
+    await t.shot(page, 'phone_move_to_taken_day');
+    await page.keyboard.press('Escape');
+    const kept = await page.evaluate(async (id) => (await call('records.get', { id })).date, pair.b);
+    if (kept === pair.d1) err('開いていた日誌の日付が変わった（同じ日の日誌が2つ）');
+
+    // 日付が空のまま保存：保存はできるが、長めの知らせで日付を選び直してもらう（日付の欄に印）
+    await page.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id }; });
+    await t.nav(page, '/make/diary');
+    await page.waitForSelector('[data-key="date"]');
+    await page.fill('[data-key="activities"]', '日付を入れ忘れた日誌');
+    await page.fill('[data-key="date"]', '');
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    const dw = await page.evaluate(() => ({ id: E.rec && E.rec.id, toast: document.getElementById('toast').textContent, err: document.getElementById('toast').classList.contains('err'), mark: !!document.querySelector('[data-fbox="date"].missing') }));
+    if (!dw.id || !/保存しました/.test(dw.toast) || !/「日付」が空です。カレンダーから選んで/.test(dw.toast) || !dw.err || !dw.mark) err('日付が空のときの知らせ: ' + JSON.stringify(dw));
+    await t.shot(page, 'phone_diary_date_empty');
     await ctx.close();
   }
 
@@ -237,6 +347,21 @@ module.exports = async function (t) {
     const again = await page.evaluate(() => ({ sel: (document.querySelector('#mk-writer-sel') || {}).value, opts: [...document.querySelectorAll('#mk-writer-sel option')].map(o => o.textContent) }));
     if (again.sel !== '' || again.opts.indexOf('山田 花子') < 0) err('開き直したときの記入者の欄: ' + JSON.stringify(again));
     await ctx.close();
+
+    // はじめて使う端末（この端末で選んだ名前がない）：このアカウントで前に保存した記録の記入者が、選ぶ欄に出る
+    const fresh = await t.open('ipadUsagi', phone);
+    await t.nav(fresh.page, '/make/diary');
+    await fresh.page.waitForSelector('#ac-save');
+    // 記入者を選ばずに保存 → 記入者の欄が出る（何も保存しない）
+    await fresh.page.click('#ac-save');
+    await t.waitIdle(fresh.page);
+    await fresh.page.waitForSelector('#mk-writer-sel', { timeout: 5000 }).catch(() => {});
+    await fresh.page.waitForFunction(() => [...document.querySelectorAll('#mk-writer-sel option')].some(o => o.textContent === '山田 花子'), null, { timeout: 5000 }).catch(() => {});
+    const opts = await fresh.page.evaluate(() => [...document.querySelectorAll('#mk-writer-sel option')].map(o => o.textContent));
+    if (opts.indexOf('山田 花子') < 0) err('はじめて使う端末で、前の記入者が選べない: ' + opts.join('／'));
+    await fresh.page.locator('[data-fbox="__writer"]').scrollIntoViewIfNeeded();
+    await t.shot(fresh.page, 'phone_shared_writer_fresh_device');
+    await fresh.ctx.close();
   }
 
   /* ---------- 4. 用紙合わせ（かんたん）と、位置合わせのテストの10cmの線 ---------- */

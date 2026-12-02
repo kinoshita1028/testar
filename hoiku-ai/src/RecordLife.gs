@@ -138,6 +138,7 @@ var RecordLife = (function () {
     if (existing.deleted) {
       // 開いているあいだに、ほかの人がこの記録を削除していた → 書いた内容はゴミ箱に入れず、同じ場所に新しい記録として残す
       var newId = RecordSave.insertNew(d, ctx);
+      if (d.conflict) return { id: newId, conflict: d.conflict };   // WS-E：同じ日の書類がもうあった → その別保存（spec 5.6）
       History.add(ctx, 'records', id, existing.facilityId, '別保存', {}, { conflictCopy: newId }, ['conflictCopy']);
       return {
         id: newId,
@@ -171,6 +172,8 @@ var RecordLife = (function () {
         }
       };
     }
+    var moved = RecordSave.moveCheck(existing, d, ctx, p);   // WS-E：日付・クラスを変えて、ほかの元の記録がある枠に移る → 別保存（spec 5.6）
+    if (moved) return moved;
     var meta = d.meta;
     var reopened = false;
     meta.version = cur + 1;
@@ -216,6 +219,7 @@ var RecordLife = (function () {
         updatedBy: ctx.email, updatedAt: now, contentBy: ctx.email, contentAt: now, version: cur + 1
       };
       if ((orig.status === 'approved' || STATUS_WAITING.indexOf(orig.status) >= 0) && !keepsStatusOnEdit(ctx)) meta.status = 'draft';
+      meta.slotKey = RecordSave.slotFor(orig, Object.assign({}, orig, meta), content, ctx, 'apply');   // WS-E：書類の枠（spec 5.6）
       var before = RecordSave.flatten(orig, oldContent);
       var after = RecordSave.flatten(Object.assign({}, orig, meta), content);
       var changed = History.diff(before, after);
@@ -242,7 +246,7 @@ var RecordLife = (function () {
     var label = '';
     if (p.action === 'submit') {
       Auth.assert(Access.canEdit(ctx, r));
-      RecordSave.assertNotCopy(r);   // WS-E：別保存は提出できない（COPY）。spec 5.6
+      RecordSave.assertNotCopy(r, ctx);   // WS-E：別保存は提出できない（COPY）。spec 5.6
       status = 'submitted';
       label = '提出';
     } else if (p.action === 'withdraw') {
@@ -291,56 +295,65 @@ var RecordLife = (function () {
   }
 
   function undelete(p, ctx) {
-    var r = Access.assertView(ctx, Db.get('records', p.id));
-    Auth.assert(r.createdBy === ctx.email || ctx.can.editOthers);
-    Db.update('records', r.id, { deleted: false, updatedAt: U.now(), updatedBy: ctx.email });
-    History.add(ctx, 'records', r.id, r.facilityId, '復元', { deleted: true }, { deleted: false }, ['deleted']);
-    Logs.op(ctx, '削除した記録を復元', r.id, r.title, r.facilityId);
-    return RecordRead.get({ id: r.id }, ctx);
+    Db.withLock(function () {
+      var r = Access.assertView(ctx, Db.get('records', p.id));
+      Auth.assert(r.createdBy === ctx.email || ctx.can.editOthers);
+      var body = Db.get('bodies', r.id);
+      // WS-E：削除していたあいだに、同じクラス・日の書類がほかに作られていたら戻さない（SLOT_TAKEN。spec 5.6）
+      var slot = RecordSave.slotFor(r, Object.assign({}, r, { deleted: false }), body ? body.content || {} : {}, ctx, 'undelete');
+      Db.update('records', r.id, { deleted: false, slotKey: slot, updatedAt: U.now(), updatedBy: ctx.email });
+      History.add(ctx, 'records', r.id, r.facilityId, '復元', { deleted: true }, { deleted: false }, ['deleted']);
+      Logs.op(ctx, '削除した記録を復元', r.id, r.title, r.facilityId);
+    }, ['records', 'bodies']);
+    return RecordRead.get({ id: p.id }, ctx);
   }
 
   /** 選んだ項目だけ元に戻す */
   function restoreFields(entry, keys, ctx) {
-    var r = Access.assertView(ctx, Db.get('records', entry.entityId));
-    Auth.assert(Access.canEdit(ctx, r), 'この記録を元に戻す権限がありません。');
-    var body = Db.get('bodies', r.id);
-    var content = body ? body.content || {} : {};
-    var before = RecordSave.flatten(r, content);
-    var patch = {};
-    keys.forEach(function (k) {
-      if (!(k in (entry.before || {})) && !(k in (entry.after || {}))) return;
-      var v = (entry.before || {})[k];
-      if (v === undefined) v = '';
-      if (k.indexOf('c.') === 0) {
-        var key = k.slice(2);
-        var parsed = U.str(v);
-        if (/^[\[{]/.test(parsed)) parsed = U.parseJson(parsed, parsed);
-        content[key] = parsed;
-      } else if (RecordSave.META_KEYS.indexOf(k) >= 0) {
-        patch[k] = v;
+    // WS-E：書類の枠を確かめてから書くので、ロックの中で（spec 5.6）
+    return Db.withLock(function () {
+      var r = Access.assertView(ctx, Db.get('records', entry.entityId));
+      Auth.assert(Access.canEdit(ctx, r), 'この記録を元に戻す権限がありません。');
+      var body = Db.get('bodies', r.id);
+      var content = body ? body.content || {} : {};
+      var before = RecordSave.flatten(r, content);
+      var patch = {};
+      keys.forEach(function (k) {
+        if (!(k in (entry.before || {})) && !(k in (entry.after || {}))) return;
+        var v = (entry.before || {})[k];
+        if (v === undefined) v = '';
+        if (k.indexOf('c.') === 0) {
+          var key = k.slice(2);
+          var parsed = U.str(v);
+          if (/^[\[{]/.test(parsed)) parsed = U.parseJson(parsed, parsed);
+          content[key] = parsed;
+        } else if (RecordSave.META_KEYS.indexOf(k) >= 0) {
+          patch[k] = v;
+        }
+      });
+      if (patch.date === undefined) patch.date = RecordSave.dateOf(r.docType, content, r.date);
+      if (patch.classId) {
+        // 別の園のクラスには戻さない
+        var cls = Db.all('classes').filter(function (c) { return c.id === patch.classId; })[0];
+        if (!cls || cls.facilityId !== r.facilityId) delete patch.classId;
       }
-    });
-    if (patch.date === undefined) patch.date = RecordSave.dateOf(r.docType, content, r.date);
-    if (patch.classId) {
-      // 別の園のクラスには戻さない
-      var cls = Db.all('classes').filter(function (c) { return c.id === patch.classId; })[0];
-      if (!cls || cls.facilityId !== r.facilityId) delete patch.classId;
-    }
-    patch.updatedAt = U.now();
-    patch.updatedBy = ctx.email;
-    patch.contentAt = patch.updatedAt;
-    patch.contentBy = ctx.email;
-    patch.version = (Number(r.version) || 1) + 1;
-    var tpl = Templates.resolve(r.docType, r.facilityId, r.templateId, ctx);
-    patch.summary = RecordSave.summaryOf(tpl.fields, content);
-    patch.facets = RecordSave.facetsOf(tpl.fields, content);
-    if (body) Db.update('bodies', r.id, { content: content }); else Db.insert('bodies', { id: r.id, content: content });
-    Db.update('records', r.id, patch);
-    var after = RecordSave.flatten(Object.assign({}, r, patch), content);
-    var changed = History.diff(before, after);
-    History.add(ctx, 'records', r.id, r.facilityId, '復元', before, after, changed);
-    Logs.op(ctx, '記録の項目を元に戻す', r.id, r.title + '：' + changed.map(function (k) { return RecordSave.labelOf(k, tpl); }).join('、'), r.facilityId);
-    return RecordRead.get({ id: r.id }, ctx);
+      patch.updatedAt = U.now();
+      patch.updatedBy = ctx.email;
+      patch.contentAt = patch.updatedAt;
+      patch.contentBy = ctx.email;
+      patch.version = (Number(r.version) || 1) + 1;
+      var tpl = Templates.resolve(r.docType, r.facilityId, r.templateId, ctx);
+      patch.summary = RecordSave.summaryOf(tpl.fields, content);
+      patch.facets = RecordSave.facetsOf(tpl.fields, content);
+      patch.slotKey = RecordSave.slotFor(r, Object.assign({}, r, patch), content, ctx, 'restore');   // WS-E：書類の枠（spec 5.6）
+      if (body) Db.update('bodies', r.id, { content: content }); else Db.insert('bodies', { id: r.id, content: content });
+      Db.update('records', r.id, patch);
+      var after = RecordSave.flatten(Object.assign({}, r, patch), content);
+      var changed = History.diff(before, after);
+      History.add(ctx, 'records', r.id, r.facilityId, '復元', before, after, changed);
+      Logs.op(ctx, '記録の項目を元に戻す', r.id, r.title + '：' + changed.map(function (k) { return RecordSave.labelOf(k, tpl); }).join('、'), r.facilityId);
+      return RecordRead.get({ id: r.id }, ctx);
+    }, ['records', 'bodies']);
   }
 
   /** 確認待ち（主任・園長）。確認待ち・再確認待ちで、自分がまだ確認していないもの */

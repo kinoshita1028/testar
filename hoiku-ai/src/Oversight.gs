@@ -28,7 +28,9 @@ var Restore = (function () {
           return {
             key: k, label: p.entity === 'records' ? Records.labelOf(k, tpl) : k,
             before: (h.before || {})[k], after: (h.after || {})[k],
-            restorable: canRestoreKey(p.entity, k) && (p.entity !== 'users' || ctx.role === 'admin' || USER_ADMIN_KEYS.indexOf(k) < 0)
+            restorable: canRestoreKey(p.entity, k) && (p.entity !== 'users' || ctx.role === 'admin' || USER_ADMIN_KEYS.indexOf(k) < 0) &&
+              !History.isShrunk((h.before || {})[k]),   // 長いため一部だけ記録した値には戻さない（WS-E。spec 5.7）
+            shrunk: History.isShrunk((h.before || {})[k]) || History.isShrunk((h.after || {})[k])
           };
         })
       };
@@ -98,6 +100,7 @@ var Restore = (function () {
     var keys = (p.keys || []).filter(function (k) { return canRestoreKey(entry.entity, k); });
     if (!keys.length) throw new AppError('元に戻す項目を選んでください。');
     var row = assertEntity(entry.entity, entry.entityId, ctx);
+    History.assertRestorable(entry, keys);   // 長いため一部だけ記録した値では上書きしない（WS-E。spec 5.7）
     if (entry.entity === 'records') return { record: Records.restoreFields(entry, keys, ctx) };
 
     assertRestorer(entry.entity, row, ctx);

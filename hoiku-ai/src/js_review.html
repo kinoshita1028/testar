@@ -23,8 +23,8 @@ const Review = {
           <div class="btn-row">${statusChip(r.status)}<span class="small muted">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}・作成 ${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</span></div>
           ${stamps.length || mine ? `<div class="stamp-row">${mine}${stamps.map(a => `<span class="stamp">${esc(a.roleLabel)} ${esc(a.name)} <small>${esc(String(a.at).slice(5, 10).replace('-', '/'))}</small></span>`).join('')}</div>` : ''}
         </div>
-        ${r.conflictOf && !r.deleted ? `<div class="notice" style="margin-top:10px">${icon('copy')}<div><b>この記録は「別保存」です</b><br><span class="small">同じ記録をほかの人が先に保存していたため、上書きせずに別に保存しました。</span>
-          <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" id="cf-open">${icon('file')}元の記録を開く</button><button class="btn btn-sm btn-primary" id="cf-cmp">${icon('copy')}見くらべる</button></div></div></div>` : ''}
+        ${r.conflictOf && !r.deleted ? `<div class="notice" style="margin-top:10px">${icon('copy')}<div><b>この記録は「別保存」です</b><br><span class="small">${esc(Conflict.reason(r))}</span>
+          ${r.originalHidden ? '' : `<div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" id="cf-open">${icon('file')}元の記録を開く</button><button class="btn btn-sm btn-primary" id="cf-cmp">${icon('copy')}見くらべる</button></div>`}</div></div>` : ''}
         ${r.status === 'returned' && lastReturn ? `<div class="notice danger" style="margin-top:10px">${icon('undo')}<div><b>${esc(lastReturn.name)}さんから差し戻されました</b><br>${nl2br(lastReturn.comment)}</div></div>` : ''}
         ${stamps.filter(a => a.comment).map(a => `<div class="notice ok" style="margin-top:10px">${icon('chat')}<div><b>${esc(a.name)}さんのコメント</b><br>${nl2br(a.comment)}</div></div>`).join('')}
         ${r.canApprove ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="field"><label for="ap-comment">コメント（差し戻すときは理由を）</label><textarea class="input" id="ap-comment" rows="2" placeholder="例：よく書けています／健康面の記録を足してください"></textarea></div>

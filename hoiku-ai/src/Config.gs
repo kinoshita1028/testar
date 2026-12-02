@@ -52,7 +52,8 @@ var ERROR_TEXT = {
   // アプリの作りのまちがい（AIに送るもの send を書き忘れた）。職員に出ることはない（静的な確かめでも見つける）
   AI_SEND_UNDECLARED: 'AIに送るものが決まっていません（アプリの不具合です）。管理者にお知らせください。',
   // {field}・{chars} は、いちばん長い項目の名前と字数に置きかえる（RecordSave.sizeCheck。WS-E）
-  TOO_LONG: '内容が長すぎて保存できません（書類全体で約4万5千字まで）。いちばん長い項目：『{field}』（{chars}字）。',
+  // {over} は、へらす字数（上限は JSON の文字数なので、改行と「"」は2字に数える）
+  TOO_LONG: '内容が長すぎて保存できません。書類全体で約4万5千字までです（改行と「"」は2字に数えます）。いちばん長い項目：『{field}』（{chars}字）。あと約{over}字へらしてください。',
   NOT_FOUND: 'この記録は見つからないか、見る権限がありません。',
   MAINTENANCE: 'アプリを更新しています（数分）。読むことはできます。書いている内容は、この端末に残ります。',
   OLD_CLIENT: '新しい版になりました。保存してから『開き直す』を押してください。',
@@ -543,5 +544,14 @@ Object.keys(DOC_TYPES).forEach(function (k) {
 // ==== WS-E ====
 /** 共有の端末（クラスのiPadなど）で保存するときは、記入者（だれが書いたか）が要る（spec 3.2。RecordSave.prepare） */
 ERROR_TEXT.WRITER_REQUIRED = '共有の端末で書くときは「記入者（だれが書きましたか）」を選んでください。';
+/**
+ * 日誌・週案・月案の書類の枠（1つのクラスの1日・1週・1か月に元の記録は1つ。spec 5.6）に、ほかの元の記録があって
+ * 元に戻す・削除から戻す・別保存を反映するができないとき（RecordSave.slotFor）。{slot}「9/2のうさぎ組の日誌」・{who}・{unit}「日」・{what}
+ */
+ERROR_TEXT.SLOT_TAKEN = '{slot}は、{who}がもう作っています。同じクラスの同じ{unit}の書類が2つにならないように、{what}';
+/** 変更の記録に一部しか残っていない（長いため切った）項目は、元に戻さない（History.assertRestorable。spec 5.7） */
+ERROR_TEXT.HISTORY_SHRUNK = 'この項目は長いため、変更の記録に一部しか残っていません。元に戻せません。';
+/** 別保存のわけ（sameDay：同じ日の書類がもうあった・version：開いたあとにほかの人が保存した）。画面の「この記録は別保存です」の文に使う */
+TABLES.records.cols.push(['conflictReason', '別保存のわけ']);
 
 var GS_V_Config = '6.0.0';

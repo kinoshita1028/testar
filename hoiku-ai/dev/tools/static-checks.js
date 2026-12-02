@@ -39,8 +39,9 @@ const GUARDS = {
       'RecordLife.gs:review', 'RecordLife.gs:setStatus', 'RecordLife.gs:undelete', 'RecordLife.gs:writeContent',
       'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:list', 'RecordRead.gs:suggestRefs',
       // WS-E：保存の中だけで使う（画面に返すのは、元の記録が見られるときだけ。Access.canView を通す。spec 5.6）。
-      // findRows（書類の枠・clientKey・saveId を TextFinder で探す）・storedContent（書式にない項目を残す）・create・assertNotCopy（元の記録があるか）
-      'RecordSave.gs:assertNotCopy', 'RecordSave.gs:create', 'RecordSave.gs:findRows', 'RecordSave.gs:storedContent'
+      // findRows（書類の枠・clientKey・saveId を TextFinder で探す）・storedContent（書式にない項目を残す）・create・assertNotCopy（元の記録があるか）・
+      // copyInfo（別保存の元の記録が見られるか・削除されたかだけを返す）
+      'RecordSave.gs:assertNotCopy', 'RecordSave.gs:copyInfo', 'RecordSave.gs:create', 'RecordSave.gs:findRows', 'RecordSave.gs:storedContent'
     ],
     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'
   },

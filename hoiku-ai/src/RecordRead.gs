@@ -55,7 +55,7 @@ var RecordRead = (function () {
   function get(p, ctx) {
     var r = Access.assertView(ctx, Db.get('records', p.id));
     var body = Db.get('bodies', p.id);
-    return RecordLife.decorate(ctx, r, body);
+    return RecordSave.copyInfo(ctx, r, RecordLife.decorate(ctx, r, body));   // WS-E：別保存のわけ・元の記録が見られるか
   }
 
   /** AIに渡す参考資料の候補（前の日の日誌、先週の日誌など） */
