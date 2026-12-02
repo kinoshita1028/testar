@@ -626,7 +626,7 @@ module.exports = function (t) {
     as('staff');
     g.resetIo();
     const it = g.api('records.list', { limit: 200 }).items.find(x => x.id === s.id);
-    assert.deepStrictEqual(it.stamps, { final: true, code: ap.stamps.code });
+    assert.deepStrictEqual(it.stamps, { final: true, code: ap.stamps.code, by: '主任 美香' });
     assert.strictEqual(g.io('記録の内容').reads, 0, '一覧が記録の内容を読んだ');
     assert.strictEqual(it.approvals, undefined, '一覧に確認の記録（メールアドレスつき）が出た');
     // 確認した版を開く
@@ -1383,5 +1383,286 @@ module.exports = function (t) {
     const row = C().Db.get('records', s.id);
     assert(/（確認中：受診結果待ち）/.test(row.summary) && !/要確認/.test(row.summary), row.summary);
     assert.strictEqual(row.pendingCount, 1);
+  });
+
+  /* ===================== 1回目の見直しで見つかったこと（WS-A fix1） ===================== */
+
+  const forged = () => [{ type: 'approve', role: 'director', roleLabel: '園長', name: '園長 花子', email: USERS.director, at: '2026-09-01T10:00:00', comment: '' }];
+
+  test('データの版（schemaV）を下げても封印の確かめは止まらない：下書きを確認済みに書きかえた行・封印した行の書きかえ・版だけ空にした行は「アプリの外で変わった」（印なし・透かし「確認前」・操作記録）', () => {
+    t.fresh();
+    const OP = '確認後にアプリの外で内容が変わっていた';
+    // 1) 保育者の下書きを、シートで「確認済み・データの版5・園長の確認」に書きかえた
+    const d = make('staff', 'diary');
+    C().Db.update('records', d.id, { status: 'approved', schemaV: 5, approvals: forged() });
+    const ops0 = opsCount(OP);
+    as('staff');
+    const g1 = get(d.id);
+    assert.strictEqual(g1.integrity, 'changed-outside');
+    assert.strictEqual(g1.stamps.final, false);
+    assert.strictEqual(g1.stamps.legacy, false, '更新中の前の版の行として印を出した');
+    assert.deepStrictEqual(g1.stamps.items, []);
+    assert.deepStrictEqual(g1.stamps.cells.director, []);
+    assert.strictEqual(g1.stamps.watermark, '確認前');
+    assert(!/更新中/.test(g1.stamps.footer), g1.stamps.footer);
+    assert.strictEqual(g1.approvedBy, '');
+    const pd = printData(d.id);
+    assert.deepStrictEqual(pd.record.stamps.items, []);
+    assert.strictEqual(pd.record.stamps.watermark, '確認前');
+    assert.strictEqual(g.api('records.list', { limit: 200 }).items.find(x => x.id === d.id).stamps.final, false);
+    assert.strictEqual(opsCount(OP) - ops0, 1, '操作記録に残っていない');
+    assert.strictEqual(dbRec(d.id).sealState, 'changed');
+    // 2) 封印した書類の内容を書きかえ、データの版を空にした
+    const a = approveAll('leader', 'diary');
+    C().Db.update('bodies', a, { content: Object.assign({}, dbBody(a).content, { children: 'シートで書きかえた' }) });
+    C().Db.update('records', a, { schemaV: '' });
+    as('staff');
+    const g2 = get(a);
+    assert.strictEqual(g2.integrity, 'changed-outside');
+    assert.deepStrictEqual(g2.stamps.items, []);
+    assert.strictEqual(g2.stamps.code, '');
+    assert.strictEqual(g2.stamps.watermark, '確認前');
+    assert.strictEqual(opsCount(OP) - ops0, 2);
+    // 3) データの版だけを空にした（内容はそのまま）：更新のあとなので印は出さない。元に戻すと、また確認印
+    const b = approveAll('leader', 'diary');
+    C().Db.update('records', b, { schemaV: '' });
+    as('staff');
+    assert.strictEqual(get(b).integrity, 'changed-outside');
+    C().Db.update('records', b, { schemaV: 6 });
+    as('staff');
+    const g3 = get(b);
+    assert.strictEqual(g3.integrity, 'ok');
+    assert.strictEqual(g3.stamps.final, true);
+    assert.strictEqual(dbRec(b).sealState, 'ok', '元に戻したのに印が changed のまま');
+    // 4) v6への更新を始める前でも、v6 が書いた行（記録の内容の版・指紋がある）は schemaV に関係なく確かめる
+    const keep = g.state.props.MIGRATED_V6;
+    delete g.state.props.MIGRATED_V6;
+    try {
+      const d2 = make('staff', 'diary');
+      C().Db.update('records', d2.id, { status: 'approved', schemaV: 5, approvals: forged() });
+      as('staff');
+      const g4 = get(d2.id);
+      assert.strictEqual(g4.integrity, 'changed-outside');
+      assert.deepStrictEqual(g4.stamps.items, []);
+    } finally { g.state.props.MIGRATED_V6 = keep; }
+  });
+
+  test('v6への更新：作った人＋管理者の確認は「だれも確かめていない」（再確認待ち）。作った人＋ほかの人なら、ほかの人の確認だけを封印。v6 のしるしのある行は封印し直さない', () => {
+    const { createGas } = require('../gas-mock');
+    const V5 = JSON.parse(JSON.stringify(require('../fixtures/v5-snapshot.json')));
+    const rows = V5.sheets['記録'];
+    const h0 = rows[0];
+    const col = name => h0.indexOf(name);
+    const base = rows.find(r => r[0] === 'R-v5-legacy');
+    const bodyRows = V5.sheets['記録の内容'];
+    const baseBody = bodyRows.find(r => r[0] === 'R-v5-legacy');
+    const addRec = (id, date, createdBy, approvals) => {
+      const r = base.slice();
+      r[col('記録ID')] = id; r[col('日付')] = date; r[col('タイトル')] = date.slice(5).replace('-', '/') + ' 保育日誌 うさぎ組';
+      r[col('確認・差し戻し')] = JSON.stringify(approvals);
+      r[col('作成者')] = createdBy; r[col('更新者')] = createdBy; r[col('内容の更新者')] = createdBy;
+      r[col('作成日時')] = date + 'T17:00:00'; r[col('内容の更新日時')] = date + 'T17:00:00';
+      rows.push(r);
+      const b = baseBody.slice(); b[0] = id; bodyRows.push(b);
+    };
+    const ap = (role, roleLabel, name, email, at) => ({ type: 'approve', role, roleLabel, name, email, at, comment: '' });
+    // 主任が作り、主任が自分で確認＋管理者が確認
+    addRec('R-v5-mixed', '2026-10-04', 'shunin@example-hoiku.jp', [ap('leader', '主任', '主任 美香', 'shunin@example-hoiku.jp', '2026-10-04T18:00:00'), ap('admin', '管理者', '管理 次郎', 'admin@example-hoiku.jp', '2026-10-04T18:05:00')]);
+    // 主任が作り、主任が自分で確認＋園長が確認
+    addRec('R-v5-mixed2', '2026-10-05', 'shunin@example-hoiku.jp', [ap('leader', '主任', '主任 美香', 'shunin@example-hoiku.jp', '2026-10-05T18:00:00'), ap('director', '園長', '園長 花子', 'encho@example-hoiku.jp', '2026-10-05T18:05:00')]);
+    const h = createGas({ owner: USERS.admin });
+    h.as(USERS.admin);
+    const quiet = console.log; console.log = () => {};
+    try { h.call('setup'); } finally { console.log = quiet; }
+    t.loadSheets(h, V5.sheets);
+    ['INTEGRITY_KEY', 'OWNER_EMAIL', 'MIGRATED_V6', 'V6_BANNERS'].forEach(k => { delete h.state.props[k]; });
+    h.context.Setup.dropTriggers();
+    const X = h.context;
+    // 更新の前に、v6 のコードで前の版の確認済みの行に、シートで v6 の確認の記録を足した（封印はない）
+    X.Db.reset();
+    X.Db.update('records', 'R-v5-edited', { approvals: [ap('director', '園長', '園長 花子', 'encho@example-hoiku.jp', '2026-10-07T18:00:00')].map(a => Object.assign(a, { version: 1, cycle: 1, stage: '', step: 'director' })) });
+    assert.strictEqual(h.withContext({ call: 'menu', user: USERS.admin }, () => X.Setup.migrateV6()).state, 'done');
+    X.Db.reset();
+    const m = X.Db.get('records', 'R-v5-mixed');
+    assert.strictEqual(m.status, 'recheck', '作った人＋管理者の確認を封印した');
+    assert.strictEqual(m.sealState || '', '');
+    const hist = X.Db.all('history', X.Db.partName('history', X.U.today().slice(0, 4))).filter(x => x.entityId === 'R-v5-mixed').map(x => x.action);
+    assert(hist.indexOf('確認のやり直しが必要（自分で確認していたため）') >= 0, hist.join(' / '));
+    const m2 = X.Db.get('records', 'R-v5-mixed2');
+    assert.strictEqual(m2.status, 'approved');
+    assert.strictEqual(m2.approvedBy, '園長 花子', '作った人の確認を封印に入れた');
+    h.as('sensei@example-hoiku.jp');
+    const g2 = h.api('records.get', { id: 'R-v5-mixed2' });
+    assert.strictEqual(g2.integrity, 'ok');
+    assert.strictEqual(g2.stamps.final, true);
+    assert.deepStrictEqual(g2.stamps.items.map(x => x.label), ['園長 花子']);
+    // v6 の確認の記録があるのに封印のない行：前の版の確認として封印しない
+    assert.strictEqual(X.Db.get('records', 'R-v5-edited').status, 'recheck');
+  });
+
+  test('確認した人の名前は封印に入る確認の記録から：「確認した人」の列をシートで書きかえても、画面・一覧・CSV には出ない', () => {
+    t.fresh();
+    const a = approveAll('leader', 'diary');
+    C().Db.update('records', a, { approvedBy: '園長 花子・本部 太郎' });
+    as('staff');
+    const r = get(a);
+    assert.strictEqual(r.integrity, 'ok');
+    assert.strictEqual(r.stamps.final, true);
+    assert.strictEqual(r.approvedBy, '主任 美香');
+    const it = g.api('records.list', { limit: 200 }).items.find(x => x.id === a);
+    assert.strictEqual(it.stamps.by, '主任 美香');
+    const csv = b64(g.api('export.list', { format: 'csv', docType: 'diary' }).data);
+    assert(csv.indexOf('本部 太郎') < 0, 'CSV に書きかえた名前が出た');
+    assert(csv.indexOf('主任 美香') >= 0, 'CSV に確認した人が出ない');
+  });
+
+  test('ヒヤリハット：軽いけがで「園長・主任に知らせる（第一報）」を送ったあと「受診が必要なけが」に変えたら、【至急】の第一報を送る（そのあとの保存では送らない）', () => {
+    t.fresh();
+    const d = make('staff', 'incident', { level: '軽いけが（園内で手当て）' });
+    as('staff');
+    assert.strictEqual(g.api('records.alert', { id: d.id }).sent, 4);
+    const m0 = g.state.mails.length;
+    const r2 = g.api('records.save', { id: d.id, docType: 'incident', baseVersion: d.version, content: Object.assign({}, d.content, { level: '受診が必要なけが' }) });
+    assert(r2.firstReport && r2.firstReport.sent === 4, JSON.stringify(r2.firstReport));
+    const m = mailsSince(m0);
+    assert(m.length === 4 && m.every(x => /^【至急】受診が必要なけがの第一報/.test(x.subject)), m.map(x => x.subject).join(' / '));
+    const m1 = g.state.mails.length;
+    g.api('records.save', { id: d.id, docType: 'incident', baseVersion: r2.version, content: Object.assign({}, r2.content, { response: '受診した' }) });
+    assert.strictEqual(g.state.mails.length, m1, 'もう送った【至急】をまた送った');
+    // 程度を一度下げて、また上げても、同じ程度の第一報は1回だけ
+    const r3 = get(d.id);
+    const r4 = g.api('records.save', { id: d.id, docType: 'incident', baseVersion: r3.version, content: Object.assign({}, r3.content, { level: '軽いけが（園内で手当て）' }) });
+    g.api('records.save', { id: d.id, docType: 'incident', baseVersion: r4.version, content: Object.assign({}, r4.content, { level: '受診が必要なけが' }) });
+    assert.strictEqual(g.state.mails.length, m1);
+  });
+
+  test('本部・管理者：提出中の書類を消せるのはその園の主任・園長だけ。見るだけの本部は確認済みを開き直せない。理由は記号・スペースだけでは数えない', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary');
+    ['hq', 'admin', 'staff2'].forEach(who => {
+      as(who);
+      const code = tryCode(() => g.api('records.delete', { id: s.id, reason: '重なったため消します' }));
+      assert(code === 'FORBIDDEN' || code === 'NOT_FOUND', who + ' が提出中の書類を消せた: ' + code);
+    });
+    as('director');
+    throwsCode(() => g.api('records.delete', { id: s.id, reason: '。。。。' }), 'REASON_REQUIRED');
+    throwsCode(() => g.api('records.delete', { id: s.id, reason: '　 ・・ ！！' }), 'REASON_REQUIRED');
+    assert.strictEqual(g.api('records.delete', { id: s.id, reason: '重なったため' }), true);
+    // 削除したもの：削除した人（名前。メールアドレスではない）と理由
+    const tr = g.api('trash.list', {}).find(x => x.id === s.id);
+    assert(tr && tr.reason === '重なったため' && tr.by === '園長 花子', JSON.stringify(tr));
+    // 見るだけの本部（直す権限なし。WS-B の hqEdit が切れているとき）：確認済みの日誌も、ヒヤリハットも開き直せない
+    const X = C();
+    const orig = X.Access.canEdit;
+    X.Access.canEdit = function (ctx, rec) { return ctx.role === 'hq' ? false : orig.apply(this, arguments); };
+    const inc = submitNew('staff', 'incident');
+    approve('director', inc.id);
+    try {
+      as('hq');
+      [R.R1, inc.id].forEach(id => {
+        assert.deepStrictEqual(get(id).reopenModes, [], id + ' を見るだけの本部が開き直せる');
+        throwsCode(() => g.api('records.reopen', { id, reason: '直したいところがある', mode: 'self' }), 'FORBIDDEN');
+        throwsCode(() => g.api('records.reopen', { id, reason: '直したいところがある', mode: 'creator' }), 'FORBIDDEN');
+      });
+    } finally { X.Access.canEdit = orig; }
+    // 直せる本部は、確認する人だけが直せる書類（ヒヤリハット）を開き直せる
+    as('hq');
+    assert.deepStrictEqual(get(inc.id).reopenModes, ['self', 'return']);
+    // 理由：記号・スペースだけは数えない（直す・差し戻す）
+    as('staff');
+    throwsCode(() => g.api('records.reopen', { id: R.R1, reason: '    。。。。', mode: 'creator' }), 'REASON_REQUIRED');
+    const s2 = submitNew('staff', 'diary');
+    as('leader');
+    throwsCode(() => g.api('records.status', { id: s2.id, action: 'return', version: s2.version, comment: '。。' }), 'REASON_REQUIRED');
+  });
+
+  test('「いまは分からない」の書きかえ（版は上がらない）を、書きかえを見ていない画面の保存で消さない：その項目を直していなければ残し、直していれば別保存', () => {
+    t.fresh();
+    const d = make('staff', 'diary', { attendance: '在籍12名（要確認）' });
+    const markId = d.readiness.items.find(i => i.kind === 'marker').id;
+    as('staff');
+    g.api('records.check', { id: d.id, checkId: markId, action: 'pending', reason: '受診結果待ち' });
+    // ほかの端末（書きかえの前に開いた）から、天気だけ直して保存
+    const s1 = g.api('records.save', { id: d.id, docType: 'diary', baseVersion: d.version, content: Object.assign({}, d.content, { weather: '雨' }) });
+    assert(!s1.conflict, '別保存になった');
+    assert.strictEqual(s1.content.attendance, '在籍12名（確認中：受診結果待ち）', '確認中が消えた');
+    assert.strictEqual(s1.content.weather, '雨');
+    assert(!/要確認/.test(dbRec(d.id).summary), '一覧の短い説明に要確認が戻った: ' + dbRec(d.id).summary);
+    // もう1件：書きかえを見ずに、その項目（出欠）を直した → 別保存（どちらの文もなくさない）
+    const e = make('staff', 'diary', { attendance: '在籍10名（要確認）' });
+    const markE = e.readiness.items.find(i => i.kind === 'marker').id;
+    as('staff');
+    g.api('records.check', { id: e.id, checkId: markE, action: 'pending', reason: '欠席の連絡待ち' });
+    const s2 = g.api('records.save', { id: e.id, docType: 'diary', baseVersion: e.version, content: Object.assign({}, e.content, { attendance: '在籍10名・出席9名（要確認）' }) });
+    assert(s2.conflict && s2.conflict.originalId === e.id, '別保存にならなかった');
+    assert.strictEqual(get(e.id).content.attendance, '在籍10名（確認中：欠席の連絡待ち）');
+    // 書きかえを見たあとの画面（pendSeen に確かめることのIDがある）は、ふつうに直せる
+    const cur = get(e.id);
+    const pid = cur.checks.filter(c => c.source === 'pending').map(c => c.id);
+    const s3 = g.api('records.save', { id: e.id, docType: 'diary', baseVersion: cur.version, pendSeen: pid, content: Object.assign({}, cur.content, { attendance: '在籍10名（確認中：欠席の連絡待ち）出席9名' }) });
+    assert(!s3.conflict);
+    assert.strictEqual(s3.content.attendance, '在籍10名（確認中：欠席の連絡待ち）出席9名');
+  });
+
+  test('確認待ちの一覧の2行は、その書類の中心の項目（日誌は子どもの姿・ヒヤリハットは状況）。天気・出欠から始まらない', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary', { weather: '晴れ', attendance: '在籍12名／出席11名', children: '砂場で山を作り、トンネルをほった' });
+    const inc = submitNew('staff', 'incident', { situation: '園庭でつまずいてひざをすりむいた' });
+    as('director');
+    const items = g.api('records.review', {}).items;
+    const it = items.find(x => x.id === s.id), ii = items.find(x => x.id === inc.id);
+    assert(/^子どもの姿：砂場で山を作り/.test(it.preview), it.preview);
+    assert(/^状況（何が起きたか）：園庭でつまずいて/.test(ii.preview), ii.preview);
+    // 前の版の記録など、中心の項目の下書き（facets.pv）がない行は概要
+    C().Db.update('records', s.id, { facets: {} });
+    as('director');
+    assert.strictEqual(g.api('records.review', {}).items.find(x => x.id === s.id).preview, C().U.truncate(dbRec(s.id).summary, 90));
+  });
+
+  test('ホーム：直された書類・アプリの外で変わった書類（管理者）の一覧、不在のあいだの代わりのお知らせ、確認する人がいない園の札', () => {
+    t.fresh();
+    // 主任が直して確認した → 作った人のホームに「直された書類」、その一覧（開くまで）
+    const s = submitNew('staff', 'diary');
+    as('leader');
+    const cur = get(s.id);
+    g.api('records.save', { id: s.id, docType: 'diary', baseVersion: cur.version, content: Object.assign({}, cur.content, { health: '主任が足した健康のこと' }) });
+    approve('leader', s.id);
+    as('staff');
+    assert.strictEqual(g.api('home.counts', {}).edited, 1);
+    const ed = g.api('records.review', { kind: 'edited' });
+    assert.deepStrictEqual(ed.items.map(x => x.id), [s.id]);
+    assert(!/@example-hoiku\.jp/.test(JSON.stringify(ed.items.map(x => Object.assign({}, x, { createdBy: '' })))), '一覧にメールアドレス');
+    get(s.id);
+    assert.strictEqual(g.api('records.review', { kind: 'edited' }).items.length, 0, '開いたあとも直された書類に残る');
+    // アプリの外で変わった書類：管理者だけ
+    const a = approveAll('leader', 'diary');
+    C().Db.update('bodies', a, { content: Object.assign({}, dbBody(a).content, { children: 'シートで書きかえた' }) });
+    as('staff');
+    get(a);
+    throwsCode(() => g.api('records.review', { kind: 'integrity' }), 'FORBIDDEN');
+    as('admin');
+    assert.strictEqual(g.api('home.counts', {}).integrity, 1);
+    assert.deepStrictEqual(g.api('records.review', { kind: 'integrity' }).items.map(x => x.id), [a]);
+    // 不在のあいだの代わり：園長が主任に任せた（今日）→ 主任・園長・ほかの主任のホームに、保育者には出さない
+    const today = C().U.today();
+    C().Db.update('users', USERS.director, { away: [{ to: USERS.leader, from: today, until: today, reason: '研修' }] });
+    C().Db.reset();
+    const md = Number(today.slice(5, 7)) + '/' + Number(today.slice(8, 10));
+    ['leader', 'director', 'leader2'].forEach(who => {
+      as(who);
+      const dl = g.api('home.counts', {}).delegations || [];
+      assert(dl.some(x => x.text === md + ' は 主任 美香さんが園長の確認を代わりにします'), who + ': ' + JSON.stringify(dl));
+    });
+    as('staff');
+    assert.deepStrictEqual(g.api('home.counts', {}).delegations, []);
+    as('leader');
+    assert.strictEqual(g.api('home.counts', {}).delegations[0].me, true);
+    // 確認する人がいない園：f3（主任・園長がいない）を、管理者の「クラス・職員」の札に
+    as('admin');
+    const cov = g.api('records.review', { kind: 'coverage' }).facilities;
+    assert(cov.length >= 1 && cov.every(f => f.count > 0 && f.facilityName && f.labels.indexOf('保育日誌') >= 0), JSON.stringify(cov));
+    assert(cov.every(f => f.facilityId !== f1), 'さくら保育園（主任・園長がいる）が出た');
+    as('staff');
+    assert.deepStrictEqual(g.api('records.review', { kind: 'coverage' }).facilities, []);
   });
 };

@@ -541,7 +541,8 @@ TABLES.records.cols.push(['approvedCode', '確認コード']);
 var APPROVAL_TEXT = {
   DELETE_SUBMITTED: '提出中の書類です。先に「提出を取り消す」を押してください。',
   DELETE_APPROVED: '確認済みの書類を削除できるのは、園長・本部・管理者です。',
-  DELETE_WAITING: '提出中の書類を削除できるのは、主任・園長です（重なって作られた書類の片づけ）。',
+  DELETE_WAITING: '提出中の書類を削除できるのは、その園の主任・園長です（重なって作られた書類の片づけ）。',
+  REASON_SHORT: '理由を4文字以上で書いてください（記号やスペースだけでは数えません）。',
   RETURN_REASON: '差し戻す理由を書いてください。',
   PENDING_REASON: '分からない理由を書いてください（例：受診結果待ち）。',
   SHARED: '共有アカウントでは確認できません。',

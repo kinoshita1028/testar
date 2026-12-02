@@ -292,8 +292,10 @@ async function mainFlow(browser) {
     await page.locator('.item').first().click();
     await page.waitForSelector('#ap-ok');
     await waitIdle(page);
-    const order = await page.evaluate(() => document.getElementById('ap-ok').getBoundingClientRect().top < document.getElementById('mk-fields').getBoundingClientRect().top);
-    if (!order) errors.push('確認のボタンが項目より下にある');
+    // 確認する人の欄は内容のあと（読む前に確認のボタンが出ない。WS-A fix1）。下のボタンの「確認する」でそこへ移る
+    const order = await page.evaluate(() => document.getElementById('ap-ok').getBoundingClientRect().top > document.getElementById('mk-fields').getBoundingClientRect().top);
+    if (!order) errors.push('確認のボタンが内容より上にある（読む前に押せてしまう）');
+    if (!(await page.isVisible('#ac-approve'))) errors.push('下のボタンに「確認する」がない');
     await shot(page, 'tablet_review_open');
     await page.fill('#ap-comment', 'よく見ています。');
     await page.click('#ap-ok');

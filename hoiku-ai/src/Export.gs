@@ -557,7 +557,7 @@ var Exporter = (function () {
     var rows = items.map(function (r) {
       var row = [r.date, (DOC_TYPES[r.docType] || {}).label || r.docType, r.title, facNames[r.facilityId] || r.facilityId, Records.className(r.classId),
         (STATUS_DEFS[r.status] || {}).label || r.status, r.createdByName, U.str(r.submittedAt).replace('T', ' '),
-        r.stamps && r.stamps.final ? U.str(r.approvedBy) : '',   // 確認した人：確認した版が今の版のときだけ（WS-A。Approval.listStamps）
+        r.stamps && r.stamps.final ? U.str(r.stamps.by) : '',   // 確認した人：確認した版が今の版のときだけ。封印に入る確認の記録から（WS-A。Approval.listStamps）
         U.str(r.updatedAt).replace('T', ' '), r.summary, r.id];
       if (fields.length) {
         var c = bodies[r.id] ? bodies[r.id].content || {} : {};

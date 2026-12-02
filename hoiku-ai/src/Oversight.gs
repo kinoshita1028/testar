@@ -139,9 +139,16 @@ var Restore = (function () {
   /** 削除したもの */
   function trash(p, ctx) {
     var out = [];
+    // 一覧の形（slim）には削除した人・削除の理由が入らないので、記録の行から読む（Records.list が読んだ行を Db が覚えている）。
+    // 削除した人はメールアドレスではなく名前で出す（WS-A）
+    var rows = {}, names = {};
+    Db.all('records').forEach(function (x) { if (x.deleted) rows[x.id] = x; });
+    Db.all('users').forEach(function (u) { names[U.str(u.email).toLowerCase()] = u.name || u.email; });
     Records.list({ deleted: true, limit: 300 }, ctx).items.forEach(function (r) {
       // 削除の理由（確認済み・提出中の書類を消したときは必ずある。WS-A）
-      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: r.updatedBy, canRestore: r.createdBy === ctx.email || ctx.can.editOthers, reason: U.str(r.deleteReason) });
+      var row = rows[r.id] || {};
+      var by = U.str(row.updatedBy).toLowerCase();
+      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: by ? (names[by] || by) : '', canRestore: r.createdBy === ctx.email || ctx.can.editOthers, reason: U.str(row.deleteReason) });
     });
     Materials.list({ deleted: true }, ctx).forEach(function (m) {
       out.push({ entity: 'materials', id: m.id, title: m.title, kind: '資料', facilityId: m.facilityId, at: m.updatedAt, canRestore: m.createdBy === ctx.email || ctx.can.editOthers });

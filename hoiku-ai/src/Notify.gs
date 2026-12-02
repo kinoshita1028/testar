@@ -54,11 +54,21 @@ var Notify = (function () {
 
   function lower(e) { return U.str(e).trim().toLowerCase(); }
 
-  /** この重なり防止のキーで、今月もう送ったか */
+  /** 先月（'yyyy-MM'） */
+  function prevMonth() {
+    var m = U.month();
+    var y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)) - 1;
+    if (mo < 1) { mo = 12; y--; }
+    return y + '-' + (mo < 10 ? '0' : '') + mo;
+  }
+
+  /** この重なり防止のキーで、今月か先月にもう送ったか（月の変わり目に同じお知らせを2回送らないため） */
   function sentBefore(key) {
-    try {
-      return Db.whereEquals('notices', 'dedupeKey', key, Db.partName('notices', U.month())).some(function (r) { return r.status === 'sent'; });
-    } catch (e) { return false; }
+    return [U.month(), prevMonth()].some(function (m) {
+      try {
+        return Db.whereEquals('notices', 'dedupeKey', key, Db.partName('notices', m)).some(function (r) { return r.status === 'sent'; });
+      } catch (e) { return false; }
+    });
   }
 
   function log(row) {

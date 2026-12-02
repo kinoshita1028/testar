@@ -1302,6 +1302,16 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .gate-row.pd p { margin: 0; }
 /* 確認する人の欄 */
 .rv-panel { margin-top: 12px; border-top: 2px dashed var(--line-strong); padding-top: 12px; }
+/* 確認する人の欄は内容のあと（下のボタンの上）。下のボタンの「確認する」でここへ */
+.rv-panel-card { margin: 14px 0; border: 2.5px solid var(--primary); scroll-margin-top: calc(var(--top-h, 56px) + 48px); scroll-margin-bottom: calc(var(--nav-h, 64px) + 96px + env(safe-area-inset-bottom)); }
+.rv-panel-card h2 { margin-bottom: 4px; }
+.rv-panel-card h2:focus { outline: none; }
+.rv-panel-card h2:focus-visible { outline: 3px solid var(--focus, var(--primary)); outline-offset: 3px; border-radius: 6px; }
+.rv-panel-card .rv-panel { margin-top: 8px; }
+.rv-panel-lead { margin: 0; }
+/* ホーム：不在のあいだの代わり・アプリの外で変わった書類。クラスと職員：確認する人がいない書類 */
+.notice.rv-home, .notice.rv-cov { margin-bottom: 14px; }
+.chip.rv-covchip { font-size: 13px; min-height: 24px; padding: 0 8px; background: var(--t-orange); color: var(--dp-orange); border: 2px solid var(--dp-orange); white-space: normal; }
 .rv-ack { margin-top: 6px; font-weight: 800; }
 .field-err { margin: 6px 0 0; color: var(--danger); font-weight: 800; font-size: 15px; }
 .field-err[hidden] { display: none; }

@@ -13,7 +13,9 @@
  *  6. 週案：計画の確認のあと、振り返りと「実際・変更」だけ書ける（phone_weekly_review_stage）
  *  7. 印刷（どれも A4 の1枚）：下書きの透かし・確認コード・再確認待ちの透かし・保護者向けの手紙（コードなし）・園の控え・確認した版
  *  8. 設定の「確認の流れ」「メール」・書式の確認の流れと振り返りで書く項目
- *  9. 不在のあいだの代理（tablet_away_delegate。away を保存する入口は WS-B の master.user awayOnly。ないときは飛ばす）
+ *  9. 不在のあいだの代理（tablet_away_delegate。away を保存する入口は WS-B の master.user awayOnly。
+ *     WS-B の画面（AwayEditor）があるのに入口が動かないときはエラー。WS-B を取りこむ前だけ飛ばす）。ホームの「…が園長の確認を代わりにします」
+ * 10. ホーム：直された書類（phone_home_edited → 一覧）・管理者の「アプリの外で内容が変わった書類」・クラスと職員の「確認する人がいない書類があります」
  */
 'use strict';
 module.exports = async function (t) {
@@ -120,6 +122,14 @@ module.exports = async function (t) {
     await page.locator(`.rv-row[data-id="${diaryId}"]`).click();
     await idle(page);
     await page.waitForSelector('#ap-ok');
+    // 確認する人の欄は内容のあと（読む前に確認のボタンが出ない）。下のボタンの「確認する」でそこへ
+    const order = await page.evaluate(() => {
+      const f = document.getElementById('mk-fields'), p = document.getElementById('rv-panel-box');
+      return f && p ? ((f.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING) ? 'after' : 'before') : 'none';
+    });
+    if (order !== 'after') err('確認する人の欄が内容のあとにない: ' + order);
+    if (await page.locator('#mk-head #ap-ok').count()) err('見出しの中に確認のボタンがある');
+    if (!(await page.isVisible('#ac-approve'))) err('下のボタンに「確認する」がない');
     const panel = await text(page, '.rv-panel');
     if (!/確認中のまま提出された項目：出欠（受診結果待ち）/.test(panel)) err('確認する人の欄に、確認中の項目が出ない: ' + panel.slice(0, 120));
     // 確認中の項目があることを確かめないと、確認できない
@@ -160,6 +170,24 @@ module.exports = async function (t) {
       if (!(await D.page.isVisible('#ap-ok'))) err('園長に確認のボタンが出ない');
       await t.shot(D.page, 'tablet_review_route_strip', { widths: [390, 360] });
       await D.ctx.close();
+      // スマホ：はじめの画面に確認のボタン（この内容で確認しました）は出ない。下の「確認する」で確認する人の欄へ
+      const P = await t.open('director', phone);
+      await t.nav(P.page, '/record/' + inc.id);
+      await P.page.waitForSelector('#ac-approve');
+      const firstView = await P.page.evaluate(() => { const b = document.getElementById('ap-ok'); return b ? b.getBoundingClientRect().top < window.innerHeight : false; });
+      if (firstView) err('スマホのはじめの画面に「この内容で確認しました」が出ている（内容を読む前）');
+      await P.page.click('#ac-approve');
+      await P.page.waitForTimeout(700);
+      // コメントの欄と「この内容で確認しました」が、上の帯・下のボタンの帯に隠れずに見えている（その場所でいちばん上にある）
+      const inView = await P.page.evaluate(() => ['ap-comment', 'ap-ok'].every(id => {
+        const b = document.getElementById(id), r = b ? b.getBoundingClientRect() : null;
+        if (!r || r.bottom <= 0 || r.top >= window.innerHeight) return false;
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 20));
+        return !!hit && (hit === b || b.contains(hit));
+      }));
+      if (!inView) err('「確認する」を押しても確認する人の欄へ移らない');
+      await t.shot(P.page, 'phone_approve_panel_below', { widths: [390, 360] });
+      await P.ctx.close();
     }
     await L.ctx.close();
   }
@@ -247,17 +275,27 @@ module.exports = async function (t) {
     if (waiting.length < 2) err('確認待ちの日誌が足りない: ' + waiting.length);
     else {
       const a = waiting[0], b = waiting[1];
-      // 主任が開いているあいだに、先生が直す →「この内容で確認しました」は CHANGED（直された項目に色）
+      // 主任が開いているあいだに、先生が直す →「差し戻す」も「この内容で確認しました」も CHANGED（直された項目に色）。
+      // 書いた差し戻しの理由は、画面をかき直しても消えない
       await t.nav(L.page, '/record/' + a.id);
       await L.page.waitForSelector('#ap-ok');
       const cur = await api(S1.page, 'records.get', { id: a.id });
       await api(S1.page, 'records.save', { id: a.id, docType: 'diary', baseVersion: cur.version, content: Object.assign({}, cur.content, { reflection: '先生があとから直した反省' }) });
+      await L.page.fill('#ap-comment', '健康の欄を足してください（消えないコメント）');
+      await L.page.click('#ap-ret');
+      await idle(L.page);
+      await L.page.waitForSelector('#rv-hl-note', { timeout: 8000 });
+      if ((await L.page.inputValue('#ap-comment')) !== '健康の欄を足してください（消えないコメント）') err('内容が直されたとき、書いた差し戻しの理由が消えた');
+      if ((await api(L.page, 'records.get', { id: a.id })).status !== 'submitted') err('直されたのに差し戻された（開いた版でない）');
+      if (!(await L.page.locator('.fbox.rv-hl[data-fbox="reflection"]').count())) err('直された項目に色がつかない');
+      await t.shot(L.page, 'tablet_changed_highlight', { widths: [390] });
+      // 先生がもう一度直した → 「この内容で確認しました」も CHANGED（確認されない）
+      const cur2 = await api(S1.page, 'records.get', { id: a.id });
+      await api(S1.page, 'records.save', { id: a.id, docType: 'diary', baseVersion: cur2.version, content: Object.assign({}, cur2.content, { reflection: '先生がもう一度直した反省' }) });
       await L.page.click('#ap-ok');
       await idle(L.page);
       await L.page.waitForSelector('#rv-hl-note', { timeout: 8000 });
-      if (!(await L.page.locator('.fbox.rv-hl[data-fbox="reflection"]').count())) err('直された項目に色がつかない');
       if ((await api(L.page, 'records.get', { id: a.id })).status === 'approved') err('直されたのに確認された（開いた版でない）');
-      await t.shot(L.page, 'tablet_changed_highlight', { widths: [390] });
 
       // 先生が書いているあいだに、主任が確認した → 先生の保存は「開いているあいだに確認されました」（書いた文は残る）
       await t.nav(S1.page, '/record/' + b.id);
@@ -415,11 +453,15 @@ module.exports = async function (t) {
   {
     const D = await t.open('director', tablet);
     const today = await D.page.evaluate(() => todayIso());
-    let res = null;
-    try { res = await api(D.page, 'master.user', { awayOnly: true, item: { email: t.U.director, away: [{ to: t.U.leader, from: today, until: today, reason: '研修' }] } }); } catch (e) { res = null; }
+    // WS-B の「不在のあいだ確認を任せる」の画面があれば、入口もあるはず（動かなければエラー。WS-B を取りこむ前だけ飛ばす）
+    const hasB = await D.page.evaluate(() => typeof AwayEditor !== 'undefined');
+    let res = null, why = '';
+    try { res = await api(D.page, 'master.user', { awayOnly: true, item: { email: t.U.director, away: [{ to: t.U.leader, from: today, until: today, reason: '研修' }] } }); } catch (e) { res = null; why = (e && e.message) || String(e); }
     await D.ctx.close();
-    if (!res || !Array.isArray(res.away)) {
-      console.log('（tablet_away_delegate：不在のあいだ確認を任せる入口（master.user awayOnly）がまだないので飛ばします）');
+    if (!hasB && (!res || !Array.isArray(res.away))) {
+      console.log('（tablet_away_delegate：不在のあいだ確認を任せる入口（WS-B の master.user awayOnly）がまだないので飛ばします）');
+    } else if (!res || !Array.isArray(res.away) || !res.away.length) {
+      err('不在のあいだ確認を任せる（master.user awayOnly）を保存できない: ' + (why || JSON.stringify(res).slice(0, 160)));
     } else {
       const S1 = await t.open('staff', phone);
       const n = await api(S1.page, 'records.save', { docType: 'notice', facilityId: st.seed.f1, content: { date: today, audience: '保護者の皆さま', subject: '園だより配布のお知らせ', body: '今月の園だよりを配ります。', contact: '園まで' } });
@@ -434,7 +476,72 @@ module.exports = async function (t) {
       const stamps = await text(L.page, '.stamp-row');
       if (!/園長代理/.test(stamps)) err('代わりに確認した印に「園長代理」が出ない: ' + stamps);
       await t.shot(L.page, 'tablet_away_delegate', { widths: [390, 360] });
+      // ホーム：「12/3 は 主任 美香さんが園長の確認を代わりにします」
+      await t.nav(L.page, '/');
+      await L.page.waitForSelector('.rv-away', { timeout: 8000 }).catch(() => null);
+      const away = await text(L.page, '.rv-away');
+      if (!/主任 美香さんが園長の確認を代わりにします/.test(away)) err('ホームに不在のあいだの代わりのお知らせが出ない: ' + away);
+      else await t.shot(L.page, 'tablet_home_away_notice', { widths: [390, 360] });
       await L.ctx.close();
     }
+  }
+
+  /* ---------- 10. ホーム：直された書類・アプリの外で変わった書類（管理者）・確認する人がいない書類（クラスと職員） ---------- */
+  {
+    // 主任が先生の日誌を直して確認 → 先生のホームに「直された書類 1件」→ 一覧 → 開くと消える
+    const L = await t.open('leader', tablet);
+    const target = (await api(L.page, 'records.review')).items.find(x => x.docType === 'diary' && x.createdByName === '先生 一郎');
+    if (!target) err('主任が直して確認する先生の日誌がない');
+    else {
+      const cur = await api(L.page, 'records.get', { id: target.id });
+      const saved = await api(L.page, 'records.save', { id: target.id, docType: 'diary', baseVersion: cur.version, content: Object.assign({}, cur.content, { health: '主任が足した健康のこと' }) });
+      await api(L.page, 'records.status', { id: target.id, action: 'approve', version: saved.version, comment: '' });
+      const S1 = await t.open('staff', phone);
+      await t.nav(S1.page, '/');
+      await S1.page.waitForSelector('.today-item');
+      const item = S1.page.locator('.today-item', { hasText: '直された書類' }).first();
+      if (!(await item.count())) err('先生のホームに「直された書類」が出ない');
+      else {
+        if (!/直された書類 1件/.test(await item.textContent())) err('直された書類の数がちがう: ' + (await item.textContent()));
+        await t.shot(S1.page, 'phone_home_edited', { widths: [390, 360] });
+        await item.click();
+        await idle(S1.page);
+        await S1.page.waitForSelector('.rv-list');
+        const list = await text(S1.page, '.rv-list');
+        if (list.indexOf(target.title) < 0) err('直された書類の一覧に、その日誌がない: ' + list.slice(0, 160));
+        await t.shot(S1.page, 'phone_edited_list', { widths: [390, 360] });
+        await S1.page.locator(`.rv-list [data-id="${target.id}"]`).click();
+        await idle(S1.page);
+        await S1.page.waitForSelector('#mk-head .doc-head');
+        const head = await text(S1.page, '#mk-head');
+        if (!/確認する人が内容を直して確認しました/.test(head)) err('直された書類を開いても、直されたことのお知らせが出ない');
+        if (((await api(S1.page, 'records.review', { kind: 'edited' })).items || []).length) err('開いたあとも直された書類に残る');
+      }
+      await S1.ctx.close();
+    }
+    await L.ctx.close();
+
+    // 管理者：アプリの外で内容が変わった書類のお知らせ（数は画面の表示だけを確かめる。見つけ方はサーバーのテスト）
+    const A = await t.open('admin', { viewport: { width: 1280, height: 860 } });
+    await A.page.evaluate(() => { S.boot.counts = Object.assign({}, S.boot.counts, { integrity: 2 }); render('/'); });
+    await A.page.waitForSelector('#rv-home-int', { timeout: 8000 }).catch(() => null);
+    const note = await text(A.page, '#rv-home-int');
+    if (!/確認したあとに、アプリの外で内容が変わった書類があります（2件）/.test(note)) err('管理者のホームに、アプリの外で変わった書類のお知らせが出ない: ' + note);
+    else {
+      await A.page.waitForTimeout(900);   // ホームの出てくる動きが終わるまで
+      await t.shot(A.page, 'pc_admin_integrity_notice', { widths: [390, 360] });
+      await A.page.click('#rv-home-int [data-rvgo]');
+      await idle(A.page);
+      await A.page.waitForSelector('.rv-list');
+      if (!/アプリの外（スプレッドシート）で内容が変わった書類です/.test(await text(A.page, '#view'))) err('アプリの外で変わった書類の一覧が開かない');
+    }
+    // クラスと職員：確認する人がいない書類のある園
+    await t.nav(A.page, '/master/facilities');
+    await A.page.waitForSelector('.rv-cov', { timeout: 8000 }).catch(() => null);
+    const cov = await text(A.page, '.rv-cov');
+    if (!/確認する人がいない書類があります/.test(cov)) err('クラスと職員の画面に「確認する人がいない書類があります」が出ない: ' + cov);
+    if (!(await A.page.locator('.rv-covchip').count())) err('園の一覧に「確認する人がいない書類があります」の札がない');
+    await t.shot(A.page, 'pc_master_coverage', { widths: [390, 360] });
+    await A.ctx.close();
   }
 };

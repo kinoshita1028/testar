@@ -35,6 +35,8 @@ const GUARDS = {
     allow: [
       'Export.gs:autoArchive', 'Export.gs:collect', 'Export.gs:listRows', 'Export.gs:openSaved',
       'Oversight.gs:incidentRows', 'Oversight.gs:list', 'Oversight.gs:overview',
+      // Oversight.trash：Records.list（Access.filter を通る）が返した削除済みの記録の、削除した人と理由だけを行から読む（WS-A）
+      'Oversight.gs:trash',
       // RecordLife：mutate（ロックの中で読み直す）・body（その中の記録の内容）・review（Access.filter を通す）・
       // submit（別保存の元の記録があるかだけを、ロックの中で見る。中身は返さない）
       'RecordLife.gs:body', 'RecordLife.gs:mutate', 'RecordLife.gs:review', 'RecordLife.gs:submit',

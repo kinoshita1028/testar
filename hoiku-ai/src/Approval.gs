@@ -23,6 +23,20 @@ var Approval = {
   /** 第一報をすぐ送るけがの程度 */
   SERIOUS_LEVEL: '受診が必要なけが',
 
+  /**
+   * 理由の文字数（直す・削除の理由は4文字以上）。スペース・句読点・かっこ・記号は数えない（「。。。。」は0文字）。
+   * 画面（js_review の Review.reasonLen）も同じ文字を除く
+   */
+  REASON_SKIP: /[\s\u3000!-\/:-@\[-`{-~\u3001-\u3003\u3008-\u3011\u3014-\u301f\u30fb\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u2010-\u2027\u2030-\u205e]/g,
+  reasonLen: function (s) {
+    return U.str(s).replace(Approval.REASON_SKIP, '').length;
+  },
+  /** 理由が4文字に足りなければ REASON_REQUIRED */
+  assertReason: function (s) {
+    if (Approval.reasonLen(s) >= 4) return;
+    throw new AppError(U.str(s).trim() ? APPROVAL_TEXT.REASON_SHORT : ERROR_TEXT.REASON_REQUIRED, 'REASON_REQUIRED');
+  },
+
   /* ---------- 確認の流れ ---------- */
 
   /** 書類の確認の流れ（any / director / both）。独自の書式は書式の route、空欄なら approveRoute.custom */
@@ -119,11 +133,8 @@ var Approval = {
     });
     // 不在の人の段は、任された人が確認できる（任された人は、その園の主任・園長か、その園を担当する本部）
     absent.forEach(function (x) {
-      var d = P.byEmail[x.away.to];
-      if (!d || !d.active || d.shared || d.away || d.email === x.email) return;
-      var fits = ((d.role === 'leader' || d.role === 'director') && d.facilityId === facilityId) ||
-        (d.role === 'hq' && (Auth.build(d.row).facilities || []).indexOf(facilityId) >= 0);
-      if (!fits) return;
+      var d = Approval.delegateFor_(x, facilityId);
+      if (!d) return;
       var list = x.role === 'leader' ? leaders : directors;
       if (list.some(function (q) { return q.email === d.email; })) return;
       list.push(Approval.person_(d, { proxy: 'delegate', delegateOf: x.name, delegateRole: x.title || x.roleLabel, delegateOfRole: x.role }));
@@ -131,6 +142,57 @@ var Approval = {
     var out = { leaders: leaders, directors: directors, proxies: proxies, absent: absent };
     P.pools[facilityId] = out;
     return out;
+  },
+
+  /** 不在の人（x：people_ の人）の確認を任された人（利用中・共有でない・不在でない・その園の主任・園長か、その園を担当する本部）→ 人 / null */
+  delegateFor_: function (x, facilityId) {
+    if (!x || !x.away) return null;
+    var d = Approval.people_().byEmail[x.away.to];
+    if (!d || !d.active || d.shared || d.away || d.email === x.email) return null;
+    var fits = ((d.role === 'leader' || d.role === 'director') && d.facilityId === facilityId) ||
+      (d.role === 'hq' && (Auth.build(d.row).facilities || []).indexOf(facilityId) >= 0);
+    return fits ? d : null;
+  },
+
+  /**
+   * ホームのお知らせ「12/3〜12/5 は 主任 美香さんが園長の確認を代わりにします」（spec 4.2 不在のあいだ）→ [{ facilityId, text, me }]
+   * 出すのは、不在の人・任された人・その園の主任・園長（今日かかっている任せだけ）。me：自分が任された人
+   */
+  delegations: function (ctx) {
+    if (!ctx || ctx.shared) return [];
+    var P = Approval.people_();
+    var me = U.str(ctx.email).toLowerCase();
+    var md = function (s) { s = U.str(s); return /^\d{4}-\d{2}-\d{2}/.test(s) ? Number(s.slice(5, 7)) + '/' + Number(s.slice(8, 10)) : ''; };
+    var out = [];
+    P.list.forEach(function (x) {
+      if (!x.away || !x.active || x.shared || (x.role !== 'leader' && x.role !== 'director')) return;
+      var d = Approval.delegateFor_(x, x.facilityId);
+      if (!d) return;
+      var near = (ctx.role === 'leader' || ctx.role === 'director') && U.str(ctx.facilityId) === x.facilityId;
+      if (x.email !== me && d.email !== me && !near) return;
+      var from = md(x.away.from), until = md(x.away.until);
+      var span = from && until ? (from === until ? from + ' は' : from + '〜' + until + ' は') : until ? until + 'までは' : from ? from + 'から' : 'いまは';
+      out.push({ facilityId: x.facilityId, me: d.email === me, text: span + ' ' + d.name + 'さんが' + (x.title || x.roleLabel) + 'の確認を代わりにします' });
+    });
+    return out;
+  },
+
+  /**
+   * 確認する人がいない書類のある園（クラス・職員の画面の札。spec 1.1-4）→ [{ facilityId, facilityName, count, labels }]
+   * 見るのは、その園の職員を扱える人（管理者・本部・園長）の担当の園だけ
+   */
+  coverageFor: function (ctx) {
+    if (!ctx || !(ctx.can && (ctx.can.manageUsers || ctx.can.manageFacilities || ctx.can.settings) || ctx.role === 'director')) return [];
+    var facs = ctx.role === 'admin' ? null : (ctx.facilities || []);
+    var by = {}, order = [];
+    Approval.coverage().forEach(function (g) {
+      if (facs && facs.indexOf(g.facilityId) < 0) return;
+      if (!by[g.facilityId]) { by[g.facilityId] = { facilityId: g.facilityId, facilityName: g.facilityName, count: 0, labels: [] }; order.push(g.facilityId); }
+      var f = by[g.facilityId];
+      f.count++;
+      if (f.labels.indexOf(g.label) < 0) f.labels.push(g.label);
+    });
+    return order.map(function (k) { return by[k]; });
   },
 
   /** 職員の役割（いまの役割。見つからないときは保育者） */
@@ -467,6 +529,36 @@ var Approval = {
     return { ok: !items.length, items: items, pending: pending };
   },
 
+  /** 確認待ちの一覧の2行に出す、書類の中心の項目（前にあるものから。なければ書式の最初の文章の項目） */
+  PREVIEW_KEYS: {
+    diary: ['children', 'activities'], weekly: ['aim', 'contents'], monthly: ['aim', 'contents'],
+    notice: ['subject', 'body'], newsletter: ['greeting', 'title'], event: ['purpose', 'eventName'],
+    incident: ['situation', 'response'], minutes: ['summary', 'decisions', 'agenda'], custom: ['subject', 'body']
+  },
+
+  /**
+   * 確認待ちの一覧の2行（spec 1.1-16）：「子どもの姿：砂場で山を…」（90文字まで）。振り返りの段階は振り返りの項目を先に。
+   * 天気・出欠など、どの日も同じような項目は使わない
+   */
+  previewOf: function (rec, tpl, content) {
+    content = content || {};
+    var fields = (tpl && tpl.fields) || [];
+    var byKey = {};
+    fields.forEach(function (f) { byKey[f.key] = f; });
+    var keys = (Approval.PREVIEW_KEYS[rec.docType] || []).slice();
+    if (Approval.stageOf(rec) === 'review') keys = Approval.reviewParts(tpl).fields.concat(keys);
+    fields.forEach(function (f) { if (f.type === 'textarea' && f.stage !== 'review' && keys.indexOf(f.key) < 0) keys.push(f.key); });
+    for (var i = 0; i < keys.length; i++) {
+      var v = content[keys[i]];
+      if (typeof v !== 'string') continue;
+      var text = v.replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      var label = (byKey[keys[i]] || {}).label || '';
+      return U.truncate((label ? label + '：' : '') + text, 90);
+    }
+    return '';
+  },
+
   /** 一覧の札の数（記録の行に書く）：要確認の印とAIからの確認の残り・確認中 */
   counts: function (rd) {
     return {
@@ -586,13 +678,26 @@ var Approval = {
     return Approval.legacyEntries(rec);
   },
 
-  /** 前の版の確認（version のない確認の記録のうち、最後の差し戻しのあとのもの） */
+  /**
+   * 前の版の確認（version のない確認の記録のうち、最後の差し戻しのあとのもの）。
+   * 作った人の確認と、管理者（確認の記録に残った役割）の確認は数えない（spec 1.1-15。v6 への更新で封印する確認・確認印に入れない）。
+   * 役割は確認の記録に残った値だけで決める（あとで役割が変わっても、封印の中身が変わらないように）
+   */
   legacyEntries: function (rec) {
     var all = rec.approvals || [];
     var from = 0;
     all.forEach(function (a, i) { if (a && a.type === 'return') from = i + 1; });
     var out = all.slice(from).filter(function (a) { return a && a.type === 'approve'; });
-    return out.length && out.every(function (a) { return a.version === undefined; }) ? out : [];
+    if (!out.length || !out.every(function (a) { return a.version === undefined; })) return [];
+    return Approval.countingLegacy(rec, out);
+  },
+
+  /** 前の版の確認のうち、数えるもの（作った人・管理者の確認を除く） */
+  countingLegacy: function (rec, list) {
+    var creator = U.str(rec.createdBy).trim().toLowerCase();
+    return (list || []).filter(function (a) {
+      return a && U.str(a.email).trim().toLowerCase() !== creator && Auth.roleKey(a.role) !== 'admin';
+    });
   },
 
   /** この版につながる訂正（開き直し）の理由 → { reason, fromVersion } / null */
@@ -642,11 +747,43 @@ var Approval = {
   },
 
   /**
+   * v6 のコードが書いたしるしがあるか（記録の内容の版・指紋・封印・計画の確認、または版つきの確認の記録）。
+   * v6 への更新の前の行（前の版のままの行）には、どれもない
+   */
+  v6Touched: function (rec, body) {
+    if (body && (Number(body.bodyVersion) > 0 || U.str(body.contentHash) !== '' || U.str(body.approvedSeal) !== '' || Approval.planSealOf(body))) return true;
+    return ((rec && rec.approvals) || []).some(function (a) { return a && a.type === 'approve' && a.version !== undefined && a.version !== null && a.version !== ''; });
+  },
+
+  /**
+   * 前の版の決まりで確認印を出してよい確認済みの行か（spec 1.6 の「更新中」の行）。
+   *  データの版（schemaV）が6より前・v6 のしるしがない・v6 への更新がまだ終わっていない、のすべてのときだけ。
+   *  更新が終わったあとの schemaV<6 や、v6 が書いた行の schemaV を下げたものは「アプリの外での書きかえ」（verify が changed にする）
+   */
+  isLegacy: function (rec, body) {
+    if (!rec || rec.status !== 'approved' || Number(rec.schemaV) >= 6) return false;
+    if (Approval.v6Touched(rec, body)) return false;
+    var done = false;
+    try { done = Setup.migrated(); } catch (e) { done = false; }
+    return !done;
+  },
+
+  /**
    * 封印と内容の版を確かめる（records.get・印刷・書き出しのたび。spec 1.1-8）
    * → { state: ''（守るものがない・v6 への更新の前）| 'ok' | 'torn'（保存の途中で止まった）| 'changed'（アプリの外で変わった）, why }
+   * データの版（schemaV）を下げても確かめは止まらない：更新が終わったあとの確認済みの schemaV<6 は changed（why 'schemaV'）、
+   * v6 が書いた行は schemaV に関係なく確かめる。前の決まりの印を出すのは、更新が終わる前の前の版の行だけ（isLegacy）
    */
   verify: function (rec, body) {
-    if (!rec || !body || !(Number(rec.schemaV) >= 6) || rec.deleted) return { state: '' };
+    if (!rec || !body || rec.deleted) return { state: '' };
+    if (!(Number(rec.schemaV) >= 6)) {
+      if (Approval.isLegacy(rec, body)) return { state: '' };
+      if (rec.status === 'approved') {
+        var migrated = false;
+        try { migrated = Setup.migrated(); } catch (e) { migrated = false; }
+        if (migrated) return { state: 'changed', why: 'schemaV' };
+      } else if (!Approval.v6Touched(rec, body)) return { state: '' };
+    }
     var v = Number(rec.version) || 1, bv = Number(body.bodyVersion) || 0;
     if (bv && bv === v + 1) return { state: 'torn' };
     var twoStage = !!(DOC_TYPES[rec.docType] || {}).stages;
@@ -790,7 +927,14 @@ var Approval = {
    */
   listStamps: function (r) {
     var final = Approval.isFinal(r);
-    return { final: final, code: final ? U.str(r.approvedCode) : '' };
+    // 確認した人の名前は、封印に入る確認の記録（その版・その段階）から作る。「確認した人」の列（approvedBy）は封印に入らないので使わない
+    return { final: final, code: final ? U.str(r.approvedCode) : '', by: final ? Approval.namesOf(r) : '' };
+  },
+
+  /** 今の版・今の段階の確認した人「主任 美香・園長 花子」（確認の記録から。メールアドレスは入れない） */
+  namesOf: function (r) {
+    var stage = (DOC_TYPES[r.docType] || {}).stages ? Approval.stageOf(r) : '';
+    return Approval.stageEntries(r, stage, Number(r.version) || 1, Number(r.cycle) || 0).map(Approval.stampLabel).join('・');
   },
 
   isFinal: function (r, integrity) {
@@ -835,8 +979,12 @@ var Approval = {
     var dt = DOC_TYPES[rec.docType] || {};
     var twoStage = !!dt.stages;
     var v = Number(rec.version) || 1;
-    var legacy = rec.status === 'approved' && !(Number(rec.schemaV) >= 6);
-    var changed = U.str(rec.sealState) === 'changed' || opts.integrity === 'changed';
+    // データの版が6より前の確認済み：v6 への更新が終わる前だけ「更新中」の印（前の決まり）。終わったあとは、アプリの外での書きかえ
+    var old = rec.status === 'approved' && !(Number(rec.schemaV) >= 6);
+    var migrated = false;
+    if (old) { try { migrated = Setup.migrated(); } catch (e) { migrated = false; } }
+    var changed = U.str(rec.sealState) === 'changed' || opts.integrity === 'changed' || (old && migrated);
+    var legacy = old && !changed;
     var stage = twoStage ? Approval.stageOf(rec) : '';
     var final = Approval.isFinal(rec, opts.integrity);
     var approvedNow = rec.status === 'approved' && !legacy && !changed && Number(rec.approvedVersion) === v;
@@ -988,8 +1136,10 @@ var Approval = {
   /**
    * v6 への更新：記録1件分（spec 2.7-4）。Setup.migrateV6 がロックの中で1行ずつ呼ぶ（Setup.rowStep の説明を見てください）。
    * → 記録の行に書く patch か null。記録の内容は tx.body() / tx.saveBody(patch)。同じ記録に2回呼ばれても同じ結果にする
-   *  確認済み：最後の確認がすべて作った人か、管理者だけ → 再確認待ち（「確認のやり直しが必要（自分で確認していたため）」）
-   *           最後の確認が内容の最後の保存より後 → そのまま封印（確認した版の行も作る。前の版の確認の記録は書きかえない）
+   *  確認済み：作った人と管理者の確認は数えない（spec 1.1-15。作った人＋管理者の確認も、だれも確かめていないのと同じ）。
+   *           数える確認がない → 再確認待ち（「確認のやり直しが必要（自分で確認していたため）」）
+   *           数える最後の確認が内容の最後の保存より後 → そのまま封印（数える確認だけを封印と確認印に入れる。確認した版の行も作る）
+   *           v6 のしるしがある行（schemaV だけ前の版）→ v6 の封印が合えばそのまま、合わなければ再確認待ち（シートの書きかえを封印しない）
    *           それ以外（確認のあとに直した）→ 再確認待ち
    *           計画と振り返りの書類で振り返りが空 → 計画の段階（stage=plan）の確認済みとして封印（planSeal）
    *  確認待ち：提出の回を1に（前の版の確認は版がないので、もう数えない）
@@ -1004,18 +1154,22 @@ var Approval = {
     var body = tx.body();
     var content = (body && body.content) || {};
     var v = Number(rec.version) || 1;
-    var latest = Approval.legacyEntries(rec);
-    if (!latest.length) latest = (rec.approvals || []).filter(function (a) { return a && a.type === 'approve'; });
-    var creator = U.str(rec.createdBy).toLowerCase();
-    var selfOnly = latest.length > 0 && latest.every(function (a) { return U.str(a.email).toLowerCase() === creator; });
-    var adminOnly = latest.length > 0 && latest.every(function (a) { return a.role === 'admin' || Approval.roleOf(a.email) === 'admin'; });
-    var last = latest[latest.length - 1];
-    var fresh = last && U.str(last.at) >= U.str(rec.contentAt || rec.createdAt);
     var recheck = function (why) {
       History.addStatus(ctx, rec, why, 'approved', 'recheck', { version: v, cycle: 1 });
       return { status: 'recheck', cycle: 1, submittedAt: U.str(rec.submittedAt) || U.now(), reopened: 'recheck' };
     };
-    if (!latest.length || selfOnly || adminOnly) return recheck('確認のやり直しが必要（自分で確認していたため）');
+    // v6 が書いたしるしのある行（データの版だけが6より前）：前の版の確認として封印しない（シートで書きかえた確認を封印してしまわないため）。
+    // v6 で確認した封印がそのまま合うときだけ、v6 の確認済みとして残す
+    if (Approval.v6Touched(rec, body)) {
+      var asV6 = Object.assign({}, rec, { schemaV: 6 });
+      if (U.str(body && body.approvedSeal) && Approval.verify(asV6, body).state === 'ok') return { sealState: 'ok' };
+      return recheck('確認のやり直しが必要（確認のしるしを確かめられなかったため）');
+    }
+    // 最後の確認（作った人・管理者の確認は数えない。spec 1.1-15）。数える確認がなければ再確認待ち
+    var latest = Approval.legacyEntries(rec).filter(function (a) { return Approval.roleOf(a.email) !== 'admin'; });
+    var last = latest[latest.length - 1];
+    var fresh = last && U.str(last.at) >= U.str(rec.contentAt || rec.createdAt);
+    if (!latest.length) return recheck('確認のやり直しが必要（自分で確認していたため）');
     if (!fresh) return recheck('確認のやり直しが必要（確認のあとに内容が直されていたため）');
     // そのまま封印する（前の版の確認。印には「前の版での確認」として出る）
     var tpl = Templates.resolve(rec.docType, rec.facilityId, rec.templateId, null);
