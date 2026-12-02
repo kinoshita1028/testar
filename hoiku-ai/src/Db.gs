@@ -220,6 +220,36 @@ var Db = (function () {
     delete memo.tables[name];
   }
 
+  /**
+   * シートの全行のうち、keys の列だけを読む（利用記録の一覧など。大きな列（AIに送った内容など）を読まないように。WS-C の見直し）。
+   * keys の列がある範囲（いちばん左からいちばん右まで）だけを1回で読む。覚えない（ほかの呼び出しは Db.all で全部の列を読む）。
+   * 前に Db.all で読んであれば、それを使う → [{ keys の項目, _row }]
+   */
+  function columns(table, keys, sheetName) {
+    var d = def(table);
+    var name = sheetName || d.sheet;
+    if (memo.tables[name]) return memo.tables[name];
+    var s = sheet(table, name, !d.part);
+    if (!s) return [];
+    var h = header(table, s);
+    var last = s.getLastRow();
+    if (last < 2) return [];
+    var want = (keys || []).concat([d.key]).filter(function (k, i, a) { return h.map[k] !== undefined && a.indexOf(k) === i; });
+    var lo = Infinity, hi = -1;
+    want.forEach(function (k) { lo = Math.min(lo, h.map[k]); hi = Math.max(hi, h.map[k]); });
+    if (hi < 0) return [];
+    var values = s.getRange(2, lo + 1, last - 1, hi - lo + 1).getValues();
+    var out = [];
+    for (var i = 0; i < values.length; i++) {
+      var o = {};
+      want.forEach(function (k) { o[k] = decodeValue(values[i][h.map[k] - lo], colType(d, k)); });
+      if (o[d.key] === '' || o[d.key] === null) continue;
+      o._row = i + 2;
+      out.push(o);
+    }
+    return out;
+  }
+
   /** キー（ID）で1行を探す */
   function findRow(table, id, sheetName) {
     var d = def(table);
@@ -508,7 +538,7 @@ var Db = (function () {
   }
 
   return {
-    ss: ss, sheet: sheet, header: header, all: all, get: get, getMany: getMany, insert: insert, insertMany: insertMany, update: update,
+    ss: ss, sheet: sheet, header: header, all: all, columns: columns, get: get, getMany: getMany, insert: insert, insertMany: insertMany, update: update,
     upsert: upsert, parts: parts, partName: partName, search: search, whereEquals: whereEquals,
     withLock: withLock, invalidate: invalidate, forget: forget, createSheet: createSheet, CELL_LIMIT: CELL_LIMIT,
     count: count, slice: slice, rowsById: rowsById, diff: diff, writeRows: writeRows, roundTrip: roundTrip,

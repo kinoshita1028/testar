@@ -114,6 +114,8 @@ const FileChoice = {
   pick: pickFile,
   /** 写真・PDF（読み方を選ぶもの）か */
   isMedia(f) { return Img.isImage(f.type, f.name) || /pdf/i.test(f.type || '') || /\.pdf$/i.test(f.name || ''); },
+  /** このページ数より長いPDFは、ドライブの読み取りで「はじめのほうだけ」のことがあると知らせる */
+  LONG_PDF: 10,
   /** 法人の設定で「AIで読む」が使えるか（aiFiles＝ask） */
   aiAllowed() { return !!S.boot.settings.aiFiles; },
   last() { const v = store.get(FileChoice.KEY); return v === 'drive' || v === 'ai' ? v : ''; },
@@ -198,8 +200,12 @@ const FileChoice = {
       if (next !== 'use') return null;
     }
     if (!String(res.text || '').trim()) { UI.toast('文字を読み取れませんでした。', true); return null; }
-    // 長いPDF（ドライブの読み取りは、はじめのほうのページしか読まないことがある。spec 3.2 の pages）
-    if (mode === 'drive' && Number(res.pages) > 10) UI.toast('PDF（' + res.pages + 'ページ）を読みました。長いPDFは、はじめのほうのページしか読めないことがあります。読めた文字を確かめてください。');
+    // 長いPDF（ドライブの読み取りは、はじめのほうのページしか読まないことがある。spec 3.2 の pages）。
+    // トーストはすぐ消えて見落とすので、押して閉じる知らせにする（読めた文字は、このあと画面に入る）
+    if (mode === 'drive' && Number(res.pages) > FileChoice.LONG_PDF) {
+      UI.alert('長いPDFです', `<p style="margin-top:0">PDF（${esc(String(res.pages))}ページ）を読みました。ドライブの読み取りでは、<b>はじめのほうのページしか読めていないことがあります。</b></p>
+        <p class="small" style="margin-bottom:0">読めた文字を確かめてください。足りないときは、読みたいページだけのPDFにして、読み込み直してください。</p>`);
+    }
     return { name: f.name, text: res.text, method: res.method || '', mode: res.mode || mode, pages: res.pages || 0 };
   }
 };

@@ -134,7 +134,7 @@ var Restore = (function () {
     // 職員の項目：職員の情報の保存（Master.saveUser）と同じ片づけを足す（担当クラス・所属する園を戻したら「前に担当したクラス」を残す、
     // 状態を戻したら手続きと同じ片づけと操作記録、見られる範囲が変わったらドライブの共有を見直す。統合のときの見直し。
     // 前はシートの行だけを書きかえていたので、止めても共有が外れなかった）
-    if (entry.entity === 'users') Object.assign(patch, Master.restorePatch(row, patch));
+    if (entry.entity === 'users') Object.assign(patch, Master.restorePatch(row, patch, ctx));
     patch.updatedAt = U.now();
     patch.updatedBy = ctx.email;
     if (entry.entity === 'templates') patch.version = (Number(row.version) || 1) + 1;
@@ -243,7 +243,14 @@ var Audit = (function () {
     return !!fid && (ctx.auditFacilities || []).indexOf(fid) >= 0;
   }
 
-  function rowsFor(kind, p, ctx) {
+  /**
+   * AIの利用記録の一覧に読む列（AIに送った内容・送ったファイルなどの大きな列は読まない。詳しくは audit.detail が1行だけ読む。
+   * 月のシートが大きくなっても、一覧を軽く。WS-C の見直し）
+   */
+  var AI_LIST_COLS = ['id', 'at', 'email', 'name', 'role', 'facilityId', 'feature', 'instruction', 'input', 'output', 'ok', 'masked'];
+
+  /** opts.full：すべての列を読む（書き出し） */
+  function rowsFor(kind, p, ctx, opts) {
     var table = KINDS[kind] || 'aiLog';
     var to = p.to || U.today();
     var from = p.from || U.addDays(to, -30);
@@ -251,8 +258,12 @@ var Audit = (function () {
     var parts = Db.parts(table).filter(function (k) { return k >= from.slice(0, len) && k <= to.slice(0, len); });
     var q = U.str(p.q).trim().toLowerCase();
     var out = [];
+    var read = function (part) {
+      var name = Db.partName(table, part);
+      return table === 'aiLog' && !(opts && opts.full) ? Db.columns(table, AI_LIST_COLS, name) : Db.all(table, name);
+    };
     parts.forEach(function (part) {
-      Db.all(table, Db.partName(table, part)).forEach(function (r) {
+      read(part).forEach(function (r) {
         var day = U.str(r.at).slice(0, 10);
         if (day < from || day > to) return;
         if (!inScope(ctx, r.facilityId)) return;
@@ -323,7 +334,7 @@ var Audit = (function () {
   function exportSheet(p, ctx) {
     assertAuditor(ctx);
     var kind = KINDS[p.kind] ? p.kind : 'ai';
-    var res = rowsFor(kind, p, ctx);
+    var res = rowsFor(kind, p, ctx, { full: true });
     var table = KINDS[kind];
     var cols = TABLES[table].cols;
     var ss = SpreadsheetApp.create('利用記録_' + ({ ai: 'AI', op: '操作', history: '変更' })[kind] + '_' + res.from + '_' + res.to);
@@ -371,7 +382,7 @@ var Dashboard = (function () {
     }
     var aiCount = {};
     try {
-      Db.all('aiLog', Db.partName('aiLog', month)).forEach(function (l) { aiCount[l.facilityId] = (aiCount[l.facilityId] || 0) + 1; });
+      Db.columns('aiLog', ['facilityId'], Db.partName('aiLog', month)).forEach(function (l) { aiCount[l.facilityId] = (aiCount[l.facilityId] || 0) + 1; });   // 数えるだけ（大きな列は読まない）
     } catch (e) { /* その月の記録なし */ }
     var rows = facs.map(function (f) {
       var mine = recs.filter(function (r) { return r.facilityId === f.id; });
@@ -559,7 +570,7 @@ var Trial = {
     // AIの使われ方（機能ごと）
     var ai = {}, aiTotal = 0;
     U.monthsBetween(r.from, r.to).forEach(function (m) {
-      Db.all('aiLog', Db.partName('aiLog', m)).forEach(function (l) {
+      Db.columns('aiLog', ['at', 'facilityId', 'feature'], Db.partName('aiLog', m)).forEach(function (l) {   // 数えるだけ（大きな列は読まない）
         var d = U.str(l.at).slice(0, 10);
         if (d < r.from || d > r.to || facs.indexOf(l.facilityId) < 0) return;
         var k = U.str(l.feature) || 'その他';

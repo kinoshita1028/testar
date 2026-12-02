@@ -643,7 +643,7 @@ function userFieldsBase(it, f) {
       read: (m, p) => { if (f.approving) p.status = 'active'; } },
     { id: 'scope', group: 'admin', order: 10, show: f.isAdmin,
       html: () => `<div class="field" id="mu-scope-field"><div class="label" id="mu-scope-l">担当する園（記録を扱う範囲）</div>${scopePickHtml('mu-scope', f.item ? it.scope : '*', '担当する園なし', 'mu-scope-l')}
-        <div class="tiny">本部・経営の人と管理者が、記録を見られる園です。「すべての園」には本部の書類も入ります。「担当する園なし」は記録を扱わない人（IT担当の管理者など）です。本部の人の「所属する園」は、ここに入れないと記録を見られません。</div></div>`,
+        <div class="tiny">本部・経営の人と管理者が、記録を見られる園です。「すべての園」には本部の書類も入ります。「担当する園なし」は記録を扱わない人（IT担当の管理者など）です。本部の人の「所属する園」は、ここに入れないと記録も、職員・クラス・園児の名簿も扱えません。</div></div>`,
       bind: (m) => { const sync = () => { $('#mu-scope-field', m.el).hidden = ['hq', 'admin'].indexOf(roleOf(m)) < 0; }; $('#mu-role', m.el).addEventListener('change', sync); sync(); },
       read: (m, p) => { if (['hq', 'admin'].indexOf(p.role) < 0) return; const sc = scopePickValue($('#mu-scope', m.el)); if (sc === null) return scopeToast(); p.scope = sc; } },
     { id: 'auditor', group: 'admin', order: 20, show: f.isAdmin,

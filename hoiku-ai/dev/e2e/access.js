@@ -377,6 +377,29 @@ module.exports = async function (t) {
     await t.waitIdle(page);
     await page.waitForFunction(() => /保育日：月・火・水・木・金・土/.test(document.querySelector('#ms-body').textContent), null, { timeout: 8000 })
       .catch(() => err('園の保育日（土曜日）が一覧に出ない'));
+    // 独自の書式の「この書式の書類を見られる人」（spec 1.2・2.4）：書式の画面で「担当クラスの書類」を選んで保存できる。
+    // 担当クラスのない看護師の「書類をつくる」では、その書式は灰色（理由つき）
+    const cls = await api(page, 'templates.save', { template: { docType: 'custom', facilityId: st.seed.f1, name: 'クラスの連絡ノート', fields: [{ key: 'body', label: '内容', type: 'textarea' }], print: {} } });
+    if (cls.__error) err('独自の書式を作れない: ' + cls.message);
+    else {
+      await t.nav(page, '/template/' + cls.id);
+      await page.waitForSelector('#te-view');
+      if ((await page.inputValue('#te-view')) !== 'facility') err('新しい独自の書式の見られる人が「園全体の書類」になっていない');
+      await page.selectOption('#te-view', 'class');
+      await page.locator('#te-view').scrollIntoViewIfNeeded();
+      await t.shot(page, 'pc_template_view', { widths: [390, 360] });
+      await page.click('#te-save');
+      await t.waitIdle(page);
+      const saved = await api(page, 'templates.get', { id: cls.id });
+      if (saved.view !== 'class') err('書式の「この書式の書類を見られる人」が保存されない: ' + saved.view);
+      const N = await t.open('staffNurse', phone);
+      await t.nav(N.page, '/make');
+      await N.page.waitForSelector(`[data-make="custom:${cls.id}"]`, { timeout: 10000 }).catch(() => null);
+      const card = N.page.locator(`[data-make="custom:${cls.id}"]`);
+      if (!(await card.count())) err('看護師の「書類をつくる」に、担当クラスの書類の書式が出ない（灰色で出るはず）');
+      else if (!/担当クラスがある人が作ります/.test(await card.innerText())) err('担当クラスのない看護師に、担当クラスの書類の書式が灰色で出ない: ' + (await card.innerText()));
+      await N.ctx.close();
+    }
     await ctx.close();
   }
 

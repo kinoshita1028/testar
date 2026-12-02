@@ -474,6 +474,127 @@ var Shares = {
     return { checked: rows.length, revoked: r.done, remaining: r.remaining, failed: r.failed };
   },
 
+  /**
+   * 台帳にない、その人へのファイルの共有（前の版で共有したもの・ドライブで手で足したもの）をさがして、外すものだけを返す
+   * （職員の手続き・職員の情報の変更。spec 1.4・統合のときの見直し）。「今までの共有を調べる」の前でも、止める・退職・異動で
+   * その人の前の版の共有が残らないように。ドライブの検索（'メール' in readers / writers）でその人に共有されているファイルを見て、
+   * アプリのファイルだとわかるもの（記録のドキュメント・PDF、一時ファイル・利用記録の書き出しのフォルダのもの）だけを、
+   * 今までの共有を調べるとき（classify）と同じ決まりで分ける。見ないもの：フォルダ・データのスプレッドシート（報告だけ）、
+   * フォルダから受けついだ共有、台帳にある共有（revalidate が見る）、「残す共有」の人。user は変えたあとの職員の行。
+   * ロックの外で呼ぶ。budgetMs（既定 8 秒）で調べきれないときは、見た分だけ返して partial。
+   * → { items: [外す件（classify の形）], ok（ドライブで調べられた）, partial, error }
+   */
+  untrackedFor: function (email, user, budgetMs) {
+    var em = Shares.lower(email);
+    var out = { items: [], ok: true, partial: false, error: '' };
+    if (!Shares.isEmail(em) || Shares.keepList().indexOf(em) >= 0) return out;
+    var started = Date.now();
+    var budget = budgetMs === undefined ? 8000 : Math.max(0, Number(budgetMs) || 0);
+    var files = [];
+    try {
+      var qe = em.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      var q = "('" + qe + "' in readers or '" + qe + "' in writers) and trashed = false";
+      var token = '', pages = 0;
+      do {
+        var o = { q: q, pageSize: 100, supportsAllDrives: true, includeItemsFromAllDrives: true,
+          fields: 'nextPageToken,files(id,name,mimeType,createdTime,parents,permissions(id,type,role,emailAddress,permissionDetails(inherited)))' };
+        if (token) o.pageToken = token;
+        var res = Drive.Files.list(o);
+        files = files.concat(res.files || []);
+        token = res.nextPageToken || '';
+        pages++;
+      } while (token && pages < 50 && Date.now() - started < budget);
+      if (token) out.partial = true;
+    } catch (e) {
+      out.ok = false;
+      out.error = U.truncate(U.str(e && e.message || e), 120);
+      return out;
+    }
+    if (!files.length) return out;
+    var folders = Shares.appFolderIds();
+    var dbId = U.str(Props.get('DB_ID'));
+    var tracked = {};
+    Db.whereEquals('shares', 'email', em).forEach(function (r) {
+      if (Shares.LIVE.indexOf(r.state) >= 0 || r.state === 'reported' || r.state === 'kept') tracked[r.fileId + '|' + em] = r.state;
+    });
+    // フォルダの共有（報告だけ）がある人は、そのフォルダの下のファイルにも共有が見える。どこから来た共有かがわからない（マイドライブでは
+    // permissionDetails が返らない）ものは、ファイルの共有として外さない（フォルダの共有は管理者がドライブで外す。spec 1.4）
+    var hasFolderShare = Shares.reportedFor(em).length > 0;
+    var users = {};
+    users[em] = user || null;
+    var env = { users: users, tracked: tracked, keep: [], records: Shares.fileRecords(), viewers: {},
+      tempFolder: Exporter.TEMP_FOLDER, auditFolder: Shares.AUDIT_FOLDER };
+    files.forEach(function (f) {
+      if (!f || f.mimeType === Shares.FOLDER_MIME || f.id === dbId) return;
+      var top = '';
+      (f.parents || []).forEach(function (pid) { if (folders[pid]) top = folders[pid]; });
+      if (!env.records[f.id] && !top) return;   // アプリのファイルとわからないもの（持ち主のほかのファイルなど）は見ない
+      var mine = (f.permissions || []).filter(function (p) { return p.type === 'user' && p.role !== 'owner' && Shares.lower(p.emailAddress) === em; });
+      if (!mine.length) return;
+      var details = mine[0].permissionDetails;
+      var direct = Array.isArray(details) && details.length ? details.some(function (d) { return d && d.inherited === false; }) : !hasFolderShare;
+      if (!direct) return;
+      Shares.classify({ id: f.id, name: f.name, mimeType: f.mimeType, createdTime: f.createdTime, permissions: [mine[0]] }, { inh: [], top: top }, env)
+        .forEach(function (x) { if (x.action === 'revoke') out.items.push(x); });
+    });
+    return out;
+  },
+
+  /** 一時ファイル・利用記録の書き出しのフォルダの ID → 名前（作らない。まだなければ入らない） */
+  appFolderIds: function () {
+    var out = {};
+    try {
+      var rid = Props.get('FOLDER_ID');
+      if (!rid) return out;
+      var root = DriveApp.getFolderById(rid);
+      [Exporter.TEMP_FOLDER, Shares.AUDIT_FOLDER].forEach(function (n) {
+        var it = root.getFoldersByName(n);
+        if (it.hasNext()) out[it.next().getId()] = n;
+      });
+    } catch (e) { /* フォルダがない：記録のファイルだけを見る */ }
+    return out;
+  },
+
+  /**
+   * untrackedFor で見つけた共有を、台帳に「外す順番待ち」で足してから外す（時間内に外しきれない分は shares.step と毎晩の自動処理）。
+   * → { done, remaining, failed }
+   */
+  revokeUntracked: function (items, reason, opts) {
+    opts = opts || {};
+    if (!items || !items.length) return { done: 0, remaining: 0, failed: 0 };
+    var rows = items.map(function (x) {
+      return { id: U.id('SH'), fileId: x.fileId, fileName: U.truncate(x.fileName, 120), kind: x.kind || 'legacy', recordId: U.str(x.recordId), facilityId: U.str(x.facilityId),
+        email: Shares.lower(x.email), role: x.role || 'reader', permissionId: U.str(x.permissionId), grantedAt: '', grantedBy: '', reason: '台帳を作る前の共有',
+        expiresAt: '', driveExpiry: false, lastUsedAt: '', state: 'revoking', revokedAt: '', revokedBy: '', revokeReason: U.truncate(reason, 80), error: '' };
+    });
+    Shares.addLedger(rows);
+    var by = opts.by || (opts.ctx && opts.ctx.email) || Auth.email();
+    var r = Shares.revokeRows(rows, { reason: reason, by: by, budgetMs: opts.budgetMs });
+    Logs.op(opts.ctx || Shares.sysCtx(), 'ドライブの共有を外した（' + U.truncate(reason, 30) + '・台帳を作る前の共有）', rows[0].email,
+      '外した ' + r.done + '件・のこり ' + r.remaining + '件' + (r.failed ? '・外せなかった ' + r.failed + '件' : ''), opts.user && opts.user.facilityId);
+    return { done: r.done, remaining: r.remaining, failed: r.failed };
+  },
+
+  /**
+   * 職員の見られる範囲が変わったとき（止める・退職・異動・役割・担当クラス・変更の記録から戻す）の共有の見直し：台帳の共有（revalidate）と、
+   * 台帳にない前の版の共有（untrackedFor・revokeUntracked）をまとめて、合わせて budgetMs（既定 20 秒）まで外す。
+   * opts：{ ctx, by, user（変えたあとの行。なければ今の行）, budgetMs, untracked（先に調べた untrackedFor の結果。なければここで調べる） }
+   * → { checked, revoked, remaining, failed, untracked: { found, ok, partial } }
+   */
+  offboard: function (email, reason, opts) {
+    opts = opts || {};
+    var started = Date.now();
+    var budget = opts.budgetMs === undefined ? Shares.STEP_MS : Math.max(0, Number(opts.budgetMs) || 0);
+    var left = function () { return Math.max(0, budget - (Date.now() - started)); };
+    var em = Shares.lower(email);
+    var user = opts.user || Db.get('users', em);
+    var un = opts.untracked || Shares.untrackedFor(em, user, Math.min(8000, left()));
+    var r = Shares.revalidate(em, reason, { ctx: opts.ctx, by: opts.by, user: user, budgetMs: left() });
+    var u = Shares.revokeUntracked(un.items, reason, { ctx: opts.ctx, by: opts.by, user: user, budgetMs: left() });
+    return { checked: r.checked + un.items.length, revoked: r.revoked + u.done, remaining: r.remaining + u.remaining, failed: r.failed + u.failed,
+      untracked: { found: un.items.length, ok: un.ok, partial: !!un.partial } };
+  },
+
   /** すべての人の共有を見直す（設定 staffView を変えたとき）。時間内に終わらない分は順番待ちに → { checked, revoked, remaining, failed } */
   revalidateAll: function (reason, opts) {
     opts = opts || {};

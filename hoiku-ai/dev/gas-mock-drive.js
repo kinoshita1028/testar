@@ -12,7 +12,7 @@
  *  - expirationTime（期限つき共有）は未来・1年以内。期限が来ると自動で外れる。g.state.driveRefuseExpiry で「このドライブでは使えない」
  *  - File / Folder：addViewer・addEditor・removeViewer・removeEditor・getViewers・getEditors・getAccess・setSharing・getSharingAccess・
  *    setShareableByEditors・setDescription など（閲覧を足しても編集の人は下がらない。removeViewer は閲覧の人だけを外す）
- *  - Drive.Files.list（q：'ID' in parents・trashed・mimeType・name・'メール' in readers/writers・日時。fields・pageSize・pageToken）、
+ *  - Drive.Files.list（q：'ID' in parents・trashed・mimeType・name・'メール' in readers/writers・日時・かっこの中の or。fields・pageSize・pageToken）、
  *    Drive.Files.update（名前・説明・ゴミ箱・親）、Drive.Files.remove（完全に消す）と setTrashed（ゴミ箱。共有は残る）のちがい
  *  - 写真・PDF をドキュメントに変換すると OCR の文字（g.state.driveOcrText で変えられる。HEIC は変換できない）
  *  - g.state.driveLog：ドライブを呼んだ記録（ロックの中で呼んだかは inLock）。g.state.driveCallMs：1回にかかる時間（モックの時計）
@@ -644,6 +644,17 @@ function createDriveDocs(state, opts) {
     if (!q) return () => true;
     const tests = String(q).split(/\s+and\s+/i).map(c => {
       c = c.trim().replace(/^\((.*)\)$/, '$1');
+      // かっこの中の or（例：('メール' in readers or 'メール' in writers)）。どれかに当たればよい
+      if (/\s+or\s+/i.test(c)) {
+        const any = c.split(/\s+or\s+/i).map(x => clause(x.trim()));
+        return f => any.some(t => t(f));
+      }
+      return clause(c);
+    });
+    return f => tests.every(t => t(f));
+  }
+  function clause(c) {
+    {
       let m;
       if ((m = /^'([^']+)'\s+in\s+parents$/i.exec(c))) return f => f.parents.indexOf(m[1]) >= 0;
       if ((m = /^trashed\s*=\s*(true|false)$/i.exec(c))) return f => f.trashed === (m[1].toLowerCase() === 'true');
@@ -660,8 +671,7 @@ function createDriveDocs(state, opts) {
         return f => { const v = (m[1] === 'createdTime' ? f.created : (f.updated || f.created)).getTime(); return m[2] === '<' ? v < t : m[2] === '<=' ? v <= t : m[2] === '>' ? v > t : m[2] === '>=' ? v >= t : v === t; };
       }
       throw apiError('files.list', 400, 'Invalid Value（モックが読めない q：' + c + '）');
-    });
-    return f => tests.every(t => t(f));
+    }
   }
   /** ドライブの OCR（写真・PDF をドキュメントに変換したときの文字）。state.driveOcrText で変えられる（関数なら (名前, 種類) → 文字） */
   const DEFAULT_OCR = '（テスト）ドライブで変換した文字です。年間行事予定：4月 入園式、7月 夏祭り、10月 運動会';

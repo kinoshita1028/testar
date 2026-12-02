@@ -347,7 +347,7 @@ var Master = (function () {
         // 契約の終わりの日を過去にした（その日まで使える。利用は毎晩の自動処理が止めるが、共有はすぐ外す）
         (item.leftAt !== undefined && U.str(item.leftAt) !== U.str(live.leftAt) && Auth.leftOver(item));
       if (changed) {
-        try { Shares.revalidate(email, '職員の情報の変更', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
+        try { Shares.offboard(email, '職員の情報の変更', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
       }
     }
     // 確認する人がいない書類ができていないか（spec 3.2 coverageWarnings・1.1-4。画面が保存のあとに知らせる）
@@ -359,11 +359,35 @@ var Master = (function () {
    *  担当クラス・所属する園：前に担当したクラス（pastClasses）。所属する園が変わったら、前の園と異動した日
    *  状態を「利用中」に戻した：過ぎた契約の終わりの日は消す（毎晩また止まらないように）
    */
-  function restorePatch(row, patch) {
+  function restorePatch(row, patch, ctx) {
     var out = {};
     var newFac = patch.facilityId !== undefined ? U.str(patch.facilityId) : U.str(row.facilityId);
     var newCls = patch.classIds !== undefined ? U.list(patch.classIds) : U.list(row.classIds);
-    if (patch.classIds !== undefined || patch.facilityId !== undefined) {
+    // 職員の情報の保存（saveUser）と同じ決まりを、元に戻すときも守る（統合のときの見直し。前はシートの行をそのまま戻していた）
+    var self = !!ctx && U.str(row.email).toLowerCase() === U.str(ctx.email).toLowerCase();
+    var role0 = Auth.roleKey(row.role), role1 = patch.role !== undefined ? Auth.roleKey(patch.role) : role0;
+    var st0 = Auth.statusKey(row.status), st1 = patch.status !== undefined ? Auth.statusKey(patch.status) : st0;
+    if (self && role1 !== role0) throw new AppError('自分の役割は変えられません（管理者がいなくならないように）。ほかの管理者に頼んでください。', 'FORBIDDEN');
+    if (self && st1 !== st0) throw new AppError('自分の利用を止めることはできません。', 'FORBIDDEN');
+    if (role1 !== 'hq' && role1 !== 'admin' && !newFac) throw new AppError('所属する園がないので元に戻せません。職員の画面で所属する園を選んでください。');
+    if (U.bool(row.shared) && role1 !== 'staff') throw new AppError('共有アカウント（クラスのiPadなど）は「保育者」の役割だけにできます（確認＝承認はできません）。', 'FORBIDDEN');
+    if (role1 === 'hq' || role1 === 'admin') {
+      if (newCls.length) { out.classIds = ''; newCls = []; }   // 本部・管理者は担当クラスを持たない
+    } else if (newCls.length && newCls.indexOf('*') < 0 && (patch.classIds !== undefined || patch.facilityId !== undefined)) {
+      var inFac = Db.all('classes').filter(function (c) { return c.facilityId === newFac; }).map(function (c) { return c.id; });
+      if (newCls.some(function (id) { return inFac.indexOf(id) < 0; })) {
+        throw new AppError('担当クラスは、その人が所属する園のクラスから選んでください（所属する園と担当クラスをいっしょに元に戻すか、職員の画面で選び直してください）。');
+      }
+    }
+    // 不在のあいだの任せ：主任・園長でなくなった・所属する園が変わったら終わりにする（saveUser・異動と同じ）
+    if (activeAwayList(row.away).length && (['leader', 'director'].indexOf(role1) < 0 || newFac !== U.str(row.facilityId))) {
+      out.away = JSON.parse(JSON.stringify(U.parseJson(row.away, []))).map(function (a) { if (a && !a.ended) a.ended = true; return a; });
+    }
+    // 利用記録の確認：任せられない役割（主任・保育者）に戻したら外す。園長は自分の園だけ
+    var aud = patch.auditor !== undefined ? U.bool(patch.auditor) : U.bool(row.auditor);
+    if (aud && Auth.AUDIT_ROLES.indexOf(role1) < 0) { out.auditor = false; out.auditScope = ''; }
+    else if (aud && role1 === 'director' && U.str(row.auditScope) !== newFac) out.auditScope = newFac;
+    if (patch.classIds !== undefined || patch.facilityId !== undefined || out.classIds !== undefined) {
       var hist = classHistory(row.pastClasses, U.str(row.facilityId), U.list(row.classIds), newFac, newCls, U.today(), Auth.statusKey(row.status) !== 'pending');
       if (hist !== null) out.pastClasses = hist;
       var oldFac = U.str(row.facilityId);
@@ -386,9 +410,11 @@ var Master = (function () {
     var email = U.str(row.email).toLowerCase();
     var st0 = Auth.statusKey(row.status), st1 = patch.status !== undefined ? Auth.statusKey(patch.status) : st0;
     if (st1 !== st0) Logs.op(ctx, '職員の手続き：' + (st1 === 'active' ? '利用の再開' : '利用の停止') + '（変更の記録から元に戻す）', email, U.str(row.name), U.str(row.facilityId));
+    if (patch.away !== undefined) logAway(ctx, row, row.away, patch.away);
+    if (patch.auditor === false && U.bool(row.auditor)) Logs.op(ctx, '利用記録の確認を外す（役割を元に戻した）', email, U.str(row.name), U.str(row.facilityId));
     var keys = ['role', 'classIds', 'facilityId', 'scope', 'auditor', 'status'];
     if (keys.some(function (k) { return patch[k] !== undefined && U.str(patch[k]) !== U.str(row[k]); })) {
-      try { Shares.revalidate(email, '職員の情報を元に戻した', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
+      try { Shares.offboard(email, '職員の情報を元に戻した', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
     }
   }
 
@@ -580,7 +606,7 @@ var Master = (function () {
     History.add(ctx, kind, id, row.facilityId || row.id, '削除', { deleted: false }, { deleted: true }, ['deleted']);
     Logs.op(ctx, KIND_DEFS[kind].label + 'を削除', id, row.name || id, row.facilityId || row.id);
     if (kind === 'users') {
-      try { Shares.revalidate(row.email || id, '職員の削除', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
+      try { Shares.offboard(row.email || id, '職員の削除', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
     }
     return true;
   }
@@ -782,10 +808,16 @@ var Master = (function () {
     // 外す共有の数：変えたあとの職員で、いまの共有を見直す（退職の日が先なら、その日まではまだ外さない）
     var after = clean(u);
     Object.keys(patch).forEach(function (k) { after[k] = patch[k]; });
+    // 共有を外す時間は、台帳にない前の版の共有をさがす時間もふくめて 20 秒まで（のこりは shares.step と毎晩の自動処理）
+    var shareStart = Date.now();
     var bad = kind === 'resume' ? [] : Shares.unjustified(Shares.liveRowsFor(email), after);
+    // 台帳にない、この人への記録のファイルの共有（前の版で共有したもの）も、同じ決まりで外す（「今までの共有を調べる」の前でも。
+    // 前は台帳の共有だけを数えて「0件」と出し、前の版の共有はそのまま残っていた。統合のときの見直し）
+    var legacy = kind === 'resume' ? { items: [], ok: true, partial: false } : Shares.untrackedFor(email, after, 8000);
+    var nShares = bad.length + legacy.items.length;
     var stopping = !!patch.status && patch.status === USER_STATUS.stopped;
-    if (stopping) preview.unshift('利用を止めると、この人に共有していたドライブのファイル（' + bad.length + '件）も見られなくなります。');
-    else if (kind === 'move') preview.push(bad.length ? 'ドライブで共有しているファイル ' + bad.length + '件の共有を外します。' : 'ドライブで共有しているファイルで、外すものはありません。');
+    if (stopping) preview.unshift('利用を止めると、この人に共有していたドライブのファイル（' + nShares + '件）も見られなくなります。');
+    else if (kind === 'move') preview.push(nShares ? 'ドライブで共有しているファイル ' + nShares + '件の共有を外します。' : 'ドライブで共有しているファイルで、外すものはありません。');
     if (kind === 'leave') preview.push('名前は、過去の記録に残るため、AIに送る前の置き換えに引き続き使います。');
     // 設定「残す共有」に入っている人は、どの手続きでもドライブの共有を外さない（先に知らせる）
     if (kind !== 'resume' && Shares.keepList().indexOf(email) >= 0) {
@@ -801,11 +833,14 @@ var Master = (function () {
     // 「今までの共有を調べる」をまだ確かめていない：台帳のない前の版の共有（ファイルの共有）は、この手続きでは外れない（先に知らせる。
     // 「0件」だけを見て、もう見られないと思わないように。統合のときの見直し）
     var scan = kind === 'resume' ? null : Shares.scanState();
-    if (kind !== 'resume' && !(scan && scan.confirmedAt)) {
-      preview.push('「今までの共有を調べる」がまだなので、前の版のときに共有したファイルは、この手続きでは外れません。' +
-        (ctx.role === 'admin' ? '設定の「ドライブの共有」で、今までの共有を調べて外してください。' : '管理者に、設定の「ドライブの共有」で今までの共有を調べてもらってください。'));
+    var askScan = ctx.role === 'admin' ? '設定の「ドライブの共有」で、今までの共有を調べて外してください。' : '管理者に、設定の「ドライブの共有」で今までの共有を調べてもらってください。';
+    if (kind !== 'resume' && (!legacy.ok || legacy.partial)) {
+      // ドライブで調べられなかった・調べきれなかった：前の版の共有が残ることがある（「0件」だけを見て、もう見られないと思わないように）
+      preview.push('ドライブで前の版の共有を' + (legacy.ok ? '調べきれなかったので' : '調べられなかったので') + '、前の版のときに共有したファイルは、この手続きでは外れないことがあります。' + askScan);
+    } else if (kind !== 'resume' && !(scan && scan.confirmedAt)) {
+      preview.push('「今までの共有を調べる」がまだです。この人に前の版で共有した記録のファイルは、この手続きで外します（上の件数に入っています）。記録と結びつかないファイルの共有は、調べるまで残ることがあります。' + askScan);
     }
-    if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: bad.length, folderShares: folderShares.length, revoked: 0, remaining: 0 };
+    if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: nShares, legacyShares: legacy.items.length, folderShares: folderShares.length, revoked: 0, remaining: 0 };
 
     // 職員の行（ロックの中で短く）。変更の記録には、変えた項目だけを残す
     var before = {};
@@ -820,7 +855,10 @@ var Master = (function () {
     if (patch.away !== undefined) logAway(ctx, u, u.away, patch.away);
     // 共有を外す（ロックの外。20秒まで。のこりは shares.step と毎晩の自動処理）
     var r = { revoked: 0, remaining: 0, failed: 0 };
-    if (bad.length) r = Shares.revalidate(email, TRANSITION_KINDS[kind], { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS, user: after });
+    if (nShares) {
+      r = Shares.offboard(email, TRANSITION_KINDS[kind], { ctx: ctx, by: ctx.email, user: after, untracked: legacy,
+        budgetMs: Math.max(0, Shares.STEP_MS - (Date.now() - shareStart)) });
+    }
     var toast;
     if (stopping) toast = (kind === 'stop' ? '利用を止めました。' : '退職の手続きをしました。') + '共有していたファイル ' + r.revoked + '件の共有を外しました。';
     else if (kind === 'leave') toast = U.dateJa(patch.leftAt) + 'まで使えます（次の日の朝に利用を止めます）。';

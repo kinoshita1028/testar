@@ -1138,7 +1138,11 @@ test('権限の表：職員の役割・所属・担当範囲などを「元に�
       asStaff();
     });
   });
-  ROLES.forEach(role => keys.forEach(k => assert.strictEqual(table[role][k], role === 'admin' ? 'OK' : 'FORBIDDEN', role + ' × ' + k + ' = ' + table[role][k])));
+  // 管理者でも、所属する園だけを空に戻すと「保育者なのに所属する園がない」職員になるので、職員の情報の保存と同じく断る
+  // （統合のときの見直し：変更の記録から戻すときも saveUser の決まりを守る。役割といっしょに戻すのは下で確かめる）
+  ROLES.forEach(role => keys.forEach(k => assert.strictEqual(table[role][k], role === 'admin' ? (k === 'facilityId' ? 'ERROR' : 'OK') : 'FORBIDDEN', role + ' × ' + k + ' = ' + table[role][k])));
+  g.as(USERS.admin);
+  assert.throws(() => g.api('history.restore', { historyId: entry.id, part: entry.part, keys: ['facilityId'] }), /所属する園がないので元に戻せません/);
   // 園長が「元に戻す」をしても、本部の権限にはならない
   g.as(USERS.admin);
   g.api('master.user', { item: { email, name: '元本部 はな', role: 'staff', facilityId: f1, status: 'active' } });

@@ -1104,6 +1104,36 @@ module.exports = function (t) {
     t.fresh();
   });
 
+  test('本部の「所属する園」は担当する園でもない：担当する園なしの本部は、所属する園の園児の名簿を読まず、職員を止めたり異動させたりできない（統合のときの決め）', () => {
+    t.fresh();
+    const hq9 = 'hq9@example-hoiku.jp';
+    as('admin');
+    g.api('master.user', { item: { email: hq9, name: '本部 九', role: 'hq', facilityId: f1, scope: '' } });
+    as(hq9);
+    const m = g.api('master.load', {});
+    assert.strictEqual(m.children.length, 0, '担当する園なしの本部に園児の名簿が出た: ' + m.children.map(c => c.name).join('、'));
+    assert(!m.users.some(u => u.facilityId === f1), '担当する園なしの本部に所属する園の職員が出た');
+    assert.strictEqual(m.classes.length, 0);
+    // 職員の手続き：いない人と同じ答え（確かめるだけ dryRun でも）
+    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'stop', dryRun: true }), 'NOT_FOUND');
+    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: '', dryRun: true }), 'NOT_FOUND');
+    // 職員の情報の保存・クラスの保存も断る
+    throwsCode(() => g.api('master.user', { item: { email: USERS.staff, name: '山田 花子', role: 'staff', facilityId: f1, classIds: usagi } }), 'FORBIDDEN');
+    throwsCode(() => g.api('master.class', { item: { facilityId: f1, name: 'ぱんだ組', age: '3歳' } }), 'FORBIDDEN');
+    // ホームは「担当する園が決まっていません」のまま
+    assert.strictEqual(g.api('boot', {}).user.access.noScope, true);
+    // 担当する園に f2 だけ：所属する園（f1）の職員は扱えない。f2 の職員は扱える
+    as('admin');
+    g.api('master.user', { item: { email: hq9, name: '本部 九', role: 'hq', facilityId: f1, scope: f2 } });
+    as(hq9);
+    const m2 = g.api('master.load', {});
+    assert(!m2.children.some(c => c.facilityId === f1), JSON.stringify(m2.children.map(c => c.facilityId)));
+    assert(!m2.classes.some(c => c.facilityId === f1) && m2.classes.some(c => c.facilityId === f2), JSON.stringify(m2.classes.map(c => c.facilityId)));
+    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'stop', dryRun: true }), 'NOT_FOUND');
+    assert(g.api('master.transition', { email: USERS.staff2, kind: 'stop', dryRun: true }).dryRun);
+    t.fresh();
+  });
+
   test('引き継ぎメモ：書いた人は、ほかの園へ異動したあとでも前の園で書いた自分のメモを消せる（ほかの人には「見つからない」のまま）', () => {
     t.fresh();
     as('staff');

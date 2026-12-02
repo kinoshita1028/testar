@@ -411,7 +411,8 @@ function auditSentHtml(d) {
       ${fids.length ? `<span class="chip">${esc(fids.map(facName).join('・'))}</span>` : ''}
     </div>
     ${d.sent ? `<h4 class="small" style="margin:10px 0 4px">AIに送った内容${d.maskOn ? '（名前の置き換えのあと）' : ''}</h4><div class="prewrap small sent-box">${esc(d.sent)}</div>
-      <p class="tiny" style="margin:4px 0 0">${d.sentChars ? d.sentChars + '字' : ''}${d.sentHash ? '・指紋（SHA-256）' + esc(String(d.sentHash).slice(0, 16)) + '…' : ''}</p>` : ''}
+      <p class="tiny" style="margin:4px 0 0">${d.sentChars ? d.sentChars + '字' : ''}${d.sentHash ? '・指紋（SHA-256）' + esc(String(d.sentHash).slice(0, 16)) + '…' : ''}</p>
+      ${/〔アプリの決まった指示 \d+字/.test(d.sent) ? '<p class="tiny muted" style="margin:4px 0 0" id="au-fixed-note">〔アプリの決まった指示〕は、アプリが決めた書き方の指示です（名前や記録の内容は入っていません）。長いので、字数と指紋だけを残しています。</p>' : ''}` : ''}
     ${d.files && d.files.length ? `<h4 class="small" style="margin:10px 0 4px">送ったファイル（ファイルそのものは保存していません）</h4>
       <ul class="small sent-files">${d.files.map(f => `<li>${esc(kinds[f.kind] || f.kind || 'ファイル')}：${esc(f.name || '')}（${esc(f.mime || '')}・${esc(size(f.bytes))}）<span class="tiny">指紋 ${esc(String(f.sha256 || '').slice(0, 16))}…</span></li>`).join('')}</ul>` : ''}
     ${refLine || (refs && refs.dropped) ? `<p class="small" style="margin:8px 0 0">参考にしたもの：${esc(refLine || 'なし')}${refs && refs.dropped ? `<br><span class="chip">見られないため外した参考 ${refs.dropped}件</span>` : ''}</p>` : ''}`;
@@ -814,7 +815,7 @@ route('/shares', 'ドライブの共有', async (el) => {
     <div id="sh-scan">${Shares_scanHtml(d.scan)}</div>
     <ul class="stat-line sh-stats">
       <li>開けるようになっている共有 <b>${c.active}件</b></li>
-      <li class="${c.stoppedUsers > 0 ? 'st-bad' : ''}">止めた職員に残っている共有 <b>${c.stoppedUsers}件</b></li>
+      <li class="${c.stoppedUsers > 0 ? 'st-bad' : ''}" id="sh-stopped">止めた職員に残っている共有 <b>${c.stoppedUsers}件</b>${d.scan && d.scan.confirmedAt ? '' : '<span class="tiny">（台帳にある共有だけ。前の版の共有は、上の「今までの共有を調べる」で見つかります）</span>'}</li>
       <li>期限切れを待つ共有 <b>${c.waiting}件</b></li>
       ${c.kept ? `<li>残す共有（バックアップの管理者など）<b>${c.kept}件</b></li>` : ''}
       <li>フォルダの共有（報告だけ）<b>${c.reported}件</b></li>

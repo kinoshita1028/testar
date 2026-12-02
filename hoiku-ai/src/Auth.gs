@@ -93,9 +93,10 @@ var Auth = (function () {
     var facilities;
     if (role === 'admin') facilities = allIds.slice();
     else if (role === 'hq') {
-      // 担当範囲が空欄のときは、すべての園ではなく「なし」（所属する園があればその園だけ）
+      // 担当範囲（scope）の園だけ。空欄は「なし」。本部の「所属する園」は、担当する園（職員・クラス・園児の名簿の管理、職員の手続き）にも
+      // 入れない：記録を扱う範囲と同じにする（「担当する園が決まっていません」と出ている本部が、所属する園の園児の名簿を読んだり、
+      // 職員を止めたり異動させたりしないように。spec 1.2「管理の権限が法人全体なのは管理者だけ」。統合のときの決め）
       facilities = parseScope(u.scope, allIds);
-      if (u.facilityId && facilities.indexOf(u.facilityId) < 0 && allIds.indexOf(u.facilityId) >= 0) facilities.unshift(u.facilityId);
     } else facilities = u.facilityId && allIds.indexOf(u.facilityId) >= 0 ? [u.facilityId] : [];
     // 記録を扱う範囲（spec 1.2）。本部・管理者は users.scope（管理者でも空欄は「なし」）。園の職員は所属する園
     var recordScope;

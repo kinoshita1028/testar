@@ -538,8 +538,24 @@ var Ai = (function () {
     var n = nonce();
     return T_OPEN + n + T_MID + U.str(text).replace(T_ANY, '') + T_CLOSE + n + T_END;
   }
-  /** 印の外の部分だけを置き換え（unmasked なら置き換えない）、印を外した文にする */
-  function maskText(text, mask, unmasked) {
+  /**
+   * 利用記録の sent に、そのままは残さない「アプリの決まった文」の長さ（これより長い Ai.trusted の部分は印にする）。
+   * 決まった指示（BASE_RULES・書類の書き方のポイント・出力の形）は、どの呼び出しでも同じで、名前も記録の内容も入っていないので、
+   * 利用記録には〔アプリの決まった指示 N字・指紋 …〕だけを残す（1行が何千字にもなり、月のシートがふくらまないように。WS-C の見直し）。
+   * 項目の名前などの短い決まった文は、読みやすいようにそのまま残す
+   */
+  var LOG_FIXED_MIN = 120;
+  function fixedMark(seg) {
+    return '〔アプリの決まった指示 ' + seg.length + '字・指紋 ' + U.sha256Hex(seg).slice(0, 12) + '〕';
+  }
+  /**
+   * 印の外の部分だけを置き換え（unmasked なら置き換えない）、印を外した文にする。
+   * log（配列）を渡すと、利用記録に残す形を1つ足す：となり合う決まった文（あいだが空白・改行だけ）をひとまとまりにして、
+   * 見出しの行（# ではじまる行）で区切ったまとまりのうち LOG_FIXED_MIN 字より長いものは〔アプリの決まった指示 N字・指紋 …〕にする
+   * （指紋はそのまとまりの SHA-256 のはじめ 12 字。送った文の中の同じ位置の文とくらべられる）。
+   * 決まった文でない部分（使う人の文・参考の記録・独自の書式の言葉など）と見出しはそのまま
+   */
+  function maskText(text, mask, unmasked, log) {
     text = U.str(text);
     var n = nonce();
     var re = new RegExp(T_OPEN + n + T_MID + '([\\s\\S]*?)' + T_CLOSE + n + T_END, 'g');
@@ -547,12 +563,42 @@ var Ai = (function () {
       s = s.replace(T_ANY, '');
       return unmasked ? s : Mask.apply(s, mask);
     };
-    var out = '', last = 0, m;
+    var parts = [], last = 0, m;
     while ((m = re.exec(text))) {
-      out += plain(text.slice(last, m.index)) + m[1];
+      parts.push({ fixed: false, s: plain(text.slice(last, m.index)) });
+      parts.push({ fixed: true, s: m[1] });
       last = re.lastIndex;
     }
-    return out + plain(text.slice(last));
+    parts.push({ fixed: false, s: plain(text.slice(last)) });
+    var out = parts.map(function (x) { return x.s; }).join('');
+    if (log) {
+      // 決まった文と、そのあいだの空白だけの部分をまとめる
+      // 見出しの行（「# 保育者が話した・書いた内容」など）は、何の文かがわかるように印にしない。見出しのあいだのまとまりごとに見る
+      var lout = '', run = null;
+      var block = function (b) {
+        var lead = /^\s*/.exec(b)[0], trail = /\s*$/.exec(b.slice(lead.length))[0];
+        var core = b.slice(lead.length, b.length - trail.length);
+        return core.length >= LOG_FIXED_MIN ? lead + fixedMark(core) + trail : b;
+      };
+      var flush = function () {
+        if (!run) return;
+        var lines = run.join('').split(/(?=\n)/), cur = '';
+        lines.forEach(function (ln) {
+          if (/^\n?#{1,3} /.test(ln)) { lout += block(cur) + ln; cur = ''; }
+          else cur += ln;
+        });
+        lout += block(cur);
+        run = null;
+      };
+      parts.forEach(function (x) {
+        if (x.fixed || (run && !/\S/.test(x.s))) { (run = run || []).push(x.s); return; }
+        flush();
+        lout += x.s;
+      });
+      flush();
+      log.push(lout);
+    }
+    return out;
   }
 
   /* ---------- 送るもの（置き換えたあとの文・ファイルの指紋） ---------- */
@@ -577,11 +623,11 @@ var Ai = (function () {
    */
   function prepare(messages, send, mask) {
     var unmasked = !!send.unmasked;
-    var texts = [], files = [];
+    var texts = [], logs = [], files = [];
     var out = (messages || []).map(function (m) {
       var c = m && m.content;
       if (!Array.isArray(c)) {
-        var t = maskText(c, mask, unmasked);
+        var t = maskText(c, mask, unmasked, logs);
         texts.push(t);
         return { role: m.role, content: t };
       }
@@ -589,7 +635,7 @@ var Ai = (function () {
         role: m.role,
         content: c.map(function (x) {
           if (!x) return x;
-          if (x.type === 'text') { var s = maskText(x.text, mask, unmasked); texts.push(s); return { type: 'text', text: s }; }
+          if (x.type === 'text') { var s = maskText(x.text, mask, unmasked, logs); texts.push(s); return { type: 'text', text: s }; }
           if (x.type === 'file') {
             var bytes = [];
             try { bytes = Utilities.base64Decode(U.str(x.data)); } catch (e) { bytes = []; }
@@ -600,7 +646,7 @@ var Ai = (function () {
         })
       };
     });
-    return { messages: out, text: texts.join('\n\n'), files: files };
+    return { messages: out, text: texts.join('\n\n'), logText: logs.join('\n\n'), files: files };
   }
 
   /** 送り方（利用記録の consent） */
@@ -614,11 +660,12 @@ var Ai = (function () {
 
   /**
    * AIの会社に送ったもの（利用記録に残す。Logs.ai が res.sent・err.aiSent から入れる）
-   * { text（置き換えたあとの文）, chars, files: [{ kind, name, mime, bytes, sha256 }], consent, maskOn, masked, facilityIds }
+   * { text（置き換えたあとの文）, logText（利用記録に残す形：長いアプリの決まった指示を印にしたもの）, chars（送った文字数）,
+   *   files: [{ kind, name, mime, bytes, sha256 }], consent, maskOn, masked, facilityIds }
    */
-  function sentInfo(text, files, send, mask, audio) {
+  function sentInfo(text, files, send, mask, audio, logText) {
     return {
-      text: text, chars: text.length, files: files, consent: consentOf(send, files, audio),
+      text: text, logText: logText === undefined ? text : logText, chars: text.length, files: files, consent: consentOf(send, files, audio),
       maskOn: !!(mask && mask.enabled), masked: mask ? mask.count : 0,
       facilityIds: [].concat(send.facilityIds || (mask && mask.facilityIds) || [])
     };
@@ -646,7 +693,7 @@ var Ai = (function () {
     // 置き換えは、呼んだ側が作った1つの mask で（なければここで作る。名前が外に出ないほうに倒す）
     var mask = send.unmasked ? null : (send.mask || Mask.build(send.facilityIds || []));
     var prep = prepare(messages, send, mask);
-    var sent = sentInfo(prep.text, prep.files, send, mask, false);
+    var sent = sentInfo(prep.text, prep.files, send, mask, false, prep.logText);
     var fk = opts.feature === 'test' ? 'refine' : (opts.feature || 'draft');
     var rt = Models.route(fk, opts.model);
     if (opts.level !== undefined) rt.level = opts.level;

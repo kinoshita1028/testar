@@ -75,7 +75,11 @@ var Logs = (function () {
         error: fit(entry.error || note, 'error')
       };
       if (sent) {
-        var text = U.str(sent.text);
+        // 残すのは、名前を置き換えたあとの文のうち、使う人の文・参考にした記録・書式の文など（指名された人が確かめるもの）。
+        // 長いアプリの決まった指示は〔アプリの決まった指示 N字・指紋 …〕の印にする（Ai の logText。1行を小さくして、月のシートと
+        // 利用記録の確認を軽くする。WS-C の見直し）。sentHash・sentChars は、残したこの文の指紋と字数（シートの文とくらべられる）。
+        // 長いときはドライブに全文（Logs.fit）
+        var text = U.str(sent.logText !== undefined ? sent.logText : sent.text);
         row.sent = fit(text, 'sent');
         row.sentHash = text ? U.sha256Hex(text) : '';
         row.sentChars = text.length;

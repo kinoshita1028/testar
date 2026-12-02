@@ -779,6 +779,57 @@ module.exports = function (t) {
     assert(old.sentKnown === false && Array.isArray(old.files) && old.files.length === 0);
   });
 
+  test('利用記録の大きさ：sent には使う人の文・項目の名前などを残し、長いアプリの決まった指示は〔アプリの決まった指示 N字・指紋〕の印だけにする（指紋で、送った決まった文とくらべられる）', () => {
+    fresh();
+    as('staff');
+    const n = aiMark();
+    g.api('ai.draft', { docType: 'diary', facilityId: f1, classId: usagi, date: today(), input: '山田はなちゃんが笑った。' });
+    const log = lastAi();
+    const full = sentSince(n);
+    assert(full.length > 1500, '準備：送った文が短い ' + full.length);
+    assert(log.sent.length < full.length / 2, '利用記録の sent が小さくならない: ' + log.sent.length + ' / ' + full.length);
+    assert.strictEqual(log.sentChars, log.sent.length);
+    assert.strictEqual(log.sentHash, sha(Buffer.from(log.sent, 'utf8')));
+    assert(/\[子ども\d+\]ちゃんが笑った/.test(log.sent) && log.sent.indexOf('山田') < 0, '置き換えたあとの使う人の文が残っていない');
+    assert(/# 保育者が話した・書いた内容/.test(log.sent), '短い決まった文（見出し）は読めるように残す');
+    const marks = Array.from(log.sent.matchAll(/〔アプリの決まった指示 (\d+)字・指紋 ([0-9a-f]{12})〕/g));
+    assert(marks.length >= 1, '長い決まった指示が印になっていない: ' + log.sent.slice(0, 200));
+    marks.forEach(m => {
+      const len = Number(m[1]);
+      let found = false;
+      for (let i = 0; i + len <= full.length && !found; i++) if (sha(Buffer.from(full.substr(i, len), 'utf8')).slice(0, 12) === m[2]) found = true;
+      assert(found, '印の指紋に合う決まった文が、AIの会社に送った文にない: ' + m[0]);
+    });
+    // 使う人が書いた長い文は、決まった指示に見えても印にしない（そのまま残す）
+    const long = '# 書き方のポイント\n' + 'きょうは園庭でたくさん遊んだ。'.repeat(20);
+    g.api('ai.draft', { docType: 'diary', facilityId: f1, classId: usagi, date: today(), input: long });
+    assert(lastAi().sent.indexOf('きょうは園庭でたくさん遊んだ。'.repeat(20)) >= 0, '使う人の長い文を印にした');
+  });
+
+  test('利用記録の確認（audit.search）の一覧は、一覧の列だけを読む（AIに送った内容などの大きな列は読まない。詳しくは audit.detail が1行だけ読む）', () => {
+    fresh();
+    as('staff');
+    g.api('ai.draft', { docType: 'diary', facilityId: f1, classId: usagi, date: today(), input: 'きょうの泥だんごづくり。' });
+    const C = X();
+    const orig = C.Db.all;
+    let whole = 0;
+    C.Db.all = function (table) { if (table === 'aiLog') whole++; return orig.apply(this, arguments); };
+    try {
+      as('hq');
+      const list = g.api('audit.search', { kind: 'ai', from: '2020-01-01', to: '2099-12-31', q: '泥だんご' });
+      assert(list.items.length === 1 && /泥だんご/.test(list.items[0].input), JSON.stringify(list.items.map(x => x.input)));
+      assert.strictEqual(whole, 0, '一覧で AIの利用記録の全部の列を読んだ');
+      // 数えるだけのところ（試行のようす・園の状況）も全部の列は読まない
+      g.api('dash.trial', {});
+      assert.strictEqual(whole, 0, '試行のようすで AIの利用記録の全部の列を読んだ');
+      C.Db.reset();
+      const rows = C.Db.columns('aiLog', ['id', 'feature'], C.Db.partName('aiLog', C.U.month()));
+      assert(rows.length > 0 && rows.every(r => !('sent' in r) && !('input' in r) && r.id && r.feature), JSON.stringify(rows[0]));
+      const d = g.api('audit.detail', { kind: 'ai', id: list.items[0].id, part: list.items[0].part });
+      assert(/泥だんご/.test(d.sent) && d.sentKnown === true, '詳しくでは送った内容を返す');
+    } finally { C.Db.all = orig; }
+  });
+
   /* ---------- 10. 形のある項目（I6） ---------- */
   test('形のある項目（Generate.normalize）：日付・日時・年月・時刻・数字・選ぶ項目をそろえ、年は推し量らず、読めないときは空にする', () => {
     const N = X().Generate.normalize;

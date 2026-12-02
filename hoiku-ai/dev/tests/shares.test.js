@@ -273,11 +273,12 @@ module.exports = function (t) {
     g.as(USERS.admin);
     const dry = g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: momo, dryRun: true });
     // 異動したあとは前の園の記録は見られない（Access）ので、「前のクラスとして残ります」とは書かない（統合のときの見直し）。
-    // 「今までの共有を調べる」をまだ確かめていないので、前の版の共有は外れないことも知らせる
+    // 「今までの共有を調べる」をまだ確かめていない：前の版で共有した記録のファイルはこの手続きでも外す（ドライブで探す）が、
+    // 記録と結びつかないファイルの共有は残ることがある、と知らせる（統合のときの見直し：前は「外れません」だった）
     assert.deepStrictEqual(dry.preview, [
       'さくら保育園の記録は見られなくなります（記録はアプリに残ります）。',
       'ドライブで共有しているファイル 1件の共有を外します。',
-      '「今までの共有を調べる」がまだなので、前の版のときに共有したファイルは、この手続きでは外れません。設定の「ドライブの共有」で、今までの共有を調べて外してください。'
+      '「今までの共有を調べる」がまだです。この人に前の版で共有した記録のファイルは、この手続きで外します（上の件数に入っています）。記録と結びつかないファイルの共有は、調べるまで残ることがあります。設定の「ドライブの共有」で、今までの共有を調べて外してください。'
     ]);
     throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: usagi }), 'ERROR');
     const res = g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: momo });
@@ -1539,6 +1540,48 @@ module.exports = function (t) {
     assert(!(u1.pastClasses || []).some(pc => pc.classId === risu), JSON.stringify(u1.pastClasses));
   });
 
+  test('変更の記録から職員の項目を元に戻す：職員の情報の保存と同じ決まり（自分の役割・状態は変えない・ほかの園のクラスに戻さない・役割を戻したら任せと利用記録の確認を外す）', () => {
+    t.fresh();
+    const hist = (email, key) => g.api('history.list', { entity: 'users', id: email }).find(h => h.items.some(i => i.key === key));
+    const restore = (h, keys) => g.api('history.restore', { historyId: h.id, part: h.part, keys });
+    const load = (email) => g.api('master.load', {}).users.find(u => u.email === email);
+    // 1. 自分の役割：管理者 → 本部 → 管理者 にされた管理者が、自分の行を「本部」に戻すことはできない
+    g.as(USERS.admin);
+    g.api('master.user', { item: Object.assign({}, load(USERS.itAdmin), { role: 'hq' }) });
+    g.api('master.user', { item: Object.assign({}, load(USERS.itAdmin), { role: 'admin' }) });
+    g.as(USERS.itAdmin);
+    const hRole = g.api('history.list', { entity: 'users', id: USERS.itAdmin }).find(h => h.items.some(i => i.key === 'role' && /本部/.test(String(i.before))));
+    assert(hRole, '準備：役割の変更の記録がない');
+    throwsCode(() => restore(hRole, ['role']), 'FORBIDDEN');
+    C().Db.reset();
+    assert.strictEqual(C().Auth.roleKey(C().Db.get('users', USERS.itAdmin).role), 'admin');
+    // 2. ほかの園のクラスに戻さない：うさぎ組 → りす組 にしたあと、ひまわりこども園へ異動した保育者の「うさぎ組」は戻せない
+    g.as(USERS.director);
+    g.api('master.user', { item: Object.assign({}, load(USERS.staff), { classIds: risu, status: undefined }) });
+    const hCls = hist(USERS.staff, 'classIds');
+    g.as(USERS.admin);
+    g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: momo });
+    assert.throws(() => restore(hCls, ['classIds']), /担当クラスは、その人が所属する園のクラスから選んでください/);
+    C().Db.reset();
+    assert.strictEqual(C().Db.get('users', USERS.staff).classIds, momo);
+    // 3. 役割を保育者に戻す：不在のあいだの任せは終わり、利用記録の確認も外す（園長のときに付けたもの）
+    g.api('master.user', { item: Object.assign({}, load(USERS.staffAll), { role: 'director' }) });
+    const hDir = g.api('history.list', { entity: 'users', id: USERS.staffAll }).find(h => h.items.some(i => i.key === 'role' && /保育者/.test(String(i.before))));
+    assert(hDir, '準備：保育者 → 園長 の変更の記録がない');
+    const today = C().U.today();
+    g.api('master.user', { item: Object.assign({}, load(USERS.staffAll), { auditor: true, away: [{ to: USERS.leader, from: today, until: C().U.addDays(today, 3), reason: '研修' }] }) });
+    C().Db.reset();
+    assert(C().U.bool(C().Db.get('users', USERS.staffAll).auditor), '準備：利用記録の確認が付かない');
+    restore(hDir, ['role']);
+    C().Db.reset();
+    const u = C().Db.get('users', USERS.staffAll);
+    assert.strictEqual(C().Auth.roleKey(u.role), 'staff');
+    assert.strictEqual(C().U.bool(u.auditor), false, '保育者に戻したのに利用記録の確認が残った');
+    const away = C().U.parseJson(u.away, []);
+    assert(away.length === 1 && away[0].ended === true, '保育者に戻したのに不在の任せが残った: ' + JSON.stringify(away));
+    assert(/利用記録の確認を外す（役割を元に戻した）/.test(opsText()), '操作記録に残らない');
+  });
+
   test('自動で保管したPDF：作った人が今もその記録を見られるときだけ、作った人に共有する（異動したあとに確認された書類は共有しない）', () => {
     t.fresh();
     g.as(USERS.admin);
@@ -1577,6 +1620,62 @@ module.exports = function (t) {
     g.as(USERS.leader);
     g.api('export.open', { id: r.id, kind: 'doc' });
     assert.strictEqual(peekShares(gd.url).find(x => x.email === USERS.leader).role, 'reader');
+  });
+
+  test('前の版の共有（台帳にない）：止める・退職では「今までの共有を調べる」の前でも、その人の記録のファイルの共有をドライブで探して外す（件数・お知らせにも入る）', () => {
+    t.fresh();
+    const D = C().Drive;
+    const { url, fid } = r1Pdf();   // 保育者が保管した R1 のPDF（台帳つき）
+    // v5 のころの共有（台帳にない）：主任へ閲覧・園長へ編集。アプリの記録と結びつかない持ち主のファイルにも主任へ共有
+    D.Permissions.create({ role: 'reader', type: 'user', emailAddress: USERS.leader }, fid, { sendNotificationEmail: false });
+    D.Permissions.create({ role: 'writer', type: 'user', emailAddress: USERS.director }, fid, { sendNotificationEmail: false });
+    const other = C().DriveApp.createFile('持ち主の別のファイル.txt', 'x', 'text/plain');
+    D.Permissions.create({ role: 'reader', type: 'user', emailAddress: USERS.leader }, other.getId(), { sendNotificationEmail: false });
+    assert.strictEqual(rowsOf(USERS.leader).length, 0, '準備：主任の共有が台帳にある');
+    g.as(USERS.admin);
+    // 退職の日が先：まだ使える（記録も見られる）ので外さない
+    const later = g.api('master.transition', { email: USERS.leader, kind: 'leave', leftAt: C().U.addDays(C().U.today(), 10), dryRun: true });
+    assert.strictEqual(later.shares, 0, JSON.stringify(later));
+    // 止める：前の版の共有も数えて、知らせる
+    const dry = g.api('master.transition', { email: USERS.leader, kind: 'stop', dryRun: true });
+    assert.strictEqual(dry.shares, 1, JSON.stringify(dry));
+    assert.strictEqual(dry.legacyShares, 1);
+    assert.strictEqual(dry.preview[0], '利用を止めると、この人に共有していたドライブのファイル（1件）も見られなくなります。');
+    assert(dry.preview.some(x => /今までの共有を調べる」がまだです。この人に前の版で共有した記録のファイルは、この手続きで外します/.test(x)), JSON.stringify(dry.preview));
+    assert(peekShares(url).some(x => x.email === USERS.leader), '確かめるだけで外した');
+    const res = g.api('master.transition', { email: USERS.leader, kind: 'stop', note: '休職' });
+    assert.strictEqual(res.revoked, 1, JSON.stringify(res));
+    assert(/共有していたファイル 1件の共有を外しました/.test(res.toast), res.toast);
+    assert(!peekShares(url).some(x => x.email === USERS.leader), '前の版の共有が残った');
+    assert(peekShares(other.getId()).some(x => x.email === USERS.leader), 'アプリの記録と結びつかない持ち主のファイルの共有まで外した');
+    assert(peekShares(url).some(x => x.email === USERS.staff), 'ほかの人の共有まで外した');
+    const row = rowsOf(USERS.leader, fid)[0];
+    assert(row && row.kind === 'legacy' && row.state === 'revoked' && row.revokeReason === '利用の停止' && row.recordId === R.R1, JSON.stringify(row));
+    assert(/台帳を作る前の共有/.test(opsText()), '操作記録に残らない');
+    // 職員の情報の保存で管理者が止めたときも同じ（園長の前の版の編集の共有）
+    const u = g.api('master.load', {}).users.find(x => x.email === USERS.director);
+    g.api('master.user', { item: Object.assign({}, u, { status: 'stopped' }) });
+    assert(!peekShares(url).some(x => x.email === USERS.director), '職員の情報の保存で止めても、前の版の共有が残った');
+    // ドライブで調べられないとき：外れないことがあると知らせる（0件だけを見て、もう見られないと思わないように）
+    const orig = D.Files.list;
+    D.Files.list = () => { throw new Error('Rate Limit Exceeded'); };
+    try {
+      const d2 = g.api('master.transition', { email: USERS.staffAll, kind: 'stop', dryRun: true });
+      assert(d2.preview.some(x => /ドライブで前の版の共有を調べられなかったので、前の版のときに共有したファイルは、この手続きでは外れないことがあります/.test(x)), JSON.stringify(d2.preview));
+    } finally { D.Files.list = orig; }
+  });
+
+  test('前の版の共有：フォルダから受けついだ共有はファイルの共有として外さない（フォルダの共有は報告だけ）。調べたあとは「まだです」の知らせを出さない', () => {
+    t.fresh();
+    const { url } = r1Pdf();
+    const root = C().Folders.root();
+    root.addViewer(USERS.staffAll);   // フォルダの共有（ファイルは受けつぐ）
+    g.as(USERS.admin);
+    const dry = g.api('master.transition', { email: USERS.staffAll, kind: 'stop', dryRun: true });
+    assert.strictEqual(dry.legacyShares, 0, '受けついだ共有をファイルの共有として数えた');
+    g.api('master.transition', { email: USERS.staffAll, kind: 'stop' });
+    assert(peekShares(url).some(x => x.email === USERS.staffAll), 'フォルダから受けついだ共有をファイルで外そうとした');
+    assert(!rowsOf(USERS.staffAll).some(r => r.state === 'error'), '外せない行ができた: ' + JSON.stringify(rowsOf(USERS.staffAll)));
   });
 
   test('「止めた職員に残っている共有をすべて外す」の相手は台帳ぜんぶから（一覧の500件の外にある、止めた職員の古い共有も入る）', () => {

@@ -16,7 +16,10 @@
  *    「12/2 10:30 にする」「もとの値（…）にもどす」を押して決める  8 名簿：毎回確かめる（やめたら送らない）
  *  9 設定「AIに送るもの」（390px でも丸と文が同じ行）→ 名前の置き換えをオフ → AIのボタンに「名前の置き換え：オフ」（phone_mask_off_label）、利用ルールのはじめの文。
  *    利用記録の「AIに送ったもの」（「名前の置き換えのあと」は置き換えた記録だけ）
- *  2 の続き：大きい写真（作り直す前 15MB より大きい）は作り直してから大きさを見る。PDF は選んだ大きさで見る
+ *  2 の続き：大きい写真（作り直す前 15MB より大きい）は作り直してから大きさを見る。PDF は選んだ大きさで見る。
+ *    法人が「AIで読む」を止めているときは、うまく読めなくても『AIで読む』をすすめない（phone_extract_weak_ai_off）。
+ *    長いPDF（40ページ）は、はじめのほうだけ読めていることがあると知らせる（phone_extract_long_pdf）
+ *  3 の続き：AIの会社が混んでいる（AI_BUSY）ときも録音を捨てずに「もう一度送る」（phone_record_retry_busy）
  */
 'use strict';
 const path = require('path');
@@ -185,6 +188,30 @@ module.exports = async function (t) {
     if (st.aiCalls !== ai0 + 1 || !(last.files || []).some(f => f.mime === 'image/jpeg')) err('「AIで読む」で写真がAIの会社に1回だけ送られていない: ' + JSON.stringify(last.files));
     if (!(await page.locator('#mk-refs .ref-chip:has-text("AIで読んだ")').count())) err('AIで読んだ資料の印がない');
     await server.set({ driveOcrText: null });
+    // 法人が「AIで読む」を止めているとき（aiFiles=drive）：うまく読めなくても『AIで読む』をすすめない（そのボタンもない。統合のときの見直し）
+    await closeModals(page);
+    await hideToast(page);
+    await page.evaluate(() => { S.boot.settings.aiFiles = false; });
+    await server.set({ driveOcrText: '' });
+    await pick('photo.jpg', media.bytes('photo.jpg'), 'image/jpeg');
+    await page.waitForSelector('.modal:has-text("うまく読み取れませんでした")', { timeout: 10000 }).catch(() => null);
+    const weakOff = (await page.locator('.modal').count()) ? await page.locator('.modal').innerText() : '';
+    if (!/うまく読み取れませんでした/.test(weakOff) || /AIで読み直しますか|『AIで読む』を選ぶと/.test(weakOff)) err('AIで読むを止めているのに、うまく読めないときに『AIで読む』をすすめた: ' + weakOff.slice(0, 160));
+    if (!/AIで読むことは、法人の設定で止められています。/.test(weakOff)) err('AIで読むを止めているときの文がない: ' + weakOff.slice(0, 160));
+    if (await page.locator('.modal [data-w="ai"]').count()) err('AIで読むを止めているのに『AIで読む』のボタンが出た');
+    await vshot(page, 'phone_extract_weak_ai_off', [390, 360]);
+    await closeModals(page);
+    await server.set({ driveOcrText: null });
+    // 長いPDF（40ページ）：ドライブの読み取りは、はじめのほうのページしか読めていないことがある、と押して閉じる知らせで伝える（spec 3.2 の pages）
+    await hideToast(page);
+    await pick('long.pdf', media.bytes('long.pdf'), 'application/pdf');
+    await page.waitForSelector('.modal:has-text("長いPDFです")', { timeout: 10000 }).catch(() => null);
+    const longPdf = (await page.locator('.modal').count()) ? await page.locator('.modal').innerText() : '';
+    if (!/PDF（40ページ）を読みました/.test(longPdf) || !/はじめのほうのページしか読めていないことがあります/.test(longPdf)) err('長いPDFで、はじめのほうだけ読めていることがあると知らせない: ' + longPdf.slice(0, 160));
+    if (!(await page.locator('#mk-refs .ref-chip:has-text("long.pdf")').count())) err('長いPDFの読めた文字が参考に入らない');
+    await vshot(page, 'phone_extract_long_pdf', [390, 360]);
+    await page.click('.modal button:has-text("OK")');
+    await page.evaluate(() => { S.boot.settings.aiFiles = true; });
     // 大きい写真：作り直す前は 15MB より大きくても、作り直すと小さくなるので受けつける（読み方のシートが出る）
     await closeModals(page);
     await hideToast(page);
@@ -274,6 +301,26 @@ module.exports = async function (t) {
     if (!/20MB/.test(bt) || !/長い録音は分けて読み込んでください/.test(bt)) err('大きい録音ファイルの案内がない: ' + bt);
     if (calls.filter(c => c.action === 'ai.transcribe').length !== 2) err('大きすぎる録音ファイルを送った');
     if ((await page.evaluate(() => store.get('hoiku-audio-notice'))) !== '1') err('録音のお知らせを見たことを、この端末に覚えていない');
+    // AIの会社が混んでいる（503 が続いて AI_BUSY）：録音を捨てずに「もう一度送る」。少し待って送り直すと文字になる（統合のときの見直し）
+    await hideToast(page);
+    await server.set({ fake: { faults: [{ provider: 'openai', status: 503, body: { error: { message: 'The server is overloaded.', type: 'server_error' } }, times: 3 }] } });
+    const before3 = await page.inputValue('#mk-input');
+    await page.click('#mk-mic');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(1500);
+    await page.click('#rec-stop');
+    await page.waitForSelector('.modal:has-text("録音を文字にできませんでした")', { timeout: 20000 }).catch(() => null);
+    const busy = (await page.locator('.modal').count()) ? await page.locator('.modal').innerText() : '';
+    if (!/録音は、この画面を開いているあいだ残っています/.test(busy) || !/もう一度送る/.test(busy)) err('AIの会社が混んでいるときに、録音を残して「もう一度送る」を出さない: ' + busy.slice(0, 200));
+    await vshot(page, 'phone_record_retry_busy');
+    await server.set({ fake: { faults: [] } });
+    const n3 = calls.filter(c => c.action === 'ai.transcribe').length;
+    await page.click('.modal button:has-text("もう一度送る")');
+    await t.waitIdle(page);
+    await page.waitForTimeout(400);
+    if (calls.filter(c => c.action === 'ai.transcribe').length !== n3 + 1) err('「もう一度送る」で録音を送り直していない');
+    const after3 = await page.inputValue('#mk-input');
+    if (after3 === before3 || !/園庭で砂遊び/.test(after3.slice(before3.length - 5))) err('「もう一度送る」で録音が文字にならない: ' + after3.slice(-60));
     await ctx.close();
   }
 
@@ -534,6 +581,18 @@ module.exports = async function (t) {
     ['名前を記号に置き換える', '写真・PDFの読み取り', '資料をAIで要約できる', '録音をAIで文字にする（音声はそのままAIの会社に送られます）', '名簿をAIで読み取れる']
       .forEach(s => { if (card.indexOf(s) < 0) err('「AIに送るもの」に「' + s + '」がない'); });
     if (await page.locator('#st-privacy [data-b="maskNames"], #st-privacy [data-b="useAudioAI"]').count()) err('名前の置き換え・録音の設定が2か所にある');
+    // v5 で書きかえた利用ルール（2.「写真・PDF・録音の音声は、そのままAIに送られます」）のままなら、今の「AIに送るもの」と合わないと知らせる（WS-C の見直し）
+    if (await page.locator('#st-policy-stale').count()) err('初期のルールなのに「合っていません」が出た');
+    const oldPolicy = '1. 子どもの名前は、記号に置き換えてからAIに送ります。\n2. 写真・PDF・録音の音声は、そのままAIに送られます。';
+    const saveP = (v) => page.evaluate((x) => call('settings.save', { values: { aiPolicy: x } }), v);
+    await saveP(oldPolicy);
+    await page.evaluate(() => go('/settings', { force: true }));
+    await page.waitForSelector('#st-aisend');
+    await page.waitForSelector('#st-policy-stale', { timeout: 8000 }).catch(() => null);
+    if (!/v6 の「AIに送るもの」/.test(await page.locator('#st-policy-stale').innerText().catch(() => ''))) err('v5 の書きかえたルールのままなのに、設定に「AIに送るもの」と合わないお知らせが出ない');
+    await saveP('');
+    await page.evaluate(() => go('/settings', { force: true }));
+    await page.waitForSelector('#st-aisend');
     await page.locator('#st-aisend').scrollIntoViewIfNeeded();
     await page.uncheck('#st-aisend [data-c="maskNames"]');
     await page.click('#st-aisend summary');
@@ -563,6 +622,15 @@ module.exports = async function (t) {
       return { on: h({ sentKnown: true, maskOn: true, sent: 'x' }), off: h({ sentKnown: true, maskOn: false, sent: '山田 はな', consentLabel: '名簿' }) };
     });
     if (heads.on !== 'AIに送った内容（名前の置き換えのあと）' || heads.off !== 'AIに送った内容') err('利用記録の「AIに送った内容」の見出しが置き換えのあり・なしで変わらない: ' + JSON.stringify(heads));
+    // 利用記録に残すのは、長いアプリの決まった指示を〔アプリの決まった指示 N字・指紋〕にした文。その印のわけを詳細に出す（WS-C の見直し）
+    const fixedNote = await page.evaluate(() => {
+      const x = document.createElement('div');
+      x.innerHTML = auditSentHtml({ sentKnown: true, maskOn: true, sent: '〔アプリの決まった指示 394字・指紋 96797d802419〕\n# 保育者が話した・書いた内容\n[子ども1]ちゃんが笑った。' });
+      const n = x.querySelector('#au-fixed-note');
+      x.innerHTML = auditSentHtml({ sentKnown: true, maskOn: true, sent: 'きょうの様子' });
+      return { with: n ? n.textContent : '', without: !!x.querySelector('#au-fixed-note') };
+    });
+    if (!/アプリが決めた書き方の指示です/.test(fixedNote.with) || fixedNote.without) err('利用記録の詳細に〔アプリの決まった指示〕のわけが出ない（または印がないのに出る）: ' + JSON.stringify(fixedNote));
     await ctx.close();
   }
   {
