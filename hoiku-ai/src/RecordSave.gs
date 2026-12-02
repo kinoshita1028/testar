@@ -126,7 +126,10 @@ var RecordSave = (function () {
       default:
         var subject = U.str(c.subject).trim() || U.str(c.title).trim();
         if (subject) return subject;
-        var name = tpl && !tpl.builtin && U.str(tpl.name).trim() ? U.str(tpl.name).trim() : (DOC_TYPES[docType] || DOC_TYPES.custom).label;
+        var label = (DOC_TYPES[docType] || DOC_TYPES.custom).label;
+        var name = tpl && !tpl.builtin && U.str(tpl.name).trim() ? U.str(tpl.name).trim() : label;
+        // 法人標準の書式（「その他の書類（法人標準）」）は、書類の種類の名前だけ（ドライブの保管先の決まりと同じ。Export.folderPath）
+        if (/^その他の書類\s*([（(][^）)]*[）)])?$/.test(name)) name = label;
         return U.md(date) + ' ' + name;
     }
   }

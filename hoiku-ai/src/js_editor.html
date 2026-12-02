@@ -5,6 +5,26 @@
    保存の送り方は js_savepath（WS-D）。ほかのファイルの部品は、読み込んだときではなく使うときに探します（Editor.hooks） */
 
 const E = {}; // いま開いている書類の状態
+/** 1つの項目がこの字数をこえたら知らせる（保存できるのは書類全体で約4万5千字。spec 5.7） */
+const LONG_FIELD_CHARS = 20000;
+/** 記入者の「ほかの人（名前を書く）」の値 */
+const WRITER_OTHER = '__other__';
+
+/**
+ * ほかのファイルの部品（Review・EditorInput・SavePath・Voice）を、使うときに探す。ないときは null。
+ * 部品のファイルが途中で止まると、名前だけがあって使えないまま残り、typeof でも止まるので、try で確かめる
+ */
+function editorPart(get) { try { const x = get(); return x === undefined ? null : x; } catch (e) { return null; } }
+/** 「11/30」の形 */
+function mdOf(iso) { const d = dUtc(iso); return d ? (d.getUTCMonth() + 1) + '/' + d.getUTCDate() : ''; }
+/** 週案の期間「11月30日（月）〜12月5日（土）」：はじめの日から days 日。曜日はほんとうの曜日（印刷の weekLabel と同じ） */
+function weekRangeLabel(iso, days) {
+  const d = dUtc(iso);
+  if (!d) return iso || '';
+  const e = dUtc(addDays(iso, Math.max(1, days || 6) - 1));
+  const f = x => `${x.getUTCMonth() + 1}月${x.getUTCDate()}日（${DOW[x.getUTCDay()]}）`;
+  return `${f(d)}〜${f(e)}`;
+}
 
 function templatesFor(docType, fid) {
   return (S.boot.templates || []).filter(t => t.docType === docType && (t.facilityId === fid || t.facilityId === 'ALL'));
@@ -70,19 +90,42 @@ const Editor = {
    * ほかのファイルの部品への入口。どれも使うときに探します（読み込みの順や、ファイルの欠けに左右されないように）。
    * head・actions・gate … js_review（WS-A）／input … js_input（WS-C）／send … js_savepath（WS-D）／init … 描いたあとの各ファイルの準備
    */
+  /* ほかのファイルが欠けていても（貼り付けの失敗など）、「下書き保存」だけはこのファイルとサーバーで動くように、
+     どの入口も、その部品がないときの代わりを持っています（WS-E） */
   hooks: {
-    head: (box) => Review.head(box),
-    actions: (box) => Review.actions(box),
-    gate: (submit) => Review.gate(submit),
-    input: (isNew) => EditorInput.panel(isNew),
-    send: (payload, message) => SavePath.send(payload, message),
-    init: (el) => { Review.init(el); EditorInput.init(el); SavePath.init(el); }
+    head: (box) => { const R = editorPart(() => Review); if (R) R.head(box); else Editor.basicHead(box); },
+    actions: (box) => { const R = editorPart(() => Review); if (R) R.actions(box); else Editor.basicActions(box); },
+    gate: (submit) => { const R = editorPart(() => Review); return R ? R.gate(submit) : true; },
+    input: (isNew) => { const I = editorPart(() => EditorInput); return I ? I.panel(isNew) : ''; },
+    send: (payload, message) => { const P = editorPart(() => SavePath); return P ? P.send(payload, message) : run('records.save', payload, message); },
+    init: (el) => {
+      const parts = [editorPart(() => Review), editorPart(() => EditorInput), editorPart(() => SavePath)];
+      parts.forEach(x => { if (x && x.init) { try { x.init(el); } catch (e) { console.warn(e); } } });
+    }
   },
+  /** js_review がないときの見出し：足りない必須の項目だけ */
+  basicHead(box) {
+    const miss = Editor.missing();
+    box.innerHTML = miss.length && E.rec ? `<div class="notice" style="margin-bottom:12px">${icon('file')}<div>まだ書かれていない必須の項目：<b>${miss.map(esc).join('、')}</b></div></div>` : '';
+  },
+  /** js_review がないときの下のボタン：保存・印刷・ほかの操作 */
+  basicActions(box) {
+    const r = E.rec;
+    box.innerHTML = `${!r || r.canEdit ? `<button class="btn" id="ac-save">${icon('check')}${r ? '保存' : '下書き保存'}</button>` : ''}<span class="spacer"></span><button class="btn" id="ac-print">${icon('print')}印刷</button><button class="btn btn-icon" id="ac-more" aria-label="ほかの操作">${icon('more')}</button>`;
+    const on = (id, fn) => { const b = $('#' + id, box); if (b) b.onclick = fn; };
+    on('ac-save', () => Editor.save(false));
+    on('ac-print', () => Editor.printMenu());
+    on('ac-more', () => Editor.moreMenu());
+  },
+  /** 音声入力・参考資料（js_input）を、あるときだけ使う */
+  inputPart(fn) { const I = editorPart(() => EditorInput); if (I && I[fn]) { try { return I[fn](); } catch (e) { console.warn(e); } } return null; },
 
   render(el) {
     const isNew = !E.rec;
     const r = E.rec || {};
     const editable = isNew || r.canEdit;
+    // 開き直したとき（ルートから描くときは、まだ読み込み中の表示）は、記入者を選び直してもらう（共有の端末で前の人の名前が残らないように）
+    if (!$('.make', el)) { E.writerName = ''; E.writerAsk = false; }
     const inputPanel = editable ? Editor.hooks.input(isNew) : '';
 
     const panel = !inputPanel ? '' : isNew ? inputPanel
@@ -95,12 +138,14 @@ const Editor = {
           ${isNew ? '' : panel}
           <div id="mk-fields"></div>
           <div id="mk-extra"></div>
+          <div id="mk-writer"></div>
           <div class="actionbar" id="mk-actions"></div>
         </section>
       </div>`;
     Editor.renderHead();
     Editor.renderFields();
     Editor.renderExtra();
+    Editor.renderWriter();
     Editor.renderActions();
     if (editable) Editor.bindPickers();
     Editor.hooks.init(el);
@@ -128,7 +173,7 @@ const Editor = {
       Editor.render($('#view'));
     };
     const cls = $('#mk-class');
-    if (cls) cls.onchange = () => { E.classId = cls.value; S.dirty = true; EditorInput.loadRefs(); };
+    if (cls) cls.onchange = () => { E.classId = cls.value; S.dirty = true; Editor.inputPart('loadRefs'); };
     const tp = $('#mk-tpl');
     if (tp) tp.onchange = () => { E.content = Editor.read(); E.template = resolveTemplate(E.docType, E.facilityId, tp.value); E.templateId = E.template.id; S.dirty = true; Editor.renderFields(); };
   },
@@ -159,16 +204,21 @@ const Editor = {
       (tpl.fields.length ? '' : '<div class="empty">この書式には項目がありません。</div>');
     $$('textarea', box).forEach(autosize);
     $$('[data-key], [data-table] textarea', box).forEach(x => {
-      x.addEventListener('input', () => { S.dirty = true; x.classList.remove('filled-ai'); autosize(x); Editor.count(x); });
+      x.addEventListener('input', () => { S.dirty = true; x.classList.remove('filled-ai'); autosize(x); Editor.count(x); Editor.longWarn(x); });
       x.addEventListener('change', () => { S.dirty = true; });
     });
     $$('.fbox [data-key]', box).forEach(x => Editor.count(x));
+    $$('.fbox textarea', box).forEach(x => Editor.longWarn(x));
     if (!box.dataset.prog) { box.dataset.prog = '1'; box.addEventListener('input', () => Editor.progress()); box.addEventListener('change', () => Editor.progress()); }
     Editor.progress();
+    const ws = $('[data-key="weekStart"]', box);
+    if (ws && E.docType === 'weekly') { ws.addEventListener('change', () => Editor.weekNote()); ws.addEventListener('input', () => Editor.weekNote()); Editor.weekNote(); }
     $$('[data-fmic]', box).forEach(b => b.onclick = () => {
+      const V = editorPart(() => Voice);
+      if (!V) { UI.toast('話して入力する部品が読み込まれていません。管理者に知らせてください。', true); return; }
       const t = $(`[data-key="${b.dataset.fmic}"]`, box);
-      if (!Voice.cur) b.classList.add('rec');
-      Voice.toggle(t, () => { S.dirty = true; Editor.count(t); });
+      if (!V.cur) b.classList.add('rec');
+      V.toggle(t, () => { S.dirty = true; Editor.count(t); });
     });
     $$('[data-fai]', box).forEach(b => b.onclick = () => Editor.refineMenu(b.dataset.fai));
     $$('[data-fit]', box).forEach(b => b.onclick = () => Editor.refine(b.dataset.fit, 'fit'));
@@ -176,8 +226,41 @@ const Editor = {
     $$('[data-delrow]', box).forEach(b => b.onclick = () => { E.content = Editor.read(); const [k, i] = b.dataset.delrow.split(':'); E.content[k].splice(+i, 1); S.dirty = true; Editor.renderFields(); });
     const dk = S.boot.docTypes[E.docType].dateKey;
     const dateInput = $(`[data-key="${dk}"]`, box);
-    if (dateInput) dateInput.addEventListener('change', debounce(() => EditorInput.loadRefs(), 300));
+    if (dateInput) dateInput.addEventListener('change', debounce(() => Editor.inputPart('loadRefs'), 300));
     App.observe($('#view'));
+  },
+  /**
+   * 週案の期間（WS-E）：「11月30日（月）〜12月5日（土）」。日ごとの表の行の数だけの日数で、曜日はほんとうの曜日。
+   * 表の行が「月」から始まる書式で、月曜日でない日を選んだときは、保存で月曜日にそろえることを先に知らせる（サーバーの RecordSave と同じ決まり）
+   */
+  weekNote() {
+    const el = $('[data-week-range]');
+    const input = $('[data-key="weekStart"]');
+    if (!el || !input) return;
+    const v = input.value;
+    const rows = Editor.dayRows();
+    if (!dUtc(v)) { el.textContent = ''; return; }
+    const mon = weekStart(v);
+    const snap = rows && rows[0] === '月' && mon !== v;
+    el.innerHTML = `${icon('calendar')}<span>${esc(weekRangeLabel(snap ? mon : v, rows ? rows.length : 6))}</span>` +
+      (snap ? `<span class="tiny">保存すると、週のはじめを月曜日（${esc(mdOf(mon))}）にそろえます。</span>` : '');
+  },
+  /** 日ごとの表（行の名前が決まっている表）の行の名前 */
+  dayRows() {
+    const t = ((E.template || {}).fields || []).find(x => x.type === 'table' && x.rows && x.rows.length);
+    return t ? t.rows : null;
+  },
+  /** 1つの項目が長すぎるとき（2万字から）。書類全体で約4万5千字までしか保存できないので、早めに知らせる（spec 5.7） */
+  longWarn(el) {
+    const box = el && el.closest ? el.closest('.fbox') : null;
+    if (!box) return;
+    const n = Math.max(0, ...$$('textarea, input', box).map(x => String(x.value || '').length));
+    let w = $('.flong', box);
+    if (n >= LONG_FIELD_CHARS) {
+      const msg = `この項目は${n.toLocaleString('ja-JP')}字あります。書類全体で約4万5千字までしか保存できません。分けて書くか、短くしてください。`;
+      if (!w) { box.insertAdjacentHTML('beforeend', '<div class="notice warn flong" role="status"></div>'); w = $('.flong', box); }
+      if (w.textContent !== msg) w.textContent = msg;
+    } else if (w) w.remove();
   },
   fieldHtml(f, v, editable, cap) {
     const id = 'f-' + f.key;
@@ -185,7 +268,10 @@ const Editor = {
     const ai = E.aiFilled && E.aiFilled[f.key] ? 'filled-ai' : '';
     v = v === undefined || v === null ? '' : v;
     let input = '';
-    const ph = f.hint ? `placeholder="${esc(f.hint)}"` : '';
+    // その他の書類の件名（v6 で必須になった）：一覧のタイトルになることを、入れる前にやさしく伝える
+    const subjectOfCustom = E.docType === 'custom' && f.key === 'subject';
+    const hint = f.hint || (subjectOfCustom ? '例：12月の避難訓練（一覧のタイトルになります）' : '');
+    const ph = hint ? `placeholder="${esc(hint)}"` : '';
     switch (f.type) {
       case 'text': input = `<input class="input ${ai}" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}" ${ph} ${dis}>`; break;
       case 'date': input = `<input class="input ${ai}" type="date" id="${id}" data-key="${esc(f.key)}" value="${esc(String(v).slice(0, 10))}" ${dis}>`; break;
@@ -200,8 +286,13 @@ const Editor = {
     const textish = f.type === 'textarea' || f.type === 'text';
     const tools = editable && textish ? `<div class="ftools"><button class="btn btn-ghost" data-fmic="${esc(f.key)}" aria-label="${esc(f.label)}を話して入力" data-mic>${icon('mic')}</button>${f.type === 'textarea' ? `<button class="btn btn-ghost" data-fai="${esc(f.key)}">${icon('sparkle')}整える</button>` : ''}</div>` : '';
     const count = f.type === 'textarea' ? `<div class="fcount" data-count="${esc(f.key)}" data-cap="${cap || 0}"></div>` : '';
-    const missing = f.required && !Editor.hasValue(v) && E.rec ? 'missing' : '';
-    return `<div class="fbox ${missing}" data-fbox="${esc(f.key)}"><div class="fhead"><label for="${id}">${esc(f.label)}</label>${f.required ? '<span class="chip req">必須</span>' : ''}${f.hint && f.type === 'textarea' ? `<span class="hint small muted">${esc(f.hint)}</span>` : ''}${tools}</div>${input}${count}</div>`;
+    const empty = !Editor.hasValue(v);
+    // 前の版で作った「その他の書類」には件名がない。赤い枠ではなく、書くと見つけやすくなることを伝える
+    const gentle = subjectOfCustom && empty && E.rec;
+    const missing = f.required && empty && E.rec && !gentle ? 'missing' : '';
+    const note = gentle ? `<div class="fnote soft">${icon('bulb')}<span>件名を書いておくと、一覧で見つけやすくなります。いまのタイトルは「${esc(E.rec.title || '')}」です。</span></div>`
+      : (f.key === 'weekStart' && E.docType === 'weekly' ? '<div class="fnote" data-week-range aria-live="polite"></div>' : '');
+    return `<div class="fbox ${missing}" data-fbox="${esc(f.key)}"><div class="fhead"><label for="${id}">${esc(f.label)}</label>${f.required ? '<span class="chip req">必須</span>' : ''}${f.hint && f.type === 'textarea' ? `<span class="hint small muted">${esc(f.hint)}</span>` : ''}${tools}</div>${input}${note}${count}</div>`;
   },
   tableHtml(f, rows, editable, ai) {
     const dis = editable ? '' : 'disabled';
@@ -342,19 +433,28 @@ const Editor = {
   },
 
   async save(submit, quiet) {
-    Voice.stop();
+    const V = editorPart(() => Voice);
+    if (V) V.stop();
     const content = Editor.read();
-    if (!(await Editor.hooks.gate(submit))) return null;
+    if (!Editor.writerReady()) return null;
     try {
-      const res = await Editor.send({
+      // 提出の前の確かめ（js_review）。部品が欠けていても、ここで止まらずに理由（showError）を伝える
+      if (!(await Editor.hooks.gate(submit))) return null;
+      const payload = {
         id: E.rec ? E.rec.id : '', docType: E.docType, facilityId: E.facilityId, classId: E.classId, templateId: E.templateId,
         content, submit: !!submit,
         // 開いたときの「内容の版」。ほかの人が先に保存していたら、上書きせずに別保存になる
         baseVersion: E.rec ? E.rec.version : '', untouched: !!(E.rec && !S.dirty)
-      }, submit ? '提出しています…' : '保存しています…');
+      };
+      // 共有の端末（クラスのiPadなど）は、だれが書いたか（記入者）を一緒に送る
+      if (Editor.isShared() && E.writerName) payload.writerName = E.writerName;
+      const res = await Editor.send(payload, submit ? '提出しています…' : '保存しています…');
       const wasNew = !E.rec;
       E.rec = res; E.content = res.content; E.template = res.template; E.aiFilled = {}; E.aiMissing = [];
       S.dirty = false;
+      Editor.rememberWriter(payload.writerName);
+      // 週案の週のはじめを月曜日にそろえた（サーバーの RecordSave。spec 5.1）
+      const adjusted = res.adjusted && res.adjusted.message ? res.adjusted.message + '。' : '';
       if (res.conflict) {
         const path = '/record/' + res.id;
         S.stack[S.stack.length - 1] = path;
@@ -373,12 +473,88 @@ const Editor = {
         try { google.script.history.replace({ path }, {}, path); } catch (e) { /* 履歴なし */ }
       }
       setTitle(res.title);
-      if (!quiet && !submit) UI.toast(res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。');
+      if (!quiet && !submit) UI.toast((res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。') + adjusted);
+      else if (adjusted) UI.toast(adjusted);
       Editor.render($('#view'));
       if (submit && !quiet) UI.celebrate({ role: user().role });
       Shell.refreshCounts();
       return res;
-    } catch (e) { showError(e); return null; }
+    } catch (e) { Editor.saveError(e); return null; }
+  },
+  /** 保存できなかったとき。記入者がない・長すぎるときは、その場所を示す */
+  saveError(e) {
+    if (e && e.code === 'WRITER_REQUIRED') {
+      // この端末のアカウントは共有のアカウント（画面がまだ知らなかったとき）。記入者の欄を出して選んでもらう
+      S.sharedAccount = true;
+      Editor.askWriter(e.message);
+      return;
+    }
+    if (e && e.code === 'TOO_LONG') {
+      const key = e.detail && e.detail.key;
+      UI.alert('長すぎて保存できませんでした', `${esc(e.message)}<br><br>書いた内容は、この画面に残っています。分けて書くか、短くしてから、もう一度保存してください。`);
+      const box = key ? $(`[data-fbox="${key}"]`) : null;
+      if (box) { box.classList.add('missing'); box.scrollIntoView({ block: 'center' }); }
+      return;
+    }
+    showError(e);
+  },
+
+  /* ----- 記入者（共有の端末だけ。spec 4.1-11・5.1） ----- */
+  /** 共有のアカウント（クラスのiPadなど）か。サーバーが WRITER_REQUIRED を返したときも、この画面では共有として扱う */
+  isShared() { return !!(user().shared || S.sharedAccount); },
+  writerStoreKey() { return 'hoiku.writers.' + (user().email || ''); },
+  /** この端末で前に選んだ名前（ほかの端末には出ない。消えても困らない、選ぶ手間をへらすためだけのもの） */
+  writerNames() {
+    let list = [];
+    try { list = JSON.parse(store.get(Editor.writerStoreKey()) || '[]'); } catch (e) { list = []; }
+    return Array.isArray(list) ? list.filter(x => typeof x === 'string' && x.trim()).slice(0, 12) : [];
+  },
+  rememberWriter(name) {
+    name = String(name || '').trim();
+    if (!name || !Editor.isShared()) return;
+    const list = [name].concat(Editor.writerNames().filter(x => x !== name)).slice(0, 12);
+    store.set(Editor.writerStoreKey(), JSON.stringify(list));
+  },
+  renderWriter() {
+    const box = $('#mk-writer');
+    if (!box) return;
+    if (!Editor.isShared() || (E.rec && !E.rec.canEdit)) { box.innerHTML = ''; return; }
+    const names = Editor.writerNames();
+    const cur = E.writerName || '';
+    const other = !!cur && names.indexOf(cur) < 0;
+    const before = E.rec && E.rec.writerName ? `この記録を前に書いた人：${esc(E.rec.writerName)}。` : '';
+    box.innerHTML = `<div class="fbox writer-box ${E.writerAsk && !cur ? 'missing' : ''}" data-fbox="__writer">
+      <div class="fhead"><label for="mk-writer-sel">記入者（だれが書きましたか）</label><span class="chip req">必須</span></div>
+      <select class="input" id="mk-writer-sel"><option value="">選んでください</option>${names.map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="${WRITER_OTHER}" ${other ? 'selected' : ''}>${names.length ? 'ほかの人（名前を書く）' : '名前を書く'}</option></select>
+      <input class="input" id="mk-writer-name" value="${other ? esc(cur) : ''}" placeholder="名前（例：山田 花子）" autocomplete="off" aria-label="記入者の名前" ${other ? '' : 'hidden'} style="margin-top:8px">
+      <p class="tiny" style="margin:8px 0 0">みんなで使う端末なので、保存のたびに書いた人を選びます。名前は記録と印刷（記入：…）に残ります。${before}</p>
+    </div>`;
+    const sel = $('#mk-writer-sel'), inp = $('#mk-writer-name');
+    sel.onchange = () => {
+      inp.hidden = sel.value !== WRITER_OTHER;
+      E.writerName = sel.value === WRITER_OTHER ? inp.value.trim() : sel.value;
+      if (!inp.hidden) inp.focus();
+      if (E.writerName) $('[data-fbox="__writer"]').classList.remove('missing');
+    };
+    inp.oninput = () => { E.writerName = inp.value.trim(); if (E.writerName) $('[data-fbox="__writer"]').classList.remove('missing'); };
+  },
+  /** 記入者が選ばれているか（共有の端末でないときは、いつも true） */
+  writerReady() {
+    if (!Editor.isShared() || (E.rec && !E.rec.canEdit)) return true;
+    const sel = $('#mk-writer-sel'), inp = $('#mk-writer-name');
+    if (sel) E.writerName = sel.value === WRITER_OTHER ? (inp ? inp.value.trim() : '') : sel.value;
+    if (E.writerName) return true;
+    Editor.askWriter('記入者（だれが書きましたか）を選んでください。書いた内容は、この画面に残っています。');
+    return false;
+  },
+  askWriter(message) {
+    E.writerAsk = true;
+    Editor.renderWriter();
+    const box = $('[data-fbox="__writer"]');
+    if (box) box.scrollIntoView({ block: 'center' });
+    const sel = $('#mk-writer-sel');
+    if (sel) setTimeout(() => { const inp = $('#mk-writer-name'); (inp && !inp.hidden ? inp : sel).focus(); }, 60);
+    UI.toast(message, true);
   },
   /** 保存を送る（中身は js_savepath の SavePath.send。WS-D が saveId・時間切れ・やり直しを足す） */
   send(payload, message) {
@@ -392,17 +568,31 @@ const Editor = {
     return true;
   },
 
+  /** 印刷画面の URL。version は確認した版（stream A の ?version=N）、mode=archive は園の控え */
+  printUrl(mode, version) {
+    return `${S.boot.app.url}?page=print&id=${encodeURIComponent(E.rec.id)}&mode=${encodeURIComponent(mode)}${version ? '&version=' + encodeURIComponent(version) : ''}`;
+  },
+  /** 確認した版（今の版より前に確認された版）。確認のあとに直していて、確認した版が残っているとき（WS-A の records.get の previous） */
+  approvedPrev() {
+    const p = E.rec && E.rec.previous;
+    return p && Number(p.version) > 0 ? p : null;
+  },
   printMenu() {
     const boxes = ((E.template.print || {}).boxes || []).length;
-    const news = (S.boot.docTypes[E.docType] || {}).printStyle === 'newsletter';
+    const dt = S.boot.docTypes[E.docType] || {};
+    const news = dt.printStyle === 'newsletter';
+    const parents = dt.audience === 'parents';
+    const prev = Editor.approvedPrev();
     const m = UI.modal('印刷・保存', `
       <h3 class="section-title out-sec">${icon('print')}印刷する</h3>
       <div class="list">
-        <button class="item" data-mode="sheet"><span class="ti" style="background:var(--c-teal)">${icon('doc')}</span><div class="body"><div class="t">書類として印刷（A4）</div><div class="m">${news ? '旗かざりとクレヨンの町で飾った、おたよりの形で。' : '見やすく整えて1枚に。提出・保管・掲示に。'}</div></div></button>
+        <button class="item" data-mode="sheet"><span class="ti" style="background:var(--c-teal)">${icon('doc')}</span><div class="body"><div class="t">書類として印刷（A4）</div><div class="m">${news ? '旗かざりとクレヨンの町で飾った、おたよりの形で。' : '見やすく整えて1枚に。提出・保管・掲示に。'}${parents ? '保護者に配る紙には、確認印や確認コードは出ません。' : ''}</div></div></button>
+        ${parents ? `<button class="item" data-mode="archive"><span class="ti" style="background:var(--c-purple)">${icon('stamp')}</span><div class="body"><div class="t">園の控えを印刷（確認印つき）</div><div class="m">園で保管する控えです。確認印と確認コードをつけて印刷します。</div></div></button>` : ''}
+        ${prev ? `<button class="item" data-mode="sheet" data-version="${esc(prev.version)}"><span class="ti" style="background:var(--c-green)">${icon('check')}</span><div class="body"><div class="t">確認した版を印刷（版${esc(prev.version)}）</div><div class="m">確認したときの内容と確認印で印刷します${prev.at ? `（${esc(fmtAt(prev.at))}${prev.by ? '・' + esc(prev.by) : ''}）` : ''}。今の内容は、まだ確認されていません。</div></div></button>` : ''}
         <button class="item" data-mode="form" ${boxes ? '' : 'disabled style="opacity:.55"'}><span class="ti" style="background:var(--c-blue)">${icon('layout')}</span><div class="body"><div class="t">今の用紙の枠に合わせて印刷</div><div class="m">${boxes ? '週案簿・日誌の用紙に直接印刷します。文字は枠に合わせて自動で小さくなります。' : 'この書式にはまだ印刷の枠がありません。' + (can('manageTemplates') ? '「書式の登録」で設定できます。' : '主任・園長に設定を頼んでください。')}</div></div></button>
         <button class="item" data-mode="paste"><span class="ti" style="background:var(--c-orange)">${icon('copy')}</span><div class="body"><div class="t">枠ごとに切り取って貼る</div><div class="m">項目ごとに、週案簿の枠の大きさ（mm）で印刷。切って貼り付けます。</div></div></button>
       </div>
-      <p class="tiny" style="margin-top:8px">印刷画面が開きます。印刷の設定で倍率を「100%（実際のサイズ）」にしてください。</p>
+      <p class="tiny" style="margin-top:8px">印刷画面が開きます。ブラウザのメニューからではなく、開いた画面の「印刷する」を押してください。印刷の設定で倍率を「100%（実際のサイズ）」にします。</p>
       <h3 class="section-title out-sec">${icon('download')}ファイルにする・<wbr>保管する</h3>
       <div class="list">${Out.fileItems()}</div>
       ${E.rec && (E.rec.hasDoc || E.rec.hasPdf) ? `<div class="saved-links">${E.rec.hasPdf ? `<button type="button" class="btn btn-sm" data-saved="pdf">${icon('external')}保管したPDFを開く</button>` : ''}${E.rec.hasDoc ? `<button type="button" class="btn btn-sm" data-saved="doc">${icon('external')}前に作ったドキュメントを開く</button>` : ''}</div>` : ''}
@@ -410,8 +600,9 @@ const Editor = {
     $$('[data-mode]', m.el).forEach(b => b.onclick = async () => {
       if (b.disabled) return;
       m.close();
-      if (!(await Editor.ensureSaved())) return;
-      UI.openTab(`${S.boot.app.url}?page=print&id=${encodeURIComponent(E.rec.id)}&mode=${b.dataset.mode}`, '印刷画面を開く');
+      // 確認した版は、保存してある版を印刷するので、今の画面を保存しなくてよい
+      if (!b.dataset.version && !(await Editor.ensureSaved())) return;
+      UI.openTab(Editor.printUrl(b.dataset.mode, b.dataset.version), '印刷画面を開く');
     });
     $$('[data-fmt]', m.el).forEach(b => b.onclick = async () => {
       m.close();
@@ -433,6 +624,8 @@ const Editor = {
   moreMenu() {
     const r = E.rec;
     const items = [['copy', 'copy', '文章をまとめてコピー']];
+    const prev = Editor.approvedPrev();
+    if (prev) items.push(['approved', 'print', `確認した版を印刷（版${prev.version}）`]);
     if (r) items.push(['history', 'history', '変更の記録・元に戻す']);
     if (r) items.push(['dup', 'plus', 'この内容をもとに新しく作る']);
     if (r && r.canDelete) items.push(['del', 'trash', 'この記録を削除する']);
@@ -441,6 +634,7 @@ const Editor = {
       m.close();
       const a = b.dataset.a;
       if (a === 'copy') UI.copy(Editor.plainText());
+      if (a === 'approved') UI.openTab(Editor.printUrl('sheet', prev.version), '確認した版の印刷画面を開く');
       if (a === 'history') HistoryView.open('records', r.id, r.title, () => render('/record/' + r.id));
       if (a === 'dup') {
         const c = Editor.read();
@@ -474,6 +668,7 @@ const Conflict = {
   show(c, opts) {
     opts = opts || {};
     const who = c.savedByMe ? 'あなた（別の画面やタブ）' : (c.savedBy || 'ほかの人') + 'さん';
+    if (c.reason === 'sameDay') { Conflict.sameDay(c, opts); return; }
     if (c.originalDeleted) {
       // 開いているあいだに、元の記録が削除されていた → 新しい記録として残した
       UI.modal('開いているあいだに削除されていました', `
@@ -488,6 +683,43 @@ const Conflict = {
       <div class="conflict-msg">
         <p>${esc(who)}が <b>${esc(fmtAt(c.savedAt))}</b> に、この記録を先に保存していました。</p>
         <p>あなたの内容は消さずに、同じ場所へ<b>「別保存」</b>として保存しました。元の記録はそのままです。${opts.submitted ? '<br><b>提出はまだしていません。</b>見くらべてから、あらためて提出してください。' : ''}</p>
+      </div>
+      <div class="list" style="margin-top:12px">
+        <button class="item" data-cf="cmp"><span class="ti" style="background:var(--c-purple)">${icon('copy')}</span><div class="body"><div class="t">見くらべる</div><div class="m">ちがうところを左右に並べて見られます</div></div></button>
+        <button class="item" data-cf="orig"><span class="ti" style="background:var(--c-teal)">${icon('file')}</span><div class="body"><div class="t">元の記録を開く</div><div class="m">${esc(c.originalTitle || '')}</div></div></button>
+        <button class="item" data-cf="copy"><span class="ti" style="background:var(--c-orange)">${icon('edit')}</span><div class="body"><div class="t">別保存を開く</div><div class="m">いま開いている記録です</div></div></button>
+      </div>`);
+    $$('[data-cf]', m.el).forEach(b => b.onclick = () => {
+      m.close();
+      if (b.dataset.cf === 'cmp') Conflict.compare(c.copyId);
+      if (b.dataset.cf === 'orig') go('/record/' + c.originalId);
+      if (b.dataset.cf === 'copy' && S.route !== '/record/' + c.copyId) go('/record/' + c.copyId);
+    });
+  },
+  /**
+   * 同じクラスの同じ日（週案は週・月案は月）の書類が、もう作られていた（spec 5.6）。自分の内容は「別保存」になっている。
+   * 元の記録を見られない人には、だれが作ったかなどは出さない（サーバーも送らない）
+   */
+  sameDay(c, opts) {
+    const span = E.docType === 'weekly' ? 'この週' : E.docType === 'monthly' ? 'この月' : 'この日';
+    const cls = c.className || className(E.classId) || '';
+    const what = (cls ? cls + 'の' : '') + (c.docLabel || docLabel(E.docType));
+    const sub = opts.submitted ? '<br><b>提出はまだしていません。</b>見くらべて元の記録に反映してから、元の記録を提出してください。' : '';
+    if (!c.originalId) {
+      UI.modal('同じ書類が、もう作られていました', `
+        <div class="conflict-msg">
+          <p>${span}の${esc(what)}は、ほかの人がもう作っていました。</p>
+          <p>あなたの内容は消さずに<b>「別保存」</b>にしました。${sub}</p>
+          <p class="small muted">元の記録を見る権限がないため、ここでは見くらべられません。主任・園長に伝えてください。</p>
+        </div>
+        <div class="btn-row end" style="margin-top:12px"><button class="btn btn-primary" data-close>${icon('check')}わかりました</button></div>`);
+      return;
+    }
+    const who = c.savedByMe ? 'あなた（別の画面やタブ）' : (c.savedBy || 'ほかの人') + 'さん';
+    const m = UI.modal('同じ書類が、もう作られていました', `
+      <div class="conflict-msg">
+        <p>${span}の${esc(what)}は、${esc(who)}がもう作っていました。</p>
+        <p>あなたの内容は<b>「別保存」</b>にしました。見くらべて反映できます。${sub}</p>
       </div>
       <div class="list" style="margin-top:12px">
         <button class="item" data-cf="cmp"><span class="ti" style="background:var(--c-purple)">${icon('copy')}</span><div class="body"><div class="t">見くらべる</div><div class="m">ちがうところを左右に並べて見られます</div></div></button>

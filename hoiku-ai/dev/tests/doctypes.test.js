@@ -29,9 +29,9 @@ module.exports = function (t) {
     return String(html || '').replace(/<\/?(span|b|br)\b[^>]*>/g, m => (/^<br/.test(m) ? '\n' : ''))
       .replace(/<[^>]+>/g, '\n').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
   }
-  function printPage(id, mode, who) {
+  function printPage(id, mode, who, extra) {
     if (who) as(who);
-    const html = g.call('doGet', { parameter: { page: 'print', id, mode } }).getContent();
+    const html = g.call('doGet', { parameter: Object.assign({ page: 'print', id, mode }, extra || {}) }).getContent();
     const dm = /<script>window\.DATA = ([\s\S]*?);<\/script>/.exec(html);
     assert(dm, '印刷画面のデータがない：' + html.slice(0, 200));
     const rest = html.slice(dm.index + dm[0].length);
@@ -46,7 +46,7 @@ module.exports = function (t) {
     };
     const DATA = JSON.parse(dm[1]);
     vm.runInNewContext(sm[1], { window: { DATA, print() {} }, document, console, alert() {} });
-    return { text: plain(el('pages').innerHTML), pasteHtml: el('paste-list').innerHTML, data: DATA };
+    return { text: plain(el('pages').innerHTML), html: el('pages').innerHTML, pasteHtml: el('paste-list').innerHTML, data: DATA };
   }
   function exportText(id, format) {
     const r = g.api('export.record', { id, format });
@@ -196,7 +196,7 @@ module.exports = function (t) {
     C().Db.reset(); C().Auth.reset();
   });
 
-  test('その他の書類：件名がタイトル。件名のない書式は「12/2 避難訓練の記録」。CSV の見出しに書式ごとの項目と「書式」。ドライブは「その他の書類／書式の名前」', () => {
+  test('その他の書類：件名がタイトル。件名のない書式は「12/2 避難訓練の記録」（法人標準の書式は「12/2 その他の書類」）。CSV の見出しに書式ごとの項目と「書式」。ドライブは「その他の書類／書式の名前」', () => {
     fresh();
     const tpl = makeCustomTemplate();
     const a = save('leader', { docType: 'custom', facilityId: f1, templateId: tpl.id, content: FIX.customContent });
@@ -206,6 +206,9 @@ module.exports = function (t) {
     // 法人標準の書式（件名あり）の記録も同じ一覧に
     const c = save('leader', { docType: 'custom', facilityId: f1, templateId: corpTemplate('custom').id, content: FIX.byType.custom });
     assert.strictEqual(c.title, '園の連絡');
+    // 件名のない、法人標準の書式の記録（前の版から）は「12/2 その他の書類」（「（法人標準）」はタイトルに出さない）
+    const d = save('leader', { docType: 'custom', facilityId: f1, templateId: corpTemplate('custom').id, content: { date: '2026-12-02', body: '件名なし' } });
+    assert.strictEqual(d.title, '12/2 その他の書類');
     const csv = csvText('custom');
     const head = csv.slice(1).split('\r\n')[0].split(',');
     ['訓練の種類', '避難にかかった時間', '書式', '件名', '内容'].forEach(h => assert(head.indexOf(h) >= 0, h + ' が見出しにない：' + head.join(',')));
@@ -509,6 +512,30 @@ module.exports = function (t) {
     assert(items.length >= 3);
     items.forEach(i => assert(i.ok && !i.warn, i.label + '：' + i.detail));
     assert(/探せました/.test(items.find(i => i.key === 'recordSave.textFinder').detail));
+  });
+
+  test('用紙合わせ（かんたん）：印刷の枠の保存で倍率の補正（0.95〜1.05）と位置の調整を保存し、位置合わせのテストに10cmの線・まん中の十字・倍率', () => {
+    fresh();
+    as('leader');
+    const tpl = g.api('templates.save', { template: { docType: 'diary', facilityId: f1, name: '用紙合わせの日誌', fields: C().DOC_TYPES.diary.fields,
+      print: { paper: 'A4', boxes: [{ field: 'children', x: 20, y: 40, w: 120, h: 50 }] } } });
+    const saved = g.api('templates.boxes', { id: tpl.id, version: tpl.version, scale: 1.004, offsetX: -1.5, offsetY: 2 });
+    assert.strictEqual(saved.id, tpl.id, '別保存になった');
+    assert.deepStrictEqual([saved.print.scale, saved.print.offsetX, saved.print.offsetY, saved.print.boxes.length], [1.004, -1.5, 2, 1]);
+    assert.strictEqual(g.api('templates.boxes', { id: tpl.id, version: saved.version, scale: 1.2 }).print.scale, 1.05, '1.05 より大きい');
+    const again = g.api('templates.get', { id: tpl.id });
+    assert.strictEqual(again.print.scale, 1.05);
+    assert.strictEqual(again.print.offsetX, -1.5, '倍率だけの保存で位置の調整が消えた');
+    const last = g.api('templates.boxes', { id: tpl.id, version: again.version, scale: 0.996 });
+    // 位置合わせのテスト（印刷画面 mode=test）：10cmの線（100mm）と目もり・ことば、まん中の十字。枠には位置の調整と倍率の補正をかける
+    const pg = printPage(undefined, 'test', 'leader', { template: tpl.id });
+    assert.strictEqual(pg.data.template.print.scale, last.print.scale);
+    const html = pg.html;
+    assert(/ここが10cmになっていれば倍率100%/.test(html), '10cmの線のことばがない');
+    assert((html.match(/class="ruler-bar"[^>]*width="100mm"/g) || []).length === 1 && /data-ruler="v"[^>]*height="100mm"/.test(html), '横と縦の100mmの線がない');
+    assert((html.match(/<line /g) || []).length >= 202, '1mmごとの目もりがない');
+    assert(/class="cross center"/.test(html), 'まん中の十字がない');
+    assert(/class="fit-layer" style="transform:translate\(-1\.5mm, 2mm\) scale\(0\.996\)"/.test(html), '枠に位置の調整と倍率がかからない：' + (/fit-layer[^>]*/.exec(html) || [''])[0]);
   });
 
   test('二重の提出：メールは1通（WS-A のあと）', () => {
