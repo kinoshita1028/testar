@@ -298,21 +298,24 @@ const TplEditor = {
       <ol class="small" style="padding-left:1.3em;line-height:1.9;margin-top:0"><li>何も書いていない用紙を、真上から、用紙全体が入るように撮ります（PDFやスキャンでもかまいません）。</li><li>用紙のサイズと向きを選んで「AIで読み取る」を押します。</li><li>読み取った項目と枠の位置を確かめて、「この内容を使う」を押します。あとから「項目」「印刷の枠」で直せます。</li></ol>
       <div class="row"><div class="field"><label>用紙</label><select class="input" id="ai-paper">${Object.keys(S.boot.papers).map(k => `<option ${k === p.paper ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
       <div class="field"><label>向き</label><select class="input" id="ai-or"><option value="portrait" ${p.orientation !== 'landscape' ? 'selected' : ''}>縦</option><option value="landscape" ${p.orientation === 'landscape' ? 'selected' : ''}>横</option></select></div></div>
-      <div class="btn-row"><button class="btn" id="ai-photo">${icon('camera')}写真・PDFを選ぶ</button><span id="ai-file" class="small muted"></span></div>
-      ${piiNote('記入していない用紙を使ってください。')}
+      ${S.boot.settings.aiFiles ? `<div class="btn-row"><button class="btn" id="ai-photo">${icon('camera')}写真・PDFを選ぶ</button><span id="ai-file" class="small muted"></span></div>
+      <p class="pii-note" id="ai-consent">${icon('shield')}<span>選んだ写真・PDFは、そのままAIの会社（GPT・Gemini）に送られます（名前の置き換えはされません）。記入していない用紙を使ってください。<button type="button" class="pii-link" data-policy>AIの利用ルール</button></span></p>`
+        : `<p class="small muted" id="ai-consent">写真・PDFをAIで読むことは、法人の設定で止められています。下の説明の文から書式を作れます。</p>`}
       <div class="field" style="margin-top:12px"><label for="ai-text">用紙についての説明（任意）</label><textarea class="input" id="ai-text" rows="3" placeholder="例：上の段にねらい、真ん中に月〜土の表、下に反省欄がある週案簿です"></textarea></div>
       <button class="btn btn-primary btn-lg" id="ai-go">${icon('sparkle')}AIで読み取る</button>
       <div id="ai-result" style="margin-top:14px"></div></div>`;
     let file = null;
-    $('#ai-photo').onclick = async () => {
-      file = await pickFile('image/*,application/pdf', { maxPx: 2200, maxMb: 15 });
+    const ph = $('#ai-photo');
+    if (ph) ph.onclick = async () => {
+      file = await pickFile('image/*,application/pdf,.heic,.heif', { maxMb: 15 });
       $('#ai-file').textContent = file ? file.name + ' を選びました' : '';
     };
     $('#ai-go').onclick = async () => {
       const text = $('#ai-text').value;
       if (!file && !text.trim()) { UI.toast('用紙の写真を選ぶか、説明を書いてください。', true); return; }
       try {
-        const res = await run('templates.ai', { docType: T.tpl.docType, facilityId: T.tpl.facilityId, paper: $('#ai-paper').value, orientation: $('#ai-or').value, text, files: file ? [{ dataUrl: file.dataUrl, name: file.name }] : [] }, 'AIが用紙を読み取っています…\n1分ほどかかることがあります');
+        // 写真を選んで（すぐ下の「写真はそのままAIの会社に送られます」を見て）「AIで読み取る」を押した＝送ってよい（consent。spec 1.3）
+        const res = await run('templates.ai', { docType: T.tpl.docType, facilityId: T.tpl.facilityId, paper: $('#ai-paper').value, orientation: $('#ai-or').value, text, files: file ? [{ dataUrl: file.dataUrl, name: file.name }] : [], consent: !!file }, 'AIが用紙を読み取っています…\n1分ほどかかることがあります');
         const r = res.template;
         $('#ai-result').innerHTML = `<div class="notice ok">${icon('check')}<div><b>読み取りました：${esc(r.name)}</b><br>項目 ${r.fields.length}つ・印刷の枠 ${r.print.boxes.length}つ
           ${res.addedLocked && res.addedLocked.length ? `<br>法人の標準項目のうち、用紙になかった「${res.addedLocked.map(esc).join('」「')}」を足しました（印刷は書類の形式で出せます）。` : ''}
@@ -329,7 +332,7 @@ const TplEditor = {
           TplEditor.render($('#view'));
           UI.toast('読み取った内容を入れました。枠の位置を確かめて保存してください。');
         };
-      } catch (e) { showError(e); }
+      } catch (e) { if (e && e.code === 'FILE_AI_OFF') S.boot.settings.aiFiles = false; showError(e); }
     };
   },
 
@@ -583,14 +586,18 @@ const Master = {
       <div id="ai-prev"></div>`, { wide: true });
     let files = [];
     $('#ai-f', m.el).onclick = async () => {
-      const f = await pickFile('image/*,application/pdf,.csv,.txt,.xlsx,.xls', { maxMb: 10 });
+      const f = await pickFile('image/*,application/pdf,.heic,.heif,.csv,.txt,.xlsx,.xls', { maxMb: 10 });
       if (!f) return;
-      if (/^image\/|pdf/.test(f.type)) { files = [{ dataUrl: f.dataUrl, name: f.name }]; $('#ai-fn', m.el).textContent = f.name; }
-      else { try { const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name }, '読み込んでいます…'); $('#ai-src', m.el).value = r.text; autosize($('#ai-src', m.el)); } catch (e) { showError(e); } }
+      // 名簿の写真・PDF は、読み取るときに（毎回確かめてから）そのまま送る。Excel・CSV・テキストは、ドライブで文字にする（AIには送らない）
+      if (FileChoice.isMedia(f)) { files = [{ dataUrl: f.dataUrl, name: f.name }]; $('#ai-fn', m.el).textContent = f.name; }
+      else { try { const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, mode: 'drive' }, '読み込んでいます…'); $('#ai-src', m.el).value = r.text; autosize($('#ai-src', m.el)); } catch (e) { showError(e); } }
     };
     $('#ai-run', m.el).onclick = async () => {
+      if (!S.boot.settings.aiRoster) { UI.toast('名簿をAIで読み取ることは、法人の設定で止められています。「' + label + 'を足す」から登録してください。', true); return; }
+      if (!$('#ai-src', m.el).value.trim() && !files.length) { UI.toast('名簿や一覧の文章を貼り付けるか、写真を選んでください。', true); return; }
+      if (!(await Consent.roster())) return;
       try {
-        const res = await run('master.ai', { kind, text: $('#ai-src', m.el).value, files, facilityId: fid }, 'AIが表にまとめています…');
+        const res = await run('master.ai', { kind, text: $('#ai-src', m.el).value, files, facilityId: fid, consent: true }, 'AIが表にまとめています…');
         const rows = res.rows;
         $('#ai-prev', m.el).innerHTML = `<h3>読み取った${label}（${rows.length}件）</h3>${res.notes ? `<p class="tiny">${esc(res.notes)}</p>` : ''}
           <div class="table-wrap"><table class="tbl"><thead><tr><th></th>${cols.map(c => `<th>${esc(c[1])}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr><td><input type="checkbox" data-row="${i}" checked></td>${cols.map(c => `<td><input class="input" style="min-height:36px;padding:4px 8px;font-size:14px" data-r="${i}" data-c="${c[0]}" value="${esc(r[c[0]] || '')}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
@@ -606,7 +613,7 @@ const Master = {
             render('/master/' + kind);
           } catch (e) { showError(e); }
         };
-      } catch (e) { showError(e); }
+      } catch (e) { if (e && e.code === 'ROSTER_AI_OFF') S.boot.settings.aiRoster = false; showError(e); }
     };
   }
 };
@@ -634,7 +641,7 @@ const Materials = {
     try {
       const m0 = await run('materials.get', { id }, '開いています…');
       const m = UI.modal(m0.title, `<div class="btn-row" style="margin-bottom:8px"><span class="chip">${esc(m0.category)}</span><span class="chip">${esc(facName(m0.facilityId))}</span></div>
-        ${m0.summary ? `<div class="notice small" style="margin-bottom:10px">${icon('sparkle')}<div>${esc(m0.summary)}</div></div>` : ''}
+        ${m0.summary ? `<div class="notice small" style="margin-bottom:10px">${icon(m0.summaryBy === 'ai' ? 'sparkle' : 'file')}<div><b>${m0.summaryBy === 'ai' ? 'AIの要約' : '要約'}</b>：${esc(m0.summary)}</div></div>` : ''}
         <div class="prewrap small" style="max-height:50vh;overflow:auto;background:var(--surface-2);padding:12px;border-radius:10px">${esc(m0.text)}</div>
         <div class="btn-row end" style="margin-top:12px"><button class="btn" id="mo-copy">${icon('copy')}コピー</button><button class="btn" id="mo-use">${icon('chat')}この資料について相談</button>${m0.canEdit ? `<button class="btn" id="mo-hist">${icon('history')}変更の記録</button><button class="btn btn-danger" id="mo-del">${icon('trash')}削除</button><button class="btn btn-primary" id="mo-edit">${icon('edit')}変更</button>` : ''}</div>`, { wide: true });
       $('#mo-copy', m.el).onclick = () => UI.copy(m0.text);
@@ -647,28 +654,58 @@ const Materials = {
       };
     } catch (e) { showError(e); }
   },
+  /**
+   * 資料の登録・変更（WS-C。spec 1.3・4.1）。「保存する」はAIを呼ばない。「AIで要約して保存」だけが本文を（名前を置き換えて）AIの会社に送る。
+   * AIの要約のある資料の本文を変えて「保存する」を押したら、要約も直すかを聞く
+   */
   edit(item, after) {
     const it = Object.assign({ category: S.boot.materialCategories[0], facilityId: user().facilityId }, item || {});
+    const st = S.boot.settings;
+    const canAi = !!(st.aiSummary && st.aiReady);
+    // 本文のはじめから作った要約（summaryBy: text）は欄に出さない（本文を変えたら作り直される）
+    const sum0 = it.summaryBy === 'text' ? '' : String(it.summary || '');
     const m = UI.modal(item ? '資料の変更' : '資料を登録', `
-      <div class="field"><label>タイトル</label><input class="input" id="me-title" value="${esc(it.title || '')}" placeholder="例：2026年度 年間行事予定"></div>
-      <div class="row"><div class="field"><label>分類</label><select class="input" id="me-cat">${S.boot.materialCategories.map(c => `<option ${c === it.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
-      <div class="field"><label>どの園の資料</label><select class="input" id="me-fac">${facilityOptions(it.facilityId, { all: can('manageCorp') })}</select></div></div>
-      <div class="field"><label>内容</label><textarea class="input" id="me-text" rows="10" placeholder="文章を貼り付けるか、下のボタンでファイル・写真から読み込みます">${esc(it.text || '')}</textarea>
+      <div class="field"><label for="me-title">タイトル</label><input class="input" id="me-title" value="${esc(it.title || '')}" placeholder="例：2026年度 年間行事予定"></div>
+      <div class="row"><div class="field"><label for="me-cat">分類</label><select class="input" id="me-cat">${S.boot.materialCategories.map(c => `<option ${c === it.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      <div class="field"><label for="me-fac">どの園の資料</label><select class="input" id="me-fac">${facilityOptions(it.facilityId, { all: can('manageCorp') })}</select></div></div>
+      <div class="field"><label for="me-text">内容</label><textarea class="input" id="me-text" rows="10" placeholder="文章を貼り付けるか、下のボタンでファイル・写真から読み込みます">${esc(it.text || '')}</textarea>
         <div class="btn-row" style="margin-top:6px"><button class="btn btn-sm" id="me-file">${icon('camera')}ファイル・写真から読み込む</button><button class="btn btn-sm" id="me-mic" data-mic>${icon('mic')}話して入力</button></div>${piiNote()}</div>
-      <div class="field"><label>タグ（任意・検索用）</label><input class="input" id="me-tags" value="${esc(it.tags || '')}" placeholder="例：運動会, 安全"></div>
-      <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="me-ok">${icon('check')}保存</button></div>`, { wide: true });
+      <div class="field"><label for="me-sum">要約（一覧に出る短い説明）${it.summaryBy === 'ai' && sum0 ? ' <span class="chip std">AIの要約</span>' : ''}</label><textarea class="input" id="me-sum" rows="2" placeholder="空欄なら、本文のはじめを使います">${esc(sum0)}</textarea></div>
+      <div class="field"><label for="me-tags">タグ（任意・検索用）</label><input class="input" id="me-tags" value="${esc(it.tags || '')}" placeholder="例：運動会, 安全"></div>
+      <div class="save-choice"><button class="btn" data-close>やめる</button>
+        ${canAi ? `<div class="ai-col"><button class="btn" id="me-ai">${icon('sparkle')}AIで要約して保存</button><p class="tiny">本文をAIの会社に送って要約を作ります（${MaskOff.on() ? '名前の置き換えはオフです。名前もそのまま送られます' : '登録した名前は記号に置き換えます'}）。</p></div>`
+          : (st.aiSummary ? '' : '<p class="tiny" style="flex-basis:100%;text-align:right;margin:0">AIで要約することは、法人の設定で止められています。</p>')}
+        <button class="btn btn-primary" id="me-ok">${icon('check')}保存する</button></div>`, { wide: true });
     const ta = $('#me-text', m.el);
+    const sumEl = $('#me-sum', m.el);
     $('#me-file', m.el).onclick = async () => {
-      const f = await pickFile('image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv', { maxMb: 15 });
-      if (!f) return;
-      try { const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, purpose: '園の資料として登録' }, 'ファイルを読み込んでいます…'); ta.value = (ta.value ? ta.value + '\n\n' : '') + r.text; autosize(ta); if (!$('#me-title', m.el).value) $('#me-title', m.el).value = f.name.replace(/\.[^.]+$/, ''); } catch (e) { showError(e); }
+      const r = await FileChoice.read({ purpose: '園の資料として登録', facilityId: $('#me-fac', m.el).value });
+      if (!r) return;
+      ta.value = (ta.value ? ta.value + '\n\n' : '') + r.text; autosize(ta);
+      if (!$('#me-title', m.el).value) $('#me-title', m.el).value = r.name.replace(/\.[^.]+$/, '');
     };
-    $('#me-mic', m.el).onclick = () => Voice.toggle(ta);
-    $('#me-ok', m.el).onclick = async () => {
-      const payload = Object.assign({}, it, { title: $('#me-title', m.el).value, category: $('#me-cat', m.el).value, facilityId: $('#me-fac', m.el).value, text: ta.value, tags: $('#me-tags', m.el).value });
-      if (item && item.text !== ta.value) payload.summary = '';
-      try { await run('materials.save', { item: payload }, '保存しています（AIが要約を作ります）…'); m.close(); UI.toast('保存しました。'); after && after(); } catch (e) { showError(e); }
+    $('#me-mic', m.el).onclick = () => Voice.toggle(ta, null, $('#me-mic', m.el));
+    const save = async (useAi) => {
+      const payload = Object.assign({}, it, { title: $('#me-title', m.el).value, category: $('#me-cat', m.el).value, facilityId: $('#me-fac', m.el).value, text: ta.value, tags: $('#me-tags', m.el).value, summary: sumEl.value.trim() });
+      delete payload.canEdit;
+      // AIの要約のまま本文だけ変えたとき：要約も直すか聞く（要約を自分で書きかえたときは聞かない）
+      if (!useAi && item && canAi && it.summaryBy === 'ai' && item.text !== ta.value && payload.summary === sum0.trim()) {
+        const again = await Consent.choose('本文を変えました。要約も直しますか？', `<p class="small" style="margin-top:0">いまの要約：${esc(sum0)}</p><p class="tiny">「AIで要約し直す」は、本文をAIの会社に送って要約を作ります（${MaskOff.on() ? '名前の置き換えはオフです' : '登録した名前は記号に置き換えます'}）。</p>`,
+          [{ key: 'keep', label: '要約はそのまま' }, { key: 'ai', label: 'AIで要約し直す', primary: true }]);
+        if (!again) return; // ×で閉じたら、まだ保存しない（書いた内容は画面に残っている）
+        useAi = again === 'ai';
+      }
+      if (useAi) payload.summary = '';
+      try {
+        const res = await run('materials.save', useAi ? { item: payload, aiSummary: true } : { item: payload },
+          useAi ? (MaskOff.on() ? 'AIで要約しています…' : 'AIで要約しています（名前は記号に置き換えて送ります）…') : '保存しています…');
+        m.close();
+        if (res && res.summaryNote) UI.toast('保存しました。' + res.summaryNote, true); else UI.toast(useAi ? '保存しました。AIが要約を作りました。' : '保存しました。');
+        after && after();
+      } catch (e) { showError(e); }
     };
+    $('#me-ok', m.el).onclick = () => save(false);
+    const ai = $('#me-ai', m.el); if (ai) ai.onclick = () => save(true);
   }
 };
 /* この行までが js_manage。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */

@@ -1,8 +1,63 @@
 <script>
 /* ===== 入力：ファイル・写真を選ぶ・音声入力・書類の入力パネルと AI の下書き（WS-C のファイル） =====
-   js_core のあとに読み込みます。ほかのファイル（js_editor・js_consult・js_manage）からは、使うときに呼ばれます */
+   js_core のあとに読み込みます。ほかのファイル（js_editor・js_consult・js_manage・js_admin）からは、使うときに呼ばれます。
+   AIの会社に何が送られるかは spec 1.3。このファイルの約束：
+   ・写真・PDF は、毎回「文字だけ読む（AIに送らない）」か「AIで読む」を選んでもらう（FileChoice）。写真は送る前に作り直して、撮影場所などの情報（EXIF）を消す（Img.normalize）
+   ・録音は、この端末ではじめて使うときにお知らせを出し、サーバーには consent:true で送る（Consent.audio）。名簿は毎回確かめる（Consent.roster）
+   ・名前の置き換えがオフの法人では、AIのボタンに「名前の置き換え：オフ」を出す（MaskOff） */
+
+/* ---------- 写真の読み込みと作り直し（Img） ---------- */
+function readAsDataUrl(blob) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+}
+const Img = {
+  QUALITY: 0.85,
+  MAX_PX: 2000,
+  HEIC_MSG: 'この写真の形式（HEIC）はこの端末では読めません。iPhoneは『設定 → カメラ → フォーマット → 互換性優先』にするか、スクリーンショットにしてから選んでください。',
+  BAD_MSG: 'この写真の形式は、この端末では読み込めません。JPEG・PNG の写真か、スクリーンショットにしてから選んでください。',
+  read: readAsDataUrl,
+  isImage(type, name) { return /^image\//i.test(type || '') || /\.(jpe?g|png|gif|webp|bmp|heic|heif)$/i.test(name || ''); },
+  isHeic(type, name) { return /hei[cf]/i.test(type || '') || /\.(heic|heif)$/i.test(name || ''); },
+  jpegName(name) { return String(name || 'photo').replace(/\.[^.\/]+$/, '') + '.jpg'; },
+  /**
+   * 写真を作り直す：JPEG（品質 0.85）、長い辺は maxPx（2000px）まで。作り直すと EXIF（撮影日時・場所・機種）は消える。
+   * HEIC は、この端末で読めるときだけ JPEG にする（読めないときは送らずに、直し方を伝える）。src は data URL か Blob。→ data URL
+   */
+  async normalize(src, o) {
+    o = o || {};
+    if (src && typeof src !== 'string') src = await readAsDataUrl(src);
+    const max = Math.min(o.maxPx || Img.MAX_PX, Img.MAX_PX);
+    const heic = Img.isHeic(o.type || (/^data:([^;,]+)/.exec(src || '') || [])[1], o.name);
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+          if (!w || !h) throw new Error('empty');
+          const k = Math.min(1, max / Math.max(w, h));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+          const g = c.getContext('2d');
+          g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // 透明なところは白に（JPEG には透明がない）
+          g.drawImage(img, 0, 0, c.width, c.height);
+          res(c.toDataURL('image/jpeg', Img.QUALITY));
+        } catch (e) { rej(new AppErr(heic ? Img.HEIC_MSG : Img.BAD_MSG, 'IMAGE')); }
+      };
+      img.onerror = () => rej(new AppErr(heic ? Img.HEIC_MSG : Img.BAD_MSG, 'IMAGE'));
+      img.src = src;
+    });
+  },
+  /** 前の呼び方（大きさだけ変える）。作り直せないときは元のまま */
+  shrink(dataUrl, maxPx) { return Img.normalize(dataUrl, { maxPx }).catch(() => dataUrl); }
+};
+/** 前の呼び方 */
+function shrinkImage(dataUrl, maxPx) { return Img.shrink(dataUrl, maxPx); }
 
 /* ---------- ファイル・写真を選ぶ ---------- */
+/**
+ * ファイルを1つ選ぶ。写真は Img.normalize で作り直す（EXIF を消す・2000px まで・JPEG）。
+ * opts: { maxMb, maxPx, capture, shrink:false（作り直さない）, tooBig（大きすぎるときの文） } → { name, type, size, dataUrl } | null
+ */
 function pickFile(accept, opts) {
   opts = opts || {};
   return new Promise((resolve) => {
@@ -12,58 +67,448 @@ function pickFile(accept, opts) {
     if (opts.capture) inp.setAttribute('capture', opts.capture);
     inp.style.display = 'none';
     document.body.appendChild(inp);
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; inp.remove(); resolve(v); };
+    inp.addEventListener('cancel', () => finish(null));
     inp.onchange = async () => {
       const f = inp.files && inp.files[0];
-      inp.remove();
-      if (!f) { resolve(null); return; }
+      if (!f) { finish(null); return; }
       const max = opts.maxMb || 20;
-      if (f.size > max * 1024 * 1024) { UI.toast(`ファイルが大きすぎます（${max}MBまで）。`, true); resolve(null); return; }
+      if (f.size > max * 1024 * 1024) { UI.toast(opts.tooBig || `ファイルが大きすぎます（${max}MBまで）。`, true); finish(null); return; }
       try {
         let dataUrl = await readAsDataUrl(f);
-        if (/^image\//.test(f.type) && opts.shrink !== false) dataUrl = await shrinkImage(dataUrl, opts.maxPx || 2000);
-        resolve({ name: f.name, type: f.type || 'application/octet-stream', size: f.size, dataUrl });
-      } catch (e) { UI.toast('ファイルを読み込めませんでした。', true); resolve(null); }
+        let type = f.type || '';
+        let name = f.name;
+        if (Img.isImage(type, name) && opts.shrink !== false) {
+          dataUrl = await Img.normalize(dataUrl, { maxPx: opts.maxPx, type, name });
+          type = 'image/jpeg';
+          name = Img.jpegName(name);
+        }
+        finish({ name, type: type || 'application/octet-stream', size: f.size, dataUrl });
+      } catch (e) { UI.toast(e && e.code === 'IMAGE' ? e.message : 'ファイルを読み込めませんでした。', true); finish(null); }
     };
     inp.click();
   });
 }
-function readAsDataUrl(blob) {
-  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
-}
-function shrinkImage(dataUrl, maxPx) {
-  return new Promise(res => {
-    const img = new Image();
-    img.onload = () => {
-      const k = Math.min(1, maxPx / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-      res(c.toDataURL('image/jpeg', 0.86));
-    };
-    img.onerror = () => res(dataUrl);
-    img.src = dataUrl;
-  });
-}
-/** 写真・ファイルの選び方（FileChoice）と、写真の読み込み・縮小（Img）の入口。WS-C fills this in（選び方のシート・Img.normalize） */
-const FileChoice = { pick: pickFile };
-const Img = { read: readAsDataUrl, shrink: shrinkImage };
 
-/* ---------- 音声入力 ----------
-   1) 端末の音声認識（話しながら文字になる）
-   2) 使えないときは録音 → AIで文字起こし
-   3) どちらも使えないときは、キーボードのマイクや録音ファイルの案内 */
+/* ---------- 写真・PDF の読み方を選ぶ（FileChoice） ---------- */
+const FileChoice = {
+  KEY: 'hoiku-file-read',  // 前に選んだ読み方（'drive' | 'ai'）。次に開いたときに「前回えらんだ読み方」と出す（この端末だけ・保存できなくても動く）
+  ACCEPT: 'image/*,application/pdf,.pdf,.heic,.heif,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,text/plain',
+  pick: pickFile,
+  /** 写真・PDF（読み方を選ぶもの）か */
+  isMedia(f) { return Img.isImage(f.type, f.name) || /pdf/i.test(f.type || '') || /\.pdf$/i.test(f.name || ''); },
+  /** 法人の設定で「AIで読む」が使えるか（aiFiles＝ask） */
+  aiAllowed() { return !!S.boot.settings.aiFiles; },
+  last() { const v = store.get(FileChoice.KEY); return v === 'drive' || v === 'ai' ? v : ''; },
+  /**
+   * 「この写真・PDFをどう読みますか」。どちらも毎回押して選ぶ（AIに送るのは「AIで読む」を押したときだけ）→ 'drive' | 'ai' | null（やめた）
+   */
+  ask(f) {
+    return new Promise(res => {
+      let done = false;
+      const end = (v) => { if (done) return; done = true; res(v); };
+      const last = FileChoice.last();
+      const ai = FileChoice.aiAllowed();
+      // 写真・PDF はどちらも名前の置き換えをしない（文で書いてある）ので、「名前の置き換え：オフ」の札はつけない（data-no-mask-tag）
+      const opt = (k, ic, color, t, m) => `<button type="button" class="item choice ${last === k ? 'on' : ''}" data-read="${k}" data-no-mask-tag>
+          <span class="ti" style="background:${color}">${icon(ic)}</span>
+          <div class="body"><div class="t">${esc(t)}${last === k ? '<span class="chip std">前回えらんだ読み方</span>' : ''}</div><div class="m">${esc(m)}</div></div></button>`;
+      const m = UI.modal('この写真・PDFをどう読みますか', `
+        <p class="small muted" style="margin-top:0">${icon('file')} ${esc(f.name || '')}</p>
+        <div class="list choice-list">
+          ${opt('drive', 'file', 'var(--c-teal)', '文字だけ読む（AIに送らない）', '法人のGoogleドライブの中で文字を読み取ります。印刷された文字に向いています。')}
+          ${ai ? opt('ai', 'sparkle', 'var(--c-orange)', 'AIで読む（手書きに強い）', '写真・PDFは、そのままAIの会社（GPT・Gemini）に送られます。名前の置き換えはされません。顔・名前・連絡先が写っていないか確かめてください。')
+            : '<p class="small muted choice-off">AIで読むことは、法人の設定で止められています。</p>'}
+        </div>
+        <div class="btn-row end" style="margin-top:12px"><button class="btn" data-close>やめる</button></div>`, { onClose: () => end(null) });
+      $$('[data-read]', m.el).forEach(b => b.onclick = () => {
+        const v = b.dataset.read;
+        store.set(FileChoice.KEY, v);
+        end(v);
+        m.close();
+      });
+    });
+  },
+  /** ドライブでうまく読めなかったとき → 'ai'（AIで読み直す） | 'use'（読めた分を使う） | null */
+  weak(res) {
+    return new Promise(done => {
+      let fin = false;
+      const end = (v) => { if (fin) return; fin = true; done(v); };
+      const text = String(res.text || '').trim();
+      const ai = FileChoice.aiAllowed();
+      const m = UI.modal('AIで読み直しますか？', `
+        <div class="notice warn">${icon('alert')}<div>文字をうまく読み取れませんでした。『AIで読む』を選ぶと読めることがあります。</div></div>
+        ${text ? `<details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">読み取れた文字（${text.length}字）</summary><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px">${esc(text)}</div></details>` : ''}
+        ${ai ? '<p class="small" style="margin:12px 0 0">写真・PDFは、そのままAIの会社（GPT・Gemini）に送られます。名前の置き換えはされません。顔・名前・連絡先が写っていないか確かめてください。</p>' : '<p class="small muted" style="margin:12px 0 0">AIで読むことは、法人の設定で止められています。</p>'}
+        <div class="btn-row end" style="margin-top:12px"><button class="btn" data-w="">やめる</button>${text ? '<button class="btn" data-w="use">読めた分を使う</button>' : ''}${ai ? `<button class="btn btn-primary" data-w="ai" data-no-mask-tag>${icon('sparkle')}AIで読む（手書きに強い）</button>` : ''}</div>`, { onClose: () => end(null) });
+      $$('[data-w]', m.el).forEach(b => b.onclick = () => { const v = b.dataset.w || null; if (v === 'ai') store.set(FileChoice.KEY, 'ai'); end(v); m.close(); });
+    });
+  },
+  /**
+   * ファイルを選んで文字にする。写真・PDF は読み方を選んでもらう（Word・Excel・テキストは、そのままドライブで読む）。
+   * o: { accept, maxMb, purpose, facilityId } → { name, text, method, mode } | null
+   */
+  async read(o) {
+    o = o || {};
+    const f = await pickFile(o.accept || FileChoice.ACCEPT, { maxMb: o.maxMb || 15 });
+    if (!f) return null;
+    return FileChoice.extract(f, o);
+  },
+  async extract(f, o) {
+    o = o || {};
+    let mode = 'drive';
+    // 法人の設定で「AIで読む」が止められているときは、選ぶものが1つなので聞かずにドライブで読む
+    if (FileChoice.isMedia(f) && FileChoice.aiAllowed()) { mode = await FileChoice.ask(f); if (!mode) return null; }
+    return FileChoice.run(f, mode, o);
+  },
+  /** 選んだ読み方で ai.extract を呼ぶ（mode をいつも書く。AI は consent:true のときだけ） */
+  async run(f, mode, o) {
+    let res;
+    try {
+      res = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, mode, consent: mode === 'ai', purpose: o.purpose || '', facilityId: o.facilityId || user().facilityId },
+        mode === 'ai' ? 'AIが写真・PDFを読んでいます…' : '文字を読み取っています…\n写真は少し時間がかかります');
+    } catch (e) {
+      if (e && e.code === 'FILE_AI_OFF') S.boot.settings.aiFiles = false;
+      showError(e);
+      return null;
+    }
+    if (mode === 'drive' && FileChoice.isMedia(f) && (res.weak || !String(res.text || '').trim())) {
+      const next = await FileChoice.weak(res);
+      if (next === 'ai') return FileChoice.run(f, 'ai', o);
+      if (next !== 'use') return null;
+    }
+    if (!String(res.text || '').trim()) { UI.toast('文字を読み取れませんでした。', true); return null; }
+    return { name: f.name, text: res.text, method: res.method || '', mode: res.mode || mode };
+  }
+};
+
+/* ---------- AIに送る前の確かめ（録音・名簿） ---------- */
+const Consent = {
+  AUDIO_KEY: 'hoiku-audio-notice', // この端末で、録音の文字起こしのお知らせを見た（'1'）
+  AUDIO_TEXT: '録音した声は、そのままAIの会社に送って文字にします（名前の置き換えはされません）。',
+  ROSTER_TEXT: '名簿の名前・写真は、そのままAIの会社に送られます（名簿を読み取るため、名前の置き換えはしません）。',
+  /** ボタンを選ぶシート。buttons: [{ key, label, primary }] → 押したボタンの key（×やまわりを押したときは null） */
+  choose(title, html, buttons) {
+    return new Promise(res => {
+      let done = false;
+      const end = (v) => { if (done) return; done = true; res(v); };
+      const m = UI.modal(title, `${html}<div class="btn-row end" style="margin-top:14px">${buttons.map((b, i) => `<button class="btn ${b.primary ? 'btn-primary' : ''}" data-c="${i}">${esc(b.label)}</button>`).join('')}</div>`, { onClose: () => end(null) });
+      $$('[data-c]', m.el).forEach(b => b.onclick = () => { end(buttons[+b.dataset.c].key); m.close(); });
+    });
+  },
+  /** はい・やめるのシート → true / false（×やまわりを押したときも false） */
+  async ask(title, html, ok, no) {
+    return (await Consent.choose(title, html, [{ key: 'no', label: no }, { key: 'ok', label: ok, primary: true }])) === 'ok';
+  },
+  /** 録音・録音ファイルの文字起こし：この端末ではじめて使うときだけ [わかりました] [やめる] */
+  async audio() {
+    if (store.get(Consent.AUDIO_KEY) === '1') return true;
+    const ok = await Consent.ask('録音の文字起こしについて', `<p style="margin-top:0">${esc(Consent.AUDIO_TEXT)}</p><p class="small muted">この端末ではじめて使うときだけ、このお知らせを出します。</p>`, 'わかりました', 'やめる');
+    if (ok) store.set(Consent.AUDIO_KEY, '1');
+    return ok;
+  },
+  /** 名簿の読み取り：毎回 [送って読み取る] [やめる] */
+  roster() {
+    return Consent.ask('名簿をAIで読み取る前に', `<p style="margin-top:0">${esc(Consent.ROSTER_TEXT)}</p><p class="small muted">読み取った内容は、登録する前に表で確かめられます。</p>`, '送って読み取る', 'やめる');
+  }
+};
+
+/* ---------- 名前の置き換えがオフのときの印（MaskOff） ----------
+   法人の設定で名前の置き換え（maskNames）がオフのとき、AIのボタン（✨の絵があるボタン・data-ai のついたボタン）に「名前の置き換え：オフ」を足す。
+   ほかのファイルのボタンも、描かれたあとに自動で足す（data-no-mask-tag のボタン・絵だけのボタンは除く） */
+const MaskOff = {
+  LABEL: '名前の置き換え：オフ',
+  on() { return !!(S.boot && S.boot.settings && S.boot.settings.maskNames === false); },
+  tag() { return MaskOff.on() ? `<span class="mask-off-tag">${MaskOff.LABEL}</span>` : ''; },
+  /** 入力欄の近くに出す1行（絵だけのボタンの近く・相談の入力欄など） */
+  line() { return MaskOff.on() ? `<p class="mask-off-line">${icon('shield')}<span><b>${MaskOff.LABEL}</b>：文章の中の名前も、そのままAIの会社に送られます。</span></p>` : ''; },
+  isAiButton(b) {
+    if (b.hasAttribute('data-no-mask-tag') || b.classList.contains('btn-icon')) return false;
+    return b.hasAttribute('data-ai') || !!b.querySelector('.i-sparkle');
+  },
+  decorate(root) {
+    root = root || document.body;
+    if (!root || !root.querySelectorAll) return;
+    const on = MaskOff.on();
+    if (!on) {
+      $$('.mask-off-tag', root).forEach(t => { const b = t.parentElement; t.remove(); if (b) { b.classList.remove('has-mask-tag'); b.removeAttribute('data-mask-tag'); } });
+      return;
+    }
+    $$('button, summary.btn', root).forEach(b => {
+      if (b.hasAttribute('data-mask-tag') || !MaskOff.isAiButton(b)) return;
+      b.setAttribute('data-mask-tag', '1');
+      b.classList.add('has-mask-tag');
+      b.insertAdjacentHTML('beforeend', `<span class="mask-off-tag">${MaskOff.LABEL}</span>`);
+    });
+  },
+  /** 画面が描かれるたびに、新しいボタンにも足す（設定が変わったら refresh） */
+  start() {
+    if (MaskOff._mo || !window.MutationObserver || !document.body) return;
+    let queued = false;
+    MaskOff._mo = new MutationObserver(() => {
+      if (queued || !MaskOff.on()) return;
+      queued = true;
+      setTimeout(() => { queued = false; MaskOff.decorate(document.body); }, 0);
+    });
+    MaskOff._mo.observe(document.body, { childList: true, subtree: true });
+    MaskOff.decorate(document.body);
+  },
+  refresh() { MaskOff.decorate(document.body); }
+};
+MaskOff.start();
+
+/* ---------- 「要確認」の印（spec 5.2） ----------
+   【同じ表】サーバーの Approval.scanMarkers / Approval.normalizeMarkers（WS-A・Approval.gs）と同じ正規表現です。片方を変えるときは、もう片方も同じに変えてください。
+     「（要確認：○○）」「（要確認）」         … 見つける・そのまま（正しい形）
+     (要確認) (要確認:○○)                     … 見つける・「（要確認）」「（要確認：○○）」にそろえる
+     【要確認】【要確認：○○】                 … 見つける・「（要確認）」「（要確認：○○）」にそろえる
+     ※要確認 ※要確認：○○                     … 見つける・そのまま
+     要確認：○○ 要確認:○○                     … 見つける・そのまま
+     要確認事項・要確認の点（ふつうの文）       … 見つけない
+     「（確認中：○○）」                        … 提出は止めない。一覧に出して色をつける（kind: 'pending'） */
+const Markers = {
+  /** Approval.scanMarkers と同じ（1回で前から順に探す） */
+  RE: /[（(]\s*要確認\s*(?:[：:]\s*([^）)\n]*?))?\s*[）)]|【\s*要確認\s*(?:[：:]\s*([^】\n]*?))?\s*】|※\s*要確認(?:\s*[：:]\s*([^\s。．、，,）)】]*))?|要確認\s*[：:]\s*([^\n。．）)】]*)|[（(]\s*確認中\s*(?:[：:]\s*([^）)\n]*?))?\s*[）)]/g,
+  /** Approval.normalizeMarkers と同じ（かっこ・【】の書き方だけそろえる） */
+  CANON_RE: /[（(]\s*要確認\s*(?:[：:]\s*([^）)\n]*?))?\s*[）)]|【\s*要確認\s*(?:[：:]\s*([^】\n]*?))?\s*】/g,
+  PENDING_RE: /[（(]\s*確認中\s*(?:[：:]\s*([^）)\n]*?))?\s*[）)]/g,
+  /** → [{ kind: 'marker'|'pending', text, start, end, note }] */
+  scan(text) {
+    const s = String(text === undefined || text === null ? '' : text);
+    const out = [];
+    if (s.indexOf('要確認') < 0 && s.indexOf('確認中') < 0) return out;
+    const re = new RegExp(Markers.RE.source, 'g');
+    let m;
+    while ((m = re.exec(s))) {
+      const pending = /^[（(]\s*確認中/.test(m[0]);
+      const note = [m[1], m[2], m[3], m[4], m[5]].filter(x => x !== undefined)[0];
+      out.push({ kind: pending ? 'pending' : 'marker', text: m[0], start: m.index, end: m.index + m[0].length, note: String(note || '').trim() });
+      if (!m[0].length) re.lastIndex++;
+    }
+    return out;
+  },
+  /** いろいろな「要確認」の書き方を「（要確認）」「（要確認：○○）」にそろえる（※要確認・要確認：○○ はそのまま） */
+  normalize(text) {
+    if (typeof text !== 'string' || (text.indexOf('要確認') < 0 && text.indexOf('確認中') < 0)) return text;
+    const s = text.replace(new RegExp(Markers.CANON_RE.source, 'g'), (all, a, b) => {
+      const note = String(a !== undefined ? a : b || '').trim();
+      return note ? '（要確認：' + note + '）' : '（要確認）';
+    });
+    return s.replace(new RegExp(Markers.PENDING_RE.source, 'g'), (all, a) => {
+      const note = String(a || '').trim();
+      return note ? '（確認中：' + note + '）' : '（確認中）';
+    });
+  },
+  /** 書類の内容（項目と表のます）の中の「要確認」の数（確認中は数えない） */
+  count(content) {
+    let n = 0;
+    const one = v => Markers.scan(v).filter(x => x.kind === 'marker').length;
+    Object.keys(content || {}).forEach(k => {
+      const v = content[k];
+      if (Array.isArray(v)) v.forEach(r => Object.keys(r || {}).forEach(c => { if (c !== 'row') n += one(r[c]); }));
+      else if (typeof v === 'string') n += one(v);
+    });
+    return n;
+  }
+};
+
+/* ---------- 音声入力（spec 5.3） ----------
+   はじめてマイクを押したときに、この端末・この開き方で使えるものを調べて（Voice.probe）、「声で入力する」のシートに使えるものだけを出す。
+     A この画面で話す（ブラウザの音声認識）  B 録音して文字にする（AIの会社に送る）  C キーボードのマイク（いつでも）
+     D 録音アプリのファイル  E 別のタブで開く（埋め込まれているとき）
+   A か B がうまく動いたら覚えておき、次からはシートを出さずにはじめる（エラーになったら忘れる）。
+   使えなかったときは、ダイアログではなく入力欄の下に、わけと次の手（Voice.explain）を出し、端末のようすだけを操作ログに残す */
 const Voice = {
   cur: null,
+  OK_KEY: 'hoiku-voice-ok', // うまく動いた方法（'live' | 'record'）
+  MAX_SEC: 600,             // 録音は10分まで（9:00 から「あと1分」）
+  MAX_MB: 20,
+  _broken: { live: false, record: false }, // この画面で動かなかった方法（開き直すまで出さない）
+  _reported: {},
   canLive() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
   canRecord() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); },
-  toggle(target, onChange) {
+  /** 端末と開き方（iPhone・Android・パソコン、Google サイトの中か、iframe の深さ） */
+  env() {
+    const ua = navigator.userAgent || '';
+    const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const android = /Android/.test(ua);
+    const mac = !ios && /Macintosh|Mac OS X/.test(ua);
+    const windows = /Windows/.test(ua);
+    let depth = 0;
+    try { let w = window; while (w !== w.parent && depth < 9) { depth++; w = w.parent; } } catch (e) { /* 数えられない */ }
+    let anc = [];
+    try { anc = location.ancestorOrigins ? Array.from(location.ancestorOrigins) : []; } catch (e) { anc = []; }
+    const inSites = anc.some(o => /sites\.google\.com|sites\.googleusercontent\.com/.test(o));
+    let appOrigin = '';
+    try { appOrigin = new URL((S.boot.app || {}).url || '').origin; } catch (e) { appOrigin = ''; }
+    const top = anc.length ? anc[anc.length - 1] : '';
+    // Apps Script の Webアプリは、もともと2重の iframe の中。それより深いか、いちばん外がアプリの URL でなければ「ほかのページに埋めこまれている」
+    const embedded = inSites || depth > 2 || !!(top && appOrigin && top !== appOrigin);
+    return { ios, android, mac, windows, desktop: !ios && !android, inSites, frameDepth: depth, embedded };
+  },
+  /** この iframe でマイクが許されているか（Chrome の目安。true / false / null＝わからない） */
+  policy() {
+    const fp = document.permissionsPolicy || document.featurePolicy;
+    if (fp && fp.allowsFeature) { try { return !!fp.allowsFeature('microphone'); } catch (e) { return null; } }
+    return null;
+  },
+  async perm() {
+    try {
+      if (navigator.permissions && navigator.permissions.query) { const st = await navigator.permissions.query({ name: 'microphone' }); return (st && st.state) || 'unknown'; }
+    } catch (e) { /* 調べられないブラウザ */ }
+    return 'unknown';
+  },
+  /** はじめてマイクを押したときに調べる（許可を求めるダイアログは出さない） */
+  async probe() {
+    if (!Voice._env) Voice._env = Voice.env();
+    if (Voice._policy === undefined) Voice._policy = Voice.policy();
+    return {
+      env: Voice._env, policy: Voice._policy, perm: await Voice.perm(), canLive: Voice.canLive(), canRecord: Voice.canRecord(),
+      audioAI: !!S.boot.settings.useAudioAI, appUrl: (S.boot.app || {}).url || ''
+    };
+  },
+  /** シートに出せる方法 */
+  options(pr) {
+    const blocked = pr.policy === false || pr.perm === 'denied';
+    return {
+      A: pr.canLive && !blocked && !Voice._broken.live,
+      B: pr.canRecord && !blocked && pr.audioAI && !Voice._broken.record,
+      C: true,
+      D: pr.audioAI,
+      E: !!(pr.env.embedded && pr.appUrl)
+    };
+  },
+  remembered() { const v = store.get(Voice.OK_KEY); return v === 'live' || v === 'record' ? v : ''; },
+  remember(m) { store.set(Voice.OK_KEY, m || ''); },
+  /** キーボードのマイクの場所（端末ごと） */
+  keyHint(env) {
+    if (env.ios) return 'iPhone・iPad：キーボードの🎤（右下か左下）を押して話します。';
+    if (env.android) return 'Android：キーボード右上の🎤を押して話します。';
+    if (env.windows) return 'Windows：入力欄を押してから Windowsキー＋H で話します。';
+    if (env.mac) return 'Mac：入力欄を押してから fn（🌐）を2回押して話します。';
+    return 'キーボードのマイクのボタンを押して話します。';
+  },
+
+  /** マイクのボタン（どの画面からもここ）。動いていれば止める */
+  /** btn：押したマイクのボタン（録音中の印をつける。iPhone ではボタンにフォーカスが来ないので、渡してもらう） */
+  toggle(target, onChange, btn) {
     if (Voice.cur) { Voice.stop(); return; }
-    Voice.start(target, onChange);
+    Voice.open(target, onChange, btn);
   },
-  start(target, onChange) {
-    if (Voice.canLive() && !Voice._liveBroken) Voice.startLive(target, onChange);
-    else Voice.startRecord(target, onChange);
+  start(target, onChange, btn) { Voice.open(target, onChange, btn); },
+  async open(target, onChange, btn) {
+    if (!target) return;
+    const a = document.activeElement;
+    // 渡されたボタン → 呼んだ側がもう印をつけたボタン（js_editor の欄のマイク）→ フォーカスのあるマイク
+    Voice._btn = btn || $('.voice-big.rec, [data-mic].rec') || (a && a.matches && a.matches('[data-mic], .voice-big') ? a : null);
+    const pr = await Voice.probe();
+    const op = Voice.options(pr);
+    const ok = Voice.remembered();
+    if (ok === 'live' && op.A) { Voice.startLive(target, onChange, pr); return; }
+    if (ok === 'record' && op.B) { Voice.startRecord(target, onChange, pr); return; }
+    Voice.clearRec();
+    Voice.sheet(target, onChange, pr);
   },
+  /** 「声で入力する」のシート（使える方法だけ） */
+  sheet(target, onChange, pr) {
+    const op = Voice.options(pr);
+    const cause = pr.policy === false ? Voice.explain('NotAllowedError', pr) : pr.perm === 'denied' ? Voice.explain('NotAllowedError', Object.assign({}, pr, { policy: true })) : null;
+    if (cause) Voice.report('probe', cause.key === 'embed' ? 'policy' : 'denied', pr); // 調べた時点で使えない（埋め込み・「許可しない」）も、端末のようすだけ残す
+    const item =(k, ic, color, t, m) => `<button type="button" class="item" data-v="${k}"><span class="ti" style="background:${color}">${icon(ic)}</span><div class="body"><div class="t">${esc(t)}</div><div class="m">${esc(m)}</div></div></button>`;
+    let h = cause ? `<div class="notice warn" style="margin-bottom:12px">${icon('alert')}<div><b>${esc(cause.title)}</b><div class="small">${esc(cause.text)}</div></div></div>` : '';
+    h += '<div class="list voice-opts">';
+    if (op.A) h += item('A', 'mic', 'var(--c-green)', 'この画面で話す（その場で文字に）', '『この画面で話す』は、ブラウザの会社（Google・Apple）の音声認識を使います。');
+    if (op.B) h += item('B', 'mic', 'var(--c-red)', '録音して文字にする', Consent.AUDIO_TEXT + '10分まで録音できます。');
+    h += item('C', 'keyboard', 'var(--c-blue)', 'キーボードのマイクで話す', Voice.keyHint(pr.env));
+    if (op.D) h += item('D', 'upload', 'var(--c-purple)', '録音アプリのファイルを読み込む', '20MBまで。' + (pr.env.ios ? 'iPhone：ボイスメモ → 共有 → “ファイル”に保存 してから選びます。' : 'スマホの録音アプリで録ったファイルを選びます。'));
+    if (op.E) h += `<a class="item" data-v="E" href="${esc(pr.appUrl)}" target="_blank" rel="noopener"><span class="ti" style="background:var(--c-teal)">${icon('external')}</span><div class="body"><div class="t">別のタブで開く</div><div class="m">埋めこまれた画面ではマイクが使えないことがあります。別のタブで開くと使えることがあります。</div></div></a>`;
+    h += '</div>';
+    const m = UI.modal('声で入力する', h);
+    $$('[data-v]', m.el).forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.v;
+      m.close();
+      if (k === 'A') Voice.startLive(target, onChange, pr);
+      else if (k === 'B') Voice.startRecord(target, onChange, pr);
+      else if (k === 'C') Voice.keyboard(target, pr);
+      else if (k === 'D') Voice.fromFile(target, onChange);
+    }));
+    return m;
+  },
+  /** キーボードのマイク：入力欄にカーソルを置いて（キーボードが出る）、場所を伝える */
+  keyboard(target, pr) {
+    Voice.uncoach();
+    try { target.focus(); const n = target.value.length; if (target.setSelectionRange) target.setSelectionRange(n, n); } catch (e) { /* 動かせない欄 */ }
+    UI.toast(Voice.keyHint((pr && pr.env) || Voice.env()));
+  },
+
+  /** 失敗のわけと次の手（spec 5.3 の表） */
+  explain(err, pr) {
+    const n = String(err || '');
+    const env = (pr && pr.env) || {};
+    const tab = !!(env.embedded && pr && pr.appUrl);
+    if (/NotAllowed|not-allowed|Security|PermissionDenied/.test(n)) {
+      if (pr && pr.policy === false) return { key: 'embed', title: 'この開き方（埋め込み）ではマイクが使えません', text: 'キーボードのマイクか、録音アプリのファイルを使ってください。' + (tab ? '別のタブで開くと、マイクが使えることがあります。' : ''), next: ['C', 'D', 'E'] };
+      return { key: 'denied', title: 'マイクが『許可しない』になっています', text: env.ios ? 'iPhone：画面の上の「ぁあ」→「Webサイトの設定」→「マイク」を「許可」にしてから、もう一度押してください。' : 'アドレスバーの左の鍵のマーク →「マイク」→「許可」にしてから、もう一度押してください。', next: ['C', 'D', 'E'] };
+    }
+    if (/NotFound|audio-capture|DevicesNotFound/.test(n)) return { key: 'nomic', title: 'マイクが見つかりません', text: 'マイクのついた端末で開くか、キーボードのマイクを使ってください。', next: ['C', 'D'] };
+    if (/NotReadable|Abort|TrackStart/.test(n)) return { key: 'busy', title: 'ほかのアプリがマイクを使っています', text: '通話や録音を終えてから、もう一度押してください。', next: ['C', 'D'] };
+    if (n === 'network') return { key: 'network', title: '音声認識につながりません', text: '録音して文字にする方法か、キーボードのマイクを使ってください。', next: ['B', 'C', 'D'], fallback: 'record' };
+    if (n === 'service-not-allowed') return { key: 'siri', title: 'iPhoneの『Siriと音声入力』がオフかもしれません', text: '「設定」→「Siri」で音声入力をオンにするか、録音して文字にする方法を使ってください。', next: ['B', 'C', 'D'] };
+    if (n === 'language-not-supported') return { key: 'lang', title: 'この端末の音声認識は日本語に対応していません', text: 'キーボードのマイクを使ってください。', next: ['C', 'D'] };
+    if (n === 'restarts') return { key: 'restarts', title: '音声認識が何度も止まりました', text: '録音して文字にする方法か、キーボードのマイクを使ってください。', next: ['B', 'C', 'D'] };
+    return { key: 'other', title: 'マイクが使えませんでした', text: 'キーボードのマイクか、録音アプリのファイルを使ってください。', next: ['C', 'D', 'E'] };
+  },
+  /** うまくいかなかった：覚えた方法を忘れ、操作ログ（端末のようすだけ）に残し、入力欄の下に次の手を出す */
+  fail(kind, err, pr, target, onChange) {
+    Voice.remember('');
+    Voice.clearRec();
+    const info = Voice.explain(err, pr);
+    Voice.report(kind, err, pr);
+    if (info.fallback === 'record' && Voice.options(pr).B) { UI.toast(info.title + '。録音して文字にします。'); Voice.startRecord(target, onChange, pr); return; }
+    Voice.coach(target, onChange, pr, info);
+  },
+  /** 操作ログ「マイクが使えなかった」（同じわけは、この画面で1回だけ。声・文・画面の中身は送らない） */
+  report(kind, err, pr) {
+    const key = kind + ':' + err;
+    if (Voice._reported[key]) return;
+    Voice._reported[key] = true;
+    const e = (pr && pr.env) || {};
+    try {
+      call('ai.micFail', {
+        kind, error: String(err || '').slice(0, 40), policy: pr ? pr.policy : null, perm: pr ? pr.perm : 'unknown',
+        env: { ios: !!e.ios, android: !!e.android, desktop: !!e.desktop, inSites: !!e.inSites, embedded: !!e.embedded, frameDepth: e.frameDepth || 0 }
+      }).catch(() => { /* 残せなくても入力は続ける */ });
+    } catch (x) { /* 通信できない画面 */ }
+  },
+  /** 入力欄の下の案内（ダイアログにしない） */
+  coach(target, onChange, pr, info) {
+    Voice.uncoach();
+    if (!target || !document.contains(target)) { UI.toast(info.title + '。' + info.text, true); return; }
+    const op = Voice.options(pr);
+    const next = info.next.filter(k => k === 'C' || (k === 'B' && op.B) || (k === 'D' && op.D) || (k === 'E' && op.E));
+    const label = { B: [icon('mic'), '録音して文字にする'], C: [icon('keyboard'), 'キーボードのマイクで話す'], D: [icon('upload'), '録音ファイルを読み込む'] };
+    const el = document.createElement('div');
+    el.className = 'notice warn voice-coach';
+    el.setAttribute('role', 'status');
+    el.innerHTML = `${icon('alert')}<div class="grow"><b>${esc(info.title)}</b><div class="small">${esc(info.text)}</div>
+      <div class="btn-row" style="margin-top:8px">${next.map(k => k === 'E' ? `<a class="btn btn-sm" href="${esc(pr.appUrl)}" target="_blank" rel="noopener">${icon('external')}別のタブで開く</a>` : `<button type="button" class="btn btn-sm" data-vc="${k}">${label[k][0]}${label[k][1]}</button>`).join('')}
+      <button type="button" class="btn btn-sm btn-ghost" data-vc="x">閉じる</button></div></div>`;
+    const anchor = target.closest('.composer') || target.closest('.fbox') || target;
+    anchor.insertAdjacentElement('afterend', el);
+    $$('[data-vc]', el).forEach(b => b.onclick = () => {
+      const k = b.dataset.vc;
+      Voice.uncoach();
+      if (k === 'B') Voice.startRecord(target, onChange, pr);
+      else if (k === 'C') Voice.keyboard(target, pr);
+      else if (k === 'D') Voice.fromFile(target, onChange);
+    });
+    Voice._coach = el;
+  },
+  uncoach() { $$('.voice-coach').forEach(x => x.remove()); Voice._coach = null; },
+  /** 前の名前（どの画面からも、使えないときはシートを出す） */
+  help() { const t = document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName) ? document.activeElement : $('#mk-input') || $('#cs-text'); if (t) Voice.open(t); },
+
   insert(target, text, onChange) {
     if (!text) return;
     const v = target.value;
@@ -73,29 +518,65 @@ const Voice = {
     target.dispatchEvent(new Event('input', { bubbles: true }));
     onChange && onChange();
   },
-  bar(label, onStop) {
+  /** 画面を消さない（録音・聞き取りのあいだ。使えないブラウザ・埋め込みでは何もしない） */
+  async lock() {
+    try { if (navigator.wakeLock && navigator.wakeLock.request) Voice._wl = await navigator.wakeLock.request('screen'); } catch (e) { Voice._wl = null; }
+  },
+  unlock() {
+    const w = Voice._wl;
+    Voice._wl = null;
+    try { if (w && w.release) w.release(); } catch (e) { /* もう外れている */ }
+  },
+  markRec() { if (Voice._btn && document.contains(Voice._btn)) Voice._btn.classList.add('rec'); },
+  clearRec() { $$('.voice-big.rec, [data-mic].rec').forEach(x => x.classList.remove('rec')); },
+  /** 録音中・聞き取り中の帯（max 秒があれば、のこり1分から「あと1分」） */
+  bar(label, onStop, max) {
     Voice.hideBar();
     const el = document.createElement('div');
     el.className = 'recbar';
     el.id = 'recbar';
-    el.innerHTML = `<span class="dot"></span><div class="live"><b>${esc(label)}</b><div id="rec-live" class="small"></div></div><span id="rec-time" class="small muted">0:00</span><button class="btn btn-danger" id="rec-stop">${icon('stop')}止める</button>`;
+    // 「あと1分」は見出しのすぐ下に（スマホでは下の段の時間のとなりに、聞いているミミがいるため）
+    el.innerHTML = `<span class="dot"></span><div class="live"><b>${esc(label)}</b><span id="rec-left" class="rec-left" role="status" hidden>あと1分</span><div id="rec-live" class="small"></div></div><span id="rec-time" class="small muted">0:00</span><button class="btn btn-danger" id="rec-stop">${icon('stop')}止める</button>`;
     document.body.appendChild(el);
     const t0 = Date.now();
-    Voice._timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); const tEl = $('#rec-time'); if (tEl) tEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 500);
+    const tick = () => {
+      const s = Math.floor((Date.now() - t0) / 1000);
+      const tEl = $('#rec-time'); if (tEl) tEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      const l = $('#rec-left'); if (l && max) l.hidden = max - s > 60;
+    };
+    Voice._timer = setInterval(tick, 500);
     $('#rec-stop', el).onclick = onStop;
   },
-  hideBar() { clearInterval(Voice._timer); const b = $('#recbar'); if (b) b.remove(); $$('.voice-big.rec, [data-mic].rec').forEach(x => x.classList.remove('rec')); },
-  startLive(target, onChange) {
+  hideBar() { clearInterval(Voice._timer); const b = $('#recbar'); if (b) b.remove(); Voice.clearRec(); },
+  /** 確定した文を足す。Android は、前の文を頭に含んだ結果がくり返し届くので、そのときは置きかえる（同じ文を2回入れない） */
+  addFinal(segs, t) {
+    t = String(t || '').trim();
+    if (!t) return;
+    const punct = s => /[。！？!?、.]$/.test(s) ? s : s + '。';
+    const last = segs[segs.length - 1];
+    if (last && t.indexOf(last.raw) === 0) { last.raw = t; last.text = punct(t); return; }
+    if (last && last.raw.indexOf(t) === 0) return;
+    segs.push({ raw: t, text: punct(t) });
+  },
+  /** A：この画面で話す（ブラウザの音声認識）。止まってもつづける（10秒に3回まで） */
+  startLive(target, onChange, pr) {
+    Voice.uncoach();
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const rec = new SR();
+    let rec;
+    try { rec = new SR(); } catch (e) { Voice._broken.live = true; Voice.fail('live', (e && e.name) || 'other', pr, target, onChange); return; }
     rec.lang = 'ja-JP'; rec.continuous = true; rec.interimResults = true;
     const base = target.value;
-    let finals = '';
-    const state = { rec, stopping: false, mode: 'live', target, started: false };
+    const segs = [];
+    const state = { rec, stopping: false, mode: 'live', target, onChange, started: false, restarts: [], done: false };
     Voice.cur = state;
+    /** interim が前の確定した文を頭に含むとき（Android）は、その文のかわりに出す（同じ文を2回出さない） */
     const render = (interim) => {
       const sep = base && !/\s$/.test(base) ? '\n' : '';
-      target.value = base + sep + finals + interim;
+      const parts = segs.map(x => x.text);
+      const last = segs[segs.length - 1];
+      if (last && interim && interim.indexOf(last.raw) === 0) { parts[parts.length - 1] = interim; interim = ''; }
+      const finals = parts.join('');
+      target.value = base + (finals || interim ? sep : '') + finals + interim;
       autosize(target);
       const live = $('#rec-live'); if (live) live.textContent = (finals + interim).slice(-60);
     };
@@ -103,93 +584,145 @@ const Voice = {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
-        if (r.isFinal) { let t = r[0].transcript.trim(); if (t && !/[。！？!?、.]$/.test(t)) t += '。'; finals += t; }
-        else interim += r[0].transcript;
+        const t = String((r && r[0] && r[0].transcript) || '');
+        if (r.isFinal) Voice.addFinal(segs, t); else interim += t;
       }
-      render(interim);
+      render(interim.trim());
     };
-    rec.onstart = () => { state.started = true; };
+    rec.onstart = () => { state.started = true; Voice.remember('live'); Voice.markRec(); };
     rec.onerror = e => {
-      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      const err = e && e.error;
+      if (err === 'no-speech' || err === 'aborted') return;
+      if (Voice.cur !== state || state.done) return;
       state.stopping = true;
-      Voice.cur = null;
-      Voice.hideBar();
-      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(e.error)) {
-        Voice._liveBroken = true;
-        if (Voice.canRecord() && S.boot.settings.useAudioAI && e.error !== 'not-allowed') Voice.startRecord(target, onChange);
-        else Voice.help(e.error);
-      }
+      Voice._broken.live = true;
+      Voice.finishLive(state);
+      Voice.fail('live', err || 'other', pr, target, onChange);
     };
     rec.onend = () => {
-      if (Voice.cur === state && !state.stopping) { try { rec.start(); return; } catch (x) { /* 続けられない */ } }
-      if (Voice.cur === state) Voice.cur = null;
-      Voice.hideBar();
-      target.dispatchEvent(new Event('input', { bubbles: true }));
-      onChange && onChange();
+      if (Voice.cur === state && !state.stopping && !document.hidden) {
+        const now = Date.now();
+        state.restarts = state.restarts.filter(x => now - x < 10000);
+        if (state.restarts.length < 3) {
+          state.restarts.push(now);
+          try { rec.start(); return; } catch (x) { /* 続けられない */ }
+        } else {
+          state.stopping = true;
+          Voice._broken.live = true;
+          Voice.finishLive(state);
+          Voice.fail('live', 'restarts', pr, target, onChange);
+          return;
+        }
+      }
+      Voice.finishLive(state);
     };
-    try { rec.start(); } catch (e) { Voice.cur = null; Voice._liveBroken = true; Voice.startRecord(target, onChange); return; }
+    try { rec.start(); } catch (e) { Voice.cur = null; Voice._broken.live = true; Voice.fail('live', (e && e.name) || 'other', pr, target, onChange); return; }
+    Voice.lock();
     Voice.bar('聞き取っています。話し終わったら「止める」', () => Voice.stop());
   },
-  async startRecord(target, onChange) {
-    if (!Voice.canRecord() || !S.boot.settings.useAudioAI) { Voice.help(); return; }
+  finishLive(state) {
+    if (state.done) return;
+    state.done = true;
+    if (Voice.cur === state) Voice.cur = null;
+    if (!Voice.cur) { Voice.hideBar(); Voice.unlock(); } // 次の録音がはじまっていたら、その帯は消さない
+    state.target.dispatchEvent(new Event('input', { bubbles: true }));
+    state.onChange && state.onChange();
+  },
+  /** B：録音して文字にする（この端末ではじめてのときはお知らせ。10分まで。画面が消えたら、そこまでを文字にする） */
+  async startRecord(target, onChange, pr) {
+    Voice.uncoach();
+    if (!(await Consent.audio())) { Voice.clearRec(); return; }
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-    catch (e) { Voice.help('not-allowed'); return; }
+    catch (e) {
+      const name = (e && e.name) || 'Error';
+      if (/NotAllowed|Security|NotFound/.test(name)) Voice._broken.record = true;
+      Voice.fail('record', name, pr, target, onChange);
+      return;
+    }
     const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(m => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
-    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    let mr;
+    try { mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); }
+    catch (e) { stream.getTracks().forEach(t => t.stop()); Voice._broken.record = true; Voice.fail('record', (e && e.name) || 'NotSupportedError', pr, target, onChange); return; }
     const chunks = [];
-    const t0 = Date.now();
-    const state = { mr, mode: 'record', target };
+    const state = { mr, mode: 'record', target, onChange, t0: Date.now(), why: '' };
     Voice.cur = state;
+    state.onVis = () => { if (document.hidden && Voice.cur === state) { state.why = 'partial'; Voice.stop(); } };
+    document.addEventListener('visibilitychange', state.onVis);
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = async () => {
+      document.removeEventListener('visibilitychange', state.onVis);
+      clearTimeout(state.cap);
       stream.getTracks().forEach(t => t.stop());
-      Voice.cur = null;
+      if (Voice.cur === state) Voice.cur = null;
       Voice.hideBar();
+      Voice.unlock();
       // 'audio/webm;codecs=opus' のような付け足しは外して送る（サーバー・AIの会社が読みやすい形に）
       const blob = new Blob(chunks, { type: String(mr.mimeType || mime || 'audio/webm').split(';')[0] });
       if (blob.size < 2000) { UI.toast('音声が短すぎました。もう一度お試しください。', true); return; }
-      await Voice.transcribeBlob(blob, (Date.now() - t0) / 1000, target, onChange);
+      if (blob.size > Voice.MAX_MB * 1024 * 1024) { UI.toast('録音が大きすぎます（20MBまで）。長い録音は分けて読み込んでください。', true); return; }
+      await Voice.transcribeBlob(blob, (Date.now() - state.t0) / 1000, target, onChange, state.why);
     };
-    mr.start(1000);
-    Voice.bar('録音しています。止めると文字にします', () => Voice.stop());
-    setTimeout(() => { if (Voice.cur === state) Voice.stop(); }, 10 * 60 * 1000);
+    try { mr.start(1000); }
+    catch (e) { document.removeEventListener('visibilitychange', state.onVis); stream.getTracks().forEach(t => t.stop()); Voice.cur = null; Voice.fail('record', (e && e.name) || 'Error', pr, target, onChange); return; }
+    Voice.remember('record');
+    Voice.markRec();
+    Voice.lock();
+    Voice.bar('録音しています。止めると文字にします', () => Voice.stop(), Voice.MAX_SEC);
+    state.cap = setTimeout(() => { if (Voice.cur === state) { state.why = 'cap'; Voice.stop(); } }, Voice.MAX_SEC * 1000);
   },
-  async transcribeBlob(blob, seconds, target, onChange) {
-    try {
-      const dataUrl = await readAsDataUrl(blob);
-      const res = await run('ai.transcribe', { dataUrl, seconds, facilityId: user().facilityId }, '音声を文字にしています…');
-      Voice.insert(target, res.text, onChange);
-      UI.toast('文字にしました。内容を確かめてください。');
-    } catch (e) { showError(e); }
+  /** 画面が見えるときに知らせる（消えているあいだに出すと読めないので） */
+  notify(msg) {
+    if (!document.hidden) { UI.toast(msg); return; }
+    const on = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', on); UI.toast(msg); };
+    document.addEventListener('visibilitychange', on);
+  },
+  async transcribeBlob(blob, seconds, target, onChange, why) {
+    let dataUrl;
+    try { dataUrl = await readAsDataUrl(blob); } catch (e) { UI.toast('録音を読み込めませんでした。', true); return; }
+    const send = async () => {
+      try {
+        const res = await run('ai.transcribe', { dataUrl, seconds, consent: true, facilityId: user().facilityId }, '音声を文字にしています…');
+        Voice.insert(target, res.text, onChange);
+        Voice.notify(why === 'partial' ? '画面が消えたので、そこまでを文字にしました'
+          : why === 'cap' ? '10分になったので、そこまでを文字にしました。続きは、もう一度録音してください。'
+          : '文字にしました。内容を確かめてください。');
+      } catch (e) {
+        if (e && e.code === 'AUDIO_OFF') { S.boot.settings.useAudioAI = false; showError(e); return; }
+        // 通信できなかったときは、録音を捨てずにもう一度送れるようにする（この画面を開いているあいだだけ）
+        if (e && (e.code === 'NETWORK' || e.code === 'TIMEOUT')) {
+          UI.alert('録音を文字にできませんでした', esc(e.message) + '<br><br>録音は、この画面を開いているあいだ残っています。電波のよい場所で、もう一度送ってください。',
+            [{ label: 'やめる' }, { label: 'もう一度送る', primary: true, fn: send }]);
+          return;
+        }
+        showError(e);
+      }
+    };
+    await send();
   },
   stop() {
     const c = Voice.cur;
     if (!c) return;
-    if (c.mode === 'live') { c.stopping = true; try { c.rec.stop(); } catch (e) { /* 止まっている */ } }
-    else if (c.mode === 'record') { try { c.mr.stop(); } catch (e) { /* 止まっている */ } }
+    if (c.mode === 'live') {
+      c.stopping = true;
+      try { c.rec.stop(); } catch (e) { Voice.finishLive(c); return; }
+      setTimeout(() => Voice.finishLive(c), 2000); // 止まった知らせが来ないブラウザでも、帯は消す
+    } else if (c.mode === 'record') { try { c.mr.stop(); } catch (e) { /* 止まっている */ } }
   },
-  /** 録音ファイル（スマホの録音アプリなど）から */
+  /** D：録音ファイル（スマホの録音アプリなど）から。20MBまで */
   async fromFile(target, onChange) {
-    if (!S.boot.settings.useAudioAI) { UI.toast('録音ファイルの文字起こしは、法人の設定で使えません。', true); return; }
-    const f = await pickFile('audio/*,video/mp4,.m4a,.mp3,.wav,.webm', { maxMb: 24 });
+    if (!S.boot.settings.useAudioAI) { UI.toast('録音ファイルの文字起こしは、法人の設定で止められています。', true); return; }
+    if (!(await Consent.audio())) return;
+    const f = await pickFile('audio/*,video/mp4,.m4a,.mp3,.wav,.webm', { maxMb: Voice.MAX_MB, tooBig: '録音ファイルが大きすぎます（20MBまで）。長い録音は分けて読み込んでください。' });
     if (!f) return;
     try {
-      const res = await run('ai.transcribe', { dataUrl: f.dataUrl, facilityId: user().facilityId }, '録音を文字にしています…\n長い録音は1〜2分かかります');
+      const res = await run('ai.transcribe', { dataUrl: f.dataUrl, name: f.name, consent: true, facilityId: user().facilityId }, '録音を文字にしています…\n長い録音は1〜2分かかります');
       Voice.insert(target, res.text, onChange);
       UI.toast('文字にしました。内容を確かめてください。');
-    } catch (e) { showError(e); }
-  },
-  help(err) {
-    Voice.hideBar();
-    const appUrl = (S.boot.app || {}).url;
-    UI.alert('この画面ではマイクが使えないようです', `
-      <ol class="small" style="padding-left:1.2em;line-height:1.9">
-        <li><b>キーボードのマイクボタン</b>で話して入力できます（iPhone・Androidのキーボード右下や左下にあります）。</li>
-        ${appUrl ? `<li><b>アプリを別のタブで開く</b>と、マイクが使えることがあります。<br><a class="btn btn-sm" href="${esc(appUrl)}" target="_blank" rel="noopener">${icon('external')}別のタブで開く</a></li>` : ''}
-        <li>スマホの<b>録音アプリ</b>で録音して、「録音ファイル」から読み込むこともできます。</li>
-        ${err === 'not-allowed' ? '<li>ブラウザで「マイクの使用」を許可しているか確かめてください。</li>' : ''}
-      </ol>`, [{ label: 'わかりました', primary: true }]);
+    } catch (e) {
+      if (e && e.code === 'AUDIO_OFF') S.boot.settings.useAudioAI = false;
+      showError(e);
+    }
   }
 };
 
@@ -209,8 +742,15 @@ const INPUT_HINTS = {
 };
 
 const EditorInput = {
+  /** 形のある項目（AIの答えをその形にそろえる。spec 5.2。サーバーの Generate の TYPE_WORD と同じことば） */
+  TYPED: { date: '日付', datetime: '日時', month: '年月', time: '時刻', number: '数字', select: '選べる答えのどれか' },
   /** 入力パネルの HTML（園・クラス・書式を選ぶ欄は js_editor の Editor.pickersHtml） */
   panel(isNew) {
+    const st = S.boot.settings;
+    const sendNote = MaskOff.on()
+      ? '<b>名前の置き換えはオフです。</b>文章の中の名前も、そのままAIの会社に送られます。'
+      : '文章の中の、登録された子どもと職員の名前は記号に置き換えてAIに送ります。';
+    const fileNote = (st.aiFiles ? '写真・PDFは「AIで読む」を選んだときだけ' : '') + (st.aiFiles && st.useAudioAI ? '、' : '') + (st.useAudioAI ? '録音は文字にするときに' : '');
     return `
       <section class="input-panel card">
         ${isNew ? `<h2>${icon('mic')}内容を話す・書く</h2>` : ''}
@@ -218,7 +758,7 @@ const EditorInput = {
         <button class="voice-big" id="mk-mic" data-mic>${icon('mic')}<span>話して入力</span></button>
         <div class="src-row">
           <button class="btn" id="mk-file">${icon('camera')}写真・ファイル</button>
-          <button class="btn" id="mk-audio">${icon('upload')}録音ファイル</button>
+          ${st.useAudioAI ? `<button class="btn" id="mk-audio">${icon('upload')}録音ファイル</button>` : ''}
           <button class="btn" id="mk-pick">${icon('folder')}記録・資料</button>
         </div>
         <div class="field" style="margin-top:12px">
@@ -231,16 +771,18 @@ const EditorInput = {
           <input class="input" id="mk-inst" placeholder="例：もっと短く／保護者向けにやわらかく／箇条書きで" value="${esc(E.instruction)}"></details>
         <div id="mk-fillmode" style="margin-top:10px"></div>
         <button class="btn btn-primary btn-lg btn-block" id="mk-draft" style="margin-top:12px">${icon('sparkle')}AIで下書きを作る</button>
-        <p class="tiny" style="margin:8px 0 0">${S.boot.settings.maskNames ? '文章の中の、登録された子どもと職員の名前は記号に置き換えてAIに送ります（写真・ファイル・録音はそのまま送られます）。' : ''}AIの下書きは、必ず読んで直してから使ってください。</p>
+        <p class="tiny" style="margin:8px 0 0">${sendNote}${fileNote ? fileNote + '、そのまま送られます。' : ''}AIの下書きは、必ず読んで直してから使ってください。</p>
       </section>`;
   },
-  /** 書類の画面を描いたあとに、入力パネルの操作をつなぐ（パネルがない＝直せない書類のときは何もしない） */
+  /** 書類の画面を描いたあとに、入力パネルの操作をつなぐ（パネルがない＝直せない書類のときは、印だけ付け直す） */
   init(el) {
+    EditorInput.markTyped();
     const inp = $('#mk-input');
     if (!inp) return;
     inp.oninput = () => { E.input = inp.value; autosize(inp); EditorInput.updateFillMode(); };
-    $('#mk-mic').onclick = () => { const b = $('#mk-mic'); if (!Voice.cur) b.classList.add('rec'); Voice.toggle(inp, () => { E.input = inp.value; EditorInput.updateFillMode(); }); };
-    $('#mk-audio').onclick = () => Voice.fromFile(inp, () => { E.input = inp.value; });
+    $('#mk-mic').onclick = () => Voice.toggle(inp, () => { E.input = inp.value; EditorInput.updateFillMode(); }, $('#mk-mic'));
+    const au = $('#mk-audio');
+    if (au) au.onclick = () => Voice.fromFile(inp, () => { E.input = inp.value; EditorInput.updateFillMode(); });
     $('#mk-file').onclick = () => EditorInput.addFile();
     $('#mk-pick').onclick = () => EditorInput.pickRefs();
     $('#mk-draft').onclick = () => EditorInput.draft();
@@ -298,17 +840,14 @@ const EditorInput = {
       $('#rv-del', m.el).onclick = () => { E.refs.splice(+b.dataset.view, 1); E.extraRefs = E.extraRefs.filter(x => x !== r && x.text !== r.text); m.close(); EditorInput.drawRefs(); };
     });
   },
+  /** 写真・ファイルを参考に足す（写真・PDF は読み方を選ぶ） */
   async addFile() {
-    const f = await pickFile('image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,text/plain', { maxMb: 15 });
-    if (!f) return;
-    try {
-      const res = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, facilityId: E.facilityId, purpose: docLabel(E.docType) + 'の参考' }, 'ファイルを読み込んでいます…\n写真は文字を読み取るので少し時間がかかります');
-      if (!res.text) { UI.toast('文字を読み取れませんでした。', true); return; }
-      const r = { kind: 'text', title: f.name, text: res.text, label: '📎 ' + f.name, checked: true };
-      E.extraRefs.push(r); E.refs.push(r);
-      EditorInput.drawRefs();
-      UI.toast('読み込みました。「見る」で内容を確かめられます。');
-    } catch (e) { showError(e); }
+    const r0 = await FileChoice.read({ purpose: docLabel(E.docType) + 'の参考', facilityId: E.facilityId });
+    if (!r0) return;
+    const r = { kind: 'text', title: r0.name, text: r0.text, label: '📎 ' + r0.name + (r0.mode === 'ai' ? '（AIで読んだ）' : ''), checked: true };
+    E.extraRefs.push(r); E.refs.push(r);
+    EditorInput.drawRefs();
+    UI.toast('読み込みました。「見る」で内容を確かめられます。');
   },
   async pickRefs() {
     const m = UI.modal('参考にする記録・資料を選ぶ', `
@@ -358,6 +897,7 @@ const EditorInput = {
         input: E.input, instruction: E.instruction, refs, current: EditorInput.hasContent() ? current : null, fillMode, recordId: E.rec ? E.rec.id : ''
       }, 'AIが下書きを作っています…\n30秒ほどかかることがあります');
       const next = Object.assign({}, current);
+      const applied = {};
       E.aiFilled = {};
       Object.keys(res.fields).forEach(k => {
         const v = res.fields[k];
@@ -365,18 +905,69 @@ const EditorInput = {
         if (empty) return;
         if (fillMode === 'empty' && Editor.hasValue(current[k]) && k !== dk) return;
         next[k] = v;
+        applied[k] = v;
         E.aiFilled[k] = true;
       });
       E.content = next;
-      E.aiMissing = res.missing || [];
+      E.aiMissing = (res.missing || []).slice();
       E.aiNote = res.note || '';
+      E.aiRaw = Object.assign({}, res.rawTyped || {});
+      E.aiRawOwner = E.aiMissing; // 別の書類を開くと aiMissing が新しくなるので、そのときは印を付け直さない
       S.dirty = true;
       Editor.renderFields();
+      EditorInput.markTyped(applied);
       Editor.renderHead();
       const first = $('.filled-ai');
       if (first && window.innerWidth < 1100) first.closest('.fbox').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      UI.toast('下書きができました。黄色の欄を確かめてください。');
+      const marks = Markers.count(applied);
+      UI.toast('下書きができました。黄色の欄を確かめてください。' + (marks ? `「要確認」が${marks}か所あります。` : '') +
+        (res.refsDropped ? `見られない記録 ${res.refsDropped}件は参考にしませんでした。` : ''));
     } catch (e) { showError(e); }
+  },
+  /**
+   * 形のある項目（日付・時刻・数字・選ぶ項目）の安全網（spec 5.2）。
+   * AIの答えが形にできなかった項目（サーバーの rawTyped）と、画面の入力欄が受けつけなかった値に「要確認」の印と「AIの読み取り：…」を出す。
+   * 使う人がその欄に入れたら印を消す。given は、いまAIの答えから入れた値（なければ付け直しだけ）
+   */
+  markTyped(given) {
+    const box = $('#mk-fields');
+    if (!box || !E.template) return;
+    if (!E.aiRaw || E.aiRawOwner !== E.aiMissing) { E.aiRaw = {}; return; }
+    E.template.fields.forEach(f => {
+      const word = EditorInput.TYPED[f.type];
+      if (!word) return;
+      const inp = box.querySelector('[data-key="' + String(f.key).replace(/["\\]/g, '') + '"]');
+      if (!inp) return;
+      const g = given && given[f.key] !== undefined && given[f.key] !== null ? String(given[f.key]).trim() : '';
+      if (g && !String(inp.value || '').trim() && !E.aiRaw[f.key]) {
+        E.aiRaw[f.key] = g;
+        const msg = `${f.label}：AIの答え『${g.slice(0, 40)}』を${word}にできませんでした（要確認）`;
+        if (E.aiMissing.indexOf(msg) < 0) E.aiMissing.push(msg);
+      }
+      const raw = E.aiRaw[f.key];
+      const fb = inp.closest('.fbox');
+      if (!raw || !fb || fb.classList.contains('typed-miss')) return;
+      fb.classList.add('typed-miss');
+      inp.setAttribute('aria-invalid', 'true');
+      const head = $('.fhead', fb);
+      if (head) head.insertAdjacentHTML('beforeend', '<span class="chip need">要確認</span>');
+      // 欄にもとから値がある（新しい書類の今日の日時など）ときは、確かめて「このままでよい」で印を消せる
+      const keep = String(inp.value || '').trim() ? `<button type="button" class="btn btn-sm" data-typed-ok>${icon('check')}いまの値のままでよい</button>` : '';
+      inp.insertAdjacentHTML('afterend', `<div class="ai-raw">${icon('alert')}<span>AIの読み取り：${esc(raw)}<span class="tiny">（この形では入れられませんでした。確かめて入れてください）</span>${keep}</span></div>`);
+      const clear = (ev) => {
+        if (!(ev && ev.type === 'click') && !String(inp.value || '').trim()) return;
+        delete E.aiRaw[f.key];
+        fb.classList.remove('typed-miss');
+        inp.removeAttribute('aria-invalid');
+        $$('.chip.need, .ai-raw', fb).forEach(x => x.remove());
+        inp.removeEventListener('change', clear);
+        inp.removeEventListener('input', clear);
+      };
+      inp.addEventListener('change', clear);
+      inp.addEventListener('input', clear);
+      const ok = $('[data-typed-ok]', fb);
+      if (ok) ok.addEventListener('click', clear);
+    });
   },
   /** AIが「確かめてください」とした点（見出しの下に出す。js_review の見出しから呼ばれる） */
   notice() {

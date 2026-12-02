@@ -425,6 +425,66 @@ module.exports = function (t) {
     setS({ aiRoster: 'TRUE' });
   });
 
+  test('マイクが使えなかった（ai.micFail）：操作ログには端末と開き方のようすだけ。声・文・URL・知らない値は残さない', () => {
+    fresh();
+    as('staff');
+    const n = aiMark();
+    const before = opRows().length;
+    const r = g.api('ai.micFail', {
+      kind: 'record', error: 'NotAllowedError<script>', policy: false, perm: 'denied', text: '山田 はなちゃんが…', url: 'https://example-hoiku.jp/secret',
+      env: { ios: true, android: 'yes', desktop: false, inSites: true, embedded: true, frameDepth: 42, ua: 'Mozilla/5.0 秘密' }
+    });
+    assert.deepStrictEqual(r, { ok: true });
+    const rows = opRows().slice(before);
+    assert.strictEqual(rows.length, 1, '1行だけ残す');
+    const row = rows[0];
+    assert(row.action === 'マイクが使えなかった' && row.target === '録音' && row.email === USERS.staff, JSON.stringify(row));
+    const d = JSON.parse(row.detail);
+    assert.deepStrictEqual(d, { kind: 'record', error: 'NotAllowedErrorscript', policy: false, perm: 'denied', ios: true, android: false, desktop: false, inSites: true, embedded: true, frameDepth: 9 });
+    assert(!/山田|example-hoiku|Mozilla|秘密/.test(row.detail), row.detail);
+    assert.strictEqual(aiBodiesSince(n).length, 0, 'AIには何も送らない');
+    // 知らない種類・何もないときも、決まった形で残す
+    g.api('ai.micFail', {});
+    const d2 = JSON.parse(opRows().slice(-1)[0].detail);
+    assert(d2.kind === 'other' && d2.perm === 'unknown' && d2.policy === null && d2.frameDepth === 0, JSON.stringify(d2));
+  });
+
+  test('「要確認」の印の表（spec 5.2）：画面の Markers（js_input）は表のとおりに見つけてそろえる。サーバーの Approval.scanMarkers があれば、同じ答え', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
+    const i = src.indexOf('const Markers = {');
+    const j = src.indexOf('\n};\n', i);
+    assert(i >= 0 && j > i, 'js_input に Markers がない');
+    const M = new Function(src.slice(i, j + 3) + '\nreturn Markers;')();
+    const rows = [
+      // [文, 見つける数（要確認）, 確認中の数, そろえたあと]
+      ['欠席1名（要確認：欠席の理由）', 1, 0, '欠席1名（要確認：欠席の理由）'],
+      ['熱（要確認）', 1, 0, '熱（要確認）'],
+      ['熱(要確認)と(要確認:受診)', 2, 0, '熱（要確認）と（要確認：受診）'],
+      ['【要確認】と【要確認：受診】', 2, 0, '（要確認）と（要確認：受診）'],
+      ['※要確認 と ※要確認：時間', 2, 0, '※要確認 と ※要確認：時間'],
+      ['要確認：時間。要確認:場所', 2, 0, '要確認：時間。要確認:場所'],
+      ['要確認事項はありません。要確認の点もなし', 0, 0, '要確認事項はありません。要確認の点もなし'],
+      ['受診（確認中：受診結果待ち）', 0, 1, '受診（確認中：受診結果待ち）']
+    ];
+    rows.forEach(([text, marks, pend, norm]) => {
+      const found = M.scan(text);
+      assert.strictEqual(found.filter(x => x.kind === 'marker').length, marks, text + ' → ' + JSON.stringify(found));
+      assert.strictEqual(found.filter(x => x.kind === 'pending').length, pend, text);
+      assert.strictEqual(M.normalize(text), norm, text);
+    });
+    assert.strictEqual(M.count({ a: '（要確認）', t: [{ row: '月', x: '【要確認】' }], p: '（確認中：待ち）' }), 2);
+    // サーバー側（WS-A の Approval.scanMarkers）ができていれば、同じ文で同じ印を見つける（いまの土台では空の答え）
+    const A = X().Approval;
+    if (A.scanMarkers('（要確認）').length) {
+      rows.forEach(([text]) => {
+        const c = M.scan(text).map(x => x.kind + ':' + x.text);
+        const s = A.scanMarkers(text).map(x => (x.kind === 'pending' ? 'pending' : 'marker') + ':' + x.text);
+        assert.deepStrictEqual(c, s, '画面とサーバーで印の見つけ方がちがう：' + text);
+        assert.strictEqual(M.normalize(text), A.normalizeMarkers(text), '画面とサーバーで印のそろえ方がちがう：' + text);
+      });
+    }
+  });
+
   test('前の版の画面（キャッシュに残った古い画面）からの呼び出しは、どれもAIの会社に何も送らない', () => {
     fresh();
     const calls = [

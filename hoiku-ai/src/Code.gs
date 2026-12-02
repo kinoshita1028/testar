@@ -64,7 +64,7 @@ var MAINTENANCE_OPEN = [
   'records.list', 'records.get', 'records.review', 'records.refs', 'records.version', 'records.find',
   'handover.list',
   'export.list', 'export.issues',
-  'ai.draft', 'ai.refine', 'ai.transcribe', 'ai.extract',
+  'ai.draft', 'ai.refine', 'ai.transcribe', 'ai.extract', 'ai.micFail',
   'consult.list', 'consult.get',
   'templates.list', 'templates.get', 'templates.bg',
   'materials.list', 'materials.get',
@@ -173,6 +173,7 @@ function Handlers_() {
     'ai.refine': function (p, c) { return Generate.refine(p, c); },
     'ai.transcribe': function (p, c) { return Generate.transcribe(p, c); },
     'ai.extract': function (p, c) { return Generate.extract(p, c); },
+    'ai.micFail': function (p, c) { return Generate.micFail(p, c); },   // WS-C：マイクが使えなかったときの操作ログ（端末のようすだけ）
 
     'consult.list': function (p, c) { return Consult.list(p, c); },
     'consult.get': function (p, c) { return Consult.get(p, c); },
@@ -491,6 +492,7 @@ var AppSettings = (function () {
     try { out.folderUrl = Folders.root().getUrl(); } catch (e2) { /* なし */ }
     out.checklist = checklist();
     out.aiPolicyDefault = AI_POLICY_DEFAULT;
+    out.aiMaskOffPolicy = AI_MASK_OFF_POLICY;   // WS-C：名前の置き換えをオフにしたときに、ルールのはじめに出る文（「AIに送るもの」の見本）
     // 運用（spec 1.6）：動作の点検の最後の結果・v6への更新の進み具合・更新中か（画面のカードは WS-B が作る）
     out.selfTest = SelfTest.last();
     out.migration = Setup.migrationState();

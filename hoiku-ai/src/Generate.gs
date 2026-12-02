@@ -595,6 +595,26 @@ var Generate = (function () {
     return { text: res.text };
   }
 
+  /**
+   * マイクが使えなかったことを操作ログに残す（spec 5.3。画面の Voice.report から。1つの画面で同じわけは1回だけ届く）。
+   * 残すのは端末と開き方のようすだけ（声・文・画面の中身・URL は受けとらない）。書類には書かないので、だれでも呼べる
+   * p: { kind: 'live'|'record'|'file'|'probe'（はじめに調べた時点で使えない）, error, policy: true|false|null, perm, env: { ios, android, desktop, inSites, embedded, frameDepth } }
+   */
+  function micFail(p, ctx) {
+    p = p || {};
+    var env = p.env || {};
+    var word = function (v, n) { return U.str(v).replace(/[^A-Za-z0-9_-]/g, '').slice(0, n || 40); };
+    var kind = ['live', 'record', 'file', 'probe'].indexOf(U.str(p.kind)) >= 0 ? U.str(p.kind) : 'other';
+    var facts = {
+      kind: kind, error: word(p.error), policy: p.policy === true ? true : p.policy === false ? false : null,
+      perm: ['granted', 'denied', 'prompt', 'unknown'].indexOf(U.str(p.perm)) >= 0 ? U.str(p.perm) : 'unknown',
+      ios: env.ios === true, android: env.android === true, desktop: env.desktop === true,
+      inSites: env.inSites === true, embedded: env.embedded === true, frameDepth: Math.max(0, Math.min(9, Math.floor(Number(env.frameDepth) || 0)))
+    };
+    Logs.op(ctx, 'マイクが使えなかった', { live: 'この画面で話す', record: '録音', file: '録音ファイル', probe: 'マイクの確かめ' }[kind] || 'マイク', JSON.stringify(facts));
+    return { ok: true };
+  }
+
   /** ドライブで読み取った文字がこれより短いと「うまく読めなかった」（画面が『AIで読む』をすすめる） */
   var WEAK_CHARS = 20;
 
@@ -675,7 +695,7 @@ var Generate = (function () {
   }
 
   return {
-    draft: draft, refine: refine, transcribe: transcribe, extract: extract, capacity: capacity, normalize: normalize,
+    draft: draft, refine: refine, transcribe: transcribe, extract: extract, micFail: micFail, capacity: capacity, normalize: normalize,
     describeFields: describeFields, BASE_RULES: BASE_RULES
   };
 })();

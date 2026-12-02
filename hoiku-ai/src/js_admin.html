@@ -147,6 +147,7 @@ async function auditDetail(kind, row) {
         ${d.error ? `<h3>${d.ok === false ? 'エラー' : 'メモ'}</h3><div class="prewrap small">${esc(d.error)}</div>` : ''}
         <h3>AIの回答</h3><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px;max-height:40vh;overflow:auto">${esc(d.output)}</div>
         ${d.masked ? `<p class="tiny">AIに送るときに、名前を${d.masked}か所記号に置き換えました。</p>` : ''}
+        ${auditSentHtml(d)}
         ${d.thread ? `<h3>この相談のやり取り全体</h3><div class="chat">${d.thread.map(m => `<div class="msg ${m.role === 'AI' ? 'assistant' : 'user'}" style="font-size:14px">${m.role === 'AI' ? mdLite(m.content) : esc(m.content)}</div>`).join('')}</div>` : ''}`;
     } else {
       html = `<div class="small muted">${esc(fmtAt(d.at))}・${esc(d.name)}（${esc(d.email)}）・${esc(facName(d.facilityId))}</div>
@@ -172,8 +173,6 @@ function settingsCardsBase(s, v) {
     { id: 'ai', order: 20, html: () => aiSettingsHtml(s.ai, v), bind: el => aiSettingsBind(el, s) },
     { id: 'privacy', order: 40, html: () => `
     <div class="card" id="st-privacy"><h2>${icon('shield')}個人情報とお知らせ</h2>
-      <label class="check"><input type="checkbox" data-b="maskNames" ${bool('maskNames') ? 'checked' : ''}>AIに送る前に、子どもと職員の名前を記号に置き換える（おすすめ）</label>
-      <label class="check"><input type="checkbox" data-b="useAudioAI" ${bool('useAudioAI') ? 'checked' : ''}>録音した音声をAIで文字にする（オフにすると、端末の音声入力とキーボードのマイクだけ使えます）</label>
       <label class="check"><input type="checkbox" data-b="notifyIncident" ${bool('notifyIncident') ? 'checked' : ''}>ヒヤリハットが提出されたら、その園の園長・主任にメールで知らせる</label>
       <label class="check"><input type="checkbox" data-b="notifySubmit" ${bool('notifySubmit') ? 'checked' : ''}>書類の提出・差し戻しをメールで知らせる</label>
       <label class="check"><input type="checkbox" data-b="autoPdf" ${bool('autoPdf') ? 'checked' : ''}>確認済みになった書類を、自動でPDFにしてドライブに保管する</label>
@@ -187,8 +186,6 @@ function settingsCardsBase(s, v) {
           $$('[data-b]', $('#st-privacy', el)).forEach(c => { values[c.dataset.b] = c.checked ? 'TRUE' : 'FALSE'; });
           try {
             await run('settings.save', { values }, '保存しています…');
-            S.boot.settings.maskNames = values.maskNames === 'TRUE';
-            S.boot.settings.useAudioAI = values.useAudioAI === 'TRUE';
             S.boot.settings.consultNotice = values.consultNotice;
             S.boot.app.corpName = values.corpName;
             UI.toast('設定を保存しました。');
@@ -218,7 +215,8 @@ function settingsCardsBase(s, v) {
           try {
             await run('settings.save', { values: { aiPolicy: value } }, '保存しています…');
             v.aiPolicy = value;
-            S.boot.settings.aiPolicy = value || def;
+            // 名前の置き換えがオフの法人は、職員に見える文のはじめに「いまは、名前の置き換えをしない設定です」がつく（サーバーの Ai.policyText と同じ）
+            S.boot.settings.aiPolicy = (S.boot.settings.maskNames === false && s.aiMaskOffPolicy ? s.aiMaskOffPolicy + '\n' : '') + (value || def);
             $('#st-policy').value = value || def;
             autosize($('#st-policy'));
             UI.toast(value ? 'AIの利用ルールを保存しました。' : '初期の文章にしました。');
@@ -234,7 +232,96 @@ function settingsCardsBase(s, v) {
 }
 function settingsCardsA(s, v) { return []; } // WS-A fills this in（「確認の流れ」「メール」のカード）
 function settingsCardsB(s, v) { return []; } // WS-B fills this in（見える範囲・ドライブの共有・休園日・動作の点検）
-function settingsCardsC(s, v) { return []; } // WS-C fills this in（「AIに送るもの」のカード）
+/**
+ * WS-C：「AIに送るもの」のカード（spec 4.3・2.6）。名前の置き換え・写真とPDF・資料の要約・録音・名簿と、職員に見える「AIの利用ルール」の見本。
+ * 保存したら、この画面の S.boot.settings も同じにする（AIのボタンの「名前の置き換え：オフ」もすぐ変わる）
+ */
+function settingsCardsC(s, v) {
+  const bool = k => String(v[k]).toUpperCase() === 'TRUE';
+  const files = /^drive$/i.test(String(v.aiFiles || '').trim()) ? 'drive' : 'ask';
+  const check = (k, label, sub) => `<label class="check" style="align-items:flex-start"><input type="checkbox" data-c="${k}" ${bool(k) ? 'checked' : ''} style="margin-top:2px"><span>${esc(label)}${sub ? `<span class="tiny" style="display:block">${esc(sub)}</span>` : ''}</span></label>`;
+  return [{
+    id: 'aisend', order: 30,
+    html: () => `
+    <div class="card" id="st-aisend"><h2>${icon('shield')}AIに送るもの</h2>
+      <p class="small muted" style="margin-top:0">AIの会社に何を送るかを、法人で決めます。職員の画面の案内と「AIの利用ルール」も、この設定に合わせて変わります。</p>
+      ${check('maskNames', 'AIに送る前に、子どもと職員の名前を記号に置き換える（おすすめ）', 'オフにすると、AIのボタンに「名前の置き換え：オフ」が出て、AIの利用ルールのはじめに「いまは、名前の置き換えをしない設定です」と出ます。')}
+      <fieldset class="field" style="border:0;padding:0;margin:8px 0 4px"><legend class="label">写真・PDFの読み取り</legend>
+        <label class="radio"><input type="radio" name="st-aifiles" value="ask" ${files === 'ask' ? 'checked' : ''}><span>使う人が毎回えらぶ（「文字だけ読む（AIに送らない）」か「AIで読む（手書きに強い）」）<span class="tiny" style="display:block">「AIで読む」を選んだときだけ、写真・PDFがそのままAIの会社に送られます。</span></span></label>
+        <label class="radio"><input type="radio" name="st-aifiles" value="drive" ${files === 'drive' ? 'checked' : ''}><span>法人のGoogleドライブの中で読むだけ（AIに送らない）<span class="tiny" style="display:block">手書きの文字は読みにくくなります。用紙の写真から書式を作ることもできなくなります。</span></span></label>
+      </fieldset>
+      ${check('aiSummary', '資料をAIで要約できる', '「AIで要約して保存」を押したときだけ、資料の本文を名前を置き換えて送ります。「保存する」はAIに送りません。')}
+      ${check('useAudioAI', '録音をAIで文字にする（音声はそのままAIの会社に送られます）', 'オフにすると、「この画面で話す」とキーボードのマイクだけ使えます。')}
+      ${check('aiRoster', '名簿をAIで読み取れる', '名簿の名前・写真は、名前を読み取るため置き換えずに送ります。送る前に毎回確かめます。')}
+      <details style="margin-top:10px"><summary class="small" style="cursor:pointer;font-weight:800">職員に見える「AIの利用ルール」（この設定で）</summary><div class="policy-text policy-preview" id="st-aisend-preview"></div></details>
+      <div class="btn-row" style="margin-top:12px"><button class="btn btn-primary" id="st-aisend-save">${icon('check')}AIに送るものを保存</button></div></div>`,
+    bind: (el) => {
+      const card = $('#st-aisend', el);
+      const read = () => {
+        const values = {};
+        $$('[data-c]', card).forEach(c => { values[c.dataset.c] = c.checked ? 'TRUE' : 'FALSE'; });
+        const r = $('input[name="st-aifiles"]:checked', card);
+        values.aiFiles = r ? r.value : 'ask';
+        return values;
+      };
+      const preview = () => {
+        const off = !$('[data-c="maskNames"]', card).checked;
+        const text = String(v.aiPolicy || '').trim() || String(s.aiPolicyDefault || '');
+        $('#st-aisend-preview', card).innerHTML = nl2br((off && s.aiMaskOffPolicy ? s.aiMaskOffPolicy + '\n' : '') + text);
+      };
+      preview();
+      $('[data-c="maskNames"]', card).addEventListener('change', preview);
+      // 名前の置き換えをオフにする前に確かめる（×・まわりで閉じたら「やめる」と同じ）
+      const offOk = () => new Promise(res => {
+        let done = false;
+        const end = x => { if (!done) { done = true; res(x); } };
+        const m = UI.modal('名前の置き換えをオフにしますか？', `<p style="margin-top:0">文章の中の子どもと職員の名前が、そのままAIの会社に送られるようになります。</p><p class="small muted">AIのボタンに「名前の置き換え：オフ」が出て、AIの利用ルールのはじめに「いまは、名前の置き換えをしない設定です」と出ます。</p>
+          <div class="btn-row end" style="margin-top:12px"><button class="btn" data-off="0">やめる</button><button class="btn btn-danger" data-off="1">オフにする</button></div>`, { onClose: () => end(false) });
+        $$('[data-off]', m.el).forEach(b => b.onclick = () => { end(b.dataset.off === '1'); m.close(); });
+      });
+      $('#st-aisend-save', card).onclick = async () => {
+        const values = read();
+        if (values.maskNames === 'FALSE' && bool('maskNames') && !(await offOk())) {
+          $('[data-c="maskNames"]', card).checked = true; preview(); return;
+        }
+        try {
+          await run('settings.save', { values }, '保存しています…');
+          Object.assign(v, values);
+          const st = S.boot.settings;
+          st.maskNames = values.maskNames === 'TRUE';
+          st.useAudioAI = values.useAudioAI === 'TRUE';
+          st.aiSummary = values.aiSummary === 'TRUE';
+          st.aiRoster = values.aiRoster === 'TRUE';
+          st.aiFiles = values.aiFiles === 'ask';
+          const text = String(v.aiPolicy || '').trim() || String(s.aiPolicyDefault || '');
+          st.aiPolicy = (st.maskNames || !s.aiMaskOffPolicy ? '' : s.aiMaskOffPolicy + '\n') + text;
+          if (typeof MaskOff !== 'undefined') MaskOff.refresh(); // 入力の部品は js_input（欠けていても保存はできる）
+          UI.toast('AIに送るものを保存しました。');
+        } catch (e) { showError(e); }
+      };
+    }
+  }];
+}
+/** 利用記録の詳細：AIの会社に実際に送ったもの（v6。spec 1.3・2.4）。前の版の記録には「記録がない」と出す */
+function auditSentHtml(d) {
+  if (!d.sentKnown) return '<h3>AIに送ったもの</h3><p class="small muted">この記録には、AIに送ったものの記録がありません（前の版のときの記録です）。</p>';
+  const size = n => !n && n !== 0 ? '' : n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  const kinds = { image: '写真', pdf: 'PDF', audio: '録音', file: 'ファイル' };
+  const refs = d.refs || null;
+  const refLine = refs ? [refs.records && refs.records.length ? '記録 ' + refs.records.length + '件' : '', refs.materials && refs.materials.length ? '資料 ' + refs.materials.length + '件' : '', refs.texts ? '文 ' + refs.texts + '件' : ''].filter(Boolean).join('・') : '';
+  const fids = (d.facilityIds || []).filter(Boolean);
+  return `<h3>AIに送ったもの</h3>
+    <div class="sent-meta small">
+      ${d.consentLabel ? `<span class="chip">${esc(d.consentLabel)}</span>` : ''}
+      <span class="chip ${d.maskOn ? 'ok' : 'returned'}">${d.maskOn ? '名前の置き換え：した' : '名前の置き換え：しない'}</span>
+      ${fids.length ? `<span class="chip">${esc(fids.map(facName).join('・'))}</span>` : ''}
+    </div>
+    ${d.sent ? `<h4 class="small" style="margin:10px 0 4px">AIに送った内容（名前の置き換えのあと）</h4><div class="prewrap small sent-box">${esc(d.sent)}</div>
+      <p class="tiny" style="margin:4px 0 0">${d.sentChars ? d.sentChars + '字' : ''}${d.sentHash ? '・指紋（SHA-256）' + esc(String(d.sentHash).slice(0, 16)) + '…' : ''}</p>` : ''}
+    ${d.files && d.files.length ? `<h4 class="small" style="margin:10px 0 4px">送ったファイル（ファイルそのものは保存していません）</h4>
+      <ul class="small sent-files">${d.files.map(f => `<li>${esc(kinds[f.kind] || f.kind || 'ファイル')}：${esc(f.name || '')}（${esc(f.mime || '')}・${esc(size(f.bytes))}）<span class="tiny">指紋 ${esc(String(f.sha256 || '').slice(0, 16))}…</span></li>`).join('')}</ul>` : ''}
+    ${refLine || (refs && refs.dropped) ? `<p class="small" style="margin:8px 0 0">参考にしたもの：${esc(refLine || 'なし')}${refs && refs.dropped ? `<br><span class="chip">見られないため外した参考 ${refs.dropped}件</span>` : ''}</p>` : ''}`;
+}
 function settingsCardsE(s, v) { return []; } // WS-E fills this in
 
 route('/settings', 'アプリの設定', async (el) => {
