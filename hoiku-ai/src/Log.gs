@@ -159,11 +159,12 @@ var History = (function () {
    * 画面の「変更の記録」には「状態」の1項目として出し、くわしいこと（版・提出の回・確認した人）は after に入れる。メールアドレスは入れない
    * extra.approval：{ type, roleLabel, title, name, at, comment, step, edited, reason }
    */
-  function addStatus(ctx, rec, action, fromStatus, toStatus, extra) {
+  function addStatus(ctx, rec, action, fromStatus, toStatus, extra, id) {
     var after = { status: toStatus };
     Object.keys(extra || {}).forEach(function (k) { if (extra[k] !== undefined) after[k] = extra[k]; });
     var entry = {
-      id: U.id('H'), at: U.now(), email: ctx.email, name: ctx.name, entity: 'records', entityId: rec.id,
+      // id：決まった ID にしたいとき（v6への更新：途中で切れてやり直しても二重に足さない）。省くと新しい ID
+      id: id || U.id('H'), at: U.now(), email: ctx.email, name: ctx.name, entity: 'records', entityId: rec.id,
       facilityId: rec.facilityId || '', action: action, fields: 'status', before: { status: fromStatus }, after: shrink(after)
     };
     Db.insert('history', entry);

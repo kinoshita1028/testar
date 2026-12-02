@@ -273,17 +273,27 @@ var Db = (function () {
     return f ? f.obj : null;
   }
 
-  /** 複数のIDをまとめて取得 */
+  /**
+   * 複数のIDをまとめて取得。この実行でもう読んだ表（Db.all）があれば、それを使う。
+   * 3件より多いときは、IDの列を1回読んでから、その行だけを読む（rowsById）。表をまるごとは読まない
+   * （記録の内容は1行が大きいので、2万件の表をまるごと読むと遅い。spec 1.6 の速さの決まり）
+   */
   function getMany(table, ids) {
     var out = {};
     if (!ids || !ids.length) return out;
-    if (ids.length > 25) {
-      var want = {};
-      ids.forEach(function (i) { want[i] = true; });
-      all(table).forEach(function (o) { if (want[o[def(table).key]]) out[o[def(table).key]] = o; });
+    var d = def(table);
+    var want = {};
+    ids.forEach(function (i) { want[String(i)] = true; });
+    if (memo.tables[d.sheet]) {
+      memo.tables[d.sheet].forEach(function (o) { if (want[String(o[d.key])]) out[o[d.key]] = o; });
       return out;
     }
-    ids.forEach(function (i) { var o = get(table, i); if (o) out[i] = o; });
+    if (ids.length <= 3) {
+      ids.forEach(function (i) { var o = get(table, i); if (o) out[i] = o; });
+      return out;
+    }
+    var found = rowsById(table, ids);
+    Object.keys(found).forEach(function (k) { out[k] = found[k].obj; });
     return out;
   }
 

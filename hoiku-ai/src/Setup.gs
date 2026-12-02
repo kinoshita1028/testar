@@ -299,6 +299,14 @@ var Setup = {
   /** 1回の実行で進める時間（Apps Script の上限 6 分より短く）。のこりは NEXT_MS 後のトリガーで */
   RUN_MS: 4 * 60 * 1000,
   NEXT_MS: 60 * 1000,
+  /**
+   * 見守りのトリガー：実行を始めるときに、この時間のあとに続きを動かすトリガーを先に作っておく。
+   * 6分の上限で実行が途中で切られても（そのときは最後の片づけが動かない）、7分後に続きから進む。
+   * ふつうに終われば、消して NEXT_MS 後のトリガーに作り直す
+   */
+  WATCHDOG_MS: 7 * 60 * 1000,
+  /** v6 の更新を元に戻した記録の印（データの版）。もう一度更新するときに、前の版に戻していたあいだの確認・変更を確かめ直す */
+  ROLLED_BACK_V: 5,
   /** ロックを外したあと、待っている保存に先をゆずる時間 */
   PAUSE_MS: 200,
   /** 続きを進めるトリガーの関数の名前 */
@@ -456,7 +464,10 @@ var Setup = {
     return [
       Setup.rowStep('records', 'records', '記録（再確認待ち → 確認待ち）', [
         function (rec) { return rec.status === 'recheck' ? { status: 'submitted' } : null; },
-        function (rec, tx) { return Approval.unmigrate(rec, tx); }
+        function (rec, tx) { return Approval.unmigrate(rec, tx); },
+        // データの版を「元に戻した」（5）に。前の版は読まない列。もう一度 v6 に更新するとき、前の版のあいだに確認・直した記録を
+        // 確かめ直す（Approval.migrate）。そのままだと、前の版での確認や直しが「アプリの外で変わった」に見えてしまう
+        function (rec) { return Number(rec.schemaV) >= 6 ? { schemaV: Setup.ROLLED_BACK_V } : null; }
       ]),
       { key: 'settings', label: '設定（確認の完了 approveFlow）', tables: ['settings'], once: function () { return Setup.unmigrateSettings(); } }
     ];
@@ -496,8 +507,15 @@ var Setup = {
    *   tx.body()     … opts.bodies のとき、その記録の「記録の内容」の行（saveBody の分を当てたもの。なければ null）
    *   tx.saveBody(p) … 「記録の内容」の行に書く patch
    *   tx.banner(k, v) … 管理者に1回だけ出すお知らせの印（Setup.banner）
+   *   tx.rerun      … この区切りは、前の実行が途中で切れた（6分の上限・エラー）区切りのやり直し
+   *   tx.has(table, id, sheetName) … やり直しのときだけ、ほかの表にその ID の行がもうあるか（ID の列を区切りごとに1回だけ読む）。
+   *                   ふだんは false（読まない）
    * ロックの中で呼ばれる。ほかの表に行を足すとき（変更履歴・確認した版など）は Db.insert をそのまま使ってよい（同じロックの中）。
-   * 今の値と同じ patch は書かない（何回動かしても同じ結果）
+   * 足す行は決まった ID にして、やり直しのときは tx.has で二重に足さないようにする。
+   * 今の値と同じ patch は書かない（何回動かしても同じ結果）。
+   * 書く順：ほかの表の行（関数の中で足す）→ この表の行（記録の schemaV=6 が「この行は済んだ」の印）→ 記録の内容。
+   * 済んだ印のない行は、次の実行でもう一度当てられる。済んだ印を書いたあと記録の内容の前で切れた行は、
+   * やり直しのときに行の関数が記録の内容を書き直す（Approval.migrate の封印・RecordSave.backfill の版と指紋）
    */
   rowStep: function (key, table, label, fns, opts) {
     opts = opts || {};
@@ -505,11 +523,12 @@ var Setup = {
     return {
       key: key, label: label, tables: opts.bodies ? [table, 'bodies'] : [table],
       total: function () { return Db.count(table); },
-      run: function (from, max, until) {
+      run: function (from, max, until, info) {
         var idKey = TABLES[table].key;
         var ctx = Setup.ctx();
         var b = Db.slice(table, from, max);
         var bodies = opts.bodies ? Db.rowsById('bodies', b.rows.map(function (it) { return it.obj[idKey]; })) : {};
+        var extra = Setup.rerunTx(!!(info && info.rerun));
         var writes = [], bodyWrites = [], changed = 0, n = 0;
         for (var i = 0; i < b.rows.length; i++) {
           if (n > 0 && Date.now() > until) break;
@@ -518,7 +537,7 @@ var Setup = {
           var id = it.obj[idKey];
           if (id === '' || id === null || id === undefined) continue;
           var body = opts.bodies ? bodies[String(id)] || null : null;
-          var r = Setup.applyRow(table, it, body, fns, ctx);
+          var r = Setup.applyRow(table, it, body, fns, ctx, extra);
           if (r.patch) writes.push({ row: it.row, raw: it.raw, patch: r.patch });
           if (r.bodyPatch) bodyWrites.push({ row: body.row, raw: body.raw, patch: r.bodyPatch });
           if (r.patch || r.bodyPatch) changed++;
@@ -530,15 +549,36 @@ var Setup = {
     };
   },
 
+  /** やり直しの区切りの tx.rerun・tx.has（ID の列は表・シートごとに1回だけ読む） */
+  rerunTx: function (rerun) {
+    var seen = {};
+    return {
+      rerun: rerun,
+      has: function (table, id, sheetName) {
+        if (!rerun) return false;
+        var d = TABLES[table];
+        var name = sheetName || d.sheet;
+        if (!seen[name]) {
+          seen[name] = {};
+          var s = Db.sheet(table, name, false);
+          if (s) Db.columns(table, [d.key], name).forEach(function (r) { seen[name][String(r[d.key])] = true; });
+        }
+        return !!seen[name][String(id)];
+      }
+    };
+  },
+
   /** 1行に手順の関数を当てる → { patch, bodyPatch }（今の値とちがう項目だけ。なければ null） */
-  applyRow: function (table, it, body, fns, ctx) {
+  applyRow: function (table, it, body, fns, ctx, extra) {
     var patch = {}, bodyPatch = {};
     var merge = function (to, p) { Object.keys(p || {}).forEach(function (k) { if (p[k] !== undefined) to[k] = p[k]; }); return to; };
     var tx = {
       ctx: ctx,
       body: function () { return body ? merge(merge({}, body.obj), bodyPatch) : null; },
       saveBody: function (p) { if (!body) return false; merge(bodyPatch, p); return true; },
-      banner: function (k, v) { Setup.banner(k, v); }
+      banner: function (k, v) { Setup.banner(k, v); },
+      rerun: !!(extra && extra.rerun),
+      has: function (t, id, sheetName) { return extra ? extra.has(t, id, sheetName) : false; }
     };
     fns.forEach(function (fn) {
       var p = fn(merge(merge({}, it.obj), patch), tx);
@@ -571,7 +611,10 @@ var Setup = {
     if (cur && cur.state === 'stopped' && cur.job === job) {
       cur.state = 'running'; cur.errors = 0;   // 止まったところから続ける
     } else if (!cur || cur.state !== 'running' || cur.job !== job) {
+      // 元に戻した（unmigrate）あとの更新：前の版に戻していたあいだの確認・直しを確かめ直す（Approval.rolledBack_）
+      var afterRollback = job === 'migrate' && !!cur && (cur.job === 'unmigrate' || (cur.job === 'migrate' && !!cur.afterRollback && cur.state !== 'done'));
       cur = { job: job, state: 'running', step: 0, from: 0, startedAt: U.now(), by: ctx.email, errors: 0, changed: {} };
+      if (afterRollback) cur.afterRollback = true;
       Logs.op(ctx, label + 'を始めました', '更新', '手順：' + steps.map(function (s) { return s.label; }).join('・'));
     }
     cur.changed = cur.changed || {};
@@ -594,6 +637,8 @@ var Setup = {
       return Object.assign({ job: job, label: label, state: state, done: p.done, total: p.total, step: p.step, changed: cur.changed }, extra || {});
     };
     Setup.dropTriggers();
+    // 見守りのトリガー（6分の上限で切られても、7分後に続きから進む。ふつうに終われば下で作り直す）
+    Setup.schedule(Setup.WATCHDOG_MS);
     save(true);
 
     var batches = 0, stop = '';
@@ -601,13 +646,16 @@ var Setup = {
       if (batches > 0 && Date.now() - started > Setup.RUN_MS) break;
       var st = steps[cur.step];
       var r;
+      // 始める区切りを残しておく（cur.open）。前の実行が同じ区切りの途中で切れていたら「やり直し」（行の関数が二重に足さない）
+      var rerun = !!(cur.open && cur.open.step === cur.step && cur.open.from === cur.from);
+      if (!st.once) { cur.open = { step: cur.step, from: cur.from }; save(false); }
       try {
         r = Db.withLock(function () {
           if (st.once) return { next: 1, total: 1, changed: Number(st.once()) || 0 };
-          return st.run(cur.from, Setup.BATCH_ROWS, Date.now() + Setup.BATCH_MS);
+          return st.run(cur.from, Setup.BATCH_ROWS, Date.now() + Setup.BATCH_MS, { rerun: rerun });
         }, st.tables || []);
       } catch (e) {
-        if (e && e.code === 'BUSY') { stop = 'waiting'; break; }   // ほかの人が保存中。1分後に続ける
+        if (e && e.code === 'BUSY') { delete cur.open; stop = 'waiting'; break; }   // ほかの人が保存中（まだ何も書いていない）。1分後に続ける
         cur.errors = (Number(cur.errors) || 0) + 1;
         cur.lastError = U.truncate(U.str(e && e.message || e), 300);
         console.error(label + '（' + st.label + '）: ' + (e && e.stack || e));
@@ -625,6 +673,7 @@ var Setup = {
       }
       batches++;
       cur.errors = 0;
+      delete cur.open;
       cur.changed[st.key] = (Number(cur.changed[st.key]) || 0) + (Number(r.changed) || 0);
       var total = st.once ? 1 : Math.max(Number(r.total) || 0, 0);
       totals[cur.step] = total;
@@ -639,6 +688,7 @@ var Setup = {
       cur.doneAt = U.now();
       cur.step = steps.length; cur.from = 0;
       delete cur.lastError;
+      delete cur.open;
       Props.set(Setup.CURSOR, JSON.stringify(cur));
       Setup.setMaintenance(null);
       Setup.dropTriggers();
@@ -646,14 +696,15 @@ var Setup = {
       return result('done');
     }
     save(true);
+    Setup.dropTriggers();   // 見守りのトリガーを、1分後のトリガーに作り直す
     var scheduled = Setup.schedule();
     return result(stop === 'waiting' ? 'waiting' : 'running', { scheduled: scheduled, error: stop === 'error' ? cur.lastError : '' });
   },
 
-  /** 続きを NEXT_MS 後に1回だけ動かす（作れなかったら false） */
-  schedule: function () {
+  /** 続きを ms（省くと NEXT_MS）後に1回だけ動かす（作れなかったら false） */
+  schedule: function (ms) {
     try {
-      ScriptApp.newTrigger(Setup.TRIGGER).timeBased().after(Setup.NEXT_MS).create();
+      ScriptApp.newTrigger(Setup.TRIGGER).timeBased().after(Number(ms) || Setup.NEXT_MS).create();
       return true;
     } catch (e) {
       console.warn('続きのトリガーを作れませんでした: ' + e);

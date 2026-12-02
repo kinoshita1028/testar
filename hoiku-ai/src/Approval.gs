@@ -716,6 +716,24 @@ var Approval = {
     });
   },
 
+  /**
+   * v6 の更新を元に戻した（unmigrateV6）あとか、そのあとの「もう一度の更新」の途中か（1回の実行の中で使い回す）。
+   * このときだけ、データの版 5（Setup.ROLLED_BACK_V）を「元に戻した行」として扱う（ほかのときの 5 はシートの書きかえ）
+   */
+  rolledBack_: function () {
+    return Approval.memo_('rolledBack', function () {
+      try {
+        var c = Setup.migrationState();
+        return !!c && (c.job === 'unmigrate' || (c.job === 'migrate' && !!c.afterRollback && c.state !== 'done'));
+      } catch (e) { return false; }
+    });
+  },
+
+  /** 元に戻した行か（データの版が 5 で、元に戻したあと・もう一度の更新の途中） */
+  isRolledBack_: function (rec) {
+    return !!rec && Number(rec.schemaV) === Setup.ROLLED_BACK_V && Approval.rolledBack_();
+  },
+
   /** 更新中か（更新中は、開いたときの書きこみ（封印の印・直された印・保存の途中で止まった記録の直し）をしない） */
   quiet_: function () {
     return Approval.memo_('quiet', function () { return !!Setup.maintenance(); });
@@ -841,12 +859,17 @@ var Approval = {
    * 役割は確認の記録に残った値だけで決める（あとで役割が変わっても、封印の中身が変わらないように）
    */
   legacyEntries: function (rec) {
+    var out = Approval.lastSegment_(rec);
+    if (!out.length || !out.every(function (a) { return a.version === undefined; })) return [];
+    return Approval.countingLegacy(rec, out);
+  },
+
+  /** 最後の差し戻しより後の確認（type approve）の記録 */
+  lastSegment_: function (rec) {
     var all = rec.approvals || [];
     var from = 0;
     all.forEach(function (a, i) { if (a && a.type === 'return') from = i + 1; });
-    var out = all.slice(from).filter(function (a) { return a && a.type === 'approve'; });
-    if (!out.length || !out.every(function (a) { return a.version === undefined; })) return [];
-    return Approval.countingLegacy(rec, out);
+    return all.slice(from).filter(function (a) { return a && a.type === 'approve'; });
   },
 
   /** 前の版の確認のうち、数えるもの（作った人・管理者の確認を除く） */
@@ -919,7 +942,8 @@ var Approval = {
    */
   isLegacy: function (rec, body) {
     if (!rec || rec.status !== 'approved' || Number(rec.schemaV) >= 6) return false;
-    if (Approval.v6Touched(rec, body)) return false;
+    // 元に戻した（unmigrateV6）行は、もう一度更新が終わるまで前の決まりの印（前の版に戻していたあいだの確認・直しを「外で変わった」にしない）
+    if (!Approval.isRolledBack_(rec) && Approval.v6Touched(rec, body)) return false;
     return !Approval.migrated_();
   },
 
@@ -1008,7 +1032,7 @@ var Approval = {
     var content = o.content || {};
     if (U.str(o.stage) === 'plan') content = Approval.planContent(content, o.parts && o.parts.fields ? o.parts : Approval.reviewParts(tpl));
     var row = {
-      id: U.id('V'), recordId: U.str(rec.id), facilityId: U.str(rec.facilityId), docType: U.str(rec.docType), stage: U.str(o.stage),
+      id: o.id || U.id('V'), recordId: U.str(rec.id), facilityId: U.str(rec.facilityId), docType: U.str(rec.docType), stage: U.str(o.stage),
       version: Number(o.version) || 0, cycle: Number(o.cycle) || 0, seal: U.str(o.seal), keyId: key.id, at: o.at || U.now(),
       approvers: Approval.stageEntries(rec, o.stage, o.version, o.cycle).map(Approval.publicEntry),
       meta: {
@@ -1328,13 +1352,18 @@ var Approval = {
    *           数える確認がない → 再確認待ち（「確認のやり直しが必要（自分で確認していたため）」）
    *           数える最後の確認が内容の最後の保存より後 → そのまま封印（数える確認だけを封印と確認印に入れる。確認した版の行も作る）
    *           v6 のしるしがある行（schemaV だけ前の版）→ v6 の封印が合えばそのまま、合わなければ再確認待ち（シートの書きかえを封印しない）
+   *           元に戻した行（schemaV=5。元に戻したあとの更新だけ）→ v6 の封印が合えばそのまま。合わず、最後の提出の回の確認が
+   *           すべて前の版の確認なら、前の版の行と同じ決まりで。v6 の確認がまざっていれば再確認待ち
    *           それ以外（確認のあとに直した）→ 再確認待ち
+   *  足す行（変更履歴・確認した版）は決まった ID。途中で切れた区切りのやり直し（tx.rerun）では、もうある行は足さない。
+   *  済んだ印（schemaV=6）のある行は、やり直しのときだけ migrateRepair_（記録の内容に封印が書けていなければ書き直す）
    *           計画と振り返りの書類で振り返りが空 → 計画の段階（stage=plan）の確認済みとして封印（planSeal）
    *  確認待ち：提出の回を1に（前の版の確認は版がないので、もう数えない）
    * 前の版の列（確認・差し戻しなど）は書きかえない（元に戻したときに前の版のまま使えるように）
    */
   migrate: function (rec, tx) {
-    if (!rec || Number(rec.schemaV) >= 6 || rec.deleted) return null;
+    if (!rec || rec.deleted) return null;
+    if (Number(rec.schemaV) >= 6) return tx && tx.rerun ? Approval.migrateRepair_(rec, tx) : null;
     var patch = {};
     if (STATUS_WAITING.indexOf(rec.status) >= 0 && !(Number(rec.cycle) > 0)) patch.cycle = 1;
     if (rec.status !== 'approved') return Object.keys(patch).length ? patch : null;
@@ -1342,24 +1371,67 @@ var Approval = {
     var body = tx.body();
     var content = (body && body.content) || {};
     var v = Number(rec.version) || 1;
+    // 元に戻した（unmigrateV6）あとの行。前の版に戻していたあいだに、確認・直しがあったかもしれない
+    var rolledBack = Approval.isRolledBack_(rec);
     var recheck = function (why) {
-      History.addStatus(ctx, rec, why, 'approved', 'recheck', { version: v, cycle: 1 });
-      return { status: 'recheck', cycle: 1, submittedAt: U.str(rec.submittedAt) || U.now(), reopened: 'recheck' };
+      // 次の提出の回（前の回の確認を数えないように。前の版の行は1）
+      var cycle = (Number(rec.cycle) || 0);
+      (rec.approvals || []).forEach(function (a) { if (a && Number(a.cycle) > cycle) cycle = Number(a.cycle); });
+      cycle++;
+      // 決まった ID：途中で切れたやり直しで、二重に足さない（tx.has はやり直しのときだけ読む）
+      var hid = 'H-v6-' + rec.id + '-' + cycle;
+      if (!tx.has || !tx.has('history', hid, Db.partName('history', U.today().slice(0, 4)))) {
+        History.addStatus(ctx, rec, why, 'approved', 'recheck', { version: v, cycle: cycle }, hid);
+      }
+      var p = { status: 'recheck', cycle: cycle, submittedAt: U.str(rec.submittedAt) || U.now(), reopened: 'recheck' };
+      if (rolledBack) p.sealState = '';   // 確認済みではなくなったので、「アプリの外で変わった」の印も外す
+      return p;
     };
     // v6 が書いたしるしのある行（データの版だけが6より前）：前の版の確認として封印しない（シートで書きかえた確認を封印してしまわないため）。
     // v6 で確認した封印がそのまま合うときだけ、v6 の確認済みとして残す
     if (Approval.v6Touched(rec, body)) {
       var asV6 = Object.assign({}, rec, { schemaV: 6 });
       if (U.str(body && body.approvedSeal) && Approval.verify(asV6, body).state === 'ok') return { sealState: 'ok' };
-      return recheck('確認のやり直しが必要（確認のしるしを確かめられなかったため）');
+      if (!rolledBack) return recheck('確認のやり直しが必要（確認のしるしを確かめられなかったため）');
+      // 元に戻していたあいだに前の版で確認・直した行：最後の提出の回の確認がすべて前の版の確認なら、前の版の行と同じ決まりで（下へ）。
+      // v6 の確認が混ざっていれば再確認待ち
+      var seg = Approval.lastSegment_(rec);
+      if (!seg.length || !seg.every(function (a) { return a.version === undefined; })) {
+        return recheck('確認のやり直しが必要（前の版に戻していたあいだに確認・内容が変わったため）');
+      }
     }
     // 最後の確認（作った人・管理者の確認は数えない。spec 1.1-15）。数える確認がなければ再確認待ち
+    var L = Approval.legacySeal_(rec, content);
+    if (!L.latest.length) return recheck('確認のやり直しが必要（自分で確認していたため）');
+    if (!L.fresh) return recheck('確認のやり直しが必要（確認のあとに内容が直されていたため）');
+    // そのまま封印する（前の版の確認。印には「前の版での確認」として出る）
+    if (L.stage !== 'plan' && Approval.planSealOf(body)) L.bodyPatch.planSeal = '';   // 元に戻す前の v6 の計画の確認（もう合わない）は外す
+    tx.saveBody(L.bodyPatch);
+    // 確認した版の行は決まった ID で（途中で切れたやり直しで、二重に足さない。封印の先頭も入れて、元に戻したあとの封印し直しとは分ける）
+    var vid = 'V-v6-' + rec.id + '-' + v + (L.stage ? '-' + L.stage : '') + '-' + U.str(L.seal).slice(3, 11);
+    if (!tx.has || !tx.has('approvedVersions', vid, Db.partName('approvedVersions', L.at.slice(0, 4)))) {
+      Approval.snapshot(L.probe, { id: vid, stage: L.stage, version: v, cycle: 0, seal: L.seal, content: content, tpl: L.tpl, at: L.at, creatorRole: Approval.roleOf(rec.createdBy), parts: L.parts });
+    }
+    patch.stage = L.stage;
+    patch.cycle = 0;
+    patch.approvedVersion = v;
+    patch.approvedAt = L.at;
+    patch.approvedBy = L.latest.map(function (a) { return Approval.stampLabel(a); }).join('・');
+    patch.approvedCode = Approval.codeOf(L.seal);
+    patch.sealState = 'ok';
+    return patch;
+  },
+
+  /**
+   * 前の版の確認済みを、前の版の決まりで封印するときの中身（Approval.migrate と、やり直しの migrateRepair_ が使う。何も書かない）
+   * → { latest（数える確認）, fresh（最後の確認が内容の最後の保存より後）, stage, seal, probe, parts, tpl, at, bodyPatch }
+   */
+  legacySeal_: function (rec, content) {
     var latest = Approval.legacyEntries(rec).filter(function (a) { return Approval.roleOf(a.email) !== 'admin'; });
     var last = latest[latest.length - 1];
-    var fresh = last && U.str(last.at) >= U.str(rec.contentAt || rec.createdAt);
-    if (!latest.length) return recheck('確認のやり直しが必要（自分で確認していたため）');
-    if (!fresh) return recheck('確認のやり直しが必要（確認のあとに内容が直されていたため）');
-    // そのまま封印する（前の版の確認。印には「前の版での確認」として出る）
+    var out = { latest: latest, fresh: !!last && U.str(last.at) >= U.str(rec.contentAt || rec.createdAt) };
+    if (!latest.length || !out.fresh) return out;
+    var v = Number(rec.version) || 1;
     var tpl = Templates.resolve(rec.docType, rec.facilityId, rec.templateId, null);
     var twoStage = !!(DOC_TYPES[rec.docType] || {}).stages;
     var parts = Approval.reviewParts(tpl);
@@ -1368,22 +1440,29 @@ var Approval = {
         return (Array.isArray(content[k]) ? content[k] : []).some(function (r) { return parts.cols[k].some(function (c) { return U.str(r && r[c]).trim(); }); });
       });
     var stage = twoStage ? (reviewEmpty ? 'plan' : 'review') : '';
-    var o = { stage: stage, version: v, cycle: 0, content: content, parts: parts };
     var probe = Object.assign({}, rec, { stage: stage, cycle: 0 });
-    var seal = Approval.seal(probe, o);
+    var seal = Approval.seal(probe, { stage: stage, version: v, cycle: 0, content: content, parts: parts });
     var at = U.str(last.at) || U.now();
     var bodyPatch = { approvedSeal: seal };
     if (stage === 'plan') bodyPatch.planSeal = { version: v, cycle: 0, seal: seal, at: at, byNames: latest.map(function (a) { return Approval.stampLabel(a); }).join('・'), parts: parts };
-    tx.saveBody(bodyPatch);
-    Approval.snapshot(probe, { stage: stage, version: v, cycle: 0, seal: seal, content: content, tpl: tpl, at: at, creatorRole: Approval.roleOf(rec.createdBy), parts: parts });
-    patch.stage = stage;
-    patch.cycle = 0;
-    patch.approvedVersion = v;
-    patch.approvedAt = at;
-    patch.approvedBy = latest.map(function (a) { return Approval.stampLabel(a); }).join('・');
-    patch.approvedCode = Approval.codeOf(seal);
-    patch.sealState = 'ok';
-    return patch;
+    return Object.assign(out, { stage: stage, seal: seal, probe: probe, parts: parts, tpl: tpl, at: at, bodyPatch: bodyPatch });
+  },
+
+  /**
+   * やり直しの区切り（前の実行が途中で切れた。Setup.rowStep の tx.rerun）で、もう済んだ印（schemaV=6）のある行。
+   * 記録の行を書いたあと、記録の内容を書く前に切れていれば、前の版の決まりの封印が記録の内容にない：同じ計算で書き直す。
+   * 記録の行の確認コード（approvedCode）と合うときだけ書く（合わなければ何もしない。開いたときに「アプリの外で変わった」になる）→ いつも null
+   */
+  migrateRepair_: function (rec, tx) {
+    var body = tx.body();
+    if (rec.status !== 'approved' || !body || U.str(rec.sealState) !== 'ok' || !U.str(rec.approvedCode) || (Number(rec.cycle) || 0) !== 0) return null;
+    if (U.str(body.approvedSeal) && Approval.verify(rec, body).state === 'ok') return null;   // 記録の内容も書けている
+    var L = Approval.legacySeal_(rec, body.content || {});
+    if (!L.seal || Approval.codeOf(L.seal) !== U.str(rec.approvedCode) || U.str(L.stage) !== U.str(rec.stage)) return null;
+    // 元に戻したあとの封印し直し：元に戻す前の封印・計画の確認が残っていれば、書きかえる・外す
+    if (L.stage !== 'plan' && Approval.planSealOf(body)) L.bodyPatch.planSeal = '';
+    tx.saveBody(L.bodyPatch);
+    return null;
   },
 
   /**

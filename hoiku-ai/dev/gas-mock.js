@@ -10,6 +10,9 @@
  *   onLock         … [fn, …]。ロックを取る直前に1つずつ呼ぶ（ほかの人がその間に保存した、を再現する）。fn({ n, kind })
  *   lockLog        … ロックの記録 [{ kind, at, heldMs, busy, ioBefore, io, reads }]（ロックの中で読んだ範囲は reads）
  *   io             … シートの読み書きの数（g.resetIo() で 0 に。g.io('記録') で表ごとの合計）
+ *   sheetCost      … { callMs, readCellMs, writeCellMs } にすると、シートを読む・書く・探すたびに、その時間だけ時計（clock）が進む
+ *                    （1回の呼び出し callMs ＋ セルの数 × readCellMs / writeCellMs。探す TextFinder は読むの1/4）。
+ *                    毎晩の自動処理・v6への更新の区切り・ロックの長さを、本物に近い時間で確かめるため。null（ふだん）は進まない
  *   failAfter      … { table, op: 'insert'|'update'|'any', skip } この表に書いた直後に1回だけエラーにする（保存の途中で止まった、の再現）
  *   onWrite        … [fn, …]。シートのデータ行に書くたびに呼ぶ fn({ sheet, table, row, rows, op, inLock })
  *   mailQuota      … メールの残り回数（宛先の数だけ減る）。0 で「今日はもう送れない」
@@ -68,7 +71,7 @@ function createGas(opts) {
   opts = opts || {};
   const state = {
     user: opts.owner, owner: opts.owner, props: {}, userProps: {}, mails: [], files: {}, urlBase: opts.urlBase || 'http://localhost:8787/exec',
-    aiCalls: [], aiSent: [], clock: 0, lockBusy: 0, onLock: [], lockLog: [], io: newIo(), failAfter: null, onWrite: [],
+    aiCalls: [], aiSent: [], clock: 0, lockBusy: 0, onLock: [], lockLog: [], io: newIo(), failAfter: null, onWrite: [], sheetCost: null,
     mailQuota: 100, mailFail: null, noReply: 'ok', triggers: [], cache: { script: {}, user: {} },
     effectiveUser: null, callContext: 'webapp', uiResponses: [], ui: []
   };
@@ -98,6 +101,13 @@ function createGas(opts) {
   /* ---------- 読み書きの数（g.state.io） ---------- */
   const lock = { held: false, depth: 0, entry: null, kind: '' };
   Object.defineProperty(state, '__lock', { value: lock, enumerable: false });
+  /** シートの呼び出しにかかる時間（state.sheetCost があるときだけ、時計を進める） */
+  function sheetTime(cells, kind) {
+    const c = state.sheetCost;
+    if (!c) return;
+    const per = kind === 'write' ? Number(c.writeCellMs) || 0 : kind === 'find' ? (Number(c.readCellMs) || 0) / 4 : Number(c.readCellMs) || 0;
+    state.clock = (state.clock || 0) + (Number(c.callMs) || 0) + cells * per;
+  }
   function countIo(sheetName, field, n) {
     const io = state.io;
     const s = io.sheets[sheetName] = io.sheets[sheetName] || newIoCounter();
@@ -133,6 +143,7 @@ function createGas(opts) {
       const last = this.sheet.getLastRow();
       countIo(name, 'reads', 1);
       countIo(name, 'cellsRead', this.nr * this.nc);
+      sheetTime(this.nr * this.nc, 'read');
       let kind = 'rows';
       if (this.r === 1 && this.nr === 1) { countIo(name, 'headerReads', 1); kind = 'header'; }
       else if (this.nr > 1 && this.r <= 2 && this.r + this.nr - 1 >= last) { countIo(name, 'fullReads', 1); kind = 'full'; }
@@ -172,6 +183,7 @@ function createGas(opts) {
       let entire = false, mcase = false;
       const find = () => {
         countIo(self.sheet.name, 'finds', 1);
+        sheetTime(self.nr * self.nc, 'find');
         const out = [];
         const vals = self.raw();
         const t = mcase ? String(text) : String(text).toLowerCase();
@@ -192,6 +204,7 @@ function createGas(opts) {
   /** データ行に書いたあと：数える・onWrite・failAfter（保存の途中で止まった） */
   function afterWrite(sheet, r, nr, nc, lastBefore) {
     const name = sheet.name;
+    sheetTime(nr * nc, 'write');
     countIo(name, 'writes', 1);
     countIo(name, 'cellsWritten', nr * nc);
     if (r === 1 && nr === 1) return;   // 見出しの行

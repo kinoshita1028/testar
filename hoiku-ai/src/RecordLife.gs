@@ -871,7 +871,17 @@ var RecordLife = (function () {
 
   /* ---------- 状態を変える（records.status） ---------- */
 
+  /**
+   * ロックの前に読んでおく表（書式・クラス・職員）。確認の流れ・役割・クラスの名前をロックの中で読まないように
+   * （spec 1.6：ロックの中でシートをまるごと読まない）
+   */
+  function warm() {
+    RecordSave.warm();
+    Db.all('users');
+  }
+
   function setStatus(p, ctx) {
+    warm();
     var fns = { submit: submit, withdraw: withdraw, approve: approve, 'return': giveBack };
     var fn = fns[p.action];
     if (!fn) throw new AppError('操作が正しくありません。');
@@ -883,6 +893,7 @@ var RecordLife = (function () {
 
   /** 提出：下書き・差し戻しから。確かめ（要確認・AIからの確認・必須）が通らなければ NEEDS_CHECK。別保存は COPY */
   function submit(p, ctx) {
+    warm();
     var res = mutate(p.id, ctx, function (rec, tx) {
       live(ctx, rec);
       Auth.assert(Access.canEdit(ctx, rec), 'この記録を提出する権限がありません。');
@@ -1171,6 +1182,7 @@ var RecordLife = (function () {
    */
   function reopen(p, ctx) {
     var reason = U.str(p.reason).trim();
+    warm();
     var res = mutate(p.id, ctx, function (rec, tx) {
       live(ctx, rec);
       var body = tx.body();
