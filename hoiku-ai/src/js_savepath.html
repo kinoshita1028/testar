@@ -85,6 +85,9 @@ const SavePath = {
     if (!p.id) p.clientKey = E.clientKey || (E.clientKey = SavePath.newId('ck'));
     E.lastSaveId = saveId;
     E.pendingSave = { saveId, sig };
+    // 送ったときの「話した内容・メモ」。保存できたら、これを「開いたときの入力」とする（このあと変えた分だけを、書きかけとして残す）
+    const inpEl = $('#mk-input');
+    const inputAtSend = inpEl ? inpEl.value : (E.input || '');
     SavePath.flush(true); // 送る前に、この端末にも残す（返事が来なくても書いた内容は消えない）
     UI.loading(message || '保存しています…');
     let res;
@@ -99,6 +102,9 @@ const SavePath = {
     E.draftBase = undefined;
     E.draftTouched = false;
     E.spLastSig = '';
+    // 保存したあと、10秒ごとの書きかけの見張りが「話した内容・メモ」を保存していない書きかけとまちがえないように
+    // （新しい記録は /record/<id> になっても描き直しなので、開いたときの入力 spInput0 が '' のままだった。見直し1・G3）
+    E.spInput0 = inputAtSend;
     E.savedAt = Clock.now();
     E.savedFor = res && res.id;
     Draft.remove(draftKey);

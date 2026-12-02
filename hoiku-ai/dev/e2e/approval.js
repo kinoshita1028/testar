@@ -98,6 +98,7 @@ module.exports = async function (t) {
     if (await page.locator('.modal .gate-sheet').count()) err('ぜんぶ確かめたのに、確かめのシートがまた出た');
     const card2 = await text(page, '.rv-checks');
     if (!/ぜんぶ確かめました/.test(card2) || !/確認中：『出欠』（受診結果待ち）/.test(card2) || !/先生 一郎/.test(card2)) err('確かめたあとのカードがちがう: ' + card2.slice(0, 200));
+    if (!/確認中のまま提出できます/.test(card2)) err('提出の前の確認中の見出しがちがう: ' + card2.slice(0, 200));
     if (!(await page.locator('.fbox.mk-pend [data-key="attendance"]').count())) err('確認中の項目に青い枠がない');
     await t.shot(page, 'phone_diary_checks_resolved', { widths: [390, 360] });
     await page.click('#ac-submit');
@@ -109,6 +110,9 @@ module.exports = async function (t) {
     await page.waitForSelector('.chip.submitted');
     const st2 = await api(page, 'records.get', { id: diaryId });
     if (st2.status !== 'submitted' || !(st2.pending || []).length) err('確認中のまま提出できていない: ' + st2.status);
+    // 提出したあとの作った人には、提出の案内ではなく「伝わっています」（見直し1・G3）
+    const head2 = await text(page, '.rv-checks .rv-pend-head');
+    if (!/確認中の項目は、確認する人に伝わっています/.test(head2) || /提出できます/.test(head2)) err('提出したあとの確認中の見出し: ' + head2);
     await ctx.close();
   }
 
@@ -140,6 +144,9 @@ module.exports = async function (t) {
     if (!(await page.isVisible('#ac-approve'))) err('下のボタンに「確認する」がない');
     const panel = await text(page, '.rv-panel');
     if (!/確認中のまま提出された項目：出欠（受診結果待ち）/.test(panel)) err('確認する人の欄に、確認中の項目が出ない: ' + panel.slice(0, 120));
+    // 確認する人の「確かめること」のカードにも、書く人への「提出できます」を出さない（見直し1・G3）
+    const headL = await text(page, '.rv-checks .rv-pend-head');
+    if (!/確認中のまま提出された項目です/.test(headL) || /提出できます/.test(headL)) err('確認する人のカードの確認中の見出し: ' + headL);
     // 確認中の項目があることを確かめないと、確認できない
     await page.click('#ap-ok');
     await page.waitForTimeout(300);
@@ -651,8 +658,22 @@ module.exports = async function (t) {
 
     // 管理者：アプリの外で内容が変わった書類のお知らせ（数は画面の表示だけを確かめる。見つけ方はサーバーのテスト）
     const A = await t.open('admin', { viewport: { width: 1280, height: 860 } });
+    // サーバーの件数（home.counts）が「2件」と返すようにする。ホームは開くたびに件数を読み直して描き直すので
+    // （見直し1・G3）、画面の中の S.boot.counts だけを書きかえると、読み直した本当の件数（0件）で消える
+    const intTwo = async r => {
+      let b = null;
+      try { b = r.request().postDataJSON(); } catch (e) { b = null; }
+      if (!(b && b.fn === 'api' && b.args && b.args[0] === 'home.counts')) return r.continue();
+      const res = await r.fetch();
+      const j = await res.json();
+      try { const inner = JSON.parse(j.result); if (inner.ok && inner.data) inner.data.integrity = 2; j.result = JSON.stringify(inner); } catch (e) { /* そのまま */ }
+      return r.fulfill({ response: res, json: j });
+    };
+    await A.page.route('**/__run', intTwo);
     await A.page.evaluate(() => { S.boot.counts = Object.assign({}, S.boot.counts, { integrity: 2 }); render('/'); });
     await A.page.waitForSelector('#rv-home-int', { timeout: 8000 }).catch(() => null);
+    await idle(A.page);
+    await A.page.waitForTimeout(600); // 読み直した件数で描き直しても、お知らせが残ること
     const note = await text(A.page, '#rv-home-int');
     if (!/確認したあとに、アプリの外で内容が変わった書類があります（2件）/.test(note)) err('管理者のホームに、アプリの外で変わった書類のお知らせが出ない: ' + note);
     else {
@@ -663,6 +684,7 @@ module.exports = async function (t) {
       await A.page.waitForSelector('.rv-list');
       if (!/アプリの外（スプレッドシート）で内容が変わった書類です/.test(await text(A.page, '#view'))) err('アプリの外で変わった書類の一覧が開かない');
     }
+    await A.page.unroute('**/__run', intTwo);
     // クラスと職員：確認する人がいない書類のある園
     await t.nav(A.page, '/master/facilities');
     await A.page.waitForSelector('.rv-cov', { timeout: 8000 }).catch(() => null);

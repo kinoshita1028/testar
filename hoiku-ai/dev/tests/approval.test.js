@@ -710,6 +710,8 @@ module.exports = function (t) {
     const m = mailsSince(mails0);
     assert(m.length === 1 && m[0].to === USERS.staff && /差し戻されました/.test(m[0].subject), JSON.stringify(m.map(x => x.subject)));
     assert(!/健康の欄をもう少しくわしく/.test(m[0].body), 'コメントがメールに入った（notifyIncludeComment は FALSE）');
+    // 差し戻しのメールは、画面のボタンと同じ名前（差し戻された書類のボタンは「直して再提出」。見直し1・G3）
+    assert(/「直して再提出」を押してください/.test(m[0].body) && !/「提出する」を押して/.test(m[0].body), '差し戻しのメールのボタンの名前: ' + m[0].body);
     // 変更の記録から元に戻すのも、確認済みには REOPEN_REQUIRED
     const s3 = submitNew('staff', 'diary');
     as('staff');

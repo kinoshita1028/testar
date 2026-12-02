@@ -774,12 +774,13 @@ const JobsCard = {
       ${j.note ? `<div class="small">${esc(j.note)}</div>` : ''}
       <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm ${j.installed ? '' : 'btn-primary'}" id="jb-install">${icon('check')}${j.installed ? 'もう一度始める（入れ直す）' : '毎晩の自動処理を始める'}</button>${j.installed ? `<button class="btn btn-sm" id="jb-stop">${icon('x')}止める</button>` : ''}</div></div></div>`;
     $('#jb-install', box).onclick = async () => {
-      try { JobsCard.draw(await run('jobs.install', {}, '毎晩の自動処理を始めています…')); UI.toast('毎晩の自動処理を始めました。'); } catch (e) { showError(e); }
+      // 導入の準備・ホームのお知らせも新しくする（ホームに戻ったとき「まだ」のままにしない。見直し1・G3）
+      try { JobsCard.draw(await run('jobs.install', {}, '毎晩の自動処理を始めています…')); UI.toast('毎晩の自動処理を始めました。'); Shell.refreshCounts(); } catch (e) { showError(e); }
     };
     const stop = $('#jb-stop', box);
     if (stop) stop.onclick = async () => {
       if (!(await UI.confirm('毎晩の自動処理を止めますか？', '止めると、期限の切れたドライブの共有が外れなくなり、契約の終わった人の利用も止まりません。', '止める', true))) return;
-      try { const r = await run('jobs.uninstall', {}, '止めています…'); JobsCard.draw(r); UI.toast(r.note || '毎晩の自動処理を止めました。'); } catch (e) { showError(e); }
+      try { const r = await run('jobs.uninstall', {}, '止めています…'); JobsCard.draw(r); UI.toast(r.note || '毎晩の自動処理を止めました。'); Shell.refreshCounts(); } catch (e) { showError(e); }
     };
   }
 };
@@ -979,6 +980,7 @@ function Shares_scanBind(el, reload) {
       let done = g.result.revoked + g.result.reset, left = g.result.remaining;
       if (left > 0) { const p = await ShareSteps.run(done, left, {}); done = p.done; left = p.left; }
       UI.toast('今までの共有を調べ終わりました。外した共有 ' + done + '件' + (g.result.failed ? '・外せなかった共有 ' + g.result.failed + '件' : '') + (left ? '・のこりは毎晩の自動処理が外します' : '') + '。');
+      Shell.refreshCounts(); // 導入の準備・更新の準備（v6）のお知らせも新しくする
       reload();
     };
     $('#sh-go', el).onclick = async () => {

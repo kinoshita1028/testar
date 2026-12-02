@@ -1044,6 +1044,138 @@ module.exports = async function (t) {
     }
     await H.ctx.close();
   }
+
+  /* ---------- 18. 使いやすさの見直し（見直し1・G3） ----------
+   * ux-2 AIの下書き→保存のあと、10秒ごとの見張りが「話した内容」を書きかけとまちがえない（開き直してもカードが出ない）
+   * ux-4 ホームは1回目に開いたときから新しい件数（差し戻し・引き継ぎ）  ux-5 引き継ぎのシートは外側を押しても消えず、閉じる前に聞く
+   * ux-6 保育者の日誌のクラスは担当クラスだけ・担当クラスのない人には理由  ux-7 管理者のお知らせ・導入の準備は済ませたら消える
+   * ux-8 下のメニューの印（確認・承認から開いた書類はホーム）  ux-11 見える範囲の使い方は法人の設定どおり */
+  {
+    await t.server.reset();
+    const St = await t.open('staff', phone);
+    const page = St.page;
+    // ux-6：日誌のクラスは担当クラス（うさぎ組）だけ
+    await nav(page, '/make/diary');
+    await page.waitForSelector('#mk-input');
+    await page.waitForTimeout(600);
+    if (await page.locator('.modal [data-find="new"]').count()) { await page.click('.modal [data-find="new"]'); await page.waitForTimeout(200); }
+    const opts = await page.$$eval('#mk-class option', os => os.filter(o => o.value).map(o => o.textContent.trim()));
+    if (opts.length !== 1 || !/^うさぎ組/.test(opts[0])) err('保育者の日誌のクラスに、担当していないクラスが出る: ' + opts.join('・'));
+    // ux-2：AIで下書き → 下書き保存 → 10秒ごとの見張り（SavePath.flush）を呼んでも、書きかけを残さない
+    await page.fill('#mk-input', '園庭で砂遊び。はなちゃんがスコップで山を作れた。欠席は1名。午睡はよく眠れた');
+    await page.click('#mk-draft');
+    await waitIdle(page);
+    await page.waitForSelector('.filled-ai', { timeout: 15000 }).catch(() => err('AIの下書きが入らない'));
+    await page.click('#ac-save');
+    await waitIdle(page);
+    const recId = await page.evaluate(() => E.rec && E.rec.id);
+    const kept = await page.evaluate(() => SavePath.flush());
+    const dk = await draftKeys(page);
+    if (kept !== null || dk.length) err('保存したあとに、話した内容だけで書きかけが残る（' + JSON.stringify(kept) + '）: ' + JSON.stringify(dk));
+    await nav(page, '/');
+    await nav(page, '/record/' + recId);
+    await page.waitForSelector('#mk-fields');
+    await page.waitForTimeout(400);
+    if (await page.locator('#sp-draft').count()) err('保存した日誌を開き直すと「保存していない書きかけがあります」が出る: ' + (await page.locator('#sp-draft').innerText()));
+    // ux-4：主任が差し戻した → 保育者がホームを1回開くだけで「差し戻し 1件」
+    const L = await t.open('leader', pc);
+    const ret = await L.page.evaluate(async () => {
+      const q = await call('records.review', {});
+      const it = (q.items || []).find(x => x.docType === 'diary');
+      if (!it) return { ok: false };
+      const rec = await call('records.get', { id: it.id });
+      const out = await call('records.status', { id: it.id, action: 'return', comment: '健康の欄を書き足してください', version: rec.version });
+      return { ok: out.status === 'returned' };
+    });
+    if (!ret.ok) err('差し戻しの準備ができない');
+    const fid = await page.evaluate(() => user().facilityId);
+    await call(L.page, 'handover.add', { facilityId: fid, classId: '', text: '園全体：午後の避難訓練は中止です' });
+    await nav(page, '/');
+    const fresh1 = await page.waitForFunction(() => {
+      const s = document.querySelector('.today-strip');
+      return !!s && /差し戻し 1件/.test(s.innerText) && /今日の引き継ぎ \d+件/.test(s.innerText);
+    }, null, { timeout: 6000 }).then(() => true, () => false);
+    if (!fresh1) err('ホームを1回開いても、差し戻し・引き継ぎの件数が前のまま: ' + (await page.locator('.today-strip').innerText().catch(() => '')));
+    // ux-8：下のメニューの印（ホームから開いた引き継ぎ・使い方はメニュー・さがすから開いた書類はさがす）
+    const onTab = () => page.evaluate(() => { const b = document.querySelector('.bottomnav button.on'); return b ? b.dataset.path : ''; });
+    await nav(page, '/handover');
+    if ((await onTab()) !== '/') err('今日の引き継ぎで「ホーム」に印がない: ' + (await onTab()));
+    // ux-5：引き継ぎのシートは、外側（暗いところ）を押しても閉じない。書いたあとに × を押すと聞く
+    await page.waitForSelector('#hv-write');
+    await page.click('#hv-write');
+    await page.waitForSelector('.modal #hv-text');
+    await page.fill('.modal #hv-text', 'うさぎ組：はなちゃん午後から鼻水。お迎えのときに伝えてください');
+    await page.evaluate(() => document.querySelector('.modal').dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await page.waitForTimeout(300);
+    if (!(await page.locator('.modal #hv-text').count()) || !/鼻水/.test(await page.inputValue('.modal #hv-text').catch(() => ''))) err('引き継ぎのシートの外側を押すと、書いた引き継ぎが消える');
+    await page.click('.modal .modal-head [data-close]');
+    const askShown = await page.waitForSelector('.modal:has-text("書いた引き継ぎを消しますか？")', { timeout: 3000 }).then(() => true, () => false);
+    if (!askShown) err('書いた引き継ぎを × で閉じるとき、聞かない');
+    else {
+      await shot(page, 'phone_handover_close_ask', { widths: [390, 360] });
+      await page.click('.modal button:has-text("書きつづける")');
+      await page.waitForTimeout(200);
+      if (!/鼻水/.test(await page.inputValue('.modal #hv-text').catch(() => ''))) err('「書きつづける」で、書いた引き継ぎが消えた');
+      await page.click('.modal button[data-close]:has-text("やめる")');
+      await page.waitForSelector('.modal:has-text("書いた引き継ぎを消しますか？")', { timeout: 3000 });
+      await page.click('.modal button:has-text("消して閉じる")');
+      await page.waitForTimeout(300);
+      if (await page.locator('.modal').count()) err('「消して閉じる」でシートが閉じない');
+    }
+    await nav(page, '/help');
+    if ((await onTab()) !== '/menu') err('使い方で「メニュー」に印がない: ' + (await onTab()));
+    await nav(page, '/records');
+    await page.waitForSelector('#rf-list .item[data-id]');
+    await page.locator('#rf-list .item[data-id]').first().click();
+    await page.waitForSelector('#mk-fields');
+    await waitIdle(page);
+    if ((await onTab()) !== '/records') err('記録をさがすから開いた書類で「さがす」に印がない: ' + (await onTab()));
+    await L.ctx.close();
+    // ux-8：主任が確認・承認から開いた書類は「ホーム」（さがすではない）
+    const L2 = await t.open('leader', phone);
+    await nav(L2.page, '/review');
+    if ((await L2.page.evaluate(() => (document.querySelector('.bottomnav button.on') || {}).dataset)).path !== '/') err('確認・承認で「ホーム」に印がない');
+    await L2.page.waitForSelector('.rv-row');
+    await L2.page.locator('.rv-row').first().click();
+    await L2.page.waitForSelector('#mk-fields');
+    await waitIdle(L2.page);
+    const lt = await L2.page.evaluate(() => { const b = document.querySelector('.bottomnav button.on'); return b ? b.dataset.path : ''; });
+    if (lt !== '/') err('確認・承認から開いた書類で、下のメニューの印が「ホーム」でない: ' + lt);
+    await L2.ctx.close();
+    // ux-6：担当クラスのない看護師が日誌を開くと、書く前に理由（書いてから保存で断られない）
+    const N = await t.open('staffNurse', phone);
+    await nav(N.page, '/make/diary');
+    const why = await N.page.locator('.mk-noclass').innerText().catch(() => '');
+    if (!/担当クラス/.test(why) || (await N.page.locator('#mk-fields').count())) err('担当クラスのない人に、日誌の画面が出る（理由が出ない）: ' + why.slice(0, 80));
+    await shot(N.page, 'phone_make_noclass', { widths: [390, 360] });
+    await N.ctx.close();
+    // ux-7：管理者のお知らせ・導入の準備は、毎晩の自動処理を始めたら、ホームを1回開くだけで消える
+    const A = await t.open('admin', phone);
+    const home0 = await A.page.locator('#view').innerText();
+    if (!/毎晩の自動処理がまだ始まっていません/.test(home0)) err('準備：毎晩の自動処理のお知らせが出ていない');
+    await nav(A.page, '/settings');
+    const inst = await call(A.page, 'jobs.install', {});
+    if (!inst.ok) err('毎晩の自動処理を始められない: ' + inst.msg);
+    await nav(A.page, '/');
+    const gone = await A.page.waitForFunction(() => {
+      const v = document.getElementById('view').innerText;
+      return !/毎晩の自動処理がまだ始まっていません/.test(v) && !/まだ：\s*毎晩の自動処理を始める/.test(v);
+    }, null, { timeout: 6000 }).then(() => true, () => false);
+    if (!gone) err('毎晩の自動処理を始めたのに、ホームのお知らせ・導入の準備が「まだ」のまま');
+    // ux-11：「同じ園のすべての記録」の設定では、使い方・1枚ガイドの見える範囲もそう書く
+    const sv = await call(A.page, 'settings.save', { values: { staffView: 'facility' } });
+    if (!sv.ok) err('見える範囲を変えられない: ' + sv.msg);
+    await A.ctx.close();
+    await page.goto(`${t.BASE}/exec?as=${encodeURIComponent(t.U.staff)}`); // 開き直す（設定は起動のときに読む）
+    await page.waitForSelector('#view .tile');
+    await nav(page, '/help');
+    const scope = await page.locator('#h-scope').innerText().catch(() => '');
+    if (!/同じ園のすべての記録/.test(scope) || /りす組\s*見られない/.test(scope) || /見る権限がありません/.test(scope)) err('「同じ園のすべての記録」の設定なのに、使い方の見える範囲が担当クラスだけと書く: ' + scope.slice(0, 160));
+    await nav(page, '/guide/staff');
+    const sheet = await page.locator('.guide-sheet').innerText().catch(() => '');
+    if (!/同じ園のすべての記録/.test(sheet)) err('1枚ガイドの見える範囲が設定とちがう');
+    await St.ctx.close();
+  }
   return finish();
 
   /** この端末の書きかけのキー（hoiku-draft:*） */

@@ -90,7 +90,21 @@ route('/make/:type', '', async (el, p) => {
   const fid = pend.facilityId || qFid || user().facilityId || ((S.boot.facilities || [])[0] || {}).id || '';
   const tpl = resolveTemplate(docType, fid, tid);
   // 担当クラスの書類（日誌・週案など。独自の書式で「担当クラスの書類」にしたものも）とヒヤリハットは、自分のクラスを先に選んでおく
-  const classId = pend.classId || q.classId || (classViewOf(docType, tpl) || docType === 'incident' ? ((user().classIds || []).find(id => classesOf(fid).some(c => c.id === id)) || '') : '');
+  const own = (user().classIds || []).find(id => classesOf(fid).some(c => c.id === id)) || '';
+  let classId = pend.classId || q.classId || (classViewOf(docType, tpl) || docType === 'incident' ? own : '');
+  // 保育者の「担当クラスの書類」は担当クラスだけ（ほかのクラスの ?classId= は、自分のクラスにする。サーバーの Access.classRefusal と同じ）
+  const pick = classViewOf(docType, tpl) ? Editor.classChoices('') : null;
+  if (pick && classId && pick.indexOf(classId) < 0) classId = own;
+  // 担当クラスのない保育者（看護師・栄養士など）は、担当クラスの書類を作れない：書いてから保存で断られないように、先に理由を出す（見直し1・G3）
+  if (pick && !pick.length) {
+    setTitle(docLabel(docType) + 'をつくる');
+    const why = Make.why(docType, tid) || 'クラスの書類は、担当クラスがある人が作ります';
+    el.innerHTML = `<div class="notice warn mk-noclass">${icon('alert')}<div><b>${esc(why)}</b>
+      <div class="small">担当クラスは、園長・主任が「クラス・職員」で決めます。ヒヤリハット・お知らせなど、園全体の書類は「書類をつくる」から作れます。</div>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn btn-primary" data-path="/make">${icon('edit')}書類をつくるへ</button></div></div></div>`;
+    $$('[data-path]', el).forEach(b => b.onclick = () => go(b.dataset.path));
+    return;
+  }
   Object.assign(E, {
     rec: null, docType, facilityId: fid, classId, template: tpl, templateId: tpl ? tpl.id : '',
     content: Object.assign(defaultContent(docType, classId, tpl), pend.content || {}),
@@ -188,9 +202,19 @@ const Editor = {
     const showClass = perClass || ['incident', 'notice', 'event', 'newsletter'].includes(E.docType);
     return `<div class="row">
           ${(facs.length > 1 || E.facilityId === 'ALL') && isNew ? `<div class="field"><label for="mk-fac">園</label><select class="input" id="mk-fac">${facilityOptions(E.facilityId, { all: E.facilityId === 'ALL', allLabel: E.docType === 'notice' ? '本部（法人のすべての園へのお知らせ）' : '本部（本部と各園の園長・主任が見る）' })}</select></div>` : ''}
-          ${showClass ? `<div class="field"><label for="mk-class">クラス</label><select class="input" id="mk-class">${classOptions(E.facilityId, E.classId, perClass ? 'クラスを選ぶ' : '（クラスを指定しない）')}</select></div>` : ''}
+          ${showClass ? `<div class="field"><label for="mk-class">クラス</label><select class="input" id="mk-class">${classOptions(E.facilityId, E.classId, perClass ? 'クラスを選ぶ' : '（クラスを指定しない）', perClass ? Editor.classChoices(E.rec ? E.classId : '') : null)}</select></div>` : ''}
           ${tpls.length > 1 ? `<div class="field"><label for="mk-tpl">書式</label><select class="input" id="mk-tpl">${tpls.map(t => `<option value="${esc(t.id)}" ${t.id === E.templateId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>` : ''}
         </div>`;
+  },
+  /**
+   * 「担当クラスの書類」で選べるクラス（null はしぼらない）。保育者は担当クラスだけ（サーバーの Access.classRefusal と同じ。
+   * ほかのクラスを選ぶと、書いたあとの保存で断られていた。見直し1・G3）。keep：いつも残すクラス（いま開いている記録のクラス）
+   */
+  classChoices(keep) {
+    const u = user();
+    const ids = (u.access && Array.isArray(u.access.classIds)) ? u.access.classIds : (u.classIds || []);
+    if (u.role !== 'staff' || ids.indexOf('*') >= 0) return null;
+    return keep && ids.indexOf(keep) < 0 ? ids.concat([keep]) : ids.slice();
   },
   bindPickers() {
     const fac = $('#mk-fac');

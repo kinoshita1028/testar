@@ -198,7 +198,9 @@ var Notify = (function () {
       if (!Settings.bool('notifyReturn')) return 0;
       var to = [rec.createdBy].filter(function (e) { return e && lower(e) !== ctx.email; });
       var extra = [Settings.bool('notifyIncludeComment') && comment ? '理由：' + comment : '理由は、アプリでこの書類を開くと見られます。'];
-      var body = bodyOf(rec, (ctx.name || '') + 'さんから差し戻されました。直して、もう一度「提出する」を押してください。', extra);
+      // ボタンの名前は画面（js_review の下のボタン）と同じに：振り返りの段階は「振り返りを提出する」、ほかは「直して再提出」（見直し1・G3）
+      var btn = Approval.stageOf(rec) === 'review' ? '振り返りを提出する' : '直して再提出';
+      var body = bodyOf(rec, (ctx.name || '') + 'さんから差し戻されました。理由を読んで直し、「' + btn + '」を押してください。', extra);
       return send('returned', rec, to, '差し戻されました：' + docLabel(rec), body, 'returned:' + rec.id + ':{to}:' + (Number(rec.cycle) || 0) + ':' + U.now());
     });
   }

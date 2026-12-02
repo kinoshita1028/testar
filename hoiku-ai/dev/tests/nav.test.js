@@ -144,6 +144,26 @@ module.exports = function (t) {
 
   /* ---------- home.counts の自分の分（counts.mine・作れる書類・時計） ---------- */
 
+  test('ホームの件数（管理者）：導入の準備とお知らせも boot と同じものを返し、済ませたら次の件数で消える（読み込み直さなくてよい。見直し1・G3）', () => {
+    fresh();
+    // 管理者でない人には返さない（件数だけ）
+    const cs = counts('staff');
+    assert(!('setup' in cs) && !('banners' in cs), '保育者の件数に導入の準備・お知らせ: ' + Object.keys(cs).join(','));
+    g.as(USERS.admin);
+    const boot = g.api('boot', {});
+    let c = g.api('home.counts', {});
+    assert.deepStrictEqual(c.setup, boot.setup, '件数の導入の準備が boot とちがう');
+    assert.deepStrictEqual(c.banners.map(b => b.key), boot.banners.map(b => b.key), '件数のお知らせが boot とちがう');
+    const jobs = () => (c.setup || []).find(x => x.key === 'jobs');
+    assert(jobs() && !jobs().done, '毎晩の自動処理がはじめから済みになっている');
+    assert(c.banners.some(b => b.key === 'jobsStale'), '毎晩の自動処理のお知らせがない');
+    // 毎晩の自動処理を始めたら、次の件数では「済み」で、お知らせも出ない
+    g.api('jobs.install', {});
+    c = g.api('home.counts', {});
+    assert(jobs().done, '始めたのに導入の準備が「まだ」のまま');
+    assert(!c.banners.some(b => b.key === 'jobsStale'), '始めたのに止まっているお知らせが残る');
+  });
+
   test('ホームの件数（counts.mine）：書類ごとの60日の数・前回の日付・下書き、よく作る書類は4つまで', () => {
     fresh();
     let c = counts('staff');

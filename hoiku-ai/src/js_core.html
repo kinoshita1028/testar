@@ -403,9 +403,10 @@ function facilityOptions(selected, opts) {
   (S.boot.facilities || []).forEach(f => { h += `<option value="${esc(f.id)}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`; });
   return h;
 }
-function classOptions(fid, selected, blank) {
+function classOptions(fid, selected, blank, only) {
   let h = `<option value="">${esc(blank || 'クラスを選ぶ')}</option>`;
-  classesOf(fid).forEach(c => { h += `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}${c.age ? '（' + esc(c.age) + '）' : ''}</option>`; });
+  // only：出すクラスのIDだけにしぼる（保育者の「担当クラスの書類」。js_editor の Editor.classChoices）
+  classesOf(fid).filter(c => !only || only.indexOf(c.id) >= 0).forEach(c => { h += `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}${c.age ? '（' + esc(c.age) + '）' : ''}</option>`; });
   return h;
 }
 
@@ -689,11 +690,21 @@ const UI = {
       if ((!ae || ae === document.body) && opener && opener !== document.body && opener.focus && document.contains(opener) && !$('.modal')) { try { opener.focus({ preventScroll: true }); } catch (e) { opener.focus(); } }
     };
     const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); opts.onClose && opts.onClose(); setTimeout(restore, 0); };
+    // 人が閉じるとき（×・やめる・Esc・外側）。書いた文が消えるシート（引き継ぎ・こまったこと）は、opts.confirmClose が
+    // 聞く文を返したら、閉じる前に聞く（m.close() で閉じる保存のあとは聞かない。見直し1・G3）
+    const ask = () => {
+      const q = opts.confirmClose ? opts.confirmClose() : '';
+      if (!q) { close(); return; }
+      UI.alert(q, '閉じると、書いた内容は残りません。', [
+        { label: '書きつづける', primary: true },
+        { label: '消して閉じる', danger: true, fn: () => { if (document.contains(wrap)) close(); } }
+      ]);
+    };
     const isTop = () => { const all = $$('.modal'); return all[all.length - 1] === wrap; };
     const onKey = e => {
       if (!document.contains(wrap)) { document.removeEventListener('keydown', onKey); setTimeout(restore, 0); return; }
       if (!isTop()) return;
-      if (e.key === 'Escape') { close(); return; }
+      if (e.key === 'Escape') { ask(); return; }
       if (e.key === 'Tab') { // シートの中だけをめぐる
         const f = $$('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])', wrap).filter(x => !x.disabled && x.offsetParent !== null);
         if (!f.length) return;
@@ -704,7 +715,8 @@ const UI = {
       }
     };
     document.addEventListener('keydown', onKey);
-    wrap.addEventListener('click', e => { if (e.target === wrap && !opts.sticky) close(); if (e.target.closest('[data-close]')) close(); });
+    // 外側（暗いところ）を押して閉じるのは、sticky でないシートだけ（書く欄のあるシートは、キーボードを閉じようとして押しても消えない）
+    wrap.addEventListener('click', e => { if (e.target === wrap && !opts.sticky) ask(); else if (e.target.closest('[data-close]')) ask(); });
     $$('textarea', wrap).forEach(autosize);
     const first = $('input, textarea, select', wrap);
     if (opts.focus !== false) {
@@ -789,7 +801,9 @@ const Feedback = {
       <div class="field"><label for="fb-text">こまったこと・ほしいこと</label><textarea class="input" id="fb-text" rows="5" maxlength="2000" placeholder="例：日誌の「出欠」を毎日同じように書くのが手間です"></textarea></div>
       <label class="check small"><input type="checkbox" id="fb-where" checked><span>この画面の場所を一緒に送る（書いた内容は送りません）</span></label>
       <p class="tiny fb-place" id="fb-place">送る場所：${esc(Feedback.placeLabel(where))}</p>
-      <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="fb-send">${icon('send')}送る</button></div>`);
+      <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="fb-send">${icon('send')}送る</button></div>`,
+    // 外側を押しても閉じない。書いたあとに閉じるときは聞く（引き継ぎのシートと同じ。見直し1・G3）
+    { sticky: true, confirmClose: () => { const t = $('#fb-text', m.el); return t && t.value.trim() ? '書いた内容を消しますか？' : ''; } });
     const ta = $('#fb-text', m.el), chk = $('#fb-where', m.el), btn = $('#fb-send', m.el);
     chk.onchange = () => { $('#fb-place', m.el).hidden = !chk.checked; };
     btn.onclick = async () => {
@@ -1356,18 +1370,59 @@ const Shell = {
     $('#btn-back').style.display = isHome ? 'none' : '';
     $('#brand').style.display = isHome ? '' : 'none';
     Shell.markSide();
-    const tab = path === '/' ? '/' : path === '/make' || path.indexOf('/make/') === 0 ? '/make' : path.indexOf('/consult') === 0 ? '/consult'
-      : (path.indexOf('/records') === 0 || path.indexOf('/record/') === 0) ? '/records' : '/menu';
-    $$('.bottomnav button').forEach(b => b.classList.toggle('on', b.dataset.path === tab && (tab !== '/menu' || path === '/menu')));
+    const tab = Shell.tabFor(path, Shell._tab);
+    Shell._tab = tab;
+    $$('.bottomnav button').forEach(b => b.classList.toggle('on', b.dataset.path === tab));
+  },
+  /**
+   * 下のメニューで印をつけるタブ（見直し1・G3）。確認・承認・今日の引き継ぎはホームから開くので「ホーム」。
+   * 書類（/record/…）は開いたもとの画面のタブのまま（確認・承認から開いた書類で「さがす」が光らないように。直接開いたときは「さがす」）。
+   * 使い方・設定など、メニューから開く画面は「メニュー」
+   */
+  tabFor(path, prev) {
+    const p = String(path || '').split('?')[0];
+    if (p === '/' || p === '/review' || p.indexOf('/review/') === 0 || p === '/handover') return '/';
+    if (p === '/make' || p.indexOf('/make/') === 0) return '/make';
+    if (p.indexOf('/consult') === 0) return '/consult';
+    if (p === '/records' || p.indexOf('/records/') === 0) return '/records';
+    if (p.indexOf('/record/') === 0) return prev || '/records';
+    return '/menu';
+  },
+  /** ホームの描き方にかかわるものの印：件数と、管理者の導入の準備・お知らせ（サーバーの時刻 nowMs は毎回変わるので入れない） */
+  homeSig() {
+    const o = Object.assign({}, S.boot.counts || {});
+    delete o.nowMs; delete o.banners; delete o.setup;
+    try { return JSON.stringify([o, S.boot.banners || [], S.boot.setup || null]); } catch (e) { return ''; }
   },
   async refreshCounts() {
     try {
-      S.boot.counts = await call('home.counts');
+      const before = Shell.homeSig();
+      const c = await call('home.counts');
+      S.boot.counts = c;
+      // 管理者：導入の準備とお知らせも件数と一緒に新しくする（済ませたら、読み込み直さなくてもホームから消える。見直し1・G3）
+      if (c && Array.isArray(c.banners)) S.boot.banners = c.banners;
+      if (c && Array.isArray(c.setup)) S.boot.setup = c.setup;
       // サーバーの時計に合わせ直す（開いたまま日付が変わったかも、ここで確かめる）
-      Clock.set(S.boot.counts && S.boot.counts.nowMs);
+      Clock.set(c && c.nowMs);
       Shell.renderSide();
       Clock.check();
+      if (Shell.homeSig() !== before) Shell.redrawHome();
     } catch (e) { /* 表示だけなので無視 */ }
+  },
+  /**
+   * ホームを開いたまま件数が変わったら、ホームを描き直す（差し戻し・引き継ぎ・不在の任せが、2回目に開くまで出なかった。見直し1・G3）。
+   * シートを開いているとき・ほかの画面にいるときは描き直さない。描き直しでは件数をもう一度読まない（quiet）。
+   * ホームに足す部品（確認のお知らせ・管理者のお知らせ）も、包んだ view ごと描き直す
+   */
+  redrawHome() {
+    if (S.route !== '/' || $('.modal')) return;
+    const m = match('/');
+    const main = $('#view');
+    if (!m || !main) return;
+    const seq = S.viewSeq;
+    Promise.resolve(m.r.view(main, { quiet: true }))
+      .then(() => { if (seq === S.viewSeq) App.observe(main); })
+      .catch(e => console.warn('ホームを描き直せませんでした', e));
   }
 };
 

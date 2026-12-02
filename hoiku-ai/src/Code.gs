@@ -150,7 +150,15 @@ function Handlers_() {
     'boot': function (p, c) { return Page.boot(c); },
     // 更新中に、画面が「更新が終わったか」を確かめる軽い読み取り（boot のようにシートをたくさん読まない。WS-D・spec 1.6）
     'app.status': function (p, c) { return { maintenance: Setup.maintenance(true), nowMs: Date.now() }; },
-    'home.counts': function (p, c) { return Records.counts(c); },
+    'home.counts': function (p, c) {
+      var out = Records.counts(c);
+      // 管理者：導入の準備とお知らせも、boot と同じものを返す（済ませたら、読み込み直さなくてもホームから消える。見直し1・G3）
+      if (c.role === 'admin' && out) {
+        try { out.setup = AppSettings.checklistAll(); } catch (e) { /* なくてもホームは出せる */ }
+        try { out.banners = AppSettings.banners(c); } catch (e) { /* なくてもホームは出せる */ }
+      }
+      return out;
+    },
     'prefs.save': function (p, c) { return Master.savePrefs(p, c); },
 
     'records.list': function (p, c) { return Records.list(p, c); },

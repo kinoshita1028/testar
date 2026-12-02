@@ -81,7 +81,7 @@ function byebyeHtml() {
     <svg class="town" viewBox="0 0 400 96" preserveAspectRatio="xMidYMax slice" focusable="false"><use href="#scene-town"/></svg>${sticker('car', 'car')}</div>`;
 }
 
-route('/', 'ホーム', async (el) => {
+route('/', 'ホーム', async (el, params) => {
   const u = user();
   const c = S.boot.counts || {};
   const hour = new Date().getHours();
@@ -139,7 +139,8 @@ route('/', 'ホーム', async (el) => {
     m.classList.toggle('hopping', false); void m.getBoundingClientRect(); m.classList.add('hopping');
     $('.hello-say', el).textContent = HELLO_LINES[li++ % HELLO_LINES.length];
   };
-  Shell.refreshCounts();
+  // 件数を読み直す。変わっていたら js_core の Shell.redrawHome が描き直す（そのときは quiet で、もう一度は読まない）
+  if (!(params && params.quiet)) Shell.refreshCounts();
 });
 
 /** パス（?つき）を開く（? のあとは S.query に入れる。js_core の openPathQ） */
@@ -286,7 +287,12 @@ const Handover = {
       <div class="field"><label for="hv-text">引き継ぐこと</label><textarea class="input" id="hv-text" rows="5" maxlength="1000" placeholder="例：はなちゃん、午後から少し鼻水。お迎えのときに伝えてください"></textarea></div>
       <p class="tiny" style="margin-top:-4px">この園の職員が、今日と次の保育日に見られます。</p>
       <div class="btn-row end"><button type="button" class="btn" data-close>やめる</button><button type="button" class="btn btn-primary" id="hv-save">${icon('check')}残す</button></div>`,
-    { onClose: () => { if (typeof Voice !== 'undefined') Voice.stop(); } });
+    {
+      // 外側（暗いところ）を押しても閉じない。書いたあとに ×・やめる で閉じるときは聞く（書いた引き継ぎが確認なしで消えていた。見直し1・G3）
+      sticky: true,
+      confirmClose: () => { const t = $('#hv-text', m.el); return t && t.value.trim() ? '書いた引き継ぎを消しますか？' : ''; },
+      onClose: () => { if (typeof Voice !== 'undefined') Voice.stop(); }
+    });
     const ta = $('#hv-text', m.el), mic = $('#hv-mic', m.el);
     // 声の入力（WS-C の Voice）：押したボタンを3つ目に渡す。録音中の印（.rec）は Voice が付け外しする（使えなかったときも消える）
     if (mic) mic.onclick = () => Voice.toggle(ta, () => { autosize(ta); }, mic);
@@ -486,6 +492,8 @@ route('/trash', '削除したもの', async (el) => {
    「使い方」（/help）と、印刷できる2つの1枚ガイド（保育者・園長・主任）は、ここの同じ言葉を使う。
    AIの利用ルール（設定の aiPolicy の初期の文。WS-C）も、同じ言葉にそろえる。
    art は画面の小さな見本（飾りなので読み上げない。説明は text に書く） */
+/** 法人の設定で、保育者も同じ園のすべての記録を見られるか（アプリの設定の「見える範囲」。サーバーの Access.summary の staffView） */
+function guideWide() { const acc = (user() || {}).access || {}; return acc.staffView === 'facility'; }
 const GUIDE = {
   check: {
     title: '確かめること（要確認）と『いまは分からない』', icon: 'check',
@@ -517,10 +525,18 @@ const GUIDE = {
     text: '「この画面で話す」は、ブラウザの会社（Google・Apple）の音声認識を使います。「録音」と「録音ファイル」は、声をそのままAIの会社に送って文字にします（名前の置き換えはされません）。キーボードのマイクボタンは、端末の音声入力を使います。',
     art: () => `<span class="ga-line">${icon('mic')}この画面で話す<b>→ Google・Apple</b></span><span class="ga-line">${icon('upload')}録音・録音ファイル<b>→ AIの会社</b></span><span class="ga-line">${icon('keyboard')}キーボードのマイク<b>→ 端末</b></span>`
   },
+  // 見える範囲は法人の設定（アプリの設定の「見える範囲」：staffView）で変わるので、読むときに決める（/records の一言と同じ。見直し1・G3）
   scope: {
-    title: '見える範囲（担当クラスと園全体）', icon: 'users',
-    text: '保育者が見られるのは、担当クラスの書類（日誌・週案・月案）と、園全体の書類（ヒヤリハット・お知らせ・園だより・行事・会議など）です。前に担任だったクラスの記録は、担任だった期間の分だけ見られます。見られない記録は「この記録は見つからないか、見る権限がありません。」と出ます。',
-    art: () => `<span class="ga-row"><span class="ga-box">うさぎ組（担当）<small>日誌・週案・月案</small></span><span class="ga-box">園全体<small>ヒヤリハット・お知らせ</small></span><span class="ga-box ga-off">りす組<small>見られない</small></span></span>`
+    get title() { return guideWide() ? '見える範囲（同じ園のすべての記録）' : '見える範囲（担当クラスと園全体）'; },
+    icon: 'users',
+    get text() {
+      return guideWide()
+        ? 'この園では、保育者も同じ園のすべての記録（ほかのクラスの日誌・週案・月案も）を見られます（法人の設定）。直せるのは、担当クラスの書類と、自分で作った書類です。法人の設定が変わると、見られる範囲も変わります。'
+        : '保育者が見られるのは、担当クラスの書類（日誌・週案・月案）と、園全体の書類（ヒヤリハット・お知らせ・園だより・行事・会議など）です。前に担任だったクラスの記録は、担任だった期間の分だけ見られます。見られない記録は「この記録は見つからないか、見る権限がありません。」と出ます。';
+    },
+    art: () => guideWide()
+      ? `<span class="ga-row"><span class="ga-box">うさぎ組（担当）<small>日誌・週案・月案</small></span><span class="ga-box">園全体<small>ヒヤリハット・お知らせ</small></span><span class="ga-box">りす組<small>見られる</small></span></span>`
+      : `<span class="ga-row"><span class="ga-box">うさぎ組（担当）<small>日誌・週案・月案</small></span><span class="ga-box">園全体<small>ヒヤリハット・お知らせ</small></span><span class="ga-box ga-off">りす組<small>見られない</small></span></span>`
   },
   handover: {
     title: '今日の引き継ぎ', icon: 'chat',

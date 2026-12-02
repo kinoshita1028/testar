@@ -422,9 +422,15 @@ const Review = {
     const aiNote = E.aiNote && (E.aiMissing || []).length ? `<p class="small rv-csub">${esc(E.aiNote)}</p>` : '';
     if (!open && !pend.length && !done.length) return '';
     const title = open ? `確かめること（${open}）` : 'ぜんぶ確かめました';
+    // 「確認中」の見出し：提出できる人（下書き・差し戻し）には提出の案内、確認する人には「確認中のまま提出された項目」、
+    // 提出したあとの作った人には「伝わっています」（提出のあとにも書く人への案内が出ていた。見直し1・G3）
+    const canSubmit = !r || (!!r.canEdit && ['draft', 'returned'].indexOf(r.status) >= 0);
+    const pendHead = canSubmit ? '確認中のまま提出できます（確認する人に伝わります）'
+      : r.canApprove ? '確認中のまま提出された項目です'
+      : '確認中の項目は、確認する人に伝わっています';
     return `<div class="card rv-checks${open ? '' : ' clear'}"><h2>${icon(open ? 'alert' : 'check')}${title}</h2>
       ${open ? `<ul class="rv-clist">${rows.join('')}</ul>` : ''}${aiNote}
-      ${pend.length ? `<p class="tiny rv-csub">確認中のまま提出できます（確認する人に伝わります）</p><ul class="rv-clist">${pend.join('')}</ul>` : ''}
+      ${pend.length ? `<p class="tiny rv-csub rv-pend-head">${pendHead}</p><ul class="rv-clist">${pend.join('')}</ul>` : ''}
       ${done.length ? `<details class="rv-done-list" ${open ? '' : 'open'}><summary class="small">確かめたこと（${done.length}）</summary><ul class="rv-clist">${done.join('')}</ul></details>` : ''}</div>`;
   },
   bindChecks(card) {
