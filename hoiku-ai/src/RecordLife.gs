@@ -44,6 +44,8 @@ var RecordLife = (function () {
             if (ed.length) f.ed = ed; else delete f.ed;
             // 共有の端末で書いた記録を直した人の名前（fx。印刷の「記入：山田 花子・直し：主任 美香」）は、集計用の値を作り直しても残す
             if (f.fx === undefined && rec.facets && Array.isArray(rec.facets.fx) && rec.facets.fx.length) f.fx = rec.facets.fx;
+            // 前の保存の記入者の名前（wr。その人は確認できない：Approval.writersOf）も、集計用の値を作り直しても残す
+            if (f.wr === undefined && rec.facets && Array.isArray(rec.facets.wr) && rec.facets.wr.length) f.wr = rec.facets.wr;
             patch = Object.assign({}, patch, { facets: f });
             edNext = null;
           }
@@ -191,7 +193,11 @@ var RecordLife = (function () {
     var keep = {};
     if (planLive(rec, body)) {
       var moved = meta && meta.classId !== undefined && U.str(meta.classId) !== U.str(rec.classId);
-      if (moved || Approval.planChanged(before, after, tpl, (Approval.planSealOf(body) || {}).parts)) throw reopenRequired(rec, true);
+      var parts = (Approval.planSealOf(body) || {}).parts;
+      if (moved || Approval.planChanged(before, after, tpl, parts)) throw reopenRequired(rec, true);
+      // 計画の部分は計画を確認したときの形のまま（書式の行・列が変わっても、計画の封印が合ったまま。見直し1）。
+      // after をここで書きかえる（呼ぶ側は、このあとの after を書く）
+      if (!Approval.keepPlan(before, after, parts && parts.fields ? parts : Approval.reviewParts(tpl))) throw reopenRequired(rec, true);
       // 計画の封印には書式のIDが入るので、計画の確認が生きているあいだは変えない（書式が消された・変わったときも）
       keep.templateId = U.str(rec.templateId);
     }
@@ -297,6 +303,8 @@ var RecordLife = (function () {
     meta.facets = withPreview(meta.facets !== undefined ? meta.facets : rec.facets, probe, o.tpl, o.content);
     var fixers = fixersAfter(rec, meta, ctx, o.changed);
     if (fixers) meta.facets.fx = fixers;
+    var writers = writersAfter(rec, meta, o.writers);
+    if (writers) meta.facets.wr = writers;
     var out = { version: next, staleApprovals: Approval.current(rec).length };
     var waiting = STATUS_WAITING.indexOf(rec.status) >= 0;
     if (waiting && !rd.ok) {
@@ -326,6 +334,22 @@ var RecordLife = (function () {
    * 「記入：山田 花子・直し：主任 美香」になる（主任が書いた文を、記入者が書いたように見せない）。だれがどこを直したかは変更の記録
    * → 新しい一覧 / null（変えない）
    */
+  /**
+   * 共有の端末で、前の保存とちがう記入者を選んで保存した：前の記入者の名前も、記録の行の facets.wr に残す（くらべる形・新しい12人まで）。
+   * 記入者は保存ごとに上書きされるので、前に書いた人（例：主任）が、あとで別の人を記入者にして直された記録を確認しないように（見直し1）。
+   * extra：別保存を反映するときの、別保存の記入者 → 新しい一覧 / null（変えない）
+   */
+  function writersAfter(rec, meta, extra) {
+    var list = Approval.writersOf(rec);
+    var before = list.join('|');
+    [meta.writerName].concat(extra || []).forEach(function (n) { n = Approval.squash_(n); if (n && list.indexOf(n) < 0) list.push(n); });
+    var cur = Approval.squash_(meta.writerName !== undefined ? meta.writerName : rec.writerName);
+    var keep = list.filter(function (n) { return n !== cur; }).slice(-12);
+    var had = (rec.facets && Array.isArray(rec.facets.wr)) ? rec.facets.wr.join('|') : '';
+    if (list.join('|') === before && keep.join('|') === had) return null;
+    return keep;
+  }
+
   function fixersAfter(rec, meta, ctx, changed) {
     var writer = U.str(meta.writerName !== undefined ? meta.writerName : rec.writerName).trim();
     if (!writer || !ctx || ctx.shared || !ctx.name) return null;
@@ -491,7 +515,8 @@ var RecordLife = (function () {
     var strict = U.str(Settings.get('approverEdit')).trim() === 'strict';
     var edited = jsonList(body && body.cycleEditors).indexOf(ctx.email) >= 0;
     out.canApprove = !!pick.slot && !(strict && edited);
-    out.approveBlock = !waiting || r.deleted || out.canApprove ? '' : ctx.shared ? 'shared' : own ? 'own' : pick.already ? 'done' : pick.slot ? 'edited' : 'not-eligible';
+    // 直した人（strict）は、段の候補から外れる（Approval.plan）。その人には「直したため」と出す（見直し1）
+    out.approveBlock = !waiting || r.deleted || out.canApprove ? '' : ctx.shared ? 'shared' : own ? 'own' : pick.already ? 'done' : (pick.slot || (strict && edited)) ? 'edited' : 'not-eligible';
     out.approveEdited = !!pick.slot && edited && pick.add !== false;
     // 確認の段はそろっているのに確認待ち（流れが途中で変わった）：この人は確認を足さずに「確認済みにする」
     out.approveFinish = !!(out.canApprove && pick.finish && !pick.add);
@@ -580,6 +605,8 @@ var RecordLife = (function () {
         out.reopenReason = (Approval.reopenOf(r, Number(r.version) || 1) || {}).reason || '';
       }
     }
+    // 見出しの決まった表（週案の曜日など）は、書式の行の順に見出しで合わせて渡す（書式を変えても、ちがう行に出さない。見直し1）
+    out.content = RecordSave.alignContent(out.template, out.content);
     out.orphans = Approval.orphanFields(out.template, out.content, r.docType);
     // 確認する人が直して確認した：作った人が開いたら印を消す（書くのは印があるときだけ。更新中は書かない）
     if (mine && U.bool(r.editedUnseen)) {
@@ -745,6 +772,13 @@ var RecordLife = (function () {
     if (!changed.length) { addChecks(existing, tx, ctx, p.checksAdd); return { id: id, unchanged: true }; }
     // 確認済みの内容は直さない（理由を書いて「直す」で開き直してから）。計画が確認済みなら、振り返りの部分だけ書ける
     var gate = contentGate(existing, body0, oldContent, d.content, d.meta, d.tpl);
+    if (planLive(existing, body0)) {
+      // 計画の部分を確認したときの形に戻した（contentGate の keepPlan）：変わったところを数え直す（形のちがいだけなら保存しない）
+      d.meta.summary = RecordSave.summaryOf(d.tpl.fields, d.content);
+      after = RecordSave.flatten(d.meta, d.content);
+      changed = History.diff(before, after);
+      if (!changed.length) { addChecks(existing, tx, ctx, p.checksAdd); return { id: id, unchanged: true }; }
+    }
     if (stale) {
       // 開いたあとに、ほかの人が内容を保存していた → 上書きせずに別保存
       var savedBy = existing.contentBy || existing.updatedBy;
@@ -849,7 +883,9 @@ var RecordLife = (function () {
         var oldLevel = U.str(tx.content().level);
         writeBody(orig, tx, ctx, {
           action: '別保存から反映', before: before, after: after, changed: changed, meta: meta, content: content, tpl: tpl,
-          editors: [copy.createdBy, copy.contentBy]
+          editors: [copy.createdBy, copy.contentBy],
+          // 別保存を共有の端末で書いた記入者も、元の記録の記入者として残す（その人は確認できない。見直し1）
+          writers: Approval.writersOf(copy)
         });
         Logs.op(ctx, '別保存の内容を元の記録に反映', orig.id, orig.title + '（' + changed.length + '項目・別保存 ' + copy.id + '）', orig.facilityId);
         // ヒヤリハット：反映で「受診が必要なけが」になった（別保存で第一報を送ってあれば、日時だけ引きつぐ）
@@ -973,7 +1009,7 @@ var RecordLife = (function () {
       live(ctx, rec);
       if (STATUS_WAITING.indexOf(rec.status) < 0) throw invalid(rec);
       var mine = lower(rec.createdBy) === ctx.email;
-      Auth.assert(mine || (Access.canEdit(ctx, rec) && !Approval.inPlan(Approval.plan(rec), ctx.email)), APPROVAL_TEXT.WITHDRAW);
+      Auth.assert(mine || (Access.canEdit(ctx, rec) && !Approval.inPlan(Approval.plan(rec, { keepEditors: true }), ctx.email)), APPROVAL_TEXT.WITHDRAW);
       var now = U.now();
       History.addStatus(ctx, rec, '提出の取り消し', rec.status, 'draft', { version: Number(rec.version) || 1, cycle: Number(rec.cycle) || 0 });
       tx.saveRecord({ status: 'draft', updatedAt: now, updatedBy: ctx.email });
@@ -1023,6 +1059,10 @@ var RecordLife = (function () {
       if (lower(rec.createdBy) === ctx.email) throw new AppError(ERROR_TEXT.SELF_APPROVE, 'SELF_APPROVE', { candidates: Approval.candidates(rec) });
       if (ctx.shared) throw new AppError(APPROVAL_TEXT.SHARED, 'FORBIDDEN');
       if (Approval.writtenBy(rec, ctx)) throw new AppError(APPROVAL_TEXT.SELF_WRITER, 'SELF_APPROVE', { candidates: Approval.candidates(rec), writer: true });
+      // 直した人は確認できない設定（strict）：段の候補から外れているので、ほかの確認する人を添えて先に断る（見直し1）
+      if (U.str(Settings.get('approverEdit')).trim() === 'strict' && jsonList(tx.body() && tx.body().cycleEditors).map(lower).indexOf(ctx.email) >= 0) {
+        throw new AppError(ERROR_TEXT.EDITED_BY_APPROVER, 'EDITED_BY_APPROVER', { candidates: Approval.candidates(rec) });
+      }
       var plan = Approval.progress(rec, Approval.plan(rec));
       if (!Approval.inPlan(plan, ctx.email)) throw new AppError(APPROVAL_TEXT.NOT_APPROVER + (Approval.candidates(rec, plan).join('・') || 'まだ登録されていません'), 'FORBIDDEN');
       // どの版を：開いた版だけ
@@ -1117,7 +1157,8 @@ var RecordLife = (function () {
       }
       if (lower(rec.createdBy) === ctx.email) throw new AppError(ERROR_TEXT.SELF_APPROVE, 'SELF_APPROVE', { candidates: Approval.candidates(rec) });
       if (ctx.shared) throw new AppError(APPROVAL_TEXT.SHARED, 'FORBIDDEN');
-      var plan = Approval.plan(rec);
+      // 直した人（strict）も差し戻せる（確認はできないが、この書類の確認の段の人のまま）
+      var plan = Approval.plan(rec, { keepEditors: true });
       if (!Approval.inPlan(plan, ctx.email)) throw new AppError(APPROVAL_TEXT.NOT_APPROVER + (Approval.candidates(rec).join('・') || 'まだ登録されていません'), 'FORBIDDEN');
       checkVersion(p, rec);
       // 差し戻しの理由：記号やスペースだけ（「。。」など）は理由にならない
@@ -1166,7 +1207,7 @@ var RecordLife = (function () {
     // 本部・管理者は、確認の段の候補でなければ「確認する人だけが直せる」書類（reopenBy=approver）で、その園の記録を直せる人だけ
     // （見るだけの本部は、確認済みの書類を開き直せない）
     var oversight = (ctx.role === 'hq' || ctx.role === 'admin') && reopenByOf(rec) === 'approver' && Access.canEdit(ctx, rec);
-    var approverLike = !ctx.shared && !mine && (Approval.inPlan(Approval.plan(rec), ctx.email) ||
+    var approverLike = !ctx.shared && !mine && (Approval.inPlan(Approval.plan(rec, { keepEditors: true }), ctx.email) ||
       (ctx.role === 'director' && ctx.facilityId === rec.facilityId) || oversight);
     if (approverLike) return ['self', 'return'];
     if (reopenByOf(rec) === 'creator' && Access.canEdit(ctx, rec)) return ['creator'];
@@ -1547,7 +1588,9 @@ var RecordLife = (function () {
     var record = {
       id: cur.id, facilityId: cur.facilityId, classId: meta.classId || cur.classId, docType: cur.docType, templateId: cur.templateId,
       title: meta.title || cur.title, date: meta.date || cur.date, createdByName: meta.createdByName || cur.createdByName, writerName: meta.writerName || '',
-      status: 'approved', version: v, approvedVersion: v, stage: U.str(row.stage), content: row.content || {}, template: template,
+      // 確認したときの「直し：」の名前（前の版で残した確認した版の行にはない → 空）
+      writerFix: meta.writerName && Array.isArray(meta.writerFix) ? meta.writerFix.slice(0, 3) : [],
+      status: 'approved', version: v, approvedVersion: v, stage: U.str(row.stage), content: RecordSave.alignContent(template, row.content || {}), template: template,
       orphans: Approval.orphanFields(template, row.content || {}, cur.docType), stamps: stamps, versionView: true, integrity: ok ? 'ok' : 'changed-outside',
       submittedAt: U.str(meta.submittedAt), currentVersion: Number(cur.version) || 1
     };

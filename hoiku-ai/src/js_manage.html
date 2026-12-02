@@ -206,8 +206,7 @@ const TplEditor = {
       const revCols = $$('[data-revcol]:checked', m.el).map(c => c.dataset.revcol);
       if (x.type === 'select') x.options = $('#ef-opt', m.el).value.split('\n').map(s => s.trim()).filter(Boolean);
       if (x.type === 'table' && !x.locked) {
-        const old = x.columns || [];
-        x.columns = $('#ef-cols', m.el).value.split('\n').map(s => s.trim()).filter(Boolean).map((lab, j) => ({ key: (old[j] && old[j].label === lab) ? old[j].key : (old.find(o => o.label === lab) || {}).key || 'c' + (j + 1), label: lab }));
+        x.columns = TplEditor.columnKeys(x.columns || [], $('#ef-cols', m.el).value.split('\n').map(s => s.trim()).filter(Boolean));
         const rows = $('#ef-rows', m.el).value.split(/[\s,、]+/).filter(Boolean);
         x.rows = rows.length ? rows : undefined;
       } else if (x.type === 'table' && x.locked) {
@@ -217,6 +216,62 @@ const TplEditor = {
       TplEditor.reviewFieldRead(x, m.el, revCols);
       S.dirty = true; m.close(); TplEditor.renderTab();
     };
+  },
+
+  /**
+   * 表の列のキー（見直し1）：同じ名前の列はそのキー。名前だけ変えた列（同じ場所で、前の名前がもうない）は前のキーのまま
+   * （記録に書いた文がその列に残る）。新しい列は、前に使ったキーと重ならない新しいキー（消した列の文が、新しい列に出ないように）
+   */
+  columnKeys(old, labels) {
+    const used = {};
+    const keys = labels.map(lab => { const o = old.find(c => c.label === lab && !used[c.key]); if (o) { used[o.key] = true; return o.key; } return ''; });
+    labels.forEach((lab, j) => {
+      const o = old[j];
+      if (keys[j] || !o || used[o.key] || labels.indexOf(o.label) >= 0) return;
+      used[o.key] = true;
+      keys[j] = o.key;
+    });
+    return labels.map((lab, j) => {
+      const o = old.find(c => c.key === keys[j]);
+      return Object.assign({}, o || {}, { key: keys[j] || TplEditor.newKey('c', old), label: lab });
+    });
+  },
+  /** 前の書式（列・前に消した列 retired）と重ならないキー */
+  newKey(prefix, old) {
+    let k;
+    do { k = prefix + uid().replace(/[^a-z0-9]/g, ''); } while ((old || []).some(c => c.key === k));
+    return k;
+  },
+  /**
+   * 「用紙から書式を作る」の結果を、今の書式に当てる（見直し1）：同じ項目（キーか名前が同じ・入力のしかたも同じ）は今のキーのまま、
+   * 表の列も名前で今のキーに合わせる。今の書式で使っているキーを、ちがう項目・列に使わない（記録に書いた文が、ちがう欄に出ないように）
+   */
+  mapFields(oldFields, newFields) {
+    const std = ((S.boot.docTypes[T.tpl.docType] || {}).fields || []).map(f => f.key);
+    const norm = s => String(s || '').replace(/\s+/g, '');
+    const usedF = {};
+    return (newFields || []).map(nf => {
+      const f = JSON.parse(JSON.stringify(nf));
+      let of = (oldFields || []).find(o => !usedF[o.key] && o.key === f.key && o.type === f.type && (std.indexOf(o.key) >= 0 || norm(o.label) === norm(f.label)));
+      if (!of) of = (oldFields || []).find(o => !usedF[o.key] && norm(o.label) === norm(f.label) && o.type === f.type);
+      if (of) {
+        usedF[of.key] = true;
+        f.key = of.key;
+        if (f.type === 'table') {
+          const oc = (of.columns || []).concat(of.retired || []);
+          const used = {};
+          f.columns = (f.columns || []).map(c => {
+            const o = oc.find(x => !used[x.key] && norm(x.label) === norm(c.label));
+            if (o) { used[o.key] = true; return Object.assign({}, c, { key: o.key }); }
+            return Object.assign({}, c, { key: oc.some(x => x.key === c.key) ? TplEditor.newKey('c', oc) : c.key });
+          });
+          if (of.retired) f.retired = of.retired;
+        }
+      } else if ((oldFields || []).some(o => o.key === f.key)) {
+        f.key = TplEditor.newKey('f', oldFields);
+      }
+      return f;
+    });
   },
 
   /* 印刷の枠 */
@@ -385,7 +440,16 @@ const TplEditor = {
           <div class="field-list" style="margin-top:10px">${r.fields.map(f => `<div class="fl-item"><div class="grow"><b>${esc(f.label)}</b> ${f.locked ? '<span class="chip std">標準</span>' : ''}<div class="tiny">${esc(FIELD_TYPES[f.type] || f.type)}</div></div></div>`).join('')}</div>
           <div class="btn-row"><button class="btn btn-primary" id="ai-use">${icon('check')}この内容を使う</button></div>`;
         $('#ai-use').onclick = () => {
-          T.tpl.fields = r.fields;
+          // 今の書式で書いた記録の文が、ちがう欄に出ないように、同じ項目・列は今のキーのまま（見直し1）
+          const keyMap = {}, colMap = {};
+          const mapped = TplEditor.mapFields(T.tpl.fields, r.fields);
+          r.fields.forEach((f, i) => {
+            keyMap[f.key] = mapped[i].key;
+            colMap[f.key] = {};
+            (f.columns || []).forEach((c, j) => { colMap[f.key][c.key] = ((mapped[i].columns || [])[j] || {}).key || c.key; });
+          });
+          T.tpl.fields = mapped;
+          (r.print.boxes || []).forEach(b => { if (b.col && colMap[b.field]) b.col = colMap[b.field][b.col] || b.col; if (keyMap[b.field]) b.field = keyMap[b.field]; });
           T.tpl.print = Object.assign({}, T.tpl.print, { paper: r.print.paper, orientation: r.print.orientation, boxes: r.print.boxes });
           if (!T.tpl.id || /（.*）$/.test(T.tpl.name)) T.tpl.name = r.name || T.tpl.name;
           if (file && /^data:image/.test(file.dataUrl)) { T.bg = file.dataUrl; T.pendingBg = file.dataUrl; }
@@ -983,6 +1047,8 @@ const Transition = {
         }
         UI.toast(toast);
         done && done(r);
+        // 手続きで、確認する人がいない書類ができた（職員の情報の保存と同じ知らせ。spec 1.1-4。見直し1）
+        coverageAlert(r.coverageWarnings);
       } catch (e) { showError(e); }
     };
     preview();

@@ -80,6 +80,25 @@ var Approval = {
     var today = U.today();
     var c = Approval._people;
     if (c && c.rows === rows && c.today === today) return c.data;
+    var data = Approval.peopleOf_(rows, today);
+    Approval._people = { rows: rows, today: today, data: data };
+    return data;
+  },
+
+  /**
+   * 職員の行を、ためしに変えたとして fn を動かす（職員の手続きの dryRun：止める・退職・異動のあとに、確認する人がいなくなる書類を先に知らせる。見直し1）。
+   * patchFn(row) → 変えた行（変えないときは null）。シートには書かない
+   */
+  withUsers_: function (patchFn, fn) {
+    var rows = Db.all('users');
+    var today = U.today();
+    var keep = Approval._people;
+    var sim = rows.map(function (u) { return patchFn(u) || u; });
+    Approval._people = { rows: rows, today: today, data: Approval.peopleOf_(sim, today) };
+    try { return fn(); } finally { Approval._people = keep; }
+  },
+
+  peopleOf_: function (rows, today) {
     var byEmail = {}, list = [];
     rows.forEach(function (u) {
       var email = U.str(u.email).trim().toLowerCase();
@@ -95,9 +114,7 @@ var Approval = {
       byEmail[email] = p;
       list.push(p);
     });
-    var data = { list: list, byEmail: byEmail, today: today, pools: {}, scopes: {} };
-    Approval._people = { rows: rows, today: today, data: data };
-    return data;
+    return { list: list, byEmail: byEmail, today: today, pools: {}, scopes: {} };
   },
 
   /** 本部・管理者が代理で確認できる園（Auth と同じ決まり） */
@@ -211,15 +228,23 @@ var Approval = {
    *      確認は、記録した段と同じ id の段にだけ数える（Approval.progress。流れを途中で変えたときに、前の段の確認で今の段を埋めない）
    *  waived：「作成」など、埋めなくてよい段（印刷・画面の表示用。保存はしない）
    */
-  plan: function (rec) {
+  plan: function (rec, opts) {
     var route = Approval.route(rec.docType, rec.templateId);
     var P = Approval.pools_(rec.facilityId);
     var creator = U.str(rec.createdBy).toLowerCase();
     var creatorRole = Approval.roleOf(creator);
-    // 共有アカウントで書いた書類は、記入者として名前を選んだ人も段に入れない（Approval.writtenBy と同じくらべ方）
-    var writer = Approval.squash_(rec.writerName);
-    var excl = function (list) { return list.filter(function (x) { return x.email !== creator && !(writer && Approval.squash_(x.name) === writer); }); };
+    // 共有アカウントで書いた書類は、記入者として名前を選んだ人（この記録のどの保存の記入者も）を段に入れない（Approval.writtenBy と同じくらべ方）
+    var writers = Approval.writersOf(rec);
+    // 直した人は確認できない設定（approverEdit=strict）：今回直した人（記録の行の facets.ed）も段に入れない（見直し1）。
+    // 作った人と同じく、その段はほかの人へ（spec 1.1-2 の順：主任 → 代理の本部 → 確認できる人なし）。候補・お知らせにも出ない
+    // opts.keepEditors：差し戻し・提出の取り消し・開き直しのできる人を決めるとき（直した人も、この書類の確認の段の人のまま）
+    var ed = !(opts && opts.keepEditors) && U.str(Settings.get('approverEdit')).trim() === 'strict' && rec.facets && Array.isArray(rec.facets.ed) ? rec.facets.ed : [];
+    var excl = function (list) {
+      return list.filter(function (x) { return x.email !== creator && !Approval.nameHit_(writers, x.name) && !(ed.length && ed.indexOf(Approval.edKey(x.email)) >= 0); });
+    };
     var L = excl(P.leaders), D = excl(P.directors), H = excl(P.proxies);
+    // 園長はいるが、今回直したため（strict）段に入れない：「園長がいないため」ではなく「園長が直したため」と出す
+    var noD = ed.length && P.directors.some(function (x) { return x.email !== creator && ed.indexOf(Approval.edKey(x.email)) >= 0; }) ? '確認（園長が直したため）' : '確認（園長がいないため）';
     var hqFirst = U.str(Settings.get('directorDocCheck')).trim() === 'hq';
     // 「確認」の段と、園長のいない園の園長の段：leader（標準）なら主任 → 代理の本部、hq なら本部 → 主任。どちらもいなければ確認できる人なし
     var chain = hqFirst ? (H.length ? H : L) : (L.length ? L : H);
@@ -242,11 +267,11 @@ var Approval = {
         if (byLeader && !L.length) waived('leader', '主任', 'creator');
         else if (L.length) slot('leader', '主任（途中の確認）', L, false);
         slot('director', '園長', D, true);
-      } else slot('check', '確認（園長がいないため）', chain, true);
+      } else slot('check', noD, chain, true);
     } else {
       var top = byDirector ? { step: 'check', label: '確認（園長作成のため）', pool: chain }
         : D.length ? { step: 'director', label: '園長', pool: D }
-          : { step: 'check', label: '確認（園長がいないため）', pool: chain };
+          : { step: 'check', label: noD, pool: chain };
       if (byDirector) waived('director', '園長', 'creator');
       var union = {};
       L.concat(top.pool).forEach(function (x) { union[x.email] = true; });
@@ -265,6 +290,8 @@ var Approval = {
    * 数えない印（stale：確認の流れが変わり、今の段に合わなかった確認。確認済みにしたときにつける）のついた確認は入れない
    */
   current: function (rec) {
+    // 差し戻し・提出の取り消しで下書きになった回の確認は、もう数えない（出し直すと次の回。印・段の表示にも出さない。見直し1）
+    if (rec.status === 'draft' || rec.status === 'returned') return [];
     var v = Number(rec.version) || 1, cy = Number(rec.cycle) || 0, st = Approval.stageOf(rec);
     return (rec.approvals || []).filter(function (a) {
       return a && a.type === 'approve' && !a.stale && Number(a.version) === v && (Number(a.cycle) || 0) === cy && U.str(a.stage) === st;
@@ -290,14 +317,14 @@ var Approval = {
   progress: function (rec, plan) {
     var all = Approval.current(rec);
     var creator = U.str(rec.createdBy).trim().toLowerCase();
-    var writer = Approval.squash_(rec.writerName);
+    var writers = Approval.writersOf(rec);
     var used = [], who = {};
     plan.slots.forEach(function (s) {
       s.entry = null;
       if (s.waived) return;
       for (var i = 0; i < all.length; i++) {
         var a = all[i], e = U.str(a.email).trim().toLowerCase();
-        if (used.indexOf(a) >= 0 || who[e] || e === creator || (writer && Approval.squash_(a.name) === writer)) continue;
+        if (used.indexOf(a) >= 0 || who[e] || e === creator || Approval.nameHit_(writers, a.name)) continue;
         if (!Approval.fits_(a, s)) continue;
         used.push(a); who[e] = true; s.entry = a;
         break;
@@ -426,8 +453,44 @@ var Approval = {
    * 作った人（createdBy）は iPad なので、記入者として名前を選んだ人も「自分の書類」として確認させない。名前は空白をのぞいてくらべる
    */
   writtenBy: function (rec, ctx) {
-    var w = Approval.squash_(rec && rec.writerName);
-    return !!w && !!ctx && w === Approval.squash_(ctx.name);
+    return !!ctx && Approval.nameHit_(Approval.writersOf(rec), ctx.name);
+  },
+  /**
+   * この記録の記入者の名前（くらべる形）：いまの記入者と、前の保存の記入者（記録の行の facets.wr。RecordLife.writersAfter）。
+   * 共有の端末で、あとから別の人が記入者を選んで保存しても、前に書いた人は確認できないまま（見直し1）
+   */
+  writersOf: function (rec) {
+    var out = [];
+    var add = function (n) { n = Approval.squash_(n); if (n && out.indexOf(n) < 0) out.push(n); };
+    add(rec && rec.writerName);
+    var wr = rec && rec.facets && rec.facets.wr;
+    if (Array.isArray(wr)) wr.forEach(add);
+    return out;
+  },
+  /**
+   * 記入者の名前が、この人の名前か（見直し1）：同じ名前のほか、記入者として書いた名前が登録の名前の一部（「美香」「小林」）、
+   * 登録の名前をふくむ（「主任 美香先生」）ときも本人とみなす（2文字以上。確認できない側に寄せる。記入者は書いた文字のため）
+   */
+  nameHit_: function (writers, name) {
+    var n = Approval.squash_(name);
+    if (!n) return false;
+    return (writers || []).some(function (w) {
+      if (!w) return false;
+      if (w === n) return true;
+      // 「ゆり先生」「美香さん」：呼びかけの言葉を外してもくらべる
+      var bare = w.replace(/(先生|せんせい|センセイ|さん|ちゃん)$/, '');
+      return [w, bare].some(function (x) { return (x.length >= 2 && n.indexOf(x) >= 0) || (n.length >= 2 && x.indexOf(n) >= 0); });
+    });
+  },
+  /** 共有の端末の記入者の候補：この園の、利用中の職員の名前（共有のアカウントは入れない。名前だけ） */
+  staffNames: function (facilityIds) {
+    var ids = facilityIds || [];
+    var out = [];
+    Approval.people_().list.forEach(function (p) {
+      if (!p.active || p.shared || ids.indexOf(p.facilityId) < 0 || ['staff', 'leader', 'director'].indexOf(p.role) < 0) return;
+      if (p.name && out.indexOf(p.name) < 0) out.push(p.name);
+    });
+    return out;
   },
   /** 名前をくらべる形（空白をのぞく） */
   squash_: function (v) {
@@ -450,7 +513,10 @@ var Approval = {
    * メールアドレスそのものは記録の行に置かない（facets は画面に送るため。RecordRead.slim は ed も外す）
    */
   edKey: function (email) {
-    return U.sha256Hex('ed:' + U.str(email).trim().toLowerCase()).slice(0, 12);
+    var e = U.str(email).trim().toLowerCase();
+    var memo = Approval._edMemo || (Approval._edMemo = {});
+    if (!memo[e]) memo[e] = U.sha256Hex('ed:' + e).slice(0, 12);
+    return memo[e];
   },
   edOf: function (editors) {
     var out = [];
@@ -582,23 +648,51 @@ var Approval = {
     return out;
   },
 
-  /** 印を探す文章の場所 → [{ key, label, text, field, row, col }]（今の段階の項目と表のマスだけ） */
+  /**
+   * 印を探す文章の場所 → [{ key, label, text, field, row, col }]（今の段階の項目と表のマス）。
+   * 今の書式にない項目・行・列（書式から消したところに残っている文）も入れる（見直し1：そこに「要確認」が残ったまま、
+   * 提出・確認・印刷されないように。画面の「この項目を消す」で消せる）
+   */
   textsOf: function (rec, content, tpl) {
     var stage = Approval.stageOf(rec);
     var out = [];
+    content = content || {};
     ((tpl && tpl.fields) || []).forEach(function (f) {
       if (stage === 'plan' && f.stage === 'review') return;
       var v = content[f.key];
       if (f.type === 'table') {
         var cols = (f.columns || []).filter(function (c) { return !(stage === 'plan' && c.stage === 'review'); });
+        var extra = RecordSave.orphanCols(f, v, rec.docType);
+        var inTpl = {};
+        (f.rows || []).forEach(function (l) { inTpl[Generate.rowKey(l)] = true; });
         (Array.isArray(v) ? v : []).forEach(function (r, i) {
-          var rowLabel = f.rows ? U.str((r && r.row) || f.rows[i]) : (i + 1) + '行目';
+          var label = f.rows ? U.str((r && r.row) || f.rows[i]) : (i + 1) + '行目';
+          var rowLabel = f.rows && f.rows.length && !inTpl[Generate.rowKey(label)] ? '（今の書式にない行）' + label : label;
           cols.forEach(function (c) {
             out.push({ key: f.key + '.' + i + '.' + c.key, label: f.label + '（' + rowLabel + '）' + c.label, text: U.str(r && r[c.key]), field: f.key, row: i, col: c.key });
+          });
+          extra.forEach(function (c) {
+            out.push({ key: f.key + '.' + i + '.' + c.key, label: f.label + '（' + rowLabel + '）（今の書式にない列）' + c.label, text: U.str(r && r[c.key]), field: f.key, row: i, col: c.key, orphan: true });
           });
         });
       } else if (['text', 'textarea'].indexOf(f.type || 'text') >= 0) {
         out.push({ key: f.key, label: f.label, text: U.str(v), field: f.key });
+      }
+    });
+    Approval.orphanFields(tpl, content, rec.docType).forEach(function (f) {
+      var v = content[f.key];
+      if (Array.isArray(v)) {
+        v.forEach(function (r, i) {
+          if (!r || typeof r !== 'object') { out.push({ key: f.key, label: f.label, text: U.str(r), field: f.key, orphan: true }); return; }
+          Object.keys(r).forEach(function (c) {
+            if (c === 'row') return;
+            out.push({ key: f.key + '.' + i + '.' + c, label: f.label + '（' + (U.str(r.row) || (i + 1) + '行目') + '）', text: U.str(r[c]), field: f.key, row: i, col: c, orphan: true });
+          });
+        });
+      } else if (v && typeof v === 'object') {
+        out.push({ key: f.key, label: f.label, text: JSON.stringify(v), field: f.key, orphan: true });
+      } else {
+        out.push({ key: f.key, label: f.label, text: U.str(v), field: f.key, orphan: true });
       }
     });
     return out;
@@ -811,23 +905,88 @@ var Approval = {
   planChanged: function (before, after, tpl, parts) {
     parts = parts && parts.fields ? parts : Approval.reviewParts(tpl);
     var drop = function (c) {
-      // 空の値は「ない」と同じに（画面が空の列を送る・送らないのちがいで、計画が変わったことにしない）
+      // 空の値は「ない」と同じに（画面が空の列を送る・送らないのちがいで、計画が変わったことにしない）。
+      // 表は見出しで合わせてくらべる（書式の行がふえた・へった・ならびが変わっただけでは、計画が変わったことにしない。見直し1）
       var o = Approval.planContent(c, parts), out = {};
       Object.keys(o).forEach(function (k) {
         var v = o[k];
-        if (Array.isArray(v)) {
-          v = v.map(function (r) {
-            if (!r || typeof r !== 'object') return r;
-            var x = {};
-            Object.keys(r).forEach(function (c2) { if (U.str(r[c2]) !== '') x[c2] = r[c2]; });
-            return x;
-          });
-        }
+        if (Array.isArray(v)) v = Approval.tableShape_(v);
         if (v !== '' && v !== null && v !== undefined) out[k] = v;
       });
       return U.canonicalJson(out);
     };
     return drop(before) !== drop(after);
+  },
+
+  /**
+   * くらべるための表の形（planChanged）：空のマスを除き、何も書いていない行は除く。
+   * どの行にも見出しがあれば、見出しのキー（Generate.rowKey）で（行の順番・書式にない空の行のちがいを見ない）
+   */
+  tableShape_: function (rows) {
+    var list = [];
+    rows.forEach(function (r) {
+      if (!r || typeof r !== 'object') { if (U.str(r) !== '') list.push({ v: r }); return; }
+      var x = {}, any = false;
+      Object.keys(r).forEach(function (c) { if (c !== 'row' && U.str(r[c]) !== '') { x[c] = r[c]; any = true; } });
+      if (any) list.push({ row: r.row, x: x });
+    });
+    var labelled = list.length && list.every(function (e) { return e.x && U.str(e.row).trim() !== ''; });
+    if (!labelled) return list.map(function (e) { return e.x ? (e.row !== undefined && U.str(e.row) !== '' ? Object.assign({ row: e.row }, e.x) : e.x) : e.v; });
+    var out = {}, seen = {};
+    list.forEach(function (e) {
+      var k = Generate.rowKey(e.row);
+      seen[k] = (seen[k] || 0) + 1;
+      out[k + '#' + seen[k]] = e.x;
+    });
+    return out;
+  },
+
+  /**
+   * 計画の確認が生きているあいだの保存（RecordLife.contentGate）：計画の部分は、計画を確認したときの形（before）のまま残し、
+   * 振り返りの項目・表の振り返りの列だけを after から書く（after を書きかえる）。
+   * 書式の行が変わって表の形がちがっても、計画の封印（planSeal）が合ったままになる（見直し1）。
+   * 計画になかった行に振り返りを書いた → false（計画を直してから。書いた文は画面に残る）
+   */
+  keepPlan: function (before, after, parts) {
+    parts = parts && parts.fields ? parts : { fields: [], cols: {} };
+    before = before || {};
+    var keys = {};
+    Object.keys(before).concat(Object.keys(after)).forEach(function (k) { keys[k] = true; });
+    var ok = true;
+    Object.keys(keys).forEach(function (k) {
+      if ((parts.fields || []).indexOf(k) >= 0) return;
+      var rc = (parts.cols || {})[k];
+      if (rc && rc.length && Array.isArray(before[k])) {
+        var res = Approval.mergeReviewCols_(before[k], after[k], rc);
+        if (!res) ok = false; else after[k] = res;
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(before, k)) after[k] = JSON.parse(JSON.stringify(before[k]));
+      else delete after[k];
+    });
+    return ok;
+  },
+
+  /** 計画の表（before の形のまま）に、after の振り返りの列（rc）を見出し（見出しがなければ順番）で書く。計画にない行に書いた → null */
+  mergeReviewCols_: function (bRows, aRows, rc) {
+    var out = JSON.parse(JSON.stringify(bRows));
+    var labelled = out.length > 0 && out.every(function (r) { return r && typeof r === 'object' && U.str(r.row).trim() !== ''; });
+    var used = {}, ok = true;
+    (Array.isArray(aRows) ? aRows : []).forEach(function (ar, j) {
+      if (!ar || typeof ar !== 'object') return;
+      var i = -1;
+      if (labelled) {
+        var k = Generate.rowKey(ar.row);
+        for (var x = 0; x < out.length && i < 0; x++) if (!used[x] && Generate.rowKey(out[x].row) === k) i = x;
+      } else if (j < out.length) i = j;
+      if (i >= 0 && out[i] && typeof out[i] === 'object') {
+        used[i] = true;
+        rc.forEach(function (c) { if (ar[c] !== undefined) out[i][c] = U.str(ar[c]); });
+        return;
+      }
+      if (rc.some(function (c) { return U.str(ar[c]).trim() !== ''; })) ok = false;
+    });
+    return ok ? out : null;
   },
 
   /** 封印に入れる確認の記録（メールアドレスは入れない） */
@@ -1039,7 +1198,9 @@ var Approval = {
         title: U.str(rec.title), date: U.str(rec.date), classId: U.str(rec.classId), className: rec.classId ? RecordRead.className(rec.classId) : '',
         templateId: U.str(rec.templateId), createdByName: U.str(rec.createdByName), writerName: U.str(rec.writerName),
         creatorRole: U.str(o.creatorRole), reopenReason: reopen ? reopen.reason : '', reopenFrom: reopen ? reopen.fromVersion : 0,
-        submittedAt: U.str(rec.submittedAt)
+        submittedAt: U.str(rec.submittedAt),
+        // 共有の端末で書いた記録をあとで直した人（印刷の「記入：山田 花子・直し：主任 美香」。確認した版の印刷も同じに。見直し1）
+        writerFix: U.str(rec.writerName) && rec.facets && Array.isArray(rec.facets.fx) ? rec.facets.fx.slice(0, 3).map(U.str) : []
       },
       content: content, template: template
     };

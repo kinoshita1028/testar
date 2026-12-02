@@ -331,6 +331,51 @@ function fmtMd(iso) { const d = dUtc(iso); return d ? `${d.getUTCMonth() + 1}/${
 function fmtAt(at) { if (!at) return ''; const s = String(at); return s.slice(0, 10).replace(/-/g, '/') + ' ' + s.slice(11, 16); }
 function addDays(iso, n) { const d = dUtc(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function weekStart(iso) { const d = dUtc(iso); const dow = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dow); return d.toISOString().slice(0, 10); }
+
+/* ---------- 表の行と列（見直し1：書式を変えても、書いた文を落とさない・ちがう行に出さない。サーバーの RecordSave.alignRows と同じ決まり） ---------- */
+/** 行の見出しをくらべる形（「火曜日」「火（12/2）」→「火」。サーバーの Generate.rowKey と同じ） */
+function rowKeyOf(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[０-９Ａ-Ｚａ-ｚ：／．－，＋]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[　 ]/g, ' ').replace(/[（(][^）)]*[）)]/g, '').replace(/曜日?$/, '').replace(/\s+/g, '');
+}
+function rowHasText(r) { return !!r && typeof r === 'object' && Object.keys(r).some(k => k !== 'row' && String(r[k] === null || r[k] === undefined ? '' : r[k]).trim()); }
+/** 見出しの決まった表：書式の行の順に、見出しで合わせる → { rows: 書式の行, extra: 今の書式にない見出しの行（書いてあるものだけ） } */
+function alignRows(f, rows) {
+  rows = Array.isArray(rows) ? rows : [];
+  if (!f || !f.rows || !f.rows.length) return { rows, extra: [] };
+  const used = {};
+  const labelled = r => !!r && typeof r === 'object' && String(r.row === undefined || r.row === null ? '' : r.row).trim() !== '';
+  const out = f.rows.map((label, i) => {
+    const k = rowKeyOf(label);
+    let j = rows.findIndex((r, x) => !used[x] && labelled(r) && rowKeyOf(r.row) === k);
+    if (j < 0 && rows[i] && typeof rows[i] === 'object' && !used[i] && !labelled(rows[i])) j = i;
+    if (j < 0) return { row: label };
+    used[j] = true;
+    return Object.assign({}, rows[j], { row: label });
+  });
+  const extra = rows.filter((r, x) => !used[x] && rowHasText(r)).map(r => Object.assign({}, r, { row: String(r.row === undefined || r.row === null ? '' : r.row) }));
+  return { rows: out, extra };
+}
+/** 表の中の、今の書式にない列（書いてあるものだけ）→ [{ key, label }]。名前は書式に残した前の列の名前（retired）か、標準の列の名前 */
+function orphanCols(f, rows, docType) {
+  const have = { row: true };
+  ((f && f.columns) || []).forEach(c => { have[c.key] = true; });
+  const names = {};
+  const dt = (S.boot && S.boot.docTypes && S.boot.docTypes[docType]) || {};
+  const std = (dt.fields || []).find(x => f && x.key === f.key);
+  ((std && std.columns) || []).forEach(c => { names[c.key] = c.label; });
+  ((f && f.retired) || []).forEach(c => { if (c && c.key) names[c.key] = c.label; });
+  const out = [], seen = {};
+  (Array.isArray(rows) ? rows : []).forEach(r => {
+    if (!r || typeof r !== 'object') return;
+    Object.keys(r).forEach(k => {
+      if (have[k] || seen[k] || !String(r[k] === null || r[k] === undefined ? '' : r[k]).trim()) return;
+      seen[k] = true;
+      out.push({ key: k, label: names[k] || k });
+    });
+  });
+  return out;
+}
 /** 日本時間の今日（'yyyy-MM-dd'）。サーバーの時計に合わせた時刻（Clock.now）で決める（端末の時計がずれていても、開いたまま日付が変わっても正しい） */
 function todayIso() { return Clock.jst(Clock.now()).slice(0, 10); }
 /** いまの日時（日本時間、datetime-local の形 'yyyy-MM-ddTHH:mm'） */

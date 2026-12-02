@@ -183,42 +183,191 @@ var RecordSave = (function () {
     return U.str(v).trim() !== '';
   }
 
+  /** 表の行に、見出しのほかに書いてあるマスがあるか */
+  function rowHasText(r) {
+    return !!r && typeof r === 'object' && Object.keys(r).some(function (k) { return k !== 'row' && U.str(r[k]).trim() !== ''; });
+  }
+
+  /** 行の見出しをくらべる形（Generate.rowKey：「火曜日」「火（12/2）」→「火」） */
+  function rowKeyOf(s) { return Generate.rowKey(s); }
+
+  /**
+   * 見出しの決まった表（週案の曜日など）の行を、書式の行の順にならべる（見出しで合わせる。上からの順番では合わせない。見直し1）。
+   * 見出しのない行（前の画面の保存）だけ、同じ順番の書式の行に入れる。
+   * → 書式の行（row は書式の見出し）のあとに、書式にない見出しの行（書いてあるものだけ）。
+   *   どの行も、今の書式にない列の値をそのまま持つ（消さない）。見出しの決まっていない表は、そのまま
+   */
+  function alignRows(f, rows) {
+    rows = Array.isArray(rows) ? rows : [];
+    if (!f || !f.rows || !f.rows.length) return rows;
+    var used = {};
+    var labelled = function (r) { return !!r && typeof r === 'object' && U.str(r.row).trim() !== ''; };
+    var out = f.rows.map(function (label, i) {
+      var k = rowKeyOf(label), j = -1;
+      for (var x = 0; x < rows.length && j < 0; x++) if (!used[x] && labelled(rows[x]) && rowKeyOf(rows[x].row) === k) j = x;
+      if (j < 0 && rows[i] && typeof rows[i] === 'object' && !used[i] && !labelled(rows[i])) j = i;
+      if (j < 0) return { row: label };
+      used[j] = true;
+      return Object.assign({}, rows[j], { row: label });
+    });
+    rows.forEach(function (r, x) {
+      if (used[x] || !rowHasText(r)) return;
+      out.push(Object.assign({}, r, { row: U.str(r.row) }));
+    });
+    return out;
+  }
+
+  /** 書式の見出しの行の数（alignRows のあと、これより後ろは今の書式にない行） */
+  function fixedCount(f) { return f && f.rows && f.rows.length ? f.rows.length : 0; }
+
+  /**
+   * 表の中の、今の書式にない列（書式から消した・キーの変わった列）→ [{ key, label }]（書いてあるものだけ）。
+   * 名前は、書式に残した前の列の名前（retired）か、標準の列の名前。わからないときはキー
+   */
+  function orphanCols(f, rows, docType) {
+    var have = { row: true };
+    ((f && f.columns) || []).forEach(function (c) { have[c.key] = true; });
+    var names = {};
+    var std = ((DOC_TYPES[docType] || {}).fields || []).filter(function (x) { return f && x.key === f.key; })[0];
+    ((std && std.columns) || []).forEach(function (c) { names[c.key] = c.label; });
+    ((f && f.retired) || []).forEach(function (c) { if (c && c.key) names[c.key] = c.label; });
+    var out = [], seen = {};
+    (Array.isArray(rows) ? rows : []).forEach(function (r) {
+      if (!r || typeof r !== 'object') return;
+      Object.keys(r).forEach(function (k) {
+        if (have[k] || seen[k] || U.str(r[k]).trim() === '') return;
+        seen[k] = true;
+        out.push({ key: k, label: names[k] || k });
+      });
+    });
+    return out;
+  }
+
+  /** 画面・印刷・書き出しに渡す内容：見出しの決まった表を、書式の行の順に（保存はしない。見直し1） */
+  function alignContent(tpl, content) {
+    content = content || {};
+    var out = Object.assign({}, content);
+    ((tpl && tpl.fields) || []).forEach(function (f) {
+      if (f.type === 'table' && f.rows && f.rows.length && Array.isArray(content[f.key])) out[f.key] = alignRows(f, content[f.key]);
+    });
+    return out;
+  }
+
+  /**
+   * 表を保存する形に（見直し1：書式を変えても、書いた文を落とさない・ずらさない）。
+   *  見出しの決まった表：見出しで行を合わせる（alignRows）。前から保存されていた、書式にない見出しの行・書式にない列の値は残す
+   *  （画面から来た値があればそれを、なければ前の値を。画面から来た、前になかった書式にない行・列は入れない）。
+   *  見出しの決まっていない表：上からの順番のまま。書式にない列の値は、画面が送ってくればそれを、送ってこなければ前の値を残す。
+   *  drop：「この項目を消す」で消すと決めた、書式にない行（rows の見出しのキー）・列（cols のキー）
+   */
+  function cleanTable(f, v, prevRows, drop) {
+    var cols = f.columns || [];
+    var colKey = {};
+    cols.forEach(function (c) { colKey[c.key] = true; });
+    var dropRows = (drop && drop.rows) || {}, dropCols = (drop && drop.cols) || {};
+    var extraOf = function (r) {
+      var o = {};
+      if (!r || typeof r !== 'object') return o;
+      Object.keys(r).forEach(function (k) { if (k !== 'row' && !colKey[k] && !dropCols[k] && U.str(r[k]).trim() !== '') o[k] = U.str(r[k]); });
+      return o;
+    };
+    var merge = function (inRow, prevRow) {
+      // 前からある書式にない列の値：画面から来た値があればそれ、なければ前の値
+      var o = {}, pe = extraOf(prevRow), ie = extraOf(inRow);
+      Object.keys(pe).forEach(function (k) { o[k] = ie[k] !== undefined ? ie[k] : pe[k]; });
+      return o;
+    };
+    var inRows = Array.isArray(v) ? v : [];
+    var prev = Array.isArray(prevRows) ? prevRows : null;
+    if (f.rows && f.rows.length) {
+      var n = f.rows.length;
+      var A = alignRows(f, inRows);
+      var P = prev ? alignRows(f, prev) : [];
+      var out = f.rows.map(function (label, i) {
+        var o = { row: label };
+        cols.forEach(function (c) { o[c.key] = U.str(A[i] && A[i][c.key]); });
+        return Object.assign(o, merge(A[i], P[i]));
+      });
+      // 書式にない見出しの行：前から保存されていたものだけ（画面から来た同じ見出しの行があれば、そちらの値）
+      var inExtra = A.slice(n), taken = {};
+      P.slice(n).forEach(function (pr) {
+        var k = rowKeyOf(pr.row);
+        if (dropRows[k]) return;
+        var j = -1;
+        for (var x = 0; x < inExtra.length && j < 0; x++) if (!taken[x] && rowKeyOf(inExtra[x].row) === k) j = x;
+        var ir = j >= 0 ? inExtra[j] : null;
+        if (j >= 0) taken[j] = true;
+        var o = { row: U.str(pr.row) };
+        Object.keys(pr).forEach(function (c) {
+          if (c === 'row' || dropCols[c]) return;
+          var iv = ir ? U.str(ir[c]) : '';
+          o[c] = iv.trim() !== '' ? iv : U.str(pr[c]);
+        });
+        if (rowHasText(o)) out.push(o);
+      });
+      return out;
+    }
+    var rows = inRows.map(function (r) {
+      var o = {};
+      cols.forEach(function (c) { o[c.key] = U.str(r && r[c.key]); });
+      return o;
+    });
+    // 見出しの決まっていない表の、書式にない列：前から保存されていた列だけ
+    var prevKeys = {};
+    (prev || []).forEach(function (r) { Object.keys(extraOf(r)).forEach(function (k) { prevKeys[k] = true; }); });
+    var pk = Object.keys(prevKeys);
+    if (pk.length) {
+      var sent = inRows.some(function (r) { return r && typeof r === 'object' && pk.some(function (k) { return r[k] !== undefined; }); });
+      if (sent) {
+        // 画面が書式にない列も送ってきた（今の画面）：その値
+        inRows.forEach(function (r, i) { pk.forEach(function (k) { if (r && U.str(r[k]).trim() !== '') rows[i][k] = U.str(r[k]); }); });
+      } else if (prev.length === inRows.length) {
+        // 送ってこなかった（前の画面）：同じ順番の行に前の値を残す
+        prev.forEach(function (r, i) { Object.assign(rows[i], merge(null, r)); });
+      } else {
+        // 行の数が変わっていて、どの行の値かわからない：書式にない列の値だけの行として残す（消さない）
+        prev.forEach(function (r) { var e = merge(null, r); if (Object.keys(e).length) rows.push(Object.assign(cols.reduce(function (o, c) { o[c.key] = ''; return o; }, {}), e)); });
+      }
+    }
+    return rows.filter(function (r) { return rowHasText(r); });
+  }
+
+  /** 「この項目を消す」で消す、書式にない項目・行・列 → { fields: {キー}, tables: { 表のキー: { rows: {見出しのキー}, cols: {列のキー} } } } */
+  function dropSet(list) {
+    var out = { fields: {}, tables: {} };
+    (Array.isArray(list) ? list : []).forEach(function (d) {
+      if (!d || typeof d !== 'object' || !U.str(d.key)) return;
+      var k = U.str(d.key);
+      if (d.row === undefined && d.col === undefined) { out.fields[k] = true; return; }
+      var t = out.tables[k] = out.tables[k] || { rows: {}, cols: {} };
+      if (d.row !== undefined) t.rows[rowKeyOf(d.row)] = true;
+      if (d.col !== undefined && U.str(d.col)) t.cols[U.str(d.col)] = true;
+    });
+    return out;
+  }
+
   /**
    * 入力された内容を書式の項目に合わせて整える（日付・日時・月は形をそろえる）。
    * prev：今まで保存されていた内容。書式にない項目（書式から外した項目など）は、prev にあったものだけ残す
-   * （書式を変えても前に書いた内容は消えない。画面から来た、書式にない新しい項目は入れない。spec 5.1 会議・研修）
+   * （書式を変えても前に書いた内容は消えない。画面から来た、書式にない新しい項目は入れない。spec 5.1 会議・研修）。
+   * 表も同じ（cleanTable：見出しで行を合わせ、書式にない行・列も残す。見直し1）。
+   * dropList：画面の「この項目を消す」で消すと決めた、書式にない項目・行・列（[{ key }, { key, row }, { key, col }]）
    */
-  function cleanContent(fields, content, prev) {
+  function cleanContent(fields, content, prev, dropList) {
     var out = {};
     content = content || {};
+    var drop = dropSet(dropList);
     fields.forEach(function (f) {
       var v = content[f.key];
       if (f.type === 'table') {
-        var rows = Array.isArray(v) ? v : [];
-        rows = rows.map(function (r, i) {
-          var o = {};
-          if (f.rows) o.row = f.rows[i] !== undefined ? f.rows[i] : U.str(r && r.row);
-          f.columns.forEach(function (c) { o[c.key] = U.str(r && r[c.key]); });
-          return o;
-        });
-        if (f.rows) {
-          while (rows.length < f.rows.length) {
-            var o2 = { row: f.rows[rows.length] };
-            f.columns.forEach(function (c) { o2[c.key] = ''; });
-            rows.push(o2);
-          }
-          rows = rows.slice(0, f.rows.length);
-        } else {
-          rows = rows.filter(function (r) { return f.columns.some(function (c) { return U.str(r[c.key]).trim(); }); });
-        }
-        out[f.key] = rows;
+        out[f.key] = cleanTable(f, v, prev ? prev[f.key] : null, drop.tables[f.key]);
       } else {
         out[f.key] = normalizeValue(f, v);
       }
     });
     // 書式にない項目：前から保存されていたものだけ（画面から新しい値が来ていればそれを、来ていなければ前の値を）
     Object.keys(prev || {}).forEach(function (k) {
-      if (out[k] !== undefined || !hasValue(prev[k])) return;
+      if (out[k] !== undefined || !hasValue(prev[k]) || drop.fields[k]) return;
       out[k] = hasValue(content[k]) ? content[k] : prev[k];
     });
     return out;
@@ -231,22 +380,26 @@ var RecordSave = (function () {
   }
 
   /**
-   * 週案：日ごとの表が「月」から始まる書式なら、週のはじめの日を月曜日にそろえる（suggestRefs・書類の枠と同じ U.weekStart）。
+   * 週案：日ごとの表が曜日（「月」「日」…）から始まる書式なら、週のはじめの日をその曜日にそろえる（書類の枠の weekAnchor と同じ。
+   * 月曜から始まる書式は月曜日、日曜から始まる書式は日曜日。見直し1：前は「月」から始まる書式だけそろえていた）。
    * そろえたときは { weekStart, from, message }（画面に出す「週のはじめを月曜日（11/30）にそろえました」）
    */
   function snapWeek(tpl, content) {
     var f = (tpl.fields || []).filter(function (x) { return x.type === 'table' && x.rows && x.rows.length; })[0];
-    if (!f || U.str(f.rows[0]).trim().charAt(0) !== '月') return null;
+    var a = f ? WEEKDAYS.indexOf(U.str(f.rows[0]).trim().charAt(0)) : -1;
+    if (a < 0) return null;
     var v = U.str(content.weekStart);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
-    var mon = U.weekStart(v);
-    if (!mon || mon === v) return null;
-    content.weekStart = mon;
-    return { weekStart: mon, from: v, message: weekMessage(mon) };
+    var start = slotDate('weekly', v, a);
+    if (!start || start === v) return null;
+    content.weekStart = start;
+    return { weekStart: start, from: v, message: weekMessage(start) };
   }
 
-  function weekMessage(mon) {
-    return '週のはじめを月曜日（' + U.md(mon) + '）にそろえました';
+  /** 「週のはじめを月曜日（11/30）にそろえました」（曜日は、そろえた日の曜日） */
+  function weekMessage(start) {
+    var d = U.dateUtc(start);
+    return '週のはじめを' + (d ? WEEKDAYS.charAt(d.getUTCDay()) : '月') + '曜日（' + U.md(start) + '）にそろえました';
   }
 
   /** 共有の端末（クラスのiPadなど）の記入者。共有の端末では必ず要る */
@@ -271,8 +424,10 @@ var RecordSave = (function () {
     Auth.assertFacility(ctx, facilityId);
     var tpl = Templates.resolve(docType, facilityId, p.templateId || (existing && existing.templateId), ctx);
     var prev = existing ? (prevContent || storedContent(existing)) : null;
-    var content = cleanContent(tpl.fields, p.content, prev);
-    var adjusted = docType === 'weekly' ? snapWeek(tpl, content) : null;
+    var content = cleanContent(tpl.fields, p.content, prev, p.dropOrphans);
+    // 週のはじめをそろえるのは、新しい記録と、週のはじめの日を変えた保存だけ（書式の曜日が変わっても、書いた週を勝手に動かさない。
+    // 計画が確認済みの週案の週も変えない。見直し1）
+    var adjusted = docType === 'weekly' && !(prev && U.str(prev.weekStart) === U.str(content.weekStart)) ? snapWeek(tpl, content) : null;
     var classId = p.classId !== undefined ? U.str(p.classId) : (existing ? existing.classId : '');
     if (classId) {
       var cls = Db.all('classes').filter(function (c) { return c.id === classId; })[0];
@@ -729,8 +884,9 @@ var RecordSave = (function () {
    */
   function sameContent(hit, p, rec, ctx) {
     var tpl = Templates.resolve(rec.docType, rec.facilityId, p.templateId || rec.templateId, ctx);
-    var c = cleanContent(tpl.fields, p.content, storedContent(rec));
-    if (rec.docType === 'weekly') snapWeek(tpl, c);
+    var stored = storedContent(rec);
+    var c = cleanContent(tpl.fields, p.content, stored, p.dropOrphans);
+    if (rec.docType === 'weekly' && U.str(stored.weekStart) !== U.str(c.weekStart)) snapWeek(tpl, c);
     var b = Db.get('bodies', hit.id);
     return U.canonicalJson(c) === U.canonicalJson(b ? b.content || {} : {});
   }
@@ -795,7 +951,7 @@ var RecordSave = (function () {
     if (!out) return out;
     var sent = U.str(p && p.content && p.content.weekStart);
     var now = U.str(out.content && out.content.weekStart);
-    if (out.docType === 'weekly' && sent && now && normDate(sent) !== now && U.weekStart(normDate(sent)) === now) {
+    if (out.docType === 'weekly' && sent && now && normDate(sent) !== now && slotDate('weekly', normDate(sent), weekAnchor(out.template)) === now) {
       out.adjusted = { weekStart: now, from: sent, message: weekMessage(now) };
     }
     if (res && res.retried) out.retried = true;
@@ -936,7 +1092,7 @@ var RecordSave = (function () {
     sizeCheck: sizeCheck, historyCtx: historyCtx, sameSaver: sameSaver, slotKey: slotKey, slotKeyOf: slotKeyOf, slotDate: slotDate, storedSlot: storedSlot, backfill: backfill, selfCheck: selfCheck,
     create: create, repeated: repeated, assertNotCopy: assertNotCopy, annotate: annotate, findRows: findRows,
     moveCheck: moveCheck, slotFor: slotFor, applySlot: applySlot, copyInfo: copyInfo, contentDay: contentDay, weekAnchor: weekAnchor,
-    normalizeValue: normalizeValue,
+    normalizeValue: normalizeValue, alignRows: alignRows, alignContent: alignContent, orphanCols: orphanCols, fixedCount: fixedCount, rowHasText: rowHasText,
     META_KEYS: META_KEYS, META_LABELS: META_LABELS, CONTENT_BUDGET: CONTENT_BUDGET, UNKNOWN_FIELD: UNKNOWN_FIELD
   };
 })();

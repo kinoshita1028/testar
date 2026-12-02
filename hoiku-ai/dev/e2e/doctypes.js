@@ -579,6 +579,106 @@ module.exports = async function (t) {
     await ctx.close();
   }
 
+  /* ---------- 6. 見直し1（G1）：書式を変えても表の文を落とさない・切り貼りの大きさ・透かしの紙の数・日曜はじまりの同じ週案 ---------- */
+  {
+    const { ctx, page } = await t.open('leader', phone);
+    await t.nav(page, '/');
+    // 準備：さくら保育園の会議・研修の書式（園の書式）で会議の記録を作り、書式から「担当」の列を消す
+    const prep = await page.evaluate(async () => {
+      const fid = user().facilityId;
+      const base = S.boot.builtins.find(b => b.docType === 'minutes');
+      const tpl = await call('templates.save', { template: { docType: 'minutes', facilityId: fid, name: '見直しの会議録', isDefault: false, fields: base.fields, print: base.print } });
+      const r = await call('records.save', { docType: 'minutes', facilityId: fid, templateId: tpl.id, content: { date: '2026-11-20', kind: '職員会議', attendees: '全員', agenda: '発表会', summary: '話し合った', decisions: '決めた',
+        todo: [{ task: '会場の飾りつけ', owner: 'ぱんだ組（要確認：人数）', due: '12/11' }, { task: 'プログラム印刷', owner: '主任', due: '12/9' }] } });
+      const t2 = await call('templates.get', { id: tpl.id });
+      t2.fields.find(f => f.key === 'todo').columns = t2.fields.find(f => f.key === 'todo').columns.filter(c => c.key !== 'owner');
+      await call('templates.save', { template: t2 });
+      return { id: r.id, tpl: tpl.id };
+    });
+    await t.nav(page, '/record/' + prep.id);
+    await page.waitForSelector('#mk-fields .fbox');
+    await t.waitIdle(page);
+    const seen = await page.evaluate(() => ({
+      th: [...document.querySelectorAll('[data-table="todo"] th')].map(x => x.textContent),
+      cells: [...document.querySelectorAll('[data-table="todo"] td.tbl-orphan [data-otext]')].map(x => x.textContent),
+      drop: !!document.querySelector('[data-dropcol="todo"]'),
+      marks: (Review._marks || []).filter(m => m.kind === 'marker').map(m => m.label)
+    }));
+    if (!seen.th.some(x => /（今の書式にない列）担当/.test(x)) || seen.cells.join() !== 'ぱんだ組（要確認：人数）,主任') err('今の書式にない列が画面に出ない: ' + JSON.stringify(seen));
+    if (!seen.drop) err('今の書式にない列に「消す」がない');
+    if (!seen.marks.some(l => /今の書式にない/.test(l))) err('今の書式にない列の「要確認」を数えていない: ' + JSON.stringify(seen.marks));
+    await page.locator('[data-table="todo"]').scrollIntoViewIfNeeded();
+    await t.shot(page, 'phone_orphan_column');
+    // 何も変えずに別の項目だけ直して保存しても、消した列の文は残る（画面が持って送る）
+    await page.fill('[data-key="next"]', '12月の会議');
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    const kept = await page.evaluate((id) => call('records.get', { id }).then(r => r.content.todo.map(x => x.owner || '')), prep.id);
+    if (kept.join() !== 'ぱんだ組（要確認：人数）,主任') err('保存したら今の書式にない列の文が消えた: ' + kept.join());
+    // 「消す」→ 確かめて消す → 保存 → 列がなくなり、要確認も数えない
+    await page.click('[data-dropcol="todo"]');
+    await page.waitForSelector('.modal');
+    await page.locator('.modal .btn-danger, .modal .btn-primary').last().click();
+    await page.waitForTimeout(300);
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    const after = await page.evaluate((id) => call('records.get', { id }).then(r => ({ owner: r.content.todo.map(x => x.owner || '').join(), ok: r.readiness.ok })), prep.id);
+    if (after.owner !== ',' || !after.ok) err('「消す」で今の書式にない列が消えない: ' + JSON.stringify(after));
+
+    // 切り貼りの「この大きさを書式に保存」：用紙の枠はふえない
+    const box = await page.evaluate(async () => {
+      const fid = user().facilityId;
+      const base = S.boot.builtins.find(b => b.docType === 'weekly');
+      const tpl = await call('templates.save', { template: { docType: 'weekly', facilityId: fid, name: '見直しの週案', isDefault: false, fields: base.fields,
+        print: { paper: 'A4', orientation: 'landscape', boxes: [{ field: 'aim', x: 30, y: 30, w: 120, h: 20 }] } } });
+      const cls = (S.boot.classes.find(c => c.name === 'ぱんだ組') || {}).id;
+      const r = await call('records.save', { docType: 'weekly', facilityId: fid, classId: cls, templateId: tpl.id, content: { weekStart: '2027-02-01', aim: 'ねらい', expected: '予想される姿', family: '家庭との連携' } });
+      return { id: r.id, tpl: tpl.id };
+    });
+    const pr = await ctx.newPage();
+    pr.on('pageerror', e => err('切り貼り: ' + e.message));
+    await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(box.id)}&mode=paste`);
+    await pr.waitForSelector('#o-savesize');
+    await pr.click('#o-savesize');
+    await pr.waitForFunction(() => /保存しました/.test((document.getElementById('o-savesize') || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
+    const tb = await page.evaluate((id) => call('templates.get', { id }).then(x => ({ boxes: x.print.boxes.map(b => b.field), paste: Object.keys(x.print.paste || {}) })), box.tpl);
+    if (tb.boxes.join() !== 'aim' || tb.paste.indexOf('expected') < 0) err('切り貼りの大きさの保存で用紙の枠が変わった: ' + JSON.stringify(tb));
+    // 下書きを「用紙の枠に合わせて」「切り取って貼る」で印刷しても、透かしだけの紙がふえない
+    for (const mode of ['form', 'paste']) {
+      await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(box.id)}&mode=${mode}`);
+      await pr.waitForSelector('#pages .page');
+      await pr.waitForTimeout(300);
+      await pr.emulateMedia({ media: 'print' });
+      const pages = t.pdfMediaBox(await pr.pdf({ preferCSSPageSize: true })).pages;
+      await pr.emulateMedia({ media: 'screen' });
+      const want = await pr.evaluate(() => document.querySelectorAll('#pages .page').length);
+      if (pages !== want) err(`下書きの「${mode}」の印刷が ${pages} 枚（紙は ${want} 枚。透かしだけの紙がふえた）`);
+    }
+    await pr.close();
+
+    // 日曜はじまりの週案簿（いつもの書式ではない）：同じ週の週案があれば、作るときに知らせる
+    const sun = await page.evaluate(async () => {
+      const fid = user().facilityId;
+      const base = S.boot.builtins.find(b => b.docType === 'weekly');
+      const fields = JSON.parse(JSON.stringify(base.fields));
+      fields.find(f => f.key === 'days').rows = ['日', '月', '火', '水', '木', '金', '土'];
+      const tpl = await call('templates.save', { template: { docType: 'weekly', facilityId: fid, name: '日曜はじまりの週案', isDefault: false, fields, print: base.print } });
+      const cls = (S.boot.classes.find(c => c.name === 'ぱんだ組') || {}).id;
+      await call('records.save', { docType: 'weekly', facilityId: fid, classId: cls, templateId: tpl.id, content: { weekStart: '2027-03-07', aim: 'ねらい' } });
+      await refreshTemplates();
+      return { tpl: tpl.id, cls };
+    });
+    await page.evaluate((s) => { S.query = { classId: s.cls, templateId: s.tpl }; go('/make/weekly', { force: true }); }, sun);
+    await page.waitForSelector('[data-key="weekStart"]');
+    await skipFind(page, 600);
+    await page.fill('[data-key="weekStart"]', '2027-03-07');
+    await page.locator('[data-key="weekStart"]').dispatchEvent('change');
+    const asked = await page.waitForSelector('.modal [data-find="new"]', { timeout: 5000 }).then(() => true).catch(() => false);
+    if (!asked) err('日曜はじまりの週案簿で、同じ週の週案があるのに知らせない');
+    await t.shot(page, 'phone_weekly_sunday_find');
+    await ctx.close();
+  }
+
   /* ---------- 5. 部品（js_review・js_input）が欠けていても「下書き保存」はできる ---------- */
   {
     const c = await t.browser.newContext(Object.assign({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }, phone));

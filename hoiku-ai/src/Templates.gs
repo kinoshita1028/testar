@@ -88,9 +88,43 @@ var Templates = (function () {
         });
         o.columns = cols.length ? cols : [{ key: 'c1', label: '内容' }];
         if (f.rows && f.rows.length) o.rows = U.list(f.rows).map(String);
+        // 書式から消した・キーの変わった列の名前（その列に書いてあった文を「（今の書式にない列）担当」と出すため。見直し1）
+        var have = {};
+        o.columns.forEach(function (c) { have[c.key] = true; });
+        var ret = (Array.isArray(f.retired) ? f.retired : []).filter(function (c) { return c && U.str(c.key) && !have[U.str(c.key)]; })
+          .map(function (c) { return { key: U.str(c.key).replace(/[^A-Za-z0-9_]/g, ''), label: U.str(c.label) || U.str(c.key) }; })
+          .filter(function (c) { return c.key; }).slice(-RETIRED_MAX);
+        if (ret.length) o.retired = ret;
       }
       return o;
     });
+  }
+
+  /** 書式に残しておく、前の列の名前の数（表ごと） */
+  var RETIRED_MAX = 20;
+
+  /**
+   * 書式を保存するとき：前の書式の表にあって、今の書式にない列（消した・名前を変えてキーが変わった列）の名前を retired に残す。
+   * その列に書いてあった記録の文は消えずに残るので（RecordSave.cleanContent）、画面・印刷・書き出しで、その名前で出す（見直し1）
+   */
+  function retireColumns(prevFields, fields) {
+    var prev = {};
+    (prevFields || []).forEach(function (f) { if (f && f.type === 'table') prev[f.key] = f; });
+    fields.forEach(function (f) {
+      var p = prev[f.key];
+      if (f.type !== 'table' || !p) return;
+      var have = {};
+      (f.columns || []).forEach(function (c) { have[c.key] = true; });
+      var ret = (f.retired || []).slice();
+      ((p.columns || []).concat(p.retired || [])).forEach(function (c) {
+        if (!c || !c.key || have[c.key]) return;
+        ret = ret.filter(function (x) { return x.key !== c.key; });
+        ret.push({ key: c.key, label: U.str(c.label) || c.key });
+      });
+      ret = ret.filter(function (x) { return !have[x.key]; }).slice(-RETIRED_MAX);
+      if (ret.length) f.retired = ret; else delete f.retired;
+    });
+    return fields;
   }
 
   /**
@@ -114,6 +148,8 @@ var Templates = (function () {
             var col = same.columns.filter(function (x) { return x.key === c.key; })[0];
             if (col && c.stage && !col.stage) col.stage = c.stage;
             if (!col && c.stage === 'review') same.columns.push(JSON.parse(JSON.stringify(c)));
+            // 園が消した標準の列：その列に書いてあった文を「（今の書式にない列）担当」と出せるように、名前だけ残す（見直し1）
+            else if (!col && !(same.retired || []).some(function (x) { return x.key === c.key; })) (same.retired = same.retired || []).push({ key: c.key, label: c.label });
           });
         }
       }
@@ -147,6 +183,9 @@ var Templates = (function () {
       labels: p.labels !== false,
       stamps: p.stamps && p.stamps.length ? U.list(p.stamps) : ['園長', '主任', '担任'],
       bgFileId: p.bgFileId || '',
+      // 「枠ごとに切り取って貼る」の大きさ（項目ごとの { w, h } mm）。用紙の枠（boxes）とは別に持つ（見直し1：切り貼りの大きさを
+      // 保存しても、用紙の枠に合わせて印刷するときの枠はふえない・変わらない）
+      paste: pasteSizes(p.paste),
       boxes: (p.boxes || []).map(function (b, i) {
         return {
           id: b.id || 'b' + (i + 1), field: U.str(b.field), row: b.row === undefined || b.row === null || b.row === '' ? null : Number(b.row),
@@ -158,6 +197,21 @@ var Templates = (function () {
   }
 
   function round(v) { return Math.round((Number(v) || 0) * 10) / 10; }
+
+  /** 切り貼りの大きさ（項目のキー → { w, h }）。3〜400mm におさめ、キーは書式の項目のキーの形だけ */
+  function pasteSizes(v) {
+    var out = {};
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+    Object.keys(v).slice(0, 60).forEach(function (k) {
+      var key = U.str(k).replace(/[^A-Za-z0-9_]/g, '');
+      var s = v[k];
+      if (!key || !s || typeof s !== 'object') return;
+      var w = round(s.w), h = round(s.h);
+      if (!(w > 0) || !(h > 0)) return;
+      out[key] = { w: Math.min(400, Math.max(3, w)), h: Math.min(400, Math.max(3, h)) };
+    });
+    return out;
+  }
 
   /** 印刷の倍率：0.95〜1.05 におさめる（小数第3位まで）。数でないときは 1 */
   function printScale(v) {
@@ -195,6 +249,8 @@ var Templates = (function () {
     var facilityId = t.facilityId || ctx.facilityId;
     Auth.assert(canManage(ctx, facilityId), facilityId === 'ALL' ? '法人共通の書式を変えられるのは本部・管理者です。' : '書式を変えられるのは主任・園長です。');
     var fixed = ensureLocked(docType, normalizeFields(t.fields || DOC_TYPES[docType].fields));
+    var prior = t.id && U.str(t.id).indexOf('builtin-') !== 0 ? Db.get('templates', t.id) : null;
+    if (prior) retireColumns(normalizeFields(prior.fields || []), fixed.fields);
     var rec = {
       facilityId: facilityId, docType: docType, name: U.str(t.name).trim() || DOC_TYPES[docType].label,
       fields: fixed.fields, print: normalizePrint(t.print), note: U.str(t.note),
@@ -322,6 +378,8 @@ var Templates = (function () {
     if (t.builtin) throw new AppError('標準の書式は変更できません。「書式の登録」で園用の書式を作ってから保存してください。');
     if (p.version !== undefined) t.version = p.version;
     t.print.boxes = p.boxes || t.print.boxes;
+    // 切り貼りの大きさ（用紙の枠とは別。送られた項目だけを今の値に足す）
+    if (p.paste && typeof p.paste === 'object') t.print.paste = Object.assign({}, t.print.paste || {}, p.paste);
     if (p.offsetX !== undefined) t.print.offsetX = p.offsetX;
     if (p.offsetY !== undefined) t.print.offsetY = p.offsetY;
     // 用紙合わせ（かんたん）の倍率の補正（WS-E。0.95〜1.05 におさめるのは normalizePrint の printScale）

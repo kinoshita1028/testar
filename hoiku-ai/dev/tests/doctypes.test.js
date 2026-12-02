@@ -1265,4 +1265,250 @@ module.exports = function (t) {
     assert.strictEqual(after.version, o.version, '断ったのに元の記録の版が上がった');
     assert.strictEqual(after.content.children, o.content.children, '断ったのに元の記録を書きかえた');
   });
+
+  /* ---------- 見直し1（G1・doctypes-1）：書式を変えても、表に書いた文を落とさない・ずらさない ---------- */
+
+  /** さくら保育園の週案の書式（標準の写し）を作って、いつもの書式にする */
+  function weeklyTemplate(name, notDefault) {
+    as('leader');
+    const b = g.api('templates.get', { id: 'builtin-weekly' });
+    return g.api('templates.save', { template: { docType: 'weekly', facilityId: f1, name: name || 'さくら週案', fields: JSON.parse(JSON.stringify(b.fields)), print: b.print, isDefault: !notDefault } });
+  }
+  function setRows(tpl, key, rows) {
+    as('leader');
+    const fields = JSON.parse(JSON.stringify(tpl.fields));
+    fields.find(f => f.key === key).rows = rows;
+    return g.api('templates.save', { template: Object.assign({}, tpl, { fields }) });
+  }
+  const dayText = (rows) => rows.map(x => x.row + ':' + (x.activity || '')).join('|');
+
+  test('書式の日ごとの行を変えても（月〜土→月〜金→日〜土）、書いた文は消えず・ちがう曜日にずれない：画面・印刷・Word・CSV に「今の書式にない行」として出て、保存しても残る', () => {
+    fresh();
+    let tpl = weeklyTemplate();
+    const days = '月火水木金土'.split('').map(r => ({ row: r, activity: r + '曜：' + (r === '土' ? '土曜保育（合同）で絵本の読み聞かせ' : '劇あそび'), note: '' }));
+    const r = save('staffAll', { docType: 'weekly', facilityId: f1, classId: panda, templateId: tpl.id, content: { weekStart: '2026-11-16', aim: 'ねらい', contents: '内容', environment: '環境', support: '援助', days, reflection: '' } });
+    // 土曜の行をなくす（園の用紙が月〜金）
+    tpl = setRows(tpl, 'days', ['月', '火', '水', '木', '金']);
+    as('staffAll');
+    let rec = g.api('records.get', { id: r.id });
+    assert.strictEqual(dayText(rec.content.days), '月:月曜：劇あそび|火:火曜：劇あそび|水:水曜：劇あそび|木:木曜：劇あそび|金:金曜：劇あそび|土:土曜：土曜保育（合同）で絵本の読み聞かせ', '画面に渡す行');
+    let pr = printPage(r.id, 'sheet', 'staffAll');
+    assert(/（今の書式にない行）土/.test(pr.text) && /土曜保育（合同）/.test(pr.text), '印刷に土曜の文が出ない：' + pr.text.slice(0, 400));
+    assert(/土曜保育（合同）/.test(exportText(r.id, 'docx')), 'Word に土曜の文が出ない');
+    assert(/（今の書式にない行）土：土曜：土曜保育（合同）/.test(csvText('weekly')), 'CSV に土曜の文が出ない');
+    // そのまま保存しても、土曜の文は消えない
+    let sv = save('staffAll', { id: r.id, docType: 'weekly', baseVersion: rec.version, content: Object.assign({}, rec.content, { aim: 'ねらい（直した）' }) });
+    assert(/土:土曜：土曜保育（合同）/.test(dayText(C().Db.get('bodies', r.id).content.days)), '保存したら土曜の文が消えた');
+    // 画面が今の書式の行だけを送ってきても（前の画面・AIの下書き）、前から保存されていた行は残る
+    sv = save('staffAll', { id: r.id, docType: 'weekly', baseVersion: sv.version, content: Object.assign({}, sv.content, { days: sv.content.days.slice(0, 5) }) });
+    assert(/土:土曜：土曜保育（合同）/.test(dayText(C().Db.get('bodies', r.id).content.days)), '今の書式の行だけ送ったら土曜の文が消えた');
+    // 日曜から始まる書式にする：月曜の文は月曜の行のまま（上からの順番でずらさない）
+    tpl = setRows(tpl, 'days', ['日', '月', '火', '水', '木', '金', '土']);
+    as('staffAll');
+    rec = g.api('records.get', { id: r.id });
+    assert.strictEqual(rec.content.days[0].row, '日');
+    assert.strictEqual(rec.content.days[0].activity || '', '', '日曜の行に月曜の文が入った');
+    assert.strictEqual(rec.content.days[1].activity, '月曜：劇あそび');
+    pr = printPage(r.id, 'sheet', 'staffAll');
+    assert(!/（今の書式にない行）/.test(pr.text), '書式に土曜が戻ったのに「今の書式にない行」と出た');
+    save('staffAll', { id: r.id, docType: 'weekly', baseVersion: sv.version, content: rec.content });
+    const stored = C().Db.get('bodies', r.id).content.days;
+    assert.strictEqual(dayText(stored), '日:|月:月曜：劇あそび|火:火曜：劇あそび|水:水曜：劇あそび|木:木曜：劇あそび|金:金曜：劇あそび|土:土曜：土曜保育（合同）で絵本の読み聞かせ');
+    // 用紙の枠（行の番号は書式の行）：「月」の枠には月曜の文
+    as('leader');
+    const t2 = g.api('templates.get', { id: tpl.id });
+    t2.print.boxes = [{ field: 'days', row: 1, col: 'activity', x: 10, y: 10, w: 60, h: 20 }];
+    g.api('templates.save', { template: t2 });
+    pr = printPage(r.id, 'form', 'staffAll');
+    assert(/月曜：劇あそび/.test(pr.text) && !/火曜/.test(pr.text), '用紙の「月」の枠に月曜の文が出ない：' + pr.text.slice(0, 300));
+  });
+
+  test('書式の表の列の名前を変えても・列を消しても、書いた文は消えない（名前を変えた列は前のキーのまま。消した列は「（今の書式にない列）担当」と出て、消すと決めたときだけ消える）', () => {
+    fresh();
+    as('leader');
+    const b = g.api('templates.get', { id: 'builtin-minutes' });
+    let tpl = g.api('templates.save', { template: { docType: 'minutes', facilityId: f1, name: 'さくら会議録', fields: JSON.parse(JSON.stringify(b.fields)), print: b.print, isDefault: true } });
+    const content = { date: '2026-11-20', kind: '職員会議', attendees: '全員', agenda: '発表会', summary: '話し合った', decisions: '決めた',
+      todo: [{ task: '会場の飾りつけ', owner: 'ぱんだ組', due: '12/11' }, { task: 'プログラム印刷', owner: '主任', due: '12/9' }], next: '' };
+    const r = save('leader2', { docType: 'minutes', facilityId: f1, templateId: tpl.id, content });
+    // 「担当」の列を消す（書式の登録で列の行を消した）
+    const fields = JSON.parse(JSON.stringify(tpl.fields));
+    const todo = fields.find(f => f.key === 'todo');
+    todo.columns = todo.columns.filter(c => c.key !== 'owner');
+    as('leader');
+    tpl = g.api('templates.save', { template: Object.assign({}, tpl, { fields }) });
+    assert((tpl.fields.find(f => f.key === 'todo').retired || []).some(c => c.key === 'owner' && c.label === '担当'), '消した列の名前を書式に残していない');
+    const pr = printPage(r.id, 'sheet', 'leader2');
+    assert(/（今の書式にない列）担当/.test(pr.text) && /ぱんだ組/.test(pr.text), '印刷に消した列の文が出ない：' + pr.text.slice(0, 500));
+    as('leader2');
+    assert(/ぱんだ組/.test(exportText(r.id, 'docx')), 'Word に消した列の文が出ない');
+    assert(/（今の書式にない列）担当 ぱんだ組/.test(csvText('minutes')), 'CSV に消した列の文が出ない');
+    let rec = g.api('records.get', { id: r.id });
+    let sv = save('leader2', { id: r.id, docType: 'minutes', baseVersion: rec.version, content: Object.assign({}, rec.content, { next: '12月の会議' }) });
+    const owners = () => JSON.stringify(C().Db.get('bodies', r.id).content.todo.map(x => x.owner || ''));
+    assert.strictEqual(owners(), '["ぱんだ組","主任"]', '保存したら消した列の文が消えた');
+    // 画面が列を送ってこなくても（行の数が同じ）、前の値は残る
+    sv = save('leader2', { id: r.id, docType: 'minutes', baseVersion: sv.version, content: Object.assign({}, sv.content, { todo: [{ task: '会場の飾りつけ', due: '12/11' }, { task: 'プログラム印刷', due: '12/9' }] }) });
+    assert.strictEqual(owners(), '["ぱんだ組","主任"]', '列を送らなかったら消えた');
+    // 「この列を消す」（dropOrphans）を押して保存したときだけ消える
+    sv = save('leader2', { id: r.id, docType: 'minutes', baseVersion: sv.version, content: sv.content, dropOrphans: [{ key: 'todo', col: 'owner' }] });
+    assert.strictEqual(owners(), '["",""]', '「この列を消す」で消えない');
+    assert(g.api('history.list', { entity: 'records', id: r.id }).length >= 3, '消したことが変更の記録に残らない');
+  });
+
+  test('計画が確認済みの週案：書式の行が変わっても（日〜土に・項目を足した）、振り返りはそのまま書けて REOPEN_REQUIRED にならず、計画の確認の封印もこわれない', () => {
+    fresh();
+    let tpl = weeklyTemplate();
+    const days = '月火水木金土'.split('').map(r => ({ row: r, activity: r + '曜：劇', note: '準備', actual: '' }));
+    const r = save('staffAll', { docType: 'weekly', facilityId: f1, classId: panda, templateId: tpl.id, content: { weekStart: '2026-11-16', aim: 'ねらい', contents: '内容', environment: '環境', support: '援助', expected: '姿', family: '連携', days, reflection: '' } });
+    as('staffAll'); g.api('records.status', { id: r.id, action: 'submit' });
+    as('leader'); let rec = g.api('records.get', { id: r.id });
+    g.api('records.status', { id: r.id, action: 'approve', version: rec.version });
+    const fields = JSON.parse(JSON.stringify(tpl.fields));
+    fields.find(f => f.key === 'days').rows = ['日', '月', '火', '水', '木', '金'];
+    fields.push({ key: 'memo1', label: '新しい欄', type: 'textarea' });
+    as('leader');
+    tpl = g.api('templates.save', { template: Object.assign({}, tpl, { fields }) });
+    as('staffAll');
+    rec = g.api('records.get', { id: r.id });
+    assert.strictEqual(rec.planLocked, true);
+    const c = JSON.parse(JSON.stringify(rec.content));
+    c.days.forEach(d => { if (d.row !== '日') d.actual = d.row + '：予定どおり'; });
+    c.reflection = '役になりきる姿が増えた。';
+    const sv = save('staffAll', { id: r.id, docType: 'weekly', baseVersion: rec.version, content: c });
+    assert(sv.version > rec.version, '振り返りが保存されない');
+    rec = g.api('records.get', { id: r.id });
+    assert.strictEqual(rec.integrity, 'ok', '書式が変わったあとの振り返りの保存で、計画の封印がこわれた');
+    const stored = C().Db.get('bodies', r.id).content;
+    assert(/土:土曜：劇/.test(dayText(stored.days)) && stored.days.find(x => x.row === '土').actual === '土：予定どおり', '今の書式にない土曜の行の振り返り');
+    // 計画になかった行（日）に振り返りを書く → 計画を直してから（文は消さずに断る）
+    const c2 = JSON.parse(JSON.stringify(rec.content));
+    c2.days.find(x => x.row === '日').actual = '日曜も登園';
+    throwsCode(() => save('staffAll', { id: r.id, docType: 'weekly', baseVersion: rec.version, content: c2 }), 'REOPEN_REQUIRED');
+    as('staffAll'); g.api('records.status', { id: r.id, action: 'submit' });
+    as('leader'); rec = g.api('records.get', { id: r.id });
+    g.api('records.status', { id: r.id, action: 'approve', version: rec.version });
+    rec = g.api('records.get', { id: r.id });
+    assert.strictEqual(rec.status, 'approved');
+    assert.strictEqual(rec.integrity, 'ok');
+    assert.strictEqual(rec.stamps.final, true);
+  });
+
+  test('確認した版を印刷・書き出しするときも「記入：山田 花子・直し：主任 美香」（確認したときの「直し」の名前を、確認した版の行に残す。見直し1）', () => {
+    fresh();
+    const r = save('ipadUsagi', { docType: 'diary', facilityId: f1, classId: usagi, writerName: '山田 花子', content: Object.assign({}, FIX.byType.diary, { date: '2026-09-15' }) });
+    const led = save('leader', { id: r.id, docType: 'diary', baseVersion: r.version, content: Object.assign({}, r.content, { children: '主任が書き直した子どもの姿' }) });
+    as('ipadUsagi'); g.api('records.status', { id: r.id, action: 'submit' });
+    as('director'); g.api('records.status', { id: r.id, action: 'approve', version: g.api('records.get', { id: r.id }).version });
+    const av = g.api('records.get', { id: r.id }).approvedVersion;
+    // 訂正中（確認する人が直す）にしてから、確認した版を印刷する
+    g.api('records.reopen', { id: r.id, reason: '天気のまちがい', mode: 'self' });
+    const vr = g.api('records.version', { id: r.id, version: av });
+    assert.deepStrictEqual(vr.record.writerFix, ['主任 美香'], '確認した版に「直し」の名前がない');
+    const pr = printPage(r.id, 'sheet', 'director', { version: String(av) });
+    assert(/記入：山田 花子・直し：主任 美香/.test(pr.text), '確認した版の印刷に「直し」が出ない：' + pr.text.slice(0, 300));
+    const docx = b64(g.api('export.record', { id: r.id, format: 'docx', version: av }).data);
+    assert(/記入：山田 花子・直し：主任 美香/.test(docx), '確認した版の Word に「直し」が出ない');
+    assert(led.version > r.version);
+  });
+
+  test('切り貼りの「この大きさを書式に保存」は、切り貼りの大きさだけを保存する（用紙の枠をふやさない・変えない。見直し1）', () => {
+    fresh();
+    let tpl = weeklyTemplate();
+    as('leader');
+    const t0 = g.api('templates.get', { id: tpl.id });
+    t0.print.boxes = [{ field: 'aim', x: 30, y: 40, w: 100, h: 20 }];
+    tpl = g.api('templates.save', { template: t0 });
+    const before = JSON.stringify(tpl.print.boxes);
+    const r = save('staffAll', { docType: 'weekly', facilityId: f1, classId: panda, templateId: tpl.id, content: { weekStart: '2026-11-16', aim: 'ねらい', contents: '内容', expected: '予想される姿', family: '家庭との連携' } });
+    as('leader');
+    const saved = g.api('templates.boxes', { id: tpl.id, version: tpl.version, paste: { expected: { w: 120, h: 40 }, aim: { w: 90, h: 25 } } });
+    assert.strictEqual(JSON.stringify(saved.print.boxes), before, '切り貼りの大きさを保存したら、用紙の枠が変わった');
+    assert.deepStrictEqual(saved.print.paste.expected, { w: 120, h: 40 });
+    // 切り貼りの一覧の大きさは、保存した大きさ。用紙の枠に合わせて印刷するときの枠は、ねらいの1つだけ
+    const pp = printPage(r.id, 'paste', 'leader');
+    assert(/data-pw="expected" value="120"/.test(pp.pasteHtml) && /data-ph="expected" value="40"/.test(pp.pasteHtml), pp.pasteHtml.slice(0, 400));
+    const pf = printPage(r.id, 'form', 'leader');
+    assert.strictEqual((pf.html.match(/class="fbox /g) || []).length, 1, '用紙の枠がふえた：' + pf.html.slice(0, 300));
+    assert(!/予想される姿/.test(pf.text), '用紙の枠のない項目が、用紙の上に出た');
+  });
+
+  test('下書き・確認前を「用紙の枠に合わせて」「切り取って貼る」で印刷しても、透かしだけの紙がふえない（透かしは紙の前に置く。見直し1）', () => {
+    fresh();
+    const r = save('staffAll', { docType: 'diary', facilityId: f1, classId: panda, content: Object.assign({}, FIX.byType.diary, { date: '2026-09-20' }) });
+    as('leader');
+    const tpl = g.api('templates.save', { template: { docType: 'diary', facilityId: f1, name: '用紙の日誌', isDefault: false, fields: g.api('templates.get', { id: 'builtin-diary' }).fields,
+      print: { paper: 'A4', orientation: 'portrait', boxes: [{ field: 'children', x: 20, y: 30, w: 150, h: 40 }] } } });
+    const sv = save('staffAll', { id: r.id, docType: 'diary', templateId: tpl.id, baseVersion: r.version, content: r.content });
+    assert(sv.version);
+    ['form', 'paste'].forEach(mode => {
+      const p = printPage(r.id, mode, 'staffAll');
+      const wm = p.html.indexOf('class="wm"'), page = p.html.indexOf('class="page"');
+      assert(wm >= 0 && page > wm, mode + '：透かしが紙のうしろにある（透かしだけの紙が1枚ふえる）');
+      assert(!/<\/div><div class="wm"/.test(p.html.slice(p.html.lastIndexOf('class="page"'))), mode + '：最後の紙のあとに透かし');
+    });
+  });
+
+  test('日曜から始まる週案簿（行が日〜土）：週のはじめを日曜日にそろえ（「週のはじめを日曜日（11/29）にそろえました」）、印刷の期間も日曜から（見直し1）', () => {
+    fresh();
+    let tpl = weeklyTemplate('日曜はじまりの週案', true);
+    tpl = setRows(tpl, 'days', ['日', '月', '火', '水', '木', '金', '土']);
+    const r = save('staffAll', { docType: 'weekly', facilityId: f1, classId: panda, templateId: tpl.id, content: { weekStart: '2026-12-02', aim: 'ねらい' } });
+    assert.strictEqual(r.content.weekStart, '2026-11-29', '日曜日にそろえていない');
+    assert(r.adjusted && r.adjusted.message === '週のはじめを日曜日（11/29）にそろえました', JSON.stringify(r.adjusted));
+    assert.strictEqual(C().Db.get('records', r.id).slotKey, 'weekly|' + panda + '|2026-11-29');
+    const pr = printPage(r.id, 'sheet', 'staffAll');
+    assert(/11月29日（日）〜12月5日（土）/.test(pr.text), pr.text.slice(0, 300));
+    // 月曜から始まる書式は今までどおり月曜日
+    weeklyTemplate('月曜はじまりの週案');
+    const m = save('staffAll', { docType: 'weekly', facilityId: f1, classId: panda, content: { weekStart: '2026-12-09', aim: 'ねらい' } });
+    assert.strictEqual(m.content.weekStart, '2026-12-07');
+    assert(/週のはじめを月曜日（12\/7）にそろえました/.test(m.adjusted.message), m.adjusted.message);
+    // 書式の曜日をあとから変えても、書いてある週は勝手に動かさない（週のはじめの日を変えたときだけそろえる）
+    const tpl2 = setRows(tpl, 'days', ['月', '火', '水', '木', '金', '土']);
+    const again = save('staffAll', { id: r.id, docType: 'weekly', baseVersion: r.version, content: Object.assign({}, r.content, { aim: 'ねらい（直した）' }) });
+    assert.strictEqual(again.content.weekStart, '2026-11-29', '書式を変えただけで週が動いた');
+    assert(!again.adjusted, JSON.stringify(again.adjusted));
+    assert(tpl2.id === tpl.id);
+  });
+
+  test('本部の書類（法人全体のお知らせ）の印刷・書き出しの差出人は法人の名前（見直し1：前は差出人が空）', () => {
+    fresh();
+    const corp = C().Settings.get('corpName');
+    assert(corp, '準備：法人の名前がない');
+    as('hq');
+    const r = g.api('records.save', { docType: 'notice', facilityId: 'ALL', content: { kind: 'お知らせ', audience: '保護者の皆さま', date: '2026-12-01', subject: '年末年始の休園について', body: '12月29日から1月3日まで休園します。' } });
+    const pr = printPage(r.id, 'sheet', 'hq');
+    assert.strictEqual(pr.data.facility.name, corp);
+    assert(pr.text.indexOf(corp) >= 0, '印刷に法人の名前がない：' + pr.text.slice(0, 200));
+    assert(!/園長/.test(pr.text.split('年末年始')[0]), '本部の書類に園長の行');
+    assert(exportText(r.id, 'docx').indexOf(corp) >= 0, 'Word に法人の名前がない');
+  });
+
+  test('保護者への連絡の「確認した版を印刷」：手紙に「版1（確認済み）・いまの版は訂正中」を書かない（園の控えには出す。見直し1）', () => {
+    fresh();
+    const content = { kind: 'お知らせ', audience: 'うさぎ組の保護者の皆さま', date: '2026-12-01', subject: '発表会のお知らせ', body: '12月12日に発表会を行います。', deadline: '12月10日', contact: 'さくら保育園' };
+    const r = save('leader', { docType: 'notice', facilityId: f1, content });
+    as('leader'); g.api('records.status', { id: r.id, action: 'submit' });
+    as('director');
+    g.api('records.status', { id: r.id, action: 'approve', version: g.api('records.get', { id: r.id }).version });
+    g.api('records.reopen', { id: r.id, reason: '日付のまちがいを直す', mode: 'self' });
+    const letter = printPage(r.id, 'sheet', 'director', { version: '1' });
+    assert(!/いまの版は訂正中/.test(letter.text), '保護者への手紙に版の知らせ：' + letter.text.slice(0, 200));
+    const arch = printPage(r.id, 'archive', 'director', { version: '1' });
+    assert(/版1（確認済み）・いまの版は訂正中/.test(arch.text), '園の控えに版の知らせがない');
+    as('director');
+    assert(!/いまの版は訂正中/.test(b64(g.api('export.record', { id: r.id, format: 'docx', version: 1 }).data)), 'Word の手紙に版の知らせ');
+  });
+
+  test('「要確認」の印：保護者への連絡の締切・お問い合わせ、園だよりのごあいさつ・ひとことも、印刷でオレンジの印にする（見直し1）', () => {
+    fresh();
+    const n = save('leader', { docType: 'notice', facilityId: f1, content: { kind: 'お知らせ', audience: '保護者の皆さま', date: '2026-12-01', subject: '件名', body: '本文',
+      deadline: '（要確認：日にち）', contact: '担当（要確認：電話番号）' } });
+    const np = printPage(n.id, 'sheet', 'leader');
+    assert.strictEqual((np.html.match(/class="mark-check"/g) || []).length, 2, np.html.slice(0, 600));
+    const nl = save('leader', { docType: 'newsletter', facilityId: f1, content: { issueDate: '2026-12-01', title: 'えんだより', greeting: 'ごあいさつ（要確認：行事名）', closing: 'ひとこと（要確認：日付）' } });
+    const lp = printPage(nl.id, 'sheet', 'leader');
+    assert.strictEqual((lp.html.match(/class="mark-check"/g) || []).length, 2, lp.html.slice(0, 600));
+  });
 };

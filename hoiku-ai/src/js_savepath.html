@@ -157,9 +157,10 @@ const SavePath = {
       // 新しい日誌・週案・月案：開いたときに同じ書類がなかったのに、いま自分の記録があれば、それがこの保存
       const dk = ((S.boot.docTypes || {})[p.docType] || {}).dateKey;
       const date = dk && p.content ? String(p.content[dk] || '') : '';
-      const key = [p.docType, p.classId, date].join('|');
+      const key = [p.docType, p.classId, date, p.templateId || ''].join('|');
       if (SavePath.FIND_TYPES.indexOf(p.docType) < 0 || !p.classId || !date || E.slotFree !== key) return null;
-      const f = await call('records.find', { docType: p.docType, classId: p.classId, date });
+      // 書式（週のはじめの曜日がちがう週案簿）と園も送る（サーバーの書類の枠と同じ週で探す。見直し1）
+      const f = await call('records.find', { docType: p.docType, classId: p.classId, date, templateId: p.templateId || '', facilityId: p.facilityId || '' });
       if (f && f.match && f.match.mine) {
         const fresh = await call('records.get', { id: f.match.id });
         // 保存の ID があれば、この保存のものか確かめる（新しい記録に ID を書かない前の版のサーバーでは、自分の記録ならこの保存）
@@ -261,7 +262,7 @@ const SavePath = {
         const t = ev.target;
         if (!t || typeof E === 'undefined' || E.rec) return;
         const dk = ((S.boot.docTypes || {})[E.docType] || {}).dateKey;
-        if (t.id === 'mk-class' || (dk && t.dataset && t.dataset.key === dk)) setTimeout(() => SavePath.findCheck(), 0);
+        if (t.id === 'mk-class' || t.id === 'mk-tpl' || (dk && t.dataset && t.dataset.key === dk)) setTimeout(() => SavePath.findCheck(), 0);
       });
     }
     // 画面を隠した・閉じるときは、待たずに残す
@@ -399,12 +400,14 @@ const SavePath = {
     const sel = $('#mk-class');
     const classId = (sel && sel.value) || E.classId || '';
     if (!classId || !date) return;
-    const key = [E.docType, classId, date].join('|');
+    // 書式を選び直したら、もう一度探す（週のはじめの曜日が変わることがある）
+    const key = [E.docType, classId, date, E.templateId || ''].join('|');
     if (E.findAsked === key) return;
     E.findAsked = key;
     const seq = S.viewSeq;
     let res = null;
-    try { res = await call('records.find', { docType: E.docType, classId, date }); } catch (e) { return; } // 探せないときは、ふつうに作れる
+    // 書式（日曜から始まる週案簿など）と園も送る：サーバーが、その書式の週のはじめで同じ週を探す（見直し1）
+    try { res = await call('records.find', { docType: E.docType, classId, date, templateId: E.templateId || '', facilityId: E.facilityId || '' }); } catch (e) { return; } // 探せないときは、ふつうに作れる
     if (seq !== S.viewSeq || E.rec || E.findAsked !== key) return;
     if (!res || !res.match) { E.slotFree = key; return; }
     SavePath.findModal(res.match, date);

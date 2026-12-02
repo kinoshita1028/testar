@@ -50,6 +50,15 @@ var RecordRead = (function () {
     return c ? c.name : '';
   }
 
+  /**
+   * 書類の差出人・見出しに出す園（印刷・書き出し）。本部の書類（facilityId = ALL：法人全体のお知らせなど）は、法人の名前
+   * （設定の corpName。ないときは「本部」）で、園長の行はなし（見直し1：前は差出人が空だった）
+   */
+  function facilityOf(id) {
+    if (id === 'ALL') return { id: 'ALL', name: U.str(Settings.get('corpName')).trim() || '本部', director: '' };
+    return Db.get('facilities', id) || {};
+  }
+
   function list(p, ctx) {
     var rows = Access.filter(ctx, Db.all('records'));
     rows = rows.filter(function (r) { return p.deleted ? r.deleted : !r.deleted; });
@@ -495,7 +504,7 @@ var RecordRead = (function () {
     list: list, get: get, suggestRefs: suggestRefs, asText: asText, countRows: countRows, countsBase: countsBase,
     handover: handover, handoverAdd: handoverAdd, handoverDelete: handoverDelete, sweepMemos: sweepMemos,
     prevOpenDay: prevOpenDay, openDayRule: openDayRule,
-    slim: slim, maskCopy: maskCopy, className: className, COPY_HIDDEN: COPY_HIDDEN
+    slim: slim, maskCopy: maskCopy, className: className, facilityOf: facilityOf, COPY_HIDDEN: COPY_HIDDEN
   };
 })();
 

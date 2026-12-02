@@ -775,7 +775,9 @@ var Generate = (function () {
 
   return {
     draft: draft, refine: refine, transcribe: transcribe, extract: extract, micFail: micFail, capacity: capacity, normalize: normalize,
-    describeFields: describeFields, BASE_RULES: BASE_RULES
+    describeFields: describeFields, BASE_RULES: BASE_RULES,
+    // 行の見出しをくらべる形（RecordSave・Approval・書き出しが、表の行を見出しで合わせるのに使う。見直し1）
+    rowKey: rowKey
   };
 })();
 

@@ -152,7 +152,7 @@ const Review = {
       if (r.approveBlock === 'own') h += `<p class="small muted rv-why">自分で作った書類は、自分では確認できません。${who ? '確認する人：' + who : ''}</p>`;
       else if (r.approveBlock === 'shared') h += `<p class="small muted rv-why">共有アカウントでは確認できません。</p>`;
       else if (r.approveBlock === 'done') h += `<p class="small muted rv-why">この版は、もう確認しました。${who ? 'ほかの確認を待っています：' + who : ''}</p>`;
-      else if (r.approveBlock === 'edited') h += `<p class="small muted rv-why">あなたが書いた・直した・代わりに提出した内容は、ほかの確認者の確認が必要です。${who ? '確認する人：' + who : ''}</p>`;
+      else if (r.approveBlock === 'edited') h += `<p class="small muted rv-why">あなたが書いた・直した・代わりに提出した内容は、ほかの人が確認します（この法人の設定）。${who ? '確認する人：' + who : '確認できるほかの人がまだいません。'}</p>`;
       else if (r.approveBlock === 'not-eligible' && can('approve')) h += `<p class="small muted rv-why">この書類を確認するのは、${who || '確認の流れで決まった人'}です。</p>`;
     }
     if (r.approveEdited && r.canApprove) h += `<p class="small rv-why">${icon('edit')}この版には、あなたが書いた・直した・代わりに提出したところがあります。確認すると、印は「修正して確認」になり、作成した${esc(r.createdByName || '')}さんに知らせます。</p>`;
@@ -319,6 +319,14 @@ const Review = {
         const el = fb.querySelector(`[data-key="${f.key}"]`);
         if (el) scanMarks(el.value).forEach(m => out.push({ kind: m.kind, key: f.key, field: f.key, label: f.label, text: m.text, note: m.note, el, box: fb, fbox: fb }));
       }
+      // 表の中の、今の書式にない行・列の文（書きかえられない。サーバーの Approval.textsOf と同じく印を数える。見直し1）
+      if (f.type === 'table') $$('[data-otext]', fb).forEach(el => scanMarks(el.textContent).forEach(m => out.push({ kind: m.kind, key: f.key + ':orphan', field: f.key, label: f.label + '（今の書式にない行・列）', text: m.text, note: m.note, el, box: el.closest('td, .tbl-orphan-row') || fb, fbox: fb })));
+    });
+    // 今の書式にない項目（書式から消した項目に残っている文）
+    $$('.rv-orphan[data-ofield]', box).forEach(ob => {
+      const el = $('[data-otext]', ob);
+      const lab = ($('.rv-olabel', ob) || {}).textContent || '';
+      if (el) scanMarks(el.textContent).forEach(m => out.push({ kind: m.kind, key: ob.dataset.ofield, field: ob.dataset.ofield, label: lab, text: m.text, note: m.note, el: ob, box: ob, fbox: ob }));
     });
     return out;
   },
@@ -615,16 +623,37 @@ const Review = {
       }
     });
   },
-  /** 今の書式にない項目（確認したときの内容は消さずに見せる。書きかえはできない） */
+  /**
+   * 今の書式にない項目（確認したときの内容は消さずに見せる。書きかえはできない）。
+   * 直せる書類では「この項目を消す」（見直し1：そこに「要確認」が残っていると提出できないため、消せるようにする）
+   */
   orphans() {
     const r = E.rec;
     const box = $('#mk-fields');
-    if (!r || !box || !(r.orphans || []).length) return;
-    box.insertAdjacentHTML('beforeend', r.orphans.map(f => `<div class="fbox rv-orphan"><div class="fhead"><span class="rv-olabel">${esc(f.label)}</span></div><div class="prewrap small">${esc(Review.valueText(f, (E.content || {})[f.key]))}</div></div>`).join(''));
+    if (!r || !box) return;
+    $$('.rv-orphan[data-ofield]', box).forEach(x => x.remove());
+    const list = (r.orphans || []).filter(f => Editor.hasValue((E.content || {})[f.key]));
+    if (!list.length) return;
+    const editable = !!r.canEdit;
+    box.insertAdjacentHTML('beforeend', list.map(f => `<div class="fbox rv-orphan" data-ofield="${esc(f.key)}"><div class="fhead"><span class="rv-olabel">${esc(f.label)}</span>${editable ? `<button type="button" class="btn btn-ghost btn-sm rv-odrop" data-dropfield="${esc(f.key)}">${icon('trash')}この項目を消す</button>` : ''}</div><div class="prewrap small" data-otext>${esc(Review.valueText(f, (E.content || {})[f.key]))}</div></div>`).join(''));
+    $$('[data-dropfield]', box).forEach(b => b.onclick = () => {
+      const f = list.find(x => x.key === b.dataset.dropfield) || {};
+      Editor.dropOrphan({ key: b.dataset.dropfield }, '「' + String(f.label || '').replace(/^（今の書式にない項目）/, '') + '」');
+    });
   },
-  /** 項目の値を文にする（表は行ごとに） */
+  /** 項目の値を文にする（表は行ごとに。見出しの決まった表は書式の行の順に、今の書式にない行・列の文も出す。見直し1） */
   valueText(f, v) {
-    if (Array.isArray(v)) return v.map(row => (row && row.row ? row.row + '：' : '') + ((f && f.columns) || []).map(c => (row || {})[c.key]).filter(Boolean).join(' ／ ')).filter(x => x.replace(/^.*：$/, '')).join('\n');
+    if (Array.isArray(v)) {
+      const fixed = !!(f && f.rows && f.rows.length);
+      const al = fixed ? alignRows(f, v) : { rows: v, extra: [] };
+      const all = al.rows.concat(al.extra);
+      const oc = orphanCols(f, all, E.docType).map(c => ({ key: c.key, label: '（今の書式にない列）' + c.label, orphan: true }));
+      const cols = ((f && f.columns) || []).concat(oc);
+      return all.map((row, i) => {
+        const lab = row && row.row ? (fixed && i >= f.rows.length ? '（今の書式にない行）' : '') + row.row + '：' : '';
+        return lab + cols.map(c => { const t = (row || {})[c.key]; return t && c.orphan ? c.label + ' ' + t : t; }).filter(Boolean).join(' ／ ');
+      }).filter(x => x.replace(/^.*：$/, '')).join('\n');
+    }
     return String(v === undefined || v === null ? '' : v);
   },
   /** 確認しているあいだに直された項目に色をつける（CHANGED のあと） */
@@ -896,7 +925,7 @@ const Review = {
           }
           if (kind === 'approve' && !r.canApprove) {
             UI.alert('保存しました', r.approveBlock === 'edited'
-              ? 'あなたが直した内容は、ほかの確認者の確認が必要です（この法人の設定）。' + (Review.names(r.candidates) ? '確認する人：' + esc(Review.names(r.candidates)) : '')
+              ? 'あなたが直した内容は、ほかの人が確認します（この法人の設定）。' + (Review.names(r.candidates) ? '確認する人：' + esc(Review.names(r.candidates)) : '確認できるほかの人がまだいません。管理者に知らせました。')
               : 'この版は、いまは確認できません。');
             return;
           }

@@ -373,6 +373,8 @@ var Page = (function () {
         title: ctx.title, shared: ctx.shared, access: Access.summary(ctx)
       },
       facilities: facs.map(function (f) { return { id: f.id, name: f.name, kind: f.kind, director: f.director, tel: f.tel, address: f.address }; }),
+      // 共有の端末（クラスのiPadなど）の記入者の候補：この園の職員の名前（名前だけ。登録の名前で選ぶと、確認のときに本人を見分けられる。見直し1）
+      writers: ctx.shared ? safe(function () { return Approval.staffNames(ctx.facilities); }, []) : [],
       classes: classes.map(function (c) { return { id: c.id, facilityId: c.facilityId, name: c.name, age: c.age, count: c.count }; }),
       templates: Templates.visible(ctx).map(function (t) { return Templates.withDefaults(t); }),
       builtins: Object.keys(DOC_TYPES).map(function (k) { return Templates.builtin(k); }),
@@ -483,7 +485,7 @@ var Print = {
       var rec = p.version ? Records.version({ id: p.id, version: p.version }, ctx).record : Records.get({ id: p.id }, ctx);
       rec.template = Object.assign({}, rec.template, { fields: (rec.template.fields || []).concat(rec.orphans || []) });
       data.record = rec;
-      data.facility = Db.get('facilities', rec.facilityId) || {};
+      data.facility = Records.facilityOf(rec.facilityId);   // 本部の書類は法人の名前（見直し1）
       data.className = Records.className(rec.classId);
       data.printStyle = (DOC_TYPES[rec.docType] || {}).printStyle || 'form';
       data.docLabel = (DOC_TYPES[rec.docType] || {}).label;

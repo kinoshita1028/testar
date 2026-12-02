@@ -1351,6 +1351,17 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .rv-vrow > b { display: block; font-size: 15px; margin-bottom: 2px; }
 .fbox.rv-orphan { background: var(--surface-2); }
 .rv-olabel { font-weight: 900; font-size: 16px; }
+.rv-orphan .fhead { flex-wrap: wrap; gap: 6px; }
+.rv-odrop { margin-left: auto; min-height: 44px; }
+/* 表の中の、今の書式にない行・列（見直し1：書きかえはできない。消すときは「消す」） */
+.tbl-edit .tbl-orphan { background: var(--surface-2); color: var(--text-2); }
+.tbl-edit td.tbl-orphan .prewrap { padding: 8px; overflow-wrap: anywhere; }
+.tbl-orphan-rows { margin-top: 8px; padding: 8px 10px; border-radius: 12px; background: var(--surface-2); display: grid; gap: 6px; }
+.tbl-orphan-row { display: flex; gap: 8px; align-items: flex-start; }
+.tbl-orphan-row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tbl-orphan-cols { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 6px; }
+.tbl-orphan-cols span { display: inline-flex; align-items: center; gap: 4px; }
+.tbl-orphan-row .btn, .tbl-orphan-cols .btn { min-height: 44px; flex: none; }
 /* 直す（確認をやり直す） */
 .ro-choice { padding: 10px 12px; border-radius: 14px; background: var(--surface-2); }
 .ro-choice p { margin: 6px 0 0; }
@@ -1761,6 +1772,8 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .fnote.soft span { min-width: 0; overflow-wrap: anywhere; }
 .fbox .flong { margin: 10px 0 0; font-size: 14.5px; }
 .writer-box select.input, .writer-box input.input { max-width: 420px; }
+.writer-unknown { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0 0; color: var(--dp-orange); font-weight: 700; }
+.writer-unknown .icon { width: 18px; height: 18px; flex: none; margin-top: 1px; }
 /* 用紙合わせ（かんたん）：3つの手順 */
 .calib-steps { counter-reset: cstep; display: flex; flex-direction: column; gap: 12px; }
 .calib-step { position: relative; padding: 12px 14px 12px 52px; border-radius: 16px; background: var(--surface-2); }

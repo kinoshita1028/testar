@@ -49,6 +49,7 @@ var Records = {
   handoverDelete: function (p, ctx) { return RecordRead.handoverDelete(p, ctx); },
   slim: function (r) { return RecordRead.slim(r); },
   className: function (id) { return RecordRead.className(id); },
+  facilityOf: function (id) { return RecordRead.facilityOf(id); },
 
   // ==== WS-C ====
 

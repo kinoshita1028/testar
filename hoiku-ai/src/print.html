@@ -298,12 +298,52 @@ function tableColumns(f, rows) {
   const review = !!(R && R.stage === 'review');
   return (f.columns || []).filter(c => c.stage !== 'review' || review || (rows || []).some(r => String((r || {})[c.key] || '').trim()));
 }
+/* 表の行と列（見直し1：アプリの js_core・サーバーの RecordSave.alignRows と同じ決まり）。
+   見出しの決まった表は書式の行の順に見出しで合わせる（上からの順番では合わせない）。今の書式にない行・列の文も落とさない */
+function rowKeyOf(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[０-９Ａ-Ｚａ-ｚ：／．－，＋]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[　 ]/g, ' ').replace(/[（(][^）)]*[）)]/g, '').replace(/曜日?$/, '').replace(/\s+/g, '');
+}
+function rowHasText(r) { return !!r && typeof r === 'object' && Object.keys(r).some(k => k !== 'row' && String(r[k] === null || r[k] === undefined ? '' : r[k]).trim()); }
+function alignRows(f, rows) {
+  rows = Array.isArray(rows) ? rows : [];
+  if (!f || !f.rows || !f.rows.length) return { rows, extra: [] };
+  const used = {};
+  const labelled = r => !!r && typeof r === 'object' && String(r.row === undefined || r.row === null ? '' : r.row).trim() !== '';
+  const out = f.rows.map((label, i) => {
+    const k = rowKeyOf(label);
+    let j = rows.findIndex((r, x) => !used[x] && labelled(r) && rowKeyOf(r.row) === k);
+    if (j < 0 && rows[i] && typeof rows[i] === 'object' && !used[i] && !labelled(rows[i])) j = i;
+    if (j < 0) return { row: label };
+    used[j] = true;
+    return Object.assign({}, rows[j], { row: label });
+  });
+  return { rows: out, extra: rows.filter((r, x) => !used[x] && rowHasText(r)).map(r => Object.assign({}, r, { row: String(r.row === undefined || r.row === null ? '' : r.row) })) };
+}
+const ORPHAN_COL = '（今の書式にない列）', ORPHAN_ROW = '（今の書式にない行）';
+function orphanCols(f, rows) {
+  const have = { row: true };
+  (f.columns || []).forEach(c => { have[c.key] = true; });
+  const names = {};
+  (f.retired || []).forEach(c => { if (c && c.key) names[c.key] = c.label; });
+  const out = [], seen = {};
+  rows.forEach(r => {
+    if (!r || typeof r !== 'object') return;
+    Object.keys(r).forEach(k => {
+      if (have[k] || seen[k] || !String(r[k] === null || r[k] === undefined ? '' : r[k]).trim()) return;
+      seen[k] = true;
+      out.push({ key: k, label: ORPHAN_COL + (names[k] || k) });
+    });
+  });
+  return out;
+}
 function innerTable(f, rows) {
   rows = Array.isArray(rows) ? rows : [];
   const fixed = !!(f.rows && f.rows.length);
   if (!rows.length && !fixed) return '';
-  const data = fixed ? f.rows.map((r, i) => Object.assign({ row: r }, rows[i] || {})) : rows;
-  const cols = tableColumns(f, data);
+  const al = fixed ? alignRows(f, rows) : { rows, extra: [] };
+  const data = al.rows.concat(al.extra.map(r => Object.assign({}, r, { row: ORPHAN_ROW + r.row })));
+  const cols = tableColumns(f, data).concat(orphanCols(f, data));
   return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${cols.map(c => `<td>${mk(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 /** 文章を表示用に（「要確認」「確認中」の印に色をつける。spec 5.4） */
@@ -368,7 +408,15 @@ function commentsHtml() {
 /** 版の帯（確認した版を印刷・振り返りが確認前）と、下の「版3・確認コード」 */
 function bandHtml() {
   const S = (R && R.stamps) || {};
+  // 保護者向けの手紙・園だよりには、園の中の版の知らせ（「版1（確認済み）・いまの版は訂正中」）を出さない（園の控えには出す。見直し1）。
+  // 画面では上の帯（bandNote）に出す
+  if (S.parents && !D.archive) return '';
   return S.band ? `<div class="doc-band">${esc(S.band)}</div>` : '';
+}
+/** 保護者向けの書類の版の知らせ（画面だけ。紙には出さない） */
+function bandNote() {
+  const S = (R && R.stamps) || {};
+  return S.band && S.parents && !D.archive ? `<div class="marks-banner" role="status">${esc(S.band)}（保護者に配る紙には出しません）</div>` : '';
 }
 function footHtml() {
   const S = (R && R.stamps) || {};
@@ -407,9 +455,12 @@ function classSections(sec) {
   const cols = (f && f.columns) || [];
   if (!cols.length) return '';
   const head = cols.length > 1 ? cols[0].key : '';
-  const body = cols.length > 1 ? cols.slice(1) : cols;
-  return (Array.isArray(c.classes) ? c.classes : []).map(r => {
-    const text = body.map(col => String((r || {})[col.key] || '').trim()).filter(Boolean).join('\n');
+  const list = Array.isArray(c.classes) ? c.classes : [];
+  // 今の書式にない列の文も、その名前をつけて出す（見直し1）
+  const extra = orphanCols(f, list);
+  const body = (cols.length > 1 ? cols.slice(1) : cols).concat(extra);
+  return list.map(r => {
+    const text = body.map(col => { const t = String((r || {})[col.key] || '').trim(); return t && extra.indexOf(col) >= 0 ? col.label + '：' + t : t; }).filter(Boolean).join('\n');
     return text ? sec(head ? (r[head] || '') : f.label, `<div class="tx">${mk(text)}</div>`) : '';
   }).join('');
 }
@@ -429,9 +480,9 @@ function renderSheet() {
     h = `<div class="letter"><div class="date">${esc(dateJa(c.date))}</div><div>${esc(c.audience || '')}</div>
       <div class="from">${esc(fac.name || '')}${fac.director ? '<br>園長　' + esc(fac.director) : ''}</div>
       <div class="subject">${esc(c.subject || R.title)}</div><div class="body">${mk(c.body || '')}</div>
-      ${c.deadline ? `<div class="box"><b>締切・期日：</b>${esc(c.deadline)}</div>` : ''}
+      ${c.deadline ? `<div class="box"><b>締切・期日：</b>${mk(c.deadline)}</div>` : ''}
       ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => `<div class="box"><b>${esc(f.label)}：</b>${f.type === 'table' ? innerTable(f, c[f.key]) : mk(val(f, c[f.key]))}</div>`).join('')}
-      ${c.contact ? `<div style="text-align:right;margin-top:8mm">お問い合わせ：${esc(c.contact)}</div>` : ''}</div>`;
+      ${c.contact ? `<div style="text-align:right;margin-top:8mm">お問い合わせ：${mk(c.contact)}</div>` : ''}</div>`;
   } else if (isNews) {
     const fac = D.facility || {};
     const used = ['issueDate', 'volume', 'title', 'greeting', 'schedule', 'classes', 'closing'];
@@ -446,11 +497,11 @@ function renderSheet() {
         <div class="nl-tr"><div class="t">${crayonTitle(c.title || 'えんだより')}${c.volume ? `<span class="v">${esc(c.volume)}</span>` : ''}</div><div class="nl-from">${esc(fac.name || '')}<br>${esc(dateJa(c.issueDate))}</div></div>
         <svg class="nl-rule" viewBox="0 0 720 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M1 4.2C120 2.6 240 5.6 360 3.9S600 2.8 719 4.4" fill="none" stroke="#3B2A1F" stroke-width="1.8" stroke-linecap="round" vector-effect="non-scaling-stroke"/><path d="M4 5.6C130 4.3 250 6.6 362 5.3S604 4.5 716 6" fill="none" stroke="#3B2A1F" stroke-width=".8" stroke-linecap="round" opacity=".45" vector-effect="non-scaling-stroke"/></svg>
       </div>
-      ${c.greeting ? `<div class="nl-sec"><div class="tx">${esc(c.greeting)}</div></div>` : ''}
+      ${c.greeting ? `<div class="nl-sec"><div class="tx">${mk(c.greeting)}</div></div>` : ''}
       ${sec(lab('schedule'), innerTable(fields.find(f => f.key === 'schedule') || { columns: [{ key: 'date', label: '日にち' }, { key: 'event', label: '行事' }] }, c.schedule))}
       <div class="nl-cols">${classSections(sec)}
       ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => sec(f.label, f.type === 'table' ? innerTable(f, c[f.key]) : `<div class="tx">${mk(val(f, c[f.key]))}</div>`)).join('')}</div>
-      ${c.closing ? `<div class="nl-sec" style="margin-top:4mm"><div class="tx">${esc(c.closing)}</div></div>` : ''}
+      ${c.closing ? `<div class="nl-sec" style="margin-top:4mm"><div class="tx">${mk(c.closing)}</div></div>` : ''}
       <svg class="nl-town" viewBox="0 0 1140 72" aria-hidden="true" focusable="false"><use href="#pr-town"/></svg></div>`;
   } else {
     const fac = D.facility || {};
@@ -468,7 +519,7 @@ function renderSheet() {
   if (style === 'letter' || isNews) h += (R.stamps || {}).parents ? archiveHtml() : footHtml();
   h = bandHtml() + h;
   const inner = size.w - 24;
-  $('#pages').innerHTML = `<div class="sheet" style="width:${size.w}mm;padding:${isNews ? '5mm 12mm 11mm' : '11mm 12mm'};font-size:${st.sheetFont}pt"><div style="width:${inner}mm">${h}</div></div>${watermarkHtml()}`;
+  $('#pages').innerHTML = `${watermarkHtml()}<div class="sheet" style="width:${size.w}mm;padding:${isNews ? '5mm 12mm 11mm' : '11mm 12mm'};font-size:${st.sheetFont}pt"><div style="width:${inner}mm">${h}</div></div>`;
   if (isNews) fitTown(inner, size.h - 22, oldBanner);
   $('#warns').innerHTML = '';
 }
@@ -498,8 +549,8 @@ function boxContent(b, c) {
   if (!f) return { html: '', label: b.field };
   if (f.type === 'table') {
     if (b.row !== null && b.row !== undefined) {
-      const rows = Array.isArray(c[f.key]) ? c[f.key] : [];
-      const r = rows[b.row] || {};
+      // 枠の行は書式の行の番号。内容の行は見出しで合わせて探す（見直し1：書式の行が変わっても、ちがう曜日の文を入れない）
+      const r = alignRows(f, c[f.key]).rows[b.row] || {};
       const col = b.col ? [b.col] : f.columns.map(x => x.key);
       const txt = col.map(k => r[k] || '').filter(Boolean).join('\n');
       return { html: mk(txt), label: f.label + '：' + ((f.rows || [])[b.row] || '') + (b.col ? '・' + ((f.columns.find(x => x.key === b.col) || {}).label || '') : ''), table: false };
@@ -514,10 +565,11 @@ function renderForm() {
   const c = R ? R.content || {} : {};
   const showFrame = !st.onForm, showLabel = !st.onForm;
   const boxes = P.boxes || [];
-  $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${boxes.map((b, i) => {
+  // 透かし（下書き・確認前）は紙の前に置く（後ろに置くと .page:last-child に当たらず、透かしだけの紙がもう1枚出る。見直し1）
+  $('#pages').innerHTML = `${watermarkHtml()}<div class="page" style="width:${size.w}mm;height:${size.h}mm">${boxes.map((b, i) => {
     const bc = boxContent(b, c);
     return `<div class="fbox ${showFrame ? 'frame' : ''} ${showLabel ? 'haslbl' : ''}" data-i="${i}" style="left:${b.x + st.ox}mm;top:${b.y + st.oy}mm;width:${b.w}mm;height:${b.h}mm">${showLabel ? `<span class="lbl">${esc(bc.label)}</span>` : ''}<div class="tx">${bc.html}</div></div>`;
-  }).join('')}${showFrame && (R.stamps || {}).footer && !(R.stamps || {}).parents ? `<div style="position:absolute;left:8mm;right:8mm;bottom:4mm;font-size:7.5pt;color:#333">${esc(R.stamps.footer)}</div>` : ''}</div>${watermarkHtml()}`;
+  }).join('')}${showFrame && (R.stamps || {}).footer && !(R.stamps || {}).parents ? `<div style="position:absolute;left:8mm;right:8mm;bottom:4mm;font-size:7.5pt;color:#333">${esc(R.stamps.footer)}</div>` : ''}</div>`;
   const warns = [];
   document.querySelectorAll('.fbox').forEach(el => {
     const b = boxes[+el.dataset.i];
@@ -535,8 +587,10 @@ function pasteItems() {
   TPL.fields.forEach(f => {
     const typed = PASTE_TYPED.indexOf(f.type) >= 0;
     const small = f.type === 'text' || typed;
+    // 大きさ：切り貼りで保存した大きさ（P.paste）→ 用紙の枠の大きさ → 項目の形ごとのはじめの大きさ
     const box = (P.boxes || []).find(b => b.field === f.key && (b.row === null || b.row === undefined));
-    items.push({ key: f.key, f, typed, w: box ? box.w : (f.type === 'table' ? 180 : small ? 80 : 120), h: box ? box.h : (f.type === 'table' ? 80 : small ? 10 : 40), hasBox: !!box });
+    const ps = (P.paste || {})[f.key] || box;
+    items.push({ key: f.key, f, typed, w: ps ? ps.w : (f.type === 'table' ? 180 : small ? 80 : 120), h: ps ? ps.h : (f.type === 'table' ? 80 : small ? 10 : 40), hasBox: !!box });
   });
   return items;
 }
@@ -565,11 +619,11 @@ function renderPaste() {
     pages[pages.length - 1].push({ it, x, y, w, h });
     x += w + GAP; rowH = Math.max(rowH, h);
   });
-  $('#pages').innerHTML = pages.map(pg => `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${pg.map((p, i) => {
+  $('#pages').innerHTML = watermarkHtml() + pages.map(pg => `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${pg.map((p, i) => {
     const f = p.it.f;
     const html = f.type === 'table' ? innerTable(f, c[f.key]) : mk(fieldText(f, c));
     return `<div class="cut" style="left:${p.x}mm;top:${p.y}mm;width:${p.w}mm;height:${p.h}mm">${st.pasteLabels ? `<span class="cap">✂ ${esc(f.label)}（${p.w}×${p.h}mm）</span>` : ''}<div class="fbox" style="left:0;top:0;width:${p.w}mm;height:${p.h}mm" data-k="${esc(f.key)}"><div class="tx">${html}</div></div></div>`;
-  }).join('')}</div>`).join('') + watermarkHtml();
+  }).join('')}</div>`).join('');
   const warns = [];
   document.querySelectorAll('.cut .fbox').forEach(el => { if (!fit(el.querySelector('.tx'), st.fontMax, st.fontMin)) { el.classList.add('over'); warns.push((TPL.fields.find(f => f.key === el.dataset.k) || {}).label); } });
   $('#warns').innerHTML = warns.length ? `⚠ 入りきらない項目があります：<b>${warns.map(esc).join('、')}</b>。枠を大きくするか、アプリで文章を短くしてください。` : '';
@@ -658,7 +712,7 @@ function toolbar() {
     <div class="tb-row">${opts}</div>
     ${st.mode === 'paste' ? '<div class="paste-list" id="paste-list"></div>' : ''}
     <div class="warns" id="warns" role="status"></div>
-    ${R ? `<div class="marks-banner" role="status">${esc(marksBanner())}</div>` : ''}
+    ${R ? `<div class="marks-banner" role="status">${esc(marksBanner())}</div>${bandNote()}` : ''}
     <p class="hint" style="margin:8px 0 0">ブラウザのメニューからではなく、この画面の『印刷する』を押してください。</p>`;
   toolbar.drawn = true;
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
@@ -678,16 +732,14 @@ function toolbar() {
   on('o-ruler', 'onchange', e => { st.ruler = e.target.checked; draw(); });
   on('o-scale', 'onchange', e => { st.scale = scaleOf(Number(e.target.value) / 100); draw(); });
   on('o-save', 'onclick', () => saveTemplate({ offsetX: st.ox, offsetY: st.oy, scale: st.scale }));
+  // 切り貼りの大きさだけを保存する（用紙の枠 boxes は足さない・変えない。見直し1：前は枠のない項目に、用紙の左上の枠を作っていた）
   on('o-savesize', 'onclick', () => {
-    const boxes = (P.boxes || []).slice();
-    let n = 0;
+    const paste = {};
     Object.keys(st.pasteSize).forEach(k => {
       if (!st.pasteSel[k]) return;
-      const s = st.pasteSize[k];
-      const b = boxes.find(x => x.field === k && (x.row === null || x.row === undefined));
-      if (b) { b.w = s.w; b.h = s.h; } else { boxes.push({ field: k, row: null, col: null, x: 10, y: 10 + (n++) * 12, w: s.w, h: s.h }); }
+      paste[k] = { w: st.pasteSize[k].w, h: st.pasteSize[k].h };
     });
-    saveTemplate({ boxes });
+    saveTemplate({ paste });
   });
 }
 function saveTemplate(extra) {
@@ -698,7 +750,7 @@ function saveTemplate(extra) {
     const res = JSON.parse(r);
     btns.forEach(b => { b.disabled = false; b.textContent = res.ok ? '✓ 書式に保存しました' : '保存できませんでした'; });
     if (res.ok) {
-      P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes; P.scale = res.data.print.scale;
+      P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes; P.scale = res.data.print.scale; P.paste = res.data.print.paste;
       // ほかの人が先にこの書式を保存していたら、「（別保存）」の書式に保存されている。次からはそちらに保存する
       if (res.data.conflict) { TPL.id = res.data.id; btns.forEach(b => { b.textContent = '✓ 別保存の書式に保存しました'; }); alert('この書式は、開いているあいだにほかの人が保存していました。上書きせずに「' + res.data.name + '」として保存しました。'); }
       TPL.version = res.data.version;

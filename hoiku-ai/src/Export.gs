@@ -184,14 +184,31 @@ var Exporter = (function () {
     return p;
   }
 
-  function appendField(w, f, v) {
+  /**
+   * 表の行と列（見直し1）：見出しの決まった表は書式の行の順に見出しで合わせ、そのあとに今の書式にない行。
+   * 今の書式にない列（書式から消した列の文）も「（今の書式にない列）担当」として出す → { rows, cols, n（書式の行の数） }
+   */
+  function tableParts(f, v, docType) {
+    var rows = f.rows && f.rows.length ? RecordSave.alignRows(f, v) : (Array.isArray(v) ? v : []);
+    var extra = RecordSave.orphanCols(f, rows, docType).map(function (c) { return { key: c.key, label: ORPHAN_COL + c.label }; });
+    return { rows: rows, cols: (f.columns || []).concat(extra), n: RecordSave.fixedCount(f) };
+  }
+  var ORPHAN_COL = '（今の書式にない列）';
+  var ORPHAN_ROW = '（今の書式にない行）';
+  function rowLabelOf(f, r, i, n) {
+    var l = U.str(r && r.row);
+    return n && i >= n ? ORPHAN_ROW + l : l;
+  }
+
+  function appendField(w, f, v, docType) {
     if (isEmpty(v)) return;
     w.para(f.label).setHeading(DocumentApp.ParagraphHeading.HEADING3);
     if (f.type === 'table' && Array.isArray(v)) {
-      var cols = f.columns || [];
+      var tp = tableParts(f, v, docType);
+      var cols = tp.cols;
       var head = (f.rows ? [''] : []).concat(cols.map(function (c) { return U.str(c.label); }));
-      var cells = [head].concat(v.map(function (r) {
-        return (f.rows ? [U.str(r.row)] : []).concat(cols.map(function (c) { return U.str(r[c.key]); }));
+      var cells = [head].concat(tp.rows.map(function (r, i) {
+        return (f.rows ? [rowLabelOf(f, r, i, tp.n)] : []).concat(cols.map(function (c) { return U.str(r[c.key]); }));
       }));
       var t = w.table(cells);
       t.setBorderColor('#8A7A6A');
@@ -214,13 +231,14 @@ var Exporter = (function () {
     opts = opts || {};
     var tpl = rec.template || { fields: [] };
     var fields = (tpl.fields || []).concat(rec.orphans || []);
-    var fac = Db.get('facilities', rec.facilityId) || {};
+    var fac = Records.facilityOf(rec.facilityId);   // 本部の書類は法人の名前（見直し1）
     var style = (DOC_TYPES[rec.docType] || {}).printStyle;
     var c = rec.content || {};
     var S = rec.stamps || {};
     var H = DocumentApp.ParagraphHeading, A = DocumentApp.HorizontalAlignment;
     if (S.watermark && !opts.editCopy) soft(w.para('【' + S.watermark + '】この書類はまだ確認されていません'), 10);
-    if (S.band && !opts.editCopy) soft(w.para(S.band), 10);
+    // 版の知らせ（「版1（確認済み）・いまの版は訂正中」）は園の中の書類だけ（保護者向けの手紙・園だよりには書かない。見直し1）
+    if (S.band && !opts.editCopy && !S.parents) soft(w.para(S.band), 10);
     if (style === 'letter') {
       w.para(valueText({ type: 'date' }, c.date)).setAlignment(A.RIGHT);
       w.para(U.str(c.audience));
@@ -232,7 +250,7 @@ var Exporter = (function () {
       if (c.contact) w.para('お問い合わせ：' + c.contact);
       fields.forEach(function (f) {
         if (['date', 'audience', 'subject', 'body', 'deadline', 'contact', 'kind'].indexOf(f.key) >= 0) return;
-        appendField(w, f, c[f.key]);
+        appendField(w, f, c[f.key], rec.docType);
       });
       if (!S.parents) stampLines(w, S, false, opts);
       return;
@@ -248,7 +266,7 @@ var Exporter = (function () {
     }
     fields.forEach(function (f) {
       if (style === 'newsletter' && f.key === 'title') return;
-      appendField(w, f, c[f.key]);
+      appendField(w, f, c[f.key], rec.docType);
     });
     if (!S.parents) stampLines(w, S, true, opts);
   }
@@ -569,10 +587,13 @@ var Exporter = (function () {
 
   /* ---------- 一覧（Excel・CSV） ---------- */
 
-  function cellText(f, v) {
+  function cellText(f, v, docType) {
     if (Array.isArray(v)) {
-      return v.map(function (r) {
-        return (r.row ? r.row + '：' : '') + (f.columns || []).map(function (c) { return U.str(r[c.key]); }).filter(String).join(' / ');
+      // 見出しの決まった表は書式の行の順に。今の書式にない行・列の文も落とさない（見直し1）
+      var tp = f.type === 'table' ? tableParts(f, v, docType) : { rows: v, cols: f.columns || [], n: 0 };
+      return tp.rows.map(function (r, i) {
+        var l = rowLabelOf(f, r, i, tp.n);
+        return (l ? l + '：' : '') + tp.cols.map(function (c) { var t = U.str(r && r[c.key]); return t && c.label.indexOf(ORPHAN_COL) === 0 ? c.label + ' ' + t : t; }).filter(String).join(' / ');
       }).filter(function (s) { return s && !/：$/.test(s); }).join('\n');
     }
     return valueText(f, v);
@@ -592,7 +613,8 @@ var Exporter = (function () {
   }
   /** 共有の端末で書いた記録を、あとで直した人（主任など）の名前「主任 美香」（RecordLife.fixersAfter の facets.fx） */
   function fixersOf(rec) {
-    var fx = rec && U.str(rec.writerName).trim() && rec.facets && Array.isArray(rec.facets.fx) ? rec.facets.fx : [];
+    // 確認した版（records.version の record）は writerFix（確認したときの名前）。今の記録は記録の行の facets.fx
+    var fx = !rec || !U.str(rec.writerName).trim() ? [] : Array.isArray(rec.writerFix) ? rec.writerFix : rec.facets && Array.isArray(rec.facets.fx) ? rec.facets.fx : [];
     return fx.filter(Boolean).slice(0, 3).join('・');
   }
   function writerCell(rec) {
@@ -672,7 +694,10 @@ var Exporter = (function () {
         var t = tplOf(r);
         row.push(t.builtin ? '標準' : t.name);
         var c = contentOf(r);
-        fields.forEach(function (f) { row.push(cellText(f, c[f.key])); });
+        // 表は、その記録の書式の行・列で（書式によって行の見出しがちがう。今の書式にない行・列も、その記録の書式でわかる。見直し1）
+        var own = {};
+        (t.fields || []).forEach(function (x) { own[x.key] = x; });
+        fields.forEach(function (f) { row.push(cellText(own[f.key] && own[f.key].type === f.type ? own[f.key] : f, c[f.key], r.docType)); });
       }
       return row.map(safeCell);
     });

@@ -840,7 +840,26 @@ var Master = (function () {
     } else if (kind !== 'resume' && !(scan && scan.confirmedAt)) {
       preview.push('「今までの共有を調べる」がまだです。この人に前の版で共有した記録のファイルは、この手続きで外します（上の件数に入っています）。記録と結びつかないファイルの共有は、調べるまで残ることがあります。' + askScan);
     }
-    if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: nShares, legacyShares: legacy.items.length, folderShares: folderShares.length, revoked: 0, remaining: 0 };
+    // 確認する人がいなくなる書類（spec 1.1-4。職員の画面の保存と同じく、手続きでも先に知らせる。見直し1）：
+    // 手続きのあとの職員でためしに数え、いまはない「確認する人がいない書類」を preview に出す（退職の日が先でも、その日のあとの形で）
+    var allFids = Db.all('facilities').filter(function (f) { return !f.deleted; }).map(function (f) { return f.id; });
+    var gaps0 = coverageFor(allFids);
+    var simRow = Object.assign({}, u, patch, kind === 'leave' ? { status: USER_STATUS.stopped } : {});
+    var gaps1 = Approval.withUsers_(function (row) { return U.str(row.email).trim().toLowerCase() === email ? simRow : null; }, function () { return coverageFor(allFids); });
+    var newGaps = gaps1.filter(function (g) { return gaps0.indexOf(g) < 0; });
+    if (newGaps.length) {
+      var verb = kind === 'stop' ? '利用を止めると' : kind === 'leave' ? '退職すると' : kind === 'move' ? '異動すると' : '再開すると';
+      // 「こすもす保育園：保育者が作った保育日誌・週案…」のように、園と作った人ごとにまとめる
+      var grp = {}, order = [];
+      newGaps.forEach(function (g) {
+        var m = /^(.*作った)(.*)$/.exec(g), k = m ? m[1] : g;
+        if (!grp[k]) { grp[k] = []; order.push(k); }
+        if (m && m[2]) grp[k].push(m[2]);
+      });
+      preview.unshift(verb + '、確認（承認）できる人がいなくなる書類があります：' + order.map(function (k) { return k + grp[k].join('・'); }).join('／') +
+        '。先に主任・園長を登録するか、「確認の流れ」を見直してください。');
+    }
+    if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: nShares, legacyShares: legacy.items.length, folderShares: folderShares.length, revoked: 0, remaining: 0, coverageWarnings: newGaps };
 
     // 職員の行（ロックの中で短く）。変更の記録には、変えた項目だけを残す
     var before = {};
@@ -866,7 +885,9 @@ var Master = (function () {
     else if (kind === 'move') toast = facName(patch.facilityId) + 'に異動しました。' + (r.revoked ? '共有していたファイル ' + r.revoked + '件の共有を外しました。' : '');
     else toast = '利用を再開しました。';
     if (r.remaining) toast += 'のこり ' + r.remaining + '件は、このあと外します。';
-    return { kind: kind, revoked: r.revoked, remaining: r.remaining, failed: r.failed, preview: preview, toast: toast, status: Auth.statusKey(patch.status || u.status) };
+    // 手続きのあとに、確認する人がいない書類（職員の画面の保存と同じ coverageWarnings。画面が知らせる）
+    return { kind: kind, revoked: r.revoked, remaining: r.remaining, failed: r.failed, preview: preview, toast: toast, status: Auth.statusKey(patch.status || u.status),
+      coverageWarnings: coverageFor(allFids).filter(function (g) { return gaps0.indexOf(g) < 0; }) };
   }
 
   return {
