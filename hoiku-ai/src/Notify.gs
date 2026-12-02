@@ -75,20 +75,20 @@ var Notify = (function () {
     try { Db.insert('notices', row); } catch (e) { console.error('通知の記録を残せませんでした: ' + e); }
   }
 
-  /** 1人に1通。→ 送れた数（0 か 1） */
+  /** 1人に1通。→ 1（送れた）/ 'deduped'（もう送ってあった）/ 'skipped'（送信の上限）/ 0（送れなかった） */
   function one(kind, rec, email, subject, body, key) {
     var row = {
       id: U.id('N'), at: U.now(), kind: kind, facilityId: rec ? U.str(rec.facilityId) : '', recordId: rec ? U.str(rec.id) : '',
       to: email, channel: 'mail', subject: subject, dedupeKey: key || '', status: '', error: ''
     };
     try {
-      if (key && sentBefore(key)) return 0;
+      if (key && sentBefore(key)) return 'deduped';
       var quota = -1;
       try { quota = MailApp.getRemainingDailyQuota(); } catch (eq) { quota = -1; }
       if (quota >= 0 && quota < 1) {
         row.status = 'skipped_quota';
         Logs.op(null, 'メールの送信上限のため送らなかった', rec ? rec.id : kind, kind + '：' + subject, rec ? rec.facilityId : '');
-        return 0;
+        return 'skipped';
       }
       var full = subject.indexOf('【') === 0 ? subject : '【' + APP_NAME + '】' + subject;
       var url = link(rec);
@@ -116,7 +116,15 @@ var Notify = (function () {
    * dedupeKey：重なり防止のキー（'{to}' を宛先に置きかえる。なければ最後に「:宛先」を足す）
    */
   function send(kind, rec, to, subject, body, dedupeKey) {
-    var sent = 0;
+    return sendDetail(kind, rec, to, subject, body, dedupeKey).sent;
+  }
+
+  /**
+   * send と同じ。→ { sent（送れた数）, recipients（宛先の数）, deduped（もう送ってあった数）, skipped（送信の上限で送らなかった数）, failed }
+   * 「もう送ってあった」と「送れなかった」「宛先がいない」を分けて画面に伝えるため（ヒヤリハットの第一報）
+   */
+  function sendDetail(kind, rec, to, subject, body, dedupeKey) {
+    var out = { sent: 0, recipients: 0, deduped: 0, skipped: 0, failed: 0 };
     try {
       var seen = {};
       var list = [].concat(to || []).filter(Boolean).map(lower).filter(function (e) {
@@ -124,14 +132,19 @@ var Notify = (function () {
         seen[e] = true;
         return true;
       });
+      out.recipients = list.length;
       list.forEach(function (email) {
         var key = dedupeKey ? (dedupeKey.indexOf('{to}') >= 0 ? dedupeKey.replace('{to}', email) : dedupeKey + ':' + email) : '';
-        sent += one(kind, rec, email, U.str(subject), U.str(body), key);
+        var r = one(kind, rec, email, U.str(subject), U.str(body), key);
+        if (r === 1) out.sent++;
+        else if (r === 'deduped') out.deduped++;
+        else if (r === 'skipped') out.skipped++;
+        else out.failed++;
       });
     } catch (e) {
       console.error('メールのお知らせ: ' + (e && e.stack || e));
     }
-    return sent;
+    return out;
   }
 
   /** 段の候補（まだ埋まっていない段）のメールアドレス。actor は除く */
@@ -185,22 +198,30 @@ var Notify = (function () {
     });
   }
 
-  /** 確認する人が内容を直して確認したとき：作った人に（設定 notifyEdited） */
-  function edited(rec, ctx) {
+  /**
+   * 確認する人が内容を直して確認したとき・ほかの人（主任・園長など）が直した版の確認が終わったとき：作った人に（設定 notifyEdited）
+   * editorNames：直した人の名前（確認した人と別の人のとき。空なら、確認した人が直した）
+   */
+  function edited(rec, ctx, editorNames) {
     return safe(function () {
       if (!Settings.bool('notifyEdited')) return 0;
       var to = [rec.createdBy].filter(function (e) { return e && lower(e) !== ctx.email; });
-      var body = bodyOf(rec, (ctx.name || '') + 'さんが内容を直して確認しました。直したところは、アプリでこの書類の「変更の記録」から見られます。');
-      return send('edited', rec, to, '確認する人が直して確認しました：' + docLabel(rec), body, 'edited:' + rec.id + ':{to}:' + (Number(rec.cycle) || 0) + ':' + (Number(rec.version) || 1));
+      var names = [].concat(editorNames || []).filter(Boolean);
+      var head = names.length
+        ? names.join('・') + 'さんが内容を直し、' + (ctx.name || '') + 'さんが確認しました。'
+        : (ctx.name || '') + 'さんが内容を直して確認しました。';
+      var body = bodyOf(rec, head + '直したところは、アプリでこの書類の「変更の記録」から見られます。');
+      var subject = (names.length ? '直された書類が確認されました：' : '確認する人が直して確認しました：') + docLabel(rec);
+      return send('edited', rec, to, subject, body, 'edited:' + rec.id + ':{to}:' + (Number(rec.cycle) || 0) + ':' + (Number(rec.version) || 1));
     });
   }
 
   /**
    * ヒヤリハットの第一報：その園の園長・主任（不在の人のかわりに任された人）に。確認の流れには関係なく、設定でも止めない。
-   * level：けがの程度。同じ程度の第一報は1回だけ → 送れた数
+   * level：けがの程度。同じ程度の第一報は1回だけ → { sent, recipients, deduped, skipped, failed }（sendDetail の形）
    */
   function firstReport(rec, ctx, level, occurredAt) {
-    return safe(function () {
+    try {
       var P = Approval.pools_(rec.facilityId);
       var to = P.directors.concat(P.leaders).map(function (x) { return x.email; }).filter(function (e) { return e !== ctx.email; });
       var place = facilityName(rec.facilityId) + (rec.classId ? ' ' + className(rec.classId) : '');
@@ -209,8 +230,11 @@ var Notify = (function () {
       var at = U.str(occurredAt).replace('T', ' ').slice(0, 16);
       var body = bodyOf(rec, (ctx.name || '') + 'さんから、ヒヤリハット・けがの第一報です。口頭でもすぐに伝え合ってください。',
         ['けがの程度：' + (level || 'まだ選ばれていません'), at ? '起きた日時：' + at : '', '知らせた時刻：' + U.now().replace('T', ' ').slice(0, 16)]);
-      return send('firstReport', rec, to, subject, body, 'firstReport:' + rec.id + ':{to}:' + (level || '-'));
-    });
+      return sendDetail('firstReport', rec, to, subject, body, 'firstReport:' + rec.id + ':{to}:' + (level || '-'));
+    } catch (e) {
+      console.error('メールのお知らせ: ' + (e && e.stack || e));
+      return { sent: 0, recipients: 0, deduped: 0, skipped: 0, failed: 1 };
+    }
   }
 
   /** 確認できる人がいない書類が提出されたとき：管理者に（同じ園・同じ種類は1日1回） */
@@ -260,7 +284,7 @@ var Notify = (function () {
 
   return {
     submitted: submitted, returned: returned, request: request, noApprover: noApprover,
-    edited: edited, stepDone: stepDone, firstReport: firstReport, selfCheck: selfCheck, send: send, status: status,
+    edited: edited, stepDone: stepDone, firstReport: firstReport, selfCheck: selfCheck, send: send, sendDetail: sendDetail, status: status,
     docLabel: docLabel
   };
 })();

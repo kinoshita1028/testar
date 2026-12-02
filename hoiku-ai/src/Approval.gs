@@ -569,20 +569,49 @@ var Approval = {
 
   /* ---------- 封印（spec 1.1-6）・確認した版（1.1-7）・アプリの外での書きかえ（1.1-8） ---------- */
 
+  /**
+   * 1回の実行の中で使い回す値（封印の鍵・v6 への更新が終わったか・更新中か）。開く・印刷・書き出しのたびに
+   * スクリプトのプロパティを何度も読まないため（1日の読み出しの上限・速さ）。
+   * 設定を読み直したとき（api() のはじめ・更新の区切りの Settings.reset）に作り直す。fn が例外を投げたときは覚えない
+   */
+  memo_: function (name, fn) {
+    var tok = Settings.all();
+    var m = Approval._memo;
+    if (!m || m.tok !== tok) { m = { tok: tok, v: {} }; Approval._memo = m; }
+    if (!Object.prototype.hasOwnProperty.call(m.v, name)) m.v[name] = fn();
+    return m.v[name];
+  },
+
+  /** v6 への更新が終わったか（1回の実行の中で使い回す） */
+  migrated_: function () {
+    return Approval.memo_('migrated', function () {
+      try { return !!Setup.migrated(); } catch (e) { return false; }
+    });
+  },
+
+  /** 更新中か（更新中は、開いたときの書きこみ（封印の印・直された印・保存の途中で止まった記録の直し）をしない） */
+  quiet_: function () {
+    return Approval.memo_('quiet', function () { return !!Setup.maintenance(); });
+  },
+
   /** 封印の鍵（スクリプトのプロパティ INTEGRITY_KEY）。なければ作る。画面・記録・書き出しには決して出さない */
   key_: function () {
-    var k = Setup.integrityKey();
-    if (!k) { Setup.ensureKeys(); k = Setup.integrityKey(); }
-    if (!k) throw new AppError('確認の封印の鍵を用意できませんでした。管理者に知らせてください。', 'INTEGRITY');
-    return k;
+    return Approval.memo_('key', function () {
+      var k = Setup.integrityKey();
+      if (!k) { Setup.ensureKeys(); k = Setup.integrityKey(); }
+      if (!k) throw new AppError('確認の封印の鍵を用意できませんでした。管理者に知らせてください。', 'INTEGRITY');
+      return k;
+    });
   },
 
   /** 確かめに使う鍵：今の鍵と、前に使っていた鍵（INTEGRITY_KEYS：[{ id, key }]） */
   keys_: function () {
-    var out = [Approval.key_()];
-    var old = U.parseJson(Props.get('INTEGRITY_KEYS'), []);
-    (Array.isArray(old) ? old : []).forEach(function (k) { if (k && k.id && k.key && k.id !== out[0].id) out.push(k); });
-    return out;
+    return Approval.memo_('keys', function () {
+      var out = [Approval.key_()];
+      var old = U.parseJson(Props.get('INTEGRITY_KEYS'), []);
+      (Array.isArray(old) ? old : []).forEach(function (k) { if (k && k.id && k.key && k.id !== out[0].id) out.push(k); });
+      return out;
+    });
   },
 
   hmac_: function (obj, key) {
@@ -763,9 +792,7 @@ var Approval = {
   isLegacy: function (rec, body) {
     if (!rec || rec.status !== 'approved' || Number(rec.schemaV) >= 6) return false;
     if (Approval.v6Touched(rec, body)) return false;
-    var done = false;
-    try { done = Setup.migrated(); } catch (e) { done = false; }
-    return !done;
+    return !Approval.migrated_();
   },
 
   /**
@@ -779,9 +806,7 @@ var Approval = {
     if (!(Number(rec.schemaV) >= 6)) {
       if (Approval.isLegacy(rec, body)) return { state: '' };
       if (rec.status === 'approved') {
-        var migrated = false;
-        try { migrated = Setup.migrated(); } catch (e) { migrated = false; }
-        if (migrated) return { state: 'changed', why: 'schemaV' };
+        if (Approval.migrated_()) return { state: 'changed', why: 'schemaV' };
       } else if (!Approval.v6Touched(rec, body)) return { state: '' };
     }
     var v = Number(rec.version) || 1, bv = Number(body.bodyVersion) || 0;
@@ -835,7 +860,7 @@ var Approval = {
 
   /**
    * 段階の確認が終わったときに「確認した版」へ1行足す（記録のロックの中で。書き換えない）
-   * o：{ stage, version, cycle, seal, content, tpl, at, creatorRole, keyId }
+   * o：{ stage, version, cycle, seal, content, tpl, at, creatorRole, parts（計画の段階の振り返りの部分。なければ書式から） }
    */
   snapshot: function (rec, o) {
     var key = Approval.key_();
@@ -847,6 +872,10 @@ var Approval = {
       console.warn('確認した版：書式が大きすぎるため残しませんでした ' + rec.id);
     }
     var reopen = Approval.reopenOf(rec, o.version);
+    // 計画の段階：計画の封印がおおうのは計画の部分だけ。振り返り（評価・反省、実際・変更）は、計画の確認のときに書いてあっても
+    // 確認した版には入れない（「確認した版を印刷」で、確認していない振り返りを確認済みとして出さないため）
+    var content = o.content || {};
+    if (U.str(o.stage) === 'plan') content = Approval.planContent(content, o.parts && o.parts.fields ? o.parts : Approval.reviewParts(tpl));
     var row = {
       id: U.id('V'), recordId: U.str(rec.id), facilityId: U.str(rec.facilityId), docType: U.str(rec.docType), stage: U.str(o.stage),
       version: Number(o.version) || 0, cycle: Number(o.cycle) || 0, seal: U.str(o.seal), keyId: key.id, at: o.at || U.now(),
@@ -857,7 +886,7 @@ var Approval = {
         creatorRole: U.str(o.creatorRole), reopenReason: reopen ? reopen.reason : '', reopenFrom: reopen ? reopen.fromVersion : 0,
         submittedAt: U.str(rec.submittedAt)
       },
-      content: o.content || {}, template: template
+      content: content, template: template
     };
     // シートから読み戻した形（数は数、JSON はそのまま）で封印する
     row = JSON.parse(JSON.stringify(row));
@@ -982,7 +1011,7 @@ var Approval = {
     // データの版が6より前の確認済み：v6 への更新が終わる前だけ「更新中」の印（前の決まり）。終わったあとは、アプリの外での書きかえ
     var old = rec.status === 'approved' && !(Number(rec.schemaV) >= 6);
     var migrated = false;
-    if (old) { try { migrated = Setup.migrated(); } catch (e) { migrated = false; } }
+    if (old) migrated = Approval.migrated_();
     var changed = U.str(rec.sealState) === 'changed' || opts.integrity === 'changed' || (old && migrated);
     var legacy = old && !changed;
     var stage = twoStage ? Approval.stageOf(rec) : '';
@@ -1115,10 +1144,29 @@ var Approval = {
     return true;
   },
 
-  /** 期間の終わった「確認を任せる」に印をつけて、操作記録に残す（毎晩の自動処理から呼ぶ）→ 終わった数 */
+  /**
+   * 期間の終わった「確認を任せる」を、その日はじめてホームの件数を出すときにも片づける（spec 1.1-3 の操作記録）。
+   * 毎晩の自動処理（WS-B の Jobs.nightly_ から Approval.expireAway）がなくても、終わった任せが操作記録に残るように。
+   * 1日1回だけ（CacheService）。終わった任せがないときは書かない。更新中は書かない → 終わった数
+   */
+  expireAwayDaily: function () {
+    if (Approval.quiet_()) return 0;
+    var today = U.today(), key = 'hoiku-away-expire:' + today, cache = null;
+    try { cache = CacheService.getScriptCache(); if (cache.get(key)) return 0; } catch (e) { cache = null; }
+    var due = Db.all('users').some(function (u) {
+      var list = U.parseJson(u.away, []);
+      return Array.isArray(list) && list.some(function (a) { return a && !a.ended && U.str(a.until) && U.str(a.until).slice(0, 10) < today; });
+    });
+    try { if (cache) cache.put(key, '1', 21600); } catch (e2) { /* 重なってもよい（終わった印は1回だけつく） */ }
+    if (!due) return 0;
+    try { return Approval.expireAway(null); } catch (e3) { console.error('終わった任せを片づけられませんでした: ' + e3); return 0; }
+  },
+
+  /** 期間の終わった「確認を任せる」に印をつけて、操作記録に残す（毎晩の自動処理・expireAwayDaily から呼ぶ）→ 終わった数 */
   expireAway: function (ctx) {
     var today = U.today();
     var n = 0;
+    var P = Approval.people_();
     Db.all('users').slice().forEach(function (u) {
       var list = U.parseJson(u.away, []);
       if (!Array.isArray(list) || !list.length) return;
@@ -1128,7 +1176,8 @@ var Approval = {
       });
       if (!changed) return;
       Db.update('users', u.email, { away: list });
-      Logs.op(ctx, '不在のあいだの確認の任せが終わった', u.email, (u.name || u.email), u.facilityId);
+      Logs.op(ctx, '不在のあいだの確認の任せが終わった', u.email, (u.name || u.email) + '：' + list.filter(function (a) { return a && a.ended && U.str(a.until).slice(0, 10) < today; })
+        .map(function (a) { var d = P.byEmail[U.str(a.to).toLowerCase()]; return (d ? d.name : U.str(a.to)) + '（' + U.str(a.from) + '〜' + U.str(a.until) + '）'; }).slice(-3).join('、'), u.facilityId);
     });
     return n;
   },
@@ -1187,7 +1236,7 @@ var Approval = {
     var bodyPatch = { approvedSeal: seal };
     if (stage === 'plan') bodyPatch.planSeal = { version: v, cycle: 0, seal: seal, at: at, byNames: latest.map(function (a) { return Approval.stampLabel(a); }).join('・'), parts: parts };
     tx.saveBody(bodyPatch);
-    Approval.snapshot(probe, { stage: stage, version: v, cycle: 0, seal: seal, content: content, tpl: tpl, at: at, creatorRole: Approval.roleOf(rec.createdBy) });
+    Approval.snapshot(probe, { stage: stage, version: v, cycle: 0, seal: seal, content: content, tpl: tpl, at: at, creatorRole: Approval.roleOf(rec.createdBy), parts: parts });
     patch.stage = stage;
     patch.cycle = 0;
     patch.approvedVersion = v;

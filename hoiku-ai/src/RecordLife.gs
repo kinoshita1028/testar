@@ -364,7 +364,7 @@ var RecordLife = (function () {
    */
   function integrity(ctx, r, body) {
     var res = Approval.verify(r, body);
-    var quiet = !!Setup.maintenance();
+    var quiet = Approval.quiet_();
     if (res.state === 'torn') {
       if (quiet) return { state: 'ok', rec: r, body: body };
       var fixed = repairTorn(ctx, r.id);
@@ -387,6 +387,8 @@ var RecordLife = (function () {
   function sinceApproved(r, content, tpl, row) {
     if (!row || !row.content) return [];
     var old = row.content || {}, out = [];
+    // 計画の確認した版には計画の部分しか入っていない：くらべるのも計画の部分だけ（振り返りは、まだ確認していない）
+    if (U.str(row.stage) === 'plan') content = Approval.planContent(content, Approval.reviewParts(row.template && row.template.fields ? row.template : tpl));
     var labelOf = function (k) {
       var f = (tpl.fields || []).filter(function (x) { return x.key === k; })[0] ||
         ((row.template && row.template.fields) || []).filter(function (x) { return x.key === k; })[0];
@@ -429,6 +431,8 @@ var RecordLife = (function () {
     out.canApprove = !!pick.slot && !(strict && edited);
     out.approveBlock = !waiting || r.deleted || out.canApprove ? '' : ctx.shared ? 'shared' : mine ? 'own' : pick.already ? 'done' : pick.slot ? 'edited' : 'not-eligible';
     out.approveEdited = !!pick.slot && edited;
+    // 直した人は確認できない設定（approverEdit=strict）か。確認する人の画面で「保存して確認」の前に知らせる
+    out.editStrict = strict;
     var deleteRule = deleteRuleOf(ctx, r);
     out.canDelete = deleteRule.can && !r.deleted;
     out.deleteNeedsReason = deleteRule.reason;
@@ -497,7 +501,7 @@ var RecordLife = (function () {
     // 確認する人が直して確認した：作った人が開いたら印を消す（書くのは印があるときだけ。更新中は書かない）
     if (mine && U.bool(r.editedUnseen)) {
       out.editedByApprover = true;
-      if (!Setup.maintenance()) {
+      if (!Approval.quiet_()) {
         try { mutate(r.id, ctx, function (cur, tx) { if (U.bool(cur.editedUnseen)) tx.saveRecord({ editedUnseen: false }); }); }
         catch (e) { console.error('直されたことの印を消せませんでした: ' + e); }
       }
@@ -559,8 +563,19 @@ var RecordLife = (function () {
       if (submitInfo.already) out.already = true;
       if (submitInfo.noApprover) out.noApprover = true;
     }
-    if (reportSent !== null) out.firstReport = { sent: reportSent };
+    if (reportSent !== null) out.firstReport = reportOut(reportSent);
     return out;
+  }
+
+  /**
+   * 第一報を送った結果（画面に渡す形）→ { sent, recipients, already（もう送ってあったので送らなかった）, failed（送れなかった・宛先がいない） }
+   * 画面は failed のとき「メールを送れませんでした。すぐに口頭で園長・主任に伝えてください」と出す
+   */
+  function reportOut(d) {
+    d = d || {};
+    var sent = Number(d.sent) || 0, recipients = Number(d.recipients) || 0, deduped = Number(d.deduped) || 0;
+    var already = !sent && recipients > 0 && deduped === recipients;
+    return { sent: sent, recipients: recipients, already: already, failed: !sent && !already };
   }
 
   /**
@@ -773,7 +788,10 @@ var RecordLife = (function () {
       var now = U.now();
       var stage = Approval.stageOf(rec);
       History.addStatus(ctx, rec, (status === 'recheck' ? '提出（再確認待ち）' : '提出') + (stage === 'review' ? '（振り返り）' : ''), rec.status, status, { version: Number(rec.version) || 1, cycle: cycle, stage: stage || undefined });
-      tx.saveBody({ cycleEditors: [] });
+      // 今回直した人：作った人のほかに内容を書いた人は、提出しても残す（主任が書いて代わりに提出し、自分で確認するのを
+      // 「修正して確認」なしで通さないため。spec の「提出で cycleEditors=[]」から変えた。消すのは、段の確認が終わったときと差し戻しのとき）。
+      // 作った人でない人が提出したら、その人も入れる
+      tx.saveBody({ cycleEditors: editorsAtSubmit(rec, body, ctx) });
       var c = Approval.counts(rd);
       var sp = { status: status, cycle: cycle, submittedAt: now, updatedAt: now, updatedBy: ctx.email, openChecks: c.openChecks, pendingCount: c.pendingCount,
         facets: withPreview(rec.facets, rec, tplOf(rec, ctx), (body && body.content) || {}) };
@@ -791,6 +809,25 @@ var RecordLife = (function () {
     }
     Notify.submitted(res.rec, ctx, res.plan);
     return {};
+  }
+
+  /** 提出のときの「今回直した人」：作った人を除き、作った人でない提出した人を足す */
+  function editorsAtSubmit(rec, body, ctx) {
+    var creator = lower(rec.createdBy);
+    var out = [];
+    jsonList(body && body.cycleEditors).map(lower).concat(ctx.email !== creator ? [ctx.email] : []).forEach(function (e) {
+      if (e && e !== creator && out.indexOf(e) < 0) out.push(e);
+    });
+    return out;
+  }
+
+  /**
+   * 確認が終わったときに作った人へ「直された」と知らせる人：今回直した人のうち、作った人でない主任・園長・本部・管理者
+   * （同じクラスの保育者が書き足したのは、知らせない）
+   */
+  function editorsToTell(rec, editors) {
+    var creator = lower(rec.createdBy);
+    return editors.filter(function (e) { return e && e !== creator && Approval.roleOf(e) !== 'staff'; });
   }
 
   /** 提出の取り消し：確認待ち・再確認待ちから下書きへ。作った人か、この書類を確認しない編集者 */
@@ -813,7 +850,7 @@ var RecordLife = (function () {
    *  計画の段階：計画の部分だけの封印を「計画の確認」（planSeal）にも残す（振り返りの封印につなぐ）
    *  振り返りの段階：計画の封印を入れた封印。ほかの書類は、内容すべての封印
    */
-  function sealStage(probe, tx, ctx, entry, creatorRole, now) {
+  function sealStage(probe, tx, ctx, entry, creatorRole, now, extraBody) {
     var body = tx.body();
     var content = (body && body.content) || {};
     var tpl = tplOf(probe, ctx);
@@ -822,13 +859,13 @@ var RecordLife = (function () {
     var parts = stage === 'plan' ? Approval.reviewParts(tpl) : null;
     var o = { stage: stage, version: entry.version, cycle: entry.cycle, content: content, parts: parts, planSeal: ps ? ps.seal : '' };
     var seal = Approval.seal(probe, o);
-    var bodyPatch = { approvedSeal: seal };
+    var bodyPatch = Object.assign({ approvedSeal: seal }, extraBody || {});
     if (stage === 'plan') {
       bodyPatch.planSeal = { version: entry.version, cycle: entry.cycle, seal: seal, at: now, parts: parts,
         byNames: Approval.stageEntries(probe, 'plan', entry.version, entry.cycle).map(Approval.stampLabel).join('・') };
     }
     tx.saveBody(bodyPatch);
-    Approval.snapshot(probe, { stage: stage, version: entry.version, cycle: entry.cycle, seal: seal, content: content, tpl: tpl, at: now, creatorRole: creatorRole });
+    Approval.snapshot(probe, { stage: stage, version: entry.version, cycle: entry.cycle, seal: seal, content: content, tpl: tpl, at: now, creatorRole: creatorRole, parts: parts });
     return seal;
   }
 
@@ -860,7 +897,8 @@ var RecordLife = (function () {
       if (body && Number(body.bodyVersion) && Number(body.bodyVersion) !== (Number(rec.version) || 1)) {
         throw new AppError(ERROR_TEXT.CHANGED, 'CHANGED', { version: Number(body.bodyVersion), byName: userName(rec.contentBy || rec.updatedBy), at: U.str(rec.contentAt || rec.updatedAt) });
       }
-      var edited = jsonList(body && body.cycleEditors).indexOf(ctx.email) >= 0;
+      var editors = jsonList(body && body.cycleEditors).map(lower);
+      var edited = editors.indexOf(ctx.email) >= 0;
       if (edited && U.str(Settings.get('approverEdit')).trim() === 'strict') throw new AppError(ERROR_TEXT.EDITED_BY_APPROVER, 'EDITED_BY_APPROVER');
       var rd = Approval.readiness(rec, body, tplOf(rec, ctx));
       if (!rd.ok) throw new AppError(ERROR_TEXT.NEEDS_CHECK, 'NEEDS_CHECK', { items: rd.items });
@@ -884,23 +922,28 @@ var RecordLife = (function () {
         patch.approvedBy = done.entries.map(Approval.stampLabel).join('・');
         patch.reopened = '';
       }
-      // 確認する人が直して確認した → 作った人が次に開いたときに知らせる
-      if (edited) patch.editedUnseen = true;
+      // 確認する人が直して確認した、または、ほかの人（主任・園長など）が直した版の確認が終わった（「自分で直す」で開き直して直し、
+      // ほかの確認者が確認したときも）→ 作った人が次に開いたときに知らせる
+      var tell = done.complete ? editorsToTell(rec, editors) : [];
+      if (edited || tell.length) patch.editedUnseen = true;
       History.addStatus(ctx, rec, (done.complete ? '確認（完了）' : '確認') + (entry.stage === 'plan' ? '（計画）' : entry.stage === 'review' ? '（振り返り）' : ''), rec.status, patch.status || rec.status,
         { version: entry.version, cycle: entry.cycle, approval: forHistory(entry) });
       if (done.complete) {
         // 段階の確認が終わった：封印（spec 1.1-6）を記録の内容に、確認した版（1.1-7）を同じロックの中で残す
-        var sealed = sealStage(probe, tx, ctx, entry, done.creatorRole, now);
+        // 「今回直した人」は段の確認が終わったら空に（次に直す・提出するときから数え直す）
+        var sealed = sealStage(probe, tx, ctx, entry, done.creatorRole, now, { cycleEditors: [] });
         patch.approvedCode = Approval.codeOf(sealed);
         patch.sealState = 'ok';
       }
       tx.saveRecord(patch);
       Logs.op(ctx, '記録の確認', rec.id, rec.title + (p.comment ? '／' + p.comment : ''), rec.facilityId);
-      return { rec: clone(rec), complete: done.complete, plan: done, edited: edited };
+      var P = Approval.people_();
+      var names = tell.filter(function (e) { return e !== ctx.email; }).map(function (e) { return (P.byEmail[e] || {}).name || e; });
+      return { rec: clone(rec), complete: done.complete, plan: done, edited: edited, editorNames: names, tell: tell.length > 0 };
     });
     if (res.already) return { already: true };
     var out = {};
-    if (res.edited) Notify.edited(res.rec, ctx);
+    if (res.edited || res.tell) Notify.edited(res.rec, ctx, res.edited ? [] : res.editorNames);
     if (!res.complete) Notify.stepDone(res.rec, ctx, res.plan);
     // 確認済みになったら PDF で保管（設定）。うまくいかなくても確認は止めず、結果を画面と管理者に知らせる
     if (res.complete && Settings.bool('autoPdf')) out.autoPdf = Exporter.autoArchive(res.rec.id, ctx);
@@ -929,6 +972,8 @@ var RecordLife = (function () {
         email: ctx.email, at: now, comment: comment, version: Number(rec.version) || 1, cycle: Number(rec.cycle) || 0, stage: Approval.stageOf(rec), step: ''
       });
       History.addStatus(ctx, rec, '差し戻し', rec.status, 'returned', { version: entry.version, cycle: entry.cycle, approval: forHistory(entry) });
+      // 差し戻した：作った人が直して出し直す（そこから数え直す）
+      tx.saveBody({ cycleEditors: [] });
       tx.saveRecord({ status: 'returned', approvals: (rec.approvals || []).concat([entry]), updatedAt: now, updatedBy: ctx.email });
       Logs.op(ctx, '記録の差し戻し', rec.id, rec.title + '／' + comment, rec.facilityId);
       return { rec: clone(rec) };
@@ -1016,7 +1061,7 @@ var RecordLife = (function () {
       History.addStatus(ctx, rec, kind === 'plan' ? '計画を開き直す' : '確認済みを開き直す', rec.status, to, { version: fromVersion, cycle: patch.cycle || cycle, stage: stage || undefined, approval: forHistory(entry) });
       var bodyPatch = {};
       if (moved) bodyPatch.files = files;
-      if (mode === 'self') bodyPatch.cycleEditors = [];
+      if (mode === 'self' || mode === 'return') bodyPatch.cycleEditors = [];
       if (kind === 'plan' && Approval.planSealOf(body)) bodyPatch.planSeal = '';
       if (Object.keys(bodyPatch).length) tx.saveBody(bodyPatch);
       tx.saveRecord(patch);
@@ -1060,15 +1105,28 @@ var RecordLife = (function () {
     return true;
   }
 
+  /**
+   * 削除した記録を戻せるか：消すときと同じ決まり（deleteRuleOf）。
+   *  確認済み（一度でも確認された）：園長・本部・管理者だけ（園長が監査の理由で消した重なりを、保育者・主任が戻さないように）
+   *  確認待ち・再確認待ち：その園の主任・園長だけ（重なりの片づけを戻す）
+   *  下書き・差し戻し：作った人か、主任・園長など
+   */
+  function restoreRuleOf(ctx, r) {
+    var rule = deleteRuleOf(ctx, r);
+    var can = rule.kind === 'approved' || rule.kind === 'waiting' || rule.kind === 'own-waiting' ? rule.can : (lower(r.createdBy) === ctx.email || !!ctx.can.editOthers);
+    return { can: can, kind: rule.kind };
+  }
+
   /** 削除した記録を戻す（状態と版はそのまま。確認済みなら確認済みのまま） */
   function undelete(p, ctx) {
     mutate(p.id, ctx, function (r, tx) {
       Access.assertView(ctx, r);
-      Auth.assert(lower(r.createdBy) === ctx.email || ctx.can.editOthers);
+      var rule = restoreRuleOf(ctx, r);
+      Auth.assert(rule.can, rule.kind === 'approved' ? APPROVAL_TEXT.RESTORE_APPROVED : rule.kind === 'draft' ? '元に戻せるのは作成した人か、主任・園長です。' : APPROVAL_TEXT.RESTORE_WAITING);
       if (!r.deleted) return;
       History.add(ctx, 'records', r.id, r.facilityId, '復元', { deleted: true }, { deleted: false }, ['deleted']);
       tx.saveRecord({ deleted: false, updatedAt: U.now(), updatedBy: ctx.email });
-      Logs.op(ctx, '削除した記録を復元', r.id, r.title, r.facilityId);
+      Logs.op(ctx, '削除した記録を復元', r.id, r.title + (r.deleteReason ? '（削除の理由だったこと：' + U.str(r.deleteReason) + '）' : ''), r.facilityId);
     });
     return RecordRead.get({ id: p.id }, ctx);
   }
@@ -1181,6 +1239,7 @@ var RecordLife = (function () {
    * 不在のあいだの代わりのお知らせ（delegations：「12/3〜12/5 は 主任 美香さんが園長の確認を代わりにします」）
    */
   function countsApproval(ctx, rows) {
+    Approval.expireAwayDaily();
     var res = { review: Approval.reviewable(ctx, rows).length, edited: 0, delegations: Approval.delegations(ctx) };
     var admin = !!(ctx.can && ctx.can.settings);
     if (admin) res.integrity = 0;
@@ -1263,21 +1322,22 @@ var RecordLife = (function () {
   }
 
   /**
-   * ヒヤリハットの第一報を園長・主任に知らせる（records.alert）。作った人か、直せる人。
-   * 同じけがの程度の第一報は1回だけ（程度が変わったら、また送れる）→ { sent }
+   * ヒヤリハットの第一報を園長・主任に知らせる（records.alert）。作った人か、直せる人。下書き・差し戻しのときだけ
+   * （提出したあとは、確認する人に提出のお知らせが届く。画面も下書き・差し戻しのときだけボタンを出す）。
+   * 同じけがの程度の第一報は1回だけ（程度が変わったら、また送れる）→ { sent, recipients, already, failed }
    */
   function alert(p, ctx) {
     var res = mutate(p.id, ctx, function (rec, tx) {
       live(ctx, rec);
       if (rec.docType !== 'incident') throw new AppError(APPROVAL_TEXT.ALERT_TYPE, 'INVALID_STATE');
+      if (rec.status !== 'draft' && rec.status !== 'returned') throw new AppError(APPROVAL_TEXT.ALERT_STATE, 'INVALID_STATE', { status: rec.status });
       Auth.assert(lower(rec.createdBy) === ctx.email || Access.canEdit(ctx, rec), 'この記録の第一報を送る権限がありません。');
       var c = tx.content();
       if (!U.str(rec.escalatedAt)) tx.saveRecord({ escalatedAt: U.now() });
       Logs.op(ctx, 'ヒヤリハットの第一報', rec.id, rec.title + '（' + U.str(c.level) + '）', rec.facilityId);
       return { rec: clone(rec), level: U.str(c.level), occurredAt: U.str(c.occurredAt) };
     });
-    var sent = Notify.firstReport(res.rec, ctx, res.level, res.occurredAt);
-    return { sent: sent, already: sent === 0 };
+    return reportOut(Notify.firstReport(res.rec, ctx, res.level, res.occurredAt));
   }
 
   /**
@@ -1340,7 +1400,7 @@ var RecordLife = (function () {
     mutate: mutate, inMutate: inMutate, save: save, writeContent: writeContent, setStatus: setStatus, reopen: reopen,
     remove: remove, undelete: undelete, restoreFields: restoreFields, applyCopy: applyCopy, review: review,
     decorate: decorate, countsApproval: countsApproval, check: check, alert: alert, version: version,
-    missingRequired: missingRequired, reopenModes: reopenModes, contentStamp: contentStamp, hashOf: hashOf
+    missingRequired: missingRequired, reopenModes: reopenModes, contentStamp: contentStamp, hashOf: hashOf, restoreRuleOf: restoreRuleOf
   };
 })();
 

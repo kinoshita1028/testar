@@ -148,7 +148,7 @@ var Restore = (function () {
       // 削除の理由（確認済み・提出中の書類を消したときは必ずある。WS-A）
       var row = rows[r.id] || {};
       var by = U.str(row.updatedBy).toLowerCase();
-      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: by ? (names[by] || by) : '', canRestore: r.createdBy === ctx.email || ctx.can.editOthers, reason: U.str(row.deleteReason) });
+      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: by ? (names[by] || by) : '', canRestore: row.id ? RecordLife.restoreRuleOf(ctx, row).can : (r.createdBy === ctx.email || ctx.can.editOthers), reason: U.str(row.deleteReason) });
     });
     Materials.list({ deleted: true }, ctx).forEach(function (m) {
       out.push({ entity: 'materials', id: m.id, title: m.title, kind: '資料', facilityId: m.facilityId, at: m.updatedAt, canRestore: m.createdBy === ctx.email || ctx.can.editOthers });

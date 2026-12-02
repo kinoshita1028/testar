@@ -149,10 +149,10 @@ const Review = {
       if (r.approveBlock === 'own') h += `<p class="small muted rv-why">自分で作った書類は、自分では確認できません。${who ? '確認する人：' + who : ''}</p>`;
       else if (r.approveBlock === 'shared') h += `<p class="small muted rv-why">共有アカウントでは確認できません。</p>`;
       else if (r.approveBlock === 'done') h += `<p class="small muted rv-why">この版は、もう確認しました。${who ? 'ほかの確認を待っています：' + who : ''}</p>`;
-      else if (r.approveBlock === 'edited') h += `<p class="small muted rv-why">あなたが直した内容は、ほかの確認者の確認が必要です。${who ? '確認する人：' + who : ''}</p>`;
+      else if (r.approveBlock === 'edited') h += `<p class="small muted rv-why">あなたが書いた・直した・代わりに提出した内容は、ほかの確認者の確認が必要です。${who ? '確認する人：' + who : ''}</p>`;
       else if (r.approveBlock === 'not-eligible' && can('approve')) h += `<p class="small muted rv-why">この書類を確認するのは、${who || '確認の流れで決まった人'}です。</p>`;
     }
-    if (r.approveEdited && r.canApprove) h += `<p class="small rv-why">${icon('edit')}あなたが直した内容です。確認すると、印は「修正して確認」になり、作成した${esc(r.createdByName || '')}さんに知らせます。</p>`;
+    if (r.approveEdited && r.canApprove) h += `<p class="small rv-why">${icon('edit')}この版には、あなたが書いた・直した・代わりに提出したところがあります。確認すると、印は「修正して確認」になり、作成した${esc(r.createdByName || '')}さんに知らせます。</p>`;
     ((r.stamps && r.stamps.items) || []).filter(a => a.comment).forEach(a => {
       h += `<div class="notice ok" style="margin-top:10px">${icon('chat')}<div><b>${esc(a.label || a.name)}さんのコメント</b><br>${nl2br(a.comment)}</div></div>`;
     });
@@ -518,7 +518,9 @@ const Review = {
     if (note && E.rec && note.id === E.rec.id) {
       Review._note = null;
       if (note.text) UI.toast(note.text);
-      if (note.sheet && note.sheet.length) setTimeout(() => Review.sheet(note.sheet, true), 250);
+      const sheet = note.sheet && note.sheet.length ? () => setTimeout(() => Review.sheet(note.sheet, true), 250) : null;
+      if (note.mailFailed) Review.mailFailed(sheet);
+      else if (sheet) sheet();
     }
   },
 
@@ -602,7 +604,9 @@ const Review = {
     const changed = payload.id && Number(res.version) > Number(payload.baseVersion || 0) && !payload.untouched;
     if (changed && (res.status === 'submitted' || res.status === 'recheck') && !payload.submit) notes.push('提出中の書類を直しました。確認する人は、直したあとの内容を確認します。');
     if (res.stageMoved) notes.push('振り返りの下書きにしました。計画の確認印はそのままです。');
-    if (notes.length || (res.submitBlocked && res.submitBlocked.length)) Review._note = { id: res.id, text: notes.join(''), sheet: res.submitBlocked || null };
+    // 受診が必要なけがの第一報を送れなかった（送信の上限・メールの不具合・宛先がいない）：口頭で伝えてもらう
+    const mailFailed = !!(res.firstReport && res.firstReport.failed);
+    if (notes.length || mailFailed || (res.submitBlocked && res.submitBlocked.length)) Review._note = { id: res.id, text: notes.join(''), sheet: res.submitBlocked || null, mailFailed };
   },
   /**
    * 開いているあいだに確認された（REOPEN_REQUIRED）：書いた内容は画面に残したまま、直す理由を聞く。
@@ -700,6 +704,12 @@ const Review = {
     try { const fresh = await call('records.get', { id: E.rec.id }); Review.apply(fresh); } catch (e) { /* 開き直しは画面から */ }
   },
   async act(action, comment, extra) {
+    // 提出を取り消す前に、書きかけの内容を保存する（なくさない）。保存で下書きに戻ったときは、取り消しは要らない
+    if (action === 'withdraw' && S.dirty) {
+      const saved = await Editor.save(false, true);
+      if (!saved || !E.rec || E.rec.conflict) return;
+      if (E.rec.status !== 'submitted' && E.rec.status !== 'recheck') { UI.toast('保存しました。下書きに戻っています。'); return; }
+    }
     const before = E.rec;
     if (action === 'approve' || action === 'return') Review._comment = { id: before.id, text: comment || '' };
     try {
@@ -780,14 +790,63 @@ const Review = {
     const live = $('#live');
     if (live) { live.textContent = ''; setTimeout(() => { live.textContent = '確認印をおしました'; }, 30); }
   },
-  approve(kind) {
+  async approve(kind) {
+    if (Review._deciding) return;
     const c = $('#ap-comment').value;
     const cerr = $('#ap-cerr');
     if (kind === 'return' && !Review.reasonLen(c)) { if (cerr) cerr.hidden = false; $('#ap-comment').focus(); return; }
     if (cerr) cerr.hidden = true;
     const ack = $('#ap-ack');
     if (kind === 'approve' && ack && !ack.checked) { const err = $('#ap-err'); if (err) err.hidden = false; ack.focus(); return; }
-    Review.act(kind, c, kind === 'approve' && ack ? { ackPending: true } : null);
+    const extra = kind === 'approve' && ack ? { ackPending: true } : null;
+    Review._deciding = true;
+    try {
+      // 画面で直したところ（まだ保存していない）があるとき：聞かずに古い版へ印を押したり、直した文を消したりしない
+      if (S.dirty) {
+        Review._comment = { id: E.rec.id, text: c };
+        const choice = await Review.dirtyChoice(kind);
+        if (!choice) return;
+        if (choice === 'save') {
+          const saved = await Editor.save(false, true);
+          if (!saved || !E.rec || E.rec.conflict) return;
+          const r = E.rec;
+          if (r.status !== 'submitted' && r.status !== 'recheck') {
+            UI.alert('保存しました', '確かめが必要なところ（要確認・まだ書いていない項目）があるので、下書きに戻りました。作成した人に直してもらうときは、内容を見て伝えてください。');
+            return;
+          }
+          if (kind === 'approve' && !r.canApprove) {
+            UI.alert('保存しました', r.approveBlock === 'edited'
+              ? 'あなたが直した内容は、ほかの確認者の確認が必要です（この法人の設定）。' + (Review.names(r.candidates) ? '確認する人：' + esc(Review.names(r.candidates)) : '')
+              : 'この版は、いまは確認できません。');
+            return;
+          }
+        }
+      }
+      await Review.act(kind, c, extra);
+    } finally { Review._deciding = false; }
+  },
+  /**
+   * 確認・差し戻しの前に、画面で直したところ（まだ保存していない）をどうするか聞く
+   * → 'save'（保存してから。確認なら印は「修正して確認」）/ 'discard'（直したところを消して、保存されている版で）/ null（やめる）
+   */
+  dirtyChoice(kind) {
+    return new Promise(resolve => {
+      const r = E.rec || {};
+      const ret = kind === 'return';
+      const maker = r.createdByName ? r.createdByName + 'さん' : '作成した人';
+      const lead = ret
+        ? '直したところが、まだ保存されていません。保存してから差し戻すと、直した内容のまま作成した人に戻ります。'
+        : `直したところが、まだ保存されていません。保存してから確認すると、印は「修正して確認」になり、${maker}に知らせます。`
+          + (r.editStrict ? 'この法人の設定では、直した人は確認できないので、保存したあとは、ほかの確認者に確認してもらいます。' : '');
+      let done = false;
+      const m = UI.modal(ret ? '直した内容を保存してから差し戻しますか' : '直した内容を保存してから確認しますか', `<div class="stack dirty-choice"><p style="margin:0">${esc(lead)}</p>
+        <p class="tiny" style="margin:0">「直したところを消す」を押すと、画面で直した文は消え、保存されている内容（版${esc(r.version)}）で${ret ? '差し戻します' : '確認します'}。</p>
+        <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn" id="dc-discard">直したところを消す</button><button class="btn btn-primary" id="dc-save">${icon('check')}保存して${ret ? '差し戻す' : '確認する'}</button></div></div>`,
+      { onClose: () => { if (!done) { done = true; resolve(null); } } });
+      const pick = (v) => { if (done) return; done = true; m.close(); resolve(v); };
+      $('#dc-save', m.el).onclick = () => pick('save');
+      $('#dc-discard', m.el).onclick = () => pick('discard');
+    });
   },
 
   /* ---------- 確認済みを直す（理由は4文字以上） ---------- */
@@ -823,10 +882,19 @@ const Review = {
       acted = true;
       m.close();
       try {
+        // 振り返りを書いているところ（まだ保存していない）は、先に保存する（開き直して画面をかき直しても、なくさない）。
+        // 確認済みで直せない画面（o.after：保存し直すのは呼んだ側）のときは保存しない
+        if (S.dirty && !o.after && E.rec && E.rec.id === r.id && E.rec.canEdit) {
+          const saved = await Editor.save(false, true);
+          if (!saved || !E.rec || E.rec.conflict) { if (o.onCancel) o.onCancel(); return; }
+        }
+        const typed = S.dirty && !o.after && E.rec && E.rec.id === r.id ? Editor.read() : null;
         const res = await run('records.reopen', { id: r.id, reason, mode: b.dataset.mode }, '開き直しています…');
         Review._next = null;
         if (o.after) { await o.after(res); Shell.refreshCounts(); return; }
         Review.apply(res.record);
+        // 保存できない画面で書いていた文（確認済みのまま書いていたなど）は、開き直したあとの画面に戻す（保存は「保存」で）
+        if (typed && res.record.canEdit) Review.keepTyped(typed);
         UI.toast(b.dataset.mode === 'return' ? `作成した人に差し戻しました。${maker}に知らせます。`
           : b.dataset.mode === 'self' ? '「再確認待ち」にしました。直したら「保存」を押し、内容を確かめてから確認してください。'
             : '直せるようになりました。直したら、もう一度「提出する」を押してください。');
@@ -834,6 +902,13 @@ const Review = {
       } catch (e) { if (o.onCancel) o.onCancel(); showError(e); }
     });
     return m;
+  },
+
+  /** 画面で書いていた内容を、かき直した画面に戻す（まだ保存していない印をつける） */
+  keepTyped(content) {
+    E.content = Object.assign({}, E.content || {}, content || {});
+    Editor.render($('#view'));
+    S.dirty = true;
   },
 
   /** 前に確認した版をぜんぶ見る（確認した版の行から。封印を確かめた内容） */
@@ -857,8 +932,13 @@ const Review = {
       if (S.dirty || !E.rec) { const saved = await Editor.save(false, true); if (!saved) return; }
       const res = await run('records.alert', { id: E.rec.id }, '園長・主任に知らせています…');
       await Review.reload();
-      UI.toast(res.sent ? '園長・主任にメールで第一報を送りました。口頭でもすぐ伝えてください。' : 'このけがの程度の第一報は、もう送ってあります。口頭でもすぐ伝えてください。');
-    } catch (e) { showError(e); }
+      if (res.failed) Review.mailFailed();
+      else UI.toast(res.sent ? '園長・主任にメールで第一報を送りました。口頭でもすぐ伝えてください。' : 'このけがの程度の第一報は、もう送ってあります。口頭でもすぐ伝えてください。');
+    } catch (e) { if (e && e.code === 'INVALID_STATE') await Review.reload(); showError(e); }
+  },
+  /** 第一報のメールを送れなかった（送信の上限・宛先がいない・メールの不具合）：口頭で伝えてもらう */
+  mailFailed(then) {
+    UI.alert('メールを送れませんでした', 'すぐに口頭で園長・主任に伝えてください。<br><span class="small">（メールの1日の上限・メールの不具合・知らせる園長・主任が登録されていない、のどれかです。管理者に知らせてください）</span>', [{ label: 'わかりました', primary: true, fn: then || null }]);
   },
 
   /** 理由が要る削除（確認済み・提出中の重なり・ほかの人の別保存）。js_editor の「この記録を削除する」から */

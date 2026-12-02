@@ -331,13 +331,22 @@ var Db = (function () {
     var col = h.map[column] + 1;
     var cells = s.getRange(2, col, s.getLastRow() - 1, 1).createTextFinder(String(value)).matchEntireCell(true).findAll();
     if (!cells.length) return [];
-    var rows = cells.map(function (c) { return c.getRow(); });
-    var min = Math.min.apply(null, rows), max = Math.max.apply(null, rows);
-    var values = s.getRange(min, 1, max - min + 1, h.width).getValues();
+    var rows = cells.map(function (c) { return c.getRow(); }).sort(function (a, b) { return a - b; });
+    // 見つかった行のまとまりごとに読む（最初と最後のあいだの、ほかの行は読まない。spec 1.6「開く・保存は行だけ」）。
+    // 近い行（あいだが8行まで）は1回で読む
+    var runs = [];
+    rows.forEach(function (r) {
+      var last = runs[runs.length - 1];
+      if (last && r - last.to <= 8) last.to = r;
+      else runs.push({ from: r, to: r });
+    });
     var out = [];
-    values.forEach(function (v, i) {
-      var o = decodeRow(d, h, v);
-      if (String(o[column]) === String(value)) { o._row = min + i; out.push(o); }
+    runs.forEach(function (run) {
+      var values = s.getRange(run.from, 1, run.to - run.from + 1, h.width).getValues();
+      values.forEach(function (v, i) {
+        var o = decodeRow(d, h, v);
+        if (String(o[column]) === String(value)) { o._row = run.from + i; out.push(o); }
+      });
     });
     return out;
   }

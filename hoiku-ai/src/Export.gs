@@ -220,7 +220,7 @@ var Exporter = (function () {
         if (['date', 'audience', 'subject', 'body', 'deadline', 'contact', 'kind'].indexOf(f.key) >= 0) return;
         appendField(w, f, c[f.key]);
       });
-      if (!S.parents) stampLines(w, S);
+      if (!S.parents) stampLines(w, S, false, opts);
       return;
     }
     var title = w.para(rec.title).setHeading(style === 'newsletter' ? H.TITLE : H.HEADING1);
@@ -228,7 +228,7 @@ var Exporter = (function () {
     var meta = [fac.name || '', rec.classId ? Records.className(rec.classId) : '', rec.createdByName ? '作成：' + rec.createdByName : '',
       (STATUS_DEFS[rec.status] || {}).label || ''].filter(String).join('　');
     if (meta && !S.parents) soft(w.para(meta), 10);
-    if (!S.parents && S.final) {
+    if (!S.parents && S.final && !opts.editCopy) {
       var names = (S.items || []).map(function (a) { return (a.label || a.name) + (a.edited ? '（修正して確認）' : '') + '（' + U.str(a.at).slice(0, 10) + '）'; });
       if (names.length) soft(w.para('確認：' + names.join('、')), 10);
     }
@@ -236,11 +236,18 @@ var Exporter = (function () {
       if (style === 'newsletter' && f.key === 'title') return;
       appendField(w, f, c[f.key]);
     });
-    if (!S.parents) stampLines(w, S, true);
+    if (!S.parents) stampLines(w, S, true, opts);
   }
 
-  /** 下の「版3・確認コード 3F9A-21C7」／「まだ確認されていない書類です」と、確認した人のコメント */
-  function stampLines(w, S, noStampLine) {
+  /**
+   * 下の「版3・確認コード 3F9A-21C7」／「まだ確認されていない書類です」と、確認した人のコメント。
+   * 編集用のコピー（opts.editCopy）には、確認印・確認コードを書かない（書きかえられるドキュメントに、本物らしい確認コードを残さない）
+   */
+  function stampLines(w, S, noStampLine, opts) {
+    if (opts && opts.editCopy) {
+      if (S.final) soft(w.para('編集用のコピーです。確認印と確認コードは、アプリの印刷で出してください。'), 9);
+      return;
+    }
     if (!noStampLine && S.final) {
       var names = (S.items || []).map(function (a) { return (a.label || a.name) + '（' + U.str(a.at).slice(0, 10) + '）'; });
       if (names.length) soft(w.para('確認：' + names.join('、')), 10);

@@ -118,6 +118,12 @@ module.exports = async function (t) {
     const rows = await page.locator('.rv-row').count();
     const mine = await text(page, `.rv-row[data-id="${diaryId}"]`);
     if (!/今日提出/.test(mine) || !/要確認 0/.test(mine) || !/確認中 1/.test(mine) || !/確認待ち/.test(mine)) err('確認待ちの一覧の行に、提出の日・段・要確認・確認中が出ない: ' + mine.slice(0, 200));
+    // 行が描かれてから撮る（読みこみ・動きの途中で撮ると、件数だけで行が写らないことがある）
+    await page.waitForFunction(() => {
+      const rows = Array.from(document.querySelectorAll('.rv-row'));
+      return rows.length > 0 && document.getElementById('overlay').hidden && rows.every(x => x.getBoundingClientRect().height > 40 && getComputedStyle(x).opacity === '1' && getComputedStyle(x).visibility === 'visible');
+    }, null, { timeout: 8000 }).catch(() => err('確認待ちの一覧の行が見えるようにならない'));
+    await page.waitForTimeout(400);
     await t.shot(page, 'tablet_review_list_rows', { widths: [390, 360] });
     await page.locator(`.rv-row[data-id="${diaryId}"]`).click();
     await idle(page);
@@ -361,6 +367,81 @@ module.exports = async function (t) {
     if (after.stage !== 'review' || !((after.stamps.rows || [])[0] || {}).done) err('「実際・変更」だけ書いたのに、計画の確認印が外れた: ' + after.stage);
     await S1.page.waitForTimeout(400);
     await t.shot(S1.page, 'phone_weekly_review_stage', { widths: [390, 360] });
+    await S1.ctx.close();
+  }
+
+  /* ---------- 6b. 保存していない直しがあるとき：確認・取り消し・計画を直すで、直した文をなくさない・古い版に印を押さない ---------- */
+  {
+    const S1 = await t.open('staff', phone);
+    const today = await S1.page.evaluate(() => todayIso());
+    const mk = (date, extra) => api(S1.page, 'records.save', Object.assign({ docType: 'diary', facilityId: st.seed.f1, classId: st.seed.usagi, submit: true, content: { date, weather: '晴れ', attendance: '在籍12名／欠席2名', aim: 'ねらい', activities: '活動', children: '砂場で山を作った', support: '見守った', health: '特になし', reflection: 'よく遊んだ' } }, extra || {}));
+    const a = await mk(addDays(today, -40));
+    const L = await t.open('leader', tablet);
+    await t.nav(L.page, '/record/' + a.id);
+    await L.page.waitForSelector('#ap-ok');
+    // 主任が欠席の人数を直して、保存せずに「この内容で確認しました」→ 聞かれる（保存して確認／直したところを消す／やめる）
+    await L.page.fill('[data-key="attendance"]', '在籍12名／欠席3名（主任が直した）');
+    await L.page.click('#ac-approve');
+    await L.page.waitForTimeout(300);
+    await L.page.click('#ap-ok');
+    await L.page.waitForSelector('.modal .dirty-choice', { timeout: 6000 });
+    const dc = await text(L.page, '.modal');
+    if (!/直したところが、まだ保存されていません/.test(dc) || !/修正して確認/.test(dc)) err('保存していない直しのときの文がちがう: ' + dc.slice(0, 160));
+    if ((await api(L.page, 'records.get', { id: a.id })).status !== 'submitted') err('聞く前に確認された');
+    await t.shot(L.page, 'tablet_approve_unsaved_edit', { widths: [390, 360] });
+    // やめる → 何も起きない（直した文は画面に残る）
+    await L.page.click('.modal .dirty-choice [data-close]');
+    await L.page.waitForTimeout(200);
+    if (!/欠席3名/.test(await L.page.inputValue('[data-key="attendance"]'))) err('「やめる」で直した文が消えた');
+    // 保存して確認 → 直した版に「修正して確認」
+    await L.page.click('#ap-ok');
+    await L.page.waitForSelector('.modal .dirty-choice #dc-save', { timeout: 6000 });
+    await L.page.click('.modal .dirty-choice #dc-save');
+    await idle(L.page);
+    await L.page.waitForSelector('.chip.approved', { timeout: 8000 });
+    const done = await api(L.page, 'records.get', { id: a.id });
+    if (done.status !== 'approved' || !/欠席3名/.test(done.content.attendance)) err('保存して確認したのに、直した内容で確認されていない: ' + done.status + ' ' + done.content.attendance);
+    if (!((done.stamps.items || [])[0] || {}).edited) err('直して確認したのに「修正して確認」にならない');
+    if (!/欠席3名/.test(await L.page.inputValue('[data-key="attendance"]').catch(() => '') || await text(L.page, '#mk-fields'))) err('確認したあと、画面の直した文が消えた');
+    // 先生が開くと「直された」のお知らせが消える（10. のホームの数に入れないため）
+    if (!(await api(S1.page, 'records.get', { id: a.id })).editedByApprover) err('直して確認したのに、作った先生に「直された」が出ない');
+    // 差し戻しで「直したところを消す」：保存されている版で差し戻し、直した文は消える（はっきり選んだときだけ）
+    const b = await mk(addDays(today, -41));
+    await t.nav(L.page, '/record/' + b.id);
+    await L.page.waitForSelector('#ap-ret');
+    await L.page.fill('[data-key="children"]', '主任のメモ（保存しない）');
+    await L.page.fill('#ap-comment', '健康の欄を足してください');
+    await L.page.click('#ap-ret');
+    await L.page.waitForSelector('.modal .dirty-choice #dc-discard', { timeout: 6000 });
+    await L.page.click('.modal .dirty-choice #dc-discard');
+    await idle(L.page);
+    const rb = await api(L.page, 'records.get', { id: b.id });
+    if (rb.status !== 'returned' || /主任のメモ/.test(rb.content.children)) err('「直したところを消す」で差し戻せない: ' + rb.status);
+    await L.ctx.close();
+    // 先生：提出中の書類を直して、保存せずに「提出を取り消す」→ 直した文を保存してから下書きに
+    const c = await mk(addDays(today, -42));
+    await t.nav(S1.page, '/record/' + c.id);
+    await S1.page.waitForSelector('#ac-withdraw');
+    await S1.page.fill('[data-key="reflection"]', '取り消す前に書き足した反省');
+    await S1.page.click('#ac-withdraw');
+    await idle(S1.page);
+    await S1.page.waitForTimeout(300);
+    const rc = await api(S1.page, 'records.get', { id: c.id });
+    if (rc.status !== 'draft' || !/取り消す前に書き足した反省/.test(rc.content.reflection)) err('提出を取り消すとき、書き足した文が保存されていない: ' + rc.status + ' ' + rc.content.reflection);
+    if (!/取り消す前に書き足した反省/.test(await S1.page.inputValue('[data-key="reflection"]'))) err('提出を取り消したあと、画面の文が消えた');
+    // 週案（6. のあと：振り返りの下書き）：評価・反省を書いて、保存せずに「計画を直す」→ 書いた文を保存してから計画の段階へ
+    await t.nav(S1.page, '/record/' + R.R6);
+    await S1.page.waitForSelector('#rv-plan-reopen');
+    await S1.page.fill('[data-key="reflection"]', '計画を直す前に書いた評価・反省（なくさない）');
+    await S1.page.click('#rv-plan-reopen');
+    await S1.page.waitForSelector('#ro-reason');
+    await S1.page.fill('#ro-reason', 'ねらいの書きまちがい');
+    await S1.page.click('.reopen-sheet [data-mode]');
+    await idle(S1.page);
+    await S1.page.waitForTimeout(400);
+    const rw = await api(S1.page, 'records.get', { id: R.R6 });
+    if (rw.stage !== 'plan' || !/計画を直す前に書いた評価・反省/.test(rw.content.reflection || '')) err('計画を直す前に書いた評価・反省が保存されていない: ' + rw.stage + ' ' + rw.content.reflection);
+    if (!/計画を直す前に書いた評価・反省/.test(await S1.page.inputValue('[data-key="reflection"]').catch(() => ''))) err('計画を直したあと、画面の評価・反省が消えた');
     await S1.ctx.close();
   }
 
