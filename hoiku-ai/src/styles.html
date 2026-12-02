@@ -1246,6 +1246,129 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
 
 /* ===== 流れ（WS）ごとの場所。各流れは自分の場所の中だけに書く ===== */
 /* ==== WS-A ==== */
+/* 書類の見出し：確認の流れ「提出 → 主任 美香 ✓ → 園長（まだ）」 */
+.route-wrap { margin-top: 12px; }
+.route-strip { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 0; font-size: 15px; }
+.route-strip .rs { position: relative; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; min-height: 34px; padding: 3px 11px; border-radius: 999px; background: var(--surface-2); border: 2px solid var(--line-strong); font-weight: 800; max-width: 100%; line-height: 1.35; }
+.route-strip .rs + .rs { margin-left: 24px; }
+.route-strip .rs + .rs::before { content: "→"; position: absolute; left: -21px; top: 50%; transform: translateY(-52%); color: var(--text-2); font-weight: 900; }
+.route-strip .rs.done { background: var(--ok-soft); border-color: var(--ok); color: var(--text); }
+.route-strip .rs.wait { background: var(--t-orange); border: 2px dashed var(--dp-orange); }
+.route-strip .rs.waived, .route-strip .rs.opt { font-weight: 600; color: var(--text-2); }
+.route-strip .rs small { font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.route-strip .rs-mark { color: var(--ok); font-weight: 900; }
+.route-strip .rs-who { flex-basis: 100%; font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.rs-rule { margin: 6px 0 0; }
+.rv-why { margin: 10px 0 0; }
+.rv-why .icon { width: 18px; height: 18px; vertical-align: -3px; margin-right: 4px; }
+.stamp .stamp-note { display: block; font-size: 12.5px; letter-spacing: 0; }
+.stage-chip { font-size: 14.5px; }
+/* 要確認の印：オレンジの枠と「要確認」の札。確認中は青い点線 */
+.fbox.mk-ring { box-shadow: 0 0 0 3px var(--dp-orange), 0 0 0 7px var(--t-orange); }
+.fbox.mk-pend { box-shadow: 0 0 0 2.5px var(--info), 0 0 0 6px var(--info-soft); }
+.tbl-edit td.mk-ring textarea { box-shadow: 0 0 0 3px var(--dp-orange); }
+.tbl-edit td.mk-pend textarea { box-shadow: 0 0 0 2.5px var(--info); }
+.chip.mk-chip, .chip.rv-badge { font-size: 13.5px; min-height: 26px; padding: 0 9px; border-width: 2px; border-style: solid; }
+.chip.mk-chip.mk, .chip.rv-badge.mk.on { background: var(--t-orange); color: var(--dp-orange); border-color: var(--dp-orange); }
+.chip.mk-chip.pd, .chip.rv-badge.pd.on { background: var(--info-soft); color: var(--info); border-color: var(--info); border-style: dashed; }
+.chip.rv-badge { background: var(--surface); color: var(--text-2); border-color: var(--line-strong); }
+button.chip.mark-chip { min-height: 44px; padding: 0 14px; font-size: 15px; font-weight: 900; cursor: pointer; background: var(--t-orange); color: var(--dp-orange); border: 2.5px solid var(--dp-orange); gap: 6px; }
+button.chip.mark-chip .icon { width: 20px; height: 20px; }
+.rv-newbar { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.fbox.rv-flash { animation: rv-flash 1.2s ease; }
+@keyframes rv-flash { 0%, 60% { outline: 4px solid var(--focus, var(--dp-orange)); outline-offset: 3px; } 100% { outline: 0 solid transparent; } }
+/* 確かめること（n） */
+.rv-checks { margin-bottom: 14px; border: 2.5px solid var(--dp-orange); }
+.rv-checks.clear { border-color: var(--ok); }
+.rv-checks h2 { margin-bottom: 8px; }
+.rv-clist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rv-ci { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 8px 10px; border-radius: 12px; background: var(--surface-2); font-size: 15px; }
+.rv-ci .rv-ct { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.rv-ci.mk { border-left: 5px solid var(--dp-orange); }
+.rv-ci.ai { border-left: 5px solid var(--info); }
+.rv-ci.req { border-left: 5px solid var(--danger); }
+.rv-ci.pd { border-left: 5px solid var(--info); background: var(--info-soft); }
+.rv-ci.ok { color: var(--text-2); }
+.rv-ci.ok .icon { width: 18px; height: 18px; vertical-align: -3px; margin-right: 4px; color: var(--ok); }
+.rv-csub { margin: 10px 0 6px; }
+.rv-done-list { margin-top: 10px; }
+.rv-done-list summary { cursor: pointer; min-height: 32px; font-weight: 800; }
+/* 提出の前の確かめのシート */
+.gate-row { padding: 10px 12px; border-radius: 12px; background: var(--surface-2); border-left: 5px solid var(--line-strong); }
+.gate-row p { margin: 0 0 8px; font-size: 15.5px; line-height: 1.6; }
+.gate-row.mk { border-left-color: var(--dp-orange); }
+.gate-row.req { border-left-color: var(--danger); }
+.gate-row.ai { border-left-color: var(--info); }
+.gate-row.pd p { margin: 0; }
+/* 確認する人の欄 */
+.rv-panel { margin-top: 12px; border-top: 2px dashed var(--line-strong); padding-top: 12px; }
+.rv-ack { margin-top: 6px; font-weight: 800; }
+.field-err { margin: 6px 0 0; color: var(--danger); font-weight: 800; font-size: 15px; }
+.field-err[hidden] { display: none; }
+.rv-next { margin-top: 14px; padding-top: 12px; border-top: 2px dashed var(--line-strong); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.rv-next .btn-lg { flex: 1 1 260px; }
+.rv-done { margin: 0; font-weight: 900; display: flex; align-items: center; gap: 6px; }
+/* 計画が確認済み（週案など）：計画の項目は固定。振り返りの項目・列は書ける */
+.fbox.rv-plan-locked { background: var(--surface-2); }
+.chip.rv-lockchip { font-size: 13px; min-height: 24px; padding: 0 8px; background: var(--ok-soft); color: var(--ok); border: 2px solid var(--ok); }
+.fbox.rv-review-part, .tbl-edit td.rv-review-cell textarea { box-shadow: 0 0 0 2.5px var(--info); }
+.tbl-edit td.rv-review-cell textarea { background: var(--surface); }
+.rv-hint { display: flex; gap: 6px; align-items: flex-start; margin: 10px 0 0; font-size: 14.5px; color: var(--text-2); }
+.rv-hint .icon { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.rv-weekend { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: var(--info-soft); border: 2px solid var(--info); }
+.rv-weekend > .icon { width: 24px; height: 24px; flex: none; }
+/* 確認しているあいだに直された項目 */
+.fbox.rv-hl { box-shadow: 0 0 0 3px var(--warn), 0 0 0 7px var(--warn-soft); }
+.fbox.rv-hl .fhead label::before { content: "変わった項目"; display: inline-block; margin-right: 8px; padding: 0 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); border: 2px solid var(--warn); font-size: 13px; }
+/* 前に確認した版から変わったところ（見出しの中・確認する人の欄の上） */
+.rv-diff { margin-top: 12px; padding: 10px 12px 12px; border-radius: 14px; border: 2.5px solid var(--info); background: var(--surface); }
+.rv-diff h3 { margin: 0 0 8px; font-size: 16px; display: flex; gap: 6px; align-items: flex-start; }
+.rv-diff h3 .icon { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.notice.rv-alert::after { display: none; }
+.rv-drow { margin-top: 10px; }
+.rv-drow > b { display: block; margin-bottom: 4px; }
+.rv-reason { margin: 0 0 6px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.rv-version { display: grid; gap: 10px; }
+.rv-vrow > b { display: block; font-size: 15px; margin-bottom: 2px; }
+.fbox.rv-orphan { background: var(--surface-2); }
+.rv-olabel { font-weight: 900; font-size: 16px; }
+/* 直す（確認をやり直す） */
+.ro-choice { padding: 10px 12px; border-radius: 14px; background: var(--surface-2); }
+.ro-choice p { margin: 6px 0 0; }
+/* 確認待ちの一覧 */
+.rv-count { margin: 0 0 10px; }
+.rv-row .rv-preview { -webkit-line-clamp: 2; }
+.rv-meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 6px; }
+.rv-step { font-size: 14px; font-weight: 800; color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .fbox.rv-flash { animation: none; outline: 3px solid var(--dp-orange); } }
+/* 設定：確認の流れ・メール */
+.rt-list { display: grid; gap: 10px; }
+.rt-row { padding: 10px 12px; border-radius: 14px; background: var(--surface-2); }
+.rt-name { font-weight: 900; font-size: 16px; margin-bottom: 6px; }
+.rt-name .tiny { font-weight: 500; margin-left: 6px; }
+.rt-sels { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.rt-sel { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rt-sel select { width: 100%; }
+.rt-h { font-size: 16px; margin: 16px 0 6px; display: flex; align-items: center; gap: 6px; }
+.rt-custom { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rt-custom li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; font-size: 15px; }
+.rt-custom li > span { flex: 1 1 220px; min-width: 0; }
+.rt-set { border: 0; margin: 16px 0 0; padding: 0; }
+.rt-set legend { font-weight: 900; font-size: 16px; padding: 0; margin-bottom: 4px; }
+.rt-radio { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 6px 0; cursor: pointer; font-size: 15.5px; line-height: 1.5; }
+.rt-radio input { width: 22px; height: 22px; flex: none; margin-top: 2px; accent-color: var(--primary); }
+.rt-cov { margin-top: 16px; padding: 10px 12px 12px; border-radius: 14px; border: 2.5px solid var(--ok); background: var(--ok-soft); }
+.rt-cov.warn { border-color: var(--dp-orange); background: var(--t-orange); }
+.rt-cov .rt-h { margin-top: 0; }
+.rt-cov ul { margin: 0; padding-left: 1.2em; font-size: 15px; line-height: 1.7; }
+.rt-check { align-items: flex-start; }
+.rt-check input { margin-top: 2px; }
+.rt-note { display: flex; gap: 6px; align-items: flex-start; margin: 10px 0 0; }
+.rt-note .icon { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.rt-quota { margin: 10px 0 12px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+/* 書式の編集：確認の流れ・振り返りで書く項目 */
+.chip.tf-review { font-size: 13px; min-height: 24px; padding: 0 8px; background: var(--info-soft); color: var(--info); border: 2px solid var(--info); }
+.tf-cols { display: grid; gap: 2px; margin-top: 4px; }
 /* ==== WS-B ==== */
 /* ==== WS-C ==== */
 /* ==== WS-D ==== */

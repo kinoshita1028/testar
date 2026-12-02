@@ -227,6 +227,22 @@ var Notify = (function () {
     });
   }
 
+  /**
+   * 設定の「メール」のカード：今日あと何通送れるか（Google の1日の上限）と、今月の送れなかった数 → { quota, failed, skipped }
+   * quota は分からないとき null。例外は投げない
+   */
+  function status() {
+    var out = { quota: null, failed: 0, skipped: 0 };
+    try { out.quota = MailApp.getRemainingDailyQuota(); } catch (e) { out.quota = null; }
+    try {
+      Db.all('notices', Db.partName('notices', U.month())).forEach(function (r) {
+        if (r.status === 'failed') out.failed++;
+        else if (r.status === 'skipped_quota') out.skipped++;
+      });
+    } catch (e2) { /* 通知のシートがまだない */ }
+    return out;
+  }
+
   /** 動作の点検（SelfTest.run から呼ぶ）。メールの残りは SelfTest が見るので、ここでは足さない */
   function selfCheck() {
     return [];
@@ -234,7 +250,7 @@ var Notify = (function () {
 
   return {
     submitted: submitted, returned: returned, request: request, noApprover: noApprover,
-    edited: edited, stepDone: stepDone, firstReport: firstReport, selfCheck: selfCheck, send: send,
+    edited: edited, stepDone: stepDone, firstReport: firstReport, selfCheck: selfCheck, send: send, status: status,
     docLabel: docLabel
   };
 })();

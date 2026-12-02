@@ -450,6 +450,8 @@ const Editor = {
         go('/make/' + E.docType);
       }
       if (a === 'del') {
+        // 理由が要る削除（確認済み・提出中の重なり・ほかの人の別保存）は js_review の Review.remove（WS-A）
+        if (r.deleteNeedsReason && typeof Review !== 'undefined' && Review.remove) { Review.remove(r); return; }
         if (!(await UI.confirm('この記録を削除しますか？', '削除したものは「削除したもの」から元に戻せます。', '削除する', true))) return;
         try { await run('records.delete', { id: r.id }, '削除しています…'); S.dirty = false; UI.toast('削除しました。'); go('/records'); } catch (e) { showError(e); }
       }

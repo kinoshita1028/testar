@@ -1339,4 +1339,49 @@ module.exports = function (t) {
     assert.strictEqual(again.stamps.final, false);
     assert.strictEqual(C().Approval.snapshotRows(p.id).map(r => r.stage).join(','), 'plan,plan');
   });
+
+  /* ===================== 画面のための形（WS-A の画面：設定のカード・確認待ちの一覧） ===================== */
+
+  test('設定の「確認の流れ」「メール」：確認する人がいない園・書類の一覧（items）と、今日あと何通送れるか（mail）', () => {
+    t.fresh();
+    as('admin');
+    const s = g.api('settings.get', {});
+    const cov = s.checklist.find(c => c.key === 'coverage');
+    assert(Array.isArray(cov.items) && cov.items.length > 0 && cov.items.length <= 60, JSON.stringify(cov).slice(0, 200));
+    assert(cov.items.some(i => i.facilityId === f3 && i.creator === 'director' && i.label && /こすもす保育園：園長が作った/.test(i.text)), 'f3 の園長の書類が一覧にない');
+    assert(cov.items.every(i => !('email' in i)), '一覧にメールアドレス');
+    assert.strictEqual(typeof s.mail.quota, 'number');
+    assert.strictEqual(s.mail.failed, 0);
+    // 送れなかったメールは、今月の数に出る
+    g.state.mailFail = true;
+    const n0 = g.state.mails.length;
+    const r = submitNew('staff', 'incident', { level: '受診が必要なけが' });
+    g.state.mailFail = false;
+    assert.strictEqual(r.status, 'submitted');
+    assert.strictEqual(g.state.mails.length, n0, '送れないはずのメールが送られた');
+    as('admin');
+    assert(g.api('settings.get', {}).mail.failed > 0, '送れなかったメールの数が出ない');
+    // おすすめの決まり（defs の3番目）：ヒヤリハット・連絡・園だよりは園長、ほかはどちらか
+    const def = {};
+    s.defs.forEach(d => { def[d[0]] = d[2]; });
+    assert.strictEqual(def['approveRoute.incident'], 'director');
+    assert.strictEqual(def['approveRoute.diary'], 'any');
+    assert.strictEqual(def['reopenBy.notice'], 'approver');
+    assert.strictEqual(def['reopenBy.diary'], 'creator');
+  });
+
+  test('「いまは分からない」：確認待ちの一覧の二行（preview）も（確認中：理由）になる。書くのは記録の行1回', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary', { attendance: '在籍12名（要確認：欠席の理由）' });
+    as('staff');
+    const before = C().Db.get('records', s.id).summary;
+    assert(/要確認/.test(before), before);
+    g.resetIo();
+    g.api('records.check', { id: s.id, checkId: s.submitBlocked.find(i => i.kind === 'marker').id, action: 'pending', reason: '受診結果待ち' });
+    assert.strictEqual(g.io('記録').writes, 1, '記録の行を書いた回数が1回でない');
+    C().Db.reset();
+    const row = C().Db.get('records', s.id);
+    assert(/（確認中：受診結果待ち）/.test(row.summary) && !/要確認/.test(row.summary), row.summary);
+    assert.strictEqual(row.pendingCount, 1);
+  });
 };

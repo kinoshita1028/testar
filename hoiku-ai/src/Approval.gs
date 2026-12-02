@@ -941,7 +941,9 @@ var Approval = {
     });
     return [{
       key: 'coverage', label: '確認する人がいない園・書類をなくす', done: !gaps.length, route: '/master/users',
-      detail: detail.join('／'), facilities: order, count: gaps.length
+      detail: detail.join('／'), facilities: order, count: gaps.length,
+      // 設定の「確認の流れ」のカードに出す一覧（園・書類・作った人。多すぎるときは60件まで）
+      items: gaps.slice(0, 60).map(function (g) { return { facilityId: g.facilityId, facilityName: g.facilityName, docType: g.docType, templateId: g.templateId, label: g.label, creator: g.creator, text: g.text }; })
     }];
   },
 

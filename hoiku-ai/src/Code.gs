@@ -497,6 +497,7 @@ var AppSettings = (function () {
     out.selfTest = SelfTest.last();
     out.migration = Setup.migrationState();
     out.maintenance = Setup.maintenance(true);
+    out.mail = Notify.status();   // WS-A：設定の「メール」のカード（今日あと何通送れるか）
     return out;
   }
 

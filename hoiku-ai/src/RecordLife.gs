@@ -1116,6 +1116,7 @@ var RecordLife = (function () {
       var body = tx.body();
       var checks = Approval.checksOf(body).map(function (c) { return Object.assign({}, c); });
       var now = U.now();
+      var recPatch = {};
       if (checkId.indexOf('m:') === 0) {
         if (action !== 'pending') throw new AppError(APPROVAL_TEXT.MARKER_FIX, 'INVALID_STATE');
         // m:<項目のキー>:<その文の何番目の印か>（表のマスは 項目.行.列）
@@ -1134,6 +1135,8 @@ var RecordLife = (function () {
         History.add(ctx, 'records', rec.id, rec.facilityId, '確認中として残す', b0, a0, [flatKey]);
         checks.push({ id: U.id('C'), text: m.note || t.label, field: t.key, label: t.label, source: 'pending', reason: reason, at: now, by: ctx.name, done: false });
         tx.saveBody({ content: content, contentHash: hashOf(content), checks: checks });
+        // 一覧の短い説明（確認待ちの一覧の2行）も、書きかえた文に合わせる（下の件数と一緒に書く）
+        recPatch.summary = RecordSave.summaryOf(tpl.fields, content);
       } else {
         var c = checks.filter(function (x) { return x.id === checkId; })[0];
         if (!c || c.source === 'pending') throw new AppError(APPROVAL_TEXT.CHECK_GONE, 'NOT_FOUND');
@@ -1147,7 +1150,7 @@ var RecordLife = (function () {
         tx.saveBody({ checks: checks });
       }
       var cnt = Approval.counts(Approval.readiness(rec, tx.body(), tpl));
-      tx.saveRecord({ openChecks: cnt.openChecks, pendingCount: cnt.pendingCount });
+      tx.saveRecord(Object.assign(recPatch, { openChecks: cnt.openChecks, pendingCount: cnt.pendingCount }));
       Logs.op(ctx, action === 'done' ? '確かめた' : '確認中として残す', rec.id, rec.title, rec.facilityId);
     });
     var out = RecordRead.get({ id: p.id }, ctx);

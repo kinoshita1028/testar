@@ -174,16 +174,13 @@ function settingsCardsBase(s, v) {
     <div class="card" id="st-privacy"><h2>${icon('shield')}個人情報とお知らせ</h2>
       <label class="check"><input type="checkbox" data-b="maskNames" ${bool('maskNames') ? 'checked' : ''}>AIに送る前に、子どもと職員の名前を記号に置き換える（おすすめ）</label>
       <label class="check"><input type="checkbox" data-b="useAudioAI" ${bool('useAudioAI') ? 'checked' : ''}>録音した音声をAIで文字にする（オフにすると、端末の音声入力とキーボードのマイクだけ使えます）</label>
-      <label class="check"><input type="checkbox" data-b="notifyIncident" ${bool('notifyIncident') ? 'checked' : ''}>ヒヤリハットが提出されたら、その園の園長・主任にメールで知らせる</label>
-      <label class="check"><input type="checkbox" data-b="notifySubmit" ${bool('notifySubmit') ? 'checked' : ''}>書類の提出・差し戻しをメールで知らせる</label>
       <label class="check"><input type="checkbox" data-b="autoPdf" ${bool('autoPdf') ? 'checked' : ''}>確認済みになった書類を、自動でPDFにしてドライブに保管する</label>
-      <div class="field" style="margin-top:8px"><label for="st-flow">確認の完了</label><select class="input" id="st-flow"><option value="any" ${v.approveFlow !== 'director' ? 'selected' : ''}>主任か園長が確認したら完了</option><option value="director" ${v.approveFlow === 'director' ? 'selected' : ''}>園長が確認したら完了（主任の確認は途中の確認）</option></select></div>
       <div class="field"><label for="st-notice">相談画面に出す注意書き</label><textarea class="input" id="st-notice" rows="2">${esc(v.consultNotice)}</textarea></div>
       <div class="field"><label for="st-corp">法人名</label><input class="input" id="st-corp" value="${esc(v.corpName)}"></div>
       <button class="btn btn-primary" id="st-save">${icon('check')}設定を保存</button></div>`,
       bind: el => {
         $('#st-save').onclick = async () => {
-          const values = { approveFlow: $('#st-flow').value, consultNotice: $('#st-notice').value, corpName: $('#st-corp').value };
+          const values = { consultNotice: $('#st-notice').value, corpName: $('#st-corp').value };
           $$('[data-b]', $('#st-privacy', el)).forEach(c => { values[c.dataset.b] = c.checked ? 'TRUE' : 'FALSE'; });
           try {
             await run('settings.save', { values }, '保存しています…');
@@ -232,7 +229,102 @@ function settingsCardsBase(s, v) {
       } }
   ];
 }
-function settingsCardsA(s, v) { return []; } // WS-A fills this in（「確認の流れ」「メール」のカード）
+/**
+ * WS-A：「確認の流れ」と「メール」のカード（spec 4.3・2.6）。
+ * 確認の流れ：書類の種類ごとの approveRoute・reopenBy、directorDocCheck、approverEdit、おすすめに戻す、確認する人がいない園・書類の一覧。
+ * 独自の書式（その他の書類）は書式ごとの確認の流れ（書式の編集で決める）。メール：notify の設定と、今日あと何通送れるか
+ */
+function settingsCardsA(s, v) {
+  const types = Object.keys(S.boot.docTypes || {});
+  const def = {};
+  (s.defs || []).forEach(d => { def[d[0]] = d[2]; });
+  const ROUTES = [['any', '主任か園長のどちらか1人'], ['director', '園長（主任は途中で確認できる）'], ['both', '主任と園長の両方']];
+  const REOPEN = [['creator', '作った人も直せる'], ['approver', '確認する人だけ']];
+  const ROUTE_TEXT = { any: '主任か園長のどちらか1人', director: '園長', both: '主任と園長の両方' };
+  const pick = (attr, key, list, cur, label) => `<label class="rt-sel"><span class="tiny">${esc(label)}</span><select class="input" ${attr}="${esc(key)}">${list.map(o => `<option value="${o[0]}" ${cur === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>`;
+  const radio = (name, value, cur, label, sub) => `<label class="rt-radio"><input type="radio" name="${name}" value="${value}" ${cur === value ? 'checked' : ''}><span>${esc(label)}${sub ? `<span class="tiny" style="display:block">${esc(sub)}</span>` : ''}</span></label>`;
+  const bool = k => String(v[k]).toUpperCase() === 'TRUE';
+  const customs = (S.boot.templates || []).filter(t => t.docType === 'custom' && String(t.id).indexOf('builtin-') !== 0);
+  const cov = (s.checklist || []).find(x => x.key === 'coverage') || {};
+  // 確認する人がいない園・書類：園と作った人ごとにまとめる（「青空保育園：園長が作った 保育日誌・週案…」）
+  const who = { staff: '保育者', leader: '主任', director: '園長' };
+  const groups = [];
+  (cov.items || []).forEach(i => {
+    const key = i.facilityName + '|' + i.creator;
+    let g = groups.find(x => x.key === key);
+    if (!g) { g = { key, fac: i.facilityName, who: who[i.creator] || i.creator, labels: [] }; groups.push(g); }
+    if (g.labels.indexOf(i.label) < 0) g.labels.push(i.label);
+  });
+  const mail = s.mail || {};
+  const check = (k, label, sub) => `<label class="check rt-check"><input type="checkbox" data-mail="${k}" ${bool(k) ? 'checked' : ''}><span>${esc(label)}${sub ? `<span class="tiny" style="display:block">${esc(sub)}</span>` : ''}</span></label>`;
+  const ddcNow = String(v.directorDocCheck || def.directorDocCheck || 'leader');
+  const aeNow = String(v.approverEdit || def.approverEdit || 'notice');
+  return [{
+    id: 'approval', order: 45,
+    html: () => `
+    <div class="card" id="st-route"><h2>${icon('stamp')}確認の流れ</h2>
+      <p class="small muted" style="margin-top:0">書類の種類ごとに、だれが確認したら「確認済み」になるか、確認済みの書類をだれが直せるかを決めます。作った人は、自分の書類を確認できません。</p>
+      <div class="rt-list">${types.map(k => `<div class="rt-row"><div class="rt-name">${esc(docLabel(k))}${k === 'custom' ? '<span class="tiny">（書式で決めていないとき）</span>' : ''}</div>
+        <div class="rt-sels">${pick('data-route', k, ROUTES, String(v['approveRoute.' + k] || def['approveRoute.' + k] || 'any'), '確認が完了するのは')}${pick('data-reopen', k, REOPEN, String(v['reopenBy.' + k] || def['reopenBy.' + k] || 'creator'), '確認済みの書類を直せるのは')}</div></div>`).join('')}</div>
+      ${customs.length ? `<h3 class="rt-h">その他の書類の、書式ごとの確認の流れ</h3><ul class="rt-custom">${customs.map(t => `<li><span><b>${esc(t.name)}</b>（${esc(facName(t.facilityId))}）：${t.route ? esc(ROUTE_TEXT[t.route] || t.route) + 'が確認したら完了' : '上の「その他の書類」と同じ'}</span><button type="button" class="btn btn-sm" data-path="/template/${esc(t.id)}">${icon('edit')}書式で変える</button></li>`).join('')}</ul>` : ''}
+      <fieldset class="rt-set"><legend>園長が作った書類を確認する人</legend>
+        ${radio('st-ddc', 'leader', ddcNow, '主任（主任がいない園は、代理で確認する本部の人）')}
+        ${radio('st-ddc', 'hq', ddcNow, '本部の担当者（いないときは主任）', '本部の人に「確認できる園」を設定しておきます（クラス・職員 → 職員）。')}</fieldset>
+      <fieldset class="rt-set"><legend>確認する人が内容を直したとき</legend>
+        ${radio('st-aedit', 'notice', aeNow, 'そのまま確認できる（おすすめ）', '印は「修正して確認」になり、作成した人に知らせます。')}
+        ${radio('st-aedit', 'strict', aeNow, 'ほかの確認する人の確認が要る', '直した人は、その版を確認できません。')}</fieldset>
+      <div class="rt-cov ${groups.length ? 'warn' : 'ok'}" role="status"><h3 class="rt-h">${icon(groups.length ? 'alert' : 'check')}確認する人がいない園・書類</h3>
+        ${groups.length ? `<ul>${groups.map(g => `<li><b>${esc(g.fac)}</b>：${esc(g.who)}が作った ${esc(g.labels.join('・'))}</li>`).join('')}</ul>
+          <p class="tiny" style="margin:6px 0 0">この書類が提出されても、確認する人がいません（提出はできます）。主任・園長を登録するか、本部の人に「確認できる園」を設定してください。保存すると、この一覧も新しくなります。</p>
+          <div class="btn-row" style="margin-top:8px"><button type="button" class="btn btn-sm" data-path="/master/users">${icon('users')}職員の登録を開く</button></div>`
+        : '<p class="small" style="margin:0">どの園・書類にも、確認する人がいます。</p>'}</div>
+      <div class="btn-row" style="margin-top:14px"><button class="btn" id="st-route-reset">${icon('undo')}おすすめに戻す</button><button class="btn btn-primary" id="st-route-save">${icon('check')}確認の流れを保存</button></div></div>`,
+    bind: (el) => {
+      const card = $('#st-route', el);
+      $('#st-route-reset', card).onclick = () => {
+        $$('[data-route]', card).forEach(x => { x.value = def['approveRoute.' + x.dataset.route] || 'any'; });
+        $$('[data-reopen]', card).forEach(x => { x.value = def['reopenBy.' + x.dataset.reopen] || 'creator'; });
+        $$('input[name="st-ddc"]', card).forEach(x => { x.checked = x.value === (def.directorDocCheck || 'leader'); });
+        $$('input[name="st-aedit"]', card).forEach(x => { x.checked = x.value === (def.approverEdit || 'notice'); });
+        UI.toast('おすすめの決まりにしました。「確認の流れを保存」を押すと決まります。');
+      };
+      $('#st-route-save', card).onclick = async () => {
+        const values = {};
+        $$('[data-route]', card).forEach(x => { values['approveRoute.' + x.dataset.route] = x.value; });
+        $$('[data-reopen]', card).forEach(x => { values['reopenBy.' + x.dataset.reopen] = x.value; });
+        const ddc = $('input[name="st-ddc"]:checked', card), ae = $('input[name="st-aedit"]:checked', card);
+        if (ddc) values.directorDocCheck = ddc.value;
+        if (ae) values.approverEdit = ae.value;
+        try {
+          await run('settings.save', { values }, '保存しています…');
+          await render('/settings');
+          UI.toast('確認の流れを保存しました。');
+        } catch (e) { showError(e); }
+      };
+    }
+  }, {
+    id: 'mail', order: 48,
+    html: () => `
+    <div class="card" id="st-mail"><h2>${icon('mail')}メール</h2>
+      <p class="small muted" style="margin-top:0">メールには、書類の種類・クラス・日付・名前と、アプリを開くリンクだけを入れます。書いた文章は入れません。</p>
+      ${check('notifySubmit', '書類が提出されたら、確認する人にメールで知らせる', '確認の流れと「不在のあいだ確認を任せる」に合わせて送ります。')}
+      ${check('notifyIncident', 'ヒヤリハットが提出されたら、その園の園長・主任にメールで知らせる')}
+      ${check('notifyReturn', '差し戻したら、作成した人に知らせる')}
+      ${check('notifyEdited', '確認する人が直したら、作成した人に知らせる')}
+      ${check('notifyIncludeComment', 'メールにコメントの文章も入れる（名前が入ることがあります）', 'メールは転送でき、取り消せません。コメントには子どもの名前が入ることが多いので、ふだんはオフにしてください。')}
+      <p class="small rt-note">${icon('alert')}<span>受診が必要なけがの第一報は、この設定にかかわらず、その園の園長・主任に送ります。</span></p>
+      <p class="small rt-quota">${mail.quota === null || mail.quota === undefined ? '今日あと何通送れるかは、分かりませんでした。' : `今日あと <b>${esc(mail.quota)}通</b> 送れます（Googleの1日の上限）。`}${mail.failed || mail.skipped ? `<br>今月、送れなかったメール：${esc((mail.failed || 0) + (mail.skipped || 0))}件（操作記録と「通知」のシートに残っています）` : ''}</p>
+      <button class="btn btn-primary" id="st-mail-save">${icon('check')}メールの設定を保存</button></div>`,
+    bind: (el) => {
+      const card = $('#st-mail', el);
+      $('#st-mail-save', card).onclick = async () => {
+        const values = {};
+        $$('[data-mail]', card).forEach(c => { values[c.dataset.mail] = c.checked ? 'TRUE' : 'FALSE'; });
+        try { await run('settings.save', { values }, '保存しています…'); Object.assign(v, values); UI.toast('メールの設定を保存しました。'); } catch (e) { showError(e); }
+      };
+    }
+  }];
+}
 function settingsCardsB(s, v) { return []; } // WS-B fills this in（見える範囲・ドライブの共有・休園日・動作の点検）
 function settingsCardsC(s, v) { return []; } // WS-C fills this in（「AIに送るもの」のカード）
 function settingsCardsE(s, v) { return []; } // WS-E fills this in

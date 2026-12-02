@@ -201,6 +201,8 @@ table.inner td.rh { width: 9mm; text-align: center; font-weight: 700; background
 .stamp-rows .cap { font-size: 7.5pt; color: #444; text-align: right; }
 .stamp-mark.made { border-color: #555; color: #333; }
 .stamp-mark .k { display: block; font-size: 6pt; line-height: 1; }
+.stamp-cell { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0.5mm; }
+.stamp-cap { display: block; max-width: 22mm; margin-top: 0.6mm; font-size: 6pt; line-height: 1.15; color: #8e2a22; font-weight: 700; }
 .archive-box { margin-top: 6mm; border: 0.4mm solid #444; padding: 2.5mm 3mm; font-size: 9.5pt; break-inside: avoid; }
 .archive-box h3 { margin: 0 0 2mm; font-size: 10.5pt; }
 .mark-check { background: #ffe2b8; outline: 0.3mm solid #c8771c; border-radius: 0.8mm; }
@@ -301,10 +303,15 @@ function stampsHtml() {
   const S = (R && R.stamps) || {};
   if (S.parents && !D.archive) return '';
   const labels = (P.stamps && P.stamps.length) ? P.stamps : ['園長', '主任', '担任'];
-  const mark = x => {
+  // 印の丸：上の小さな字は「作成」「代」か役職の呼び名（副園長など・列の名前とちがうとき）。
+  // 丸の下に「修正して確認」「確認（園長作成のため）」「園長代理」（spec 1.1-2 の印のマス）
+  const mark = (x, lab) => {
     const n = String(x.name || '').split(/\s|　/).filter(Boolean)[0] || '';
-    const k = x.created ? '作成' : x.check ? '確認' : x.mark === '代' ? '代' : x.edited ? '修正' : '';
-    return `<span class="stamp-mark${x.created ? ' made' : ''}">${k ? `<span class="k">${esc(k)}</span>` : ''}${esc(n.slice(0, 4))}<br>${esc(String(x.at || '').slice(5, 10).replace('-', '/'))}</span>`;
+    const title = String(x.title || '');
+    const k = x.created ? '作成' : x.mark === '代' ? '代' : title && String(lab || '').indexOf(title) < 0 ? title.slice(0, 4) : '';
+    const dele = /（([^（）]*代理)）$/.exec(String(x.label || ''));
+    const cap = [x.check || '', x.edited ? '修正して確認' : '', dele ? dele[1] : ''].filter(Boolean).join('・');
+    return `<span class="stamp-cell"><span class="stamp-mark${x.created ? ' made' : ''}">${k ? `<span class="k">${esc(k)}</span>` : ''}${esc(n.slice(0, 4))}<br>${esc(String(x.at || '').slice(5, 10).replace('-', '/'))}</span>${cap ? `<span class="stamp-cap">${esc(cap)}</span>` : ''}</span>`;
   };
   const table = (cells) => {
     const cell = lab => {
@@ -312,7 +319,7 @@ function stampsHtml() {
       if (/園長/.test(lab)) list = cells.director || [];
       else if (/主任/.test(lab)) list = cells.leader || [];
       else if (/担任|記録|作成/.test(lab) && cells.creator) list = [cells.creator];
-      return `<td>${list.map(mark).join(' ')}</td>`;
+      return `<td>${list.map(x => mark(x, lab)).join(' ')}</td>`;
     };
     return `<table class="stamps"><tr>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${labels.map(cell).join('')}</tr></table>`;
   };
