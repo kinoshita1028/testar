@@ -78,6 +78,8 @@ async function noOverflow(page, name, widths) {
 /**
  * スクリーンショット。そのときの幅ではみ出していないかと、o.widths（ふだんは 390）の幅でもはみ出していないかを確かめる。
  * 印刷（print_〜）は紙の幅なので確かめない。o.widths = [] でそのときの幅だけ
+ * 画面の出だしの動き（.content > * のぴょんと出る pop-in など）の途中を写さないよう、写すときだけ動きを終わらせる
+ * （Playwright の animations: 'disabled'。終わりのある動きは最後の形に、くり返す動きははじめの形で写し、写したあとはまた動く。使う人の画面は変えない）
  */
 async function shot(page, name, o) {
   o = o || {};
@@ -85,7 +87,7 @@ async function shot(page, name, o) {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (over > 1 && !/^print/.test(name)) errors.push(`横にはみ出している（${over}px）: ${name}`);
   const file = path.join(OUT, String(step).padStart(2, '0') + '_' + name + '.png');
-  await page.screenshot({ path: file, fullPage: true });
+  await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
   console.log('📸', path.basename(file));
   const widths = o.widths || [390];
   if (!/^print/.test(name) && widths.length) await noOverflow(page, name, widths);
@@ -302,9 +304,10 @@ async function mainFlow(browser) {
     await waitIdle(page);
     await page.waitForSelector('.stamp');
     await shot(page, 'tablet_approved');
-    await page.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id }; });
+    // うさぎ組の今週の週案はお試しデータ（R6）にあるので、ぱんだ組で作る（同じ週の2つ目は「別保存」になる。WS-E）
+    await page.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'ぱんだ組') || {}).id }; });
     await nav(page, '/make/weekly');
-    await page.selectOption('#mk-class', { label: 'うさぎ組（2歳児）' });
+    await page.selectOption('#mk-class', { label: 'ぱんだ組（3歳児）' });
     await page.waitForTimeout(800);
     await page.fill('#mk-input', '来週は発表会の練習が中心。先週は友だちとの関わりが増えたので、ごっこ遊びを広げたい');
     await page.click('#mk-draft');

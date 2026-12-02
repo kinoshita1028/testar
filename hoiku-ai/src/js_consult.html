@@ -83,13 +83,18 @@ route('/consult/:id', 'AIに相談', async (el, p) => {
     $$('[data-copy]', chat).forEach(b => b.onclick = () => UI.copy(thread.messages[+b.dataset.copy].content));
     $$('[data-doc]', chat).forEach(b => b.onclick = () => toDocument(thread.messages[+b.dataset.doc].content));
   };
+  // 「書類にする」（WS-D）：書類の種類は「書類をつくる」と同じまとまり（DOC_GROUPS）から。作れない書類は灰色で理由つき
   const toDocument = (text) => {
-    const types = ['notice', 'minutes', 'diary', 'weekly', 'incident', 'event', 'newsletter', 'custom'];
-    const m = UI.modal('この内容から書類をつくる', `<p class="small muted">AIの答えを材料にして、書類の下書きを作ります。</p><div class="list">${types.map(t => `<button class="item" data-t="${t}"><span class="ti" style="background:${DOC_LOOK[t].color}">${icon(DOC_LOOK[t].icon)}</span><div class="body"><div class="t">${esc(docLabel(t))}</div></div>${icon('next')}</button>`).join('')}</div>`);
-    $$('[data-t]', m.el).forEach(b => b.onclick = () => {
+    const groups = Make.groups({ consult: true });
+    const byKey = {};
+    groups.forEach(g => g.entries.forEach(e => { byKey[e.key] = e; }));
+    const m = UI.modal('この内容から書類をつくる', `<p class="small muted" style="margin-top:0">AIの答えを材料にして、書類の下書きを作ります。</p>
+      ${groups.map(g => `<h3 class="mk-sub">${esc(g.label)}</h3><div class="mk-grid">${g.entries.map(Make.card).join('')}</div>`).join('')}`);
+    $$('[data-make]', m.el).forEach(b => b.onclick = () => {
+      const e = byKey[b.dataset.make];
+      if (!e || e.why) { if (e) UI.toast(e.why, true); return; }
       m.close();
-      S.pending = { input: '', refs: [{ kind: 'text', title: 'AIへの相談の答え', text, label: '相談の答え：' + thread.title }], instruction: '参考資料（相談の答え）の内容をもとに作ってください。' };
-      go('/make/' + b.dataset.t);
+      Make.open(e, { input: '', refs: [{ kind: 'text', title: 'AIへの相談の答え', text, label: '相談の答え：' + thread.title }], instruction: '参考資料（相談の答え）の内容をもとに作ってください。' });
     });
   };
   draw();

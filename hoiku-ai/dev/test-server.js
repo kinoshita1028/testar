@@ -1743,7 +1743,9 @@ test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中�
   g.as(USERS.admin);
   // 確認のしくみ（records.reopen・check・alert・version）は WS-A、引き継ぎ（handover.*）・見える範囲（access.preview）・職員の手続き・
   // ドライブの共有・毎晩の自動処理・試行のようす・職員からの声は WS-B が作った（まだ中身のない操作は残っていない）
-  assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' }), {});
+  // records.find は WS-D が入れた（中身は dev/tests/nav.test.js）。上のテストで作った 11/7 のうさぎ組の日誌が見つかる
+  const found = g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' });
+  assert(found.match && found.match.classId === usagi && found.match.date === '2026-11-07', JSON.stringify(found));
 });
 
 test('サーバーのファイルが欠けたら、開く前にファイルの名前と、版をそろえる直し方を出す', () => {

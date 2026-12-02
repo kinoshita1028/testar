@@ -47,6 +47,8 @@ const GUARDS = {
       // submit（別保存の元の記録があるかだけを、ロックの中で見る。中身は返さない）・
       // integrityBanner（「アプリの外で変わった」書類の数だけを数えて管理者のお知らせの印に。記録は返さない）
       'RecordLife.gs:body', 'RecordLife.gs:integrityBanner', 'RecordLife.gs:mutate', 'RecordLife.gs:review', 'RecordLife.gs:submit',
+      // records.find（WS-D）：書類の枠・日付の列を TextFinder で探し、当たった行だけを Access.canView で絞る
+      'RecordFind.gs:find',
       'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:handover', 'RecordRead.gs:handoverCount',
       'RecordRead.gs:list', 'RecordRead.gs:suggestRefs',
       'Shares.gs:fileRecords', 'Shares.gs:revokeForRecord', 'Shares.gs:unjustified'

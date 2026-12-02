@@ -1,18 +1,19 @@
 <script>
-/* ===== ホーム・メニュー・記録をさがす・削除したもの・使い方（確認待ちの一覧と確認印は js_review） ===== */
+/* ===== ホーム・書類をつくる・メニュー・記録をさがす・削除したもの・使い方・1枚ガイド（確認待ちの一覧と確認印は js_review） ===== */
 
 /** ホームに並べる機能（誰が・何のために使うかをひと言で） */
 const TILES = [
-  { id: 'diary', label: '保育日誌', sub: '話すだけで、今日の日誌の下書き', path: '/make/diary', icon: 'book', color: 'var(--c-green)' },
-  { id: 'weekly', label: '週案', sub: '先週の日誌から来週の計画を', path: '/make/weekly', icon: 'calendar', color: 'var(--c-teal)' },
-  { id: 'notice', label: '保護者への連絡', sub: 'お知らせ・お願いの文章を作って配る', path: '/make/notice', icon: 'mail', color: 'var(--c-orange)' },
-  { id: 'incident', label: 'ヒヤリハット', sub: 'その場で話して、報告書に', path: '/make/incident', icon: 'alert', color: 'var(--c-red)' },
+  { id: 'make', label: '書類をつくる', sub: '日誌・計画・おたより・報告…すべての書類', path: '/make', icon: 'edit', color: 'var(--c-orange)', always: true },
+  { id: 'diary', label: '保育日誌', sub: '話すだけで、今日の日誌の下書き', path: '/make/diary', icon: 'book', color: 'var(--c-green)', show: () => !Make.why('diary') },
+  { id: 'weekly', label: '週案', sub: '先週の日誌から来週の計画を', path: '/make/weekly', icon: 'calendar', color: 'var(--c-teal)', show: () => !Make.why('weekly') },
+  { id: 'notice', label: '保護者への連絡', sub: 'お知らせ・お願いの文章を作って配る', path: '/make/notice', icon: 'mail', color: 'var(--c-orange)', show: () => !Make.why('notice') },
+  { id: 'incident', label: 'ヒヤリハット', sub: 'その場で話して、報告書に', path: '/make/incident', icon: 'alert', color: 'var(--c-red)', show: () => !Make.why('incident') },
   { id: 'consult', label: 'AIに相談', sub: '声かけ・保護者対応の悩みを相談', path: '/consult', icon: 'chat', color: 'var(--c-indigo)' },
-  { id: 'newsletter', label: '園だより', sub: '日誌から各クラスの様子を集めて', path: '/make/newsletter', icon: 'news', color: 'var(--c-pink)' },
-  { id: 'event', label: '行事の書類', sub: '計画書と保護者向けの案内を一緒に', path: '/make/event', icon: 'flag', color: 'var(--c-purple)' },
-  { id: 'monthly', label: '月案', sub: '前月の姿から今月の計画を', path: '/make/monthly', icon: 'month', color: 'var(--c-blue)' },
-  { id: 'minutes', label: '会議・研修の記録', sub: '録音から議事録を作る', path: '/make/minutes', icon: 'minutes', color: 'var(--c-indigo)' },
-  { id: 'custom', label: 'その他の書類', sub: '園独自の書式で作る', path: '/make/custom', icon: 'file', color: 'var(--c-brown)' },
+  { id: 'newsletter', label: '園だより', sub: '日誌から各クラスの様子を集めて', path: '/make/newsletter', icon: 'news', color: 'var(--c-pink)', show: () => !Make.why('newsletter') },
+  { id: 'event', label: '行事の書類', sub: '計画書と保護者向けの案内を一緒に', path: '/make/event', icon: 'flag', color: 'var(--c-purple)', show: () => !Make.why('event') },
+  { id: 'monthly', label: '月案', sub: '前月の姿から今月の計画を', path: '/make/monthly', icon: 'month', color: 'var(--c-blue)', show: () => !Make.why('monthly') },
+  { id: 'minutes', label: '会議・研修の記録', sub: '録音から議事録を作る', path: '/make/minutes', icon: 'minutes', color: 'var(--c-indigo)', show: () => !Make.why('minutes') },
+  { id: 'custom', label: 'その他の書類', sub: '園独自の書式で作る', path: '/make/custom', icon: 'file', color: 'var(--c-brown)', show: () => !Make.why('custom') },
   { id: 'records', label: '記録をさがす', sub: '過去の日誌や書類を見る・印刷する', path: '/records', icon: 'search', color: 'var(--c-gray)' },
   { id: 'review', label: '確認・承認', sub: '提出された書類に確認印', path: '/review', icon: 'stamp', color: 'var(--c-red)', show: () => can('approve'), badge: () => (S.boot.counts || {}).review },
   { id: 'materials', label: '園の資料', sub: '方針や年間計画を登録してAIが参照', path: '/materials', icon: 'folder', color: 'var(--c-brown)' },
@@ -24,7 +25,7 @@ const TILES = [
   { id: 'settings', label: 'アプリの設定', sub: 'AIのキーや通知の設定', path: '/settings', icon: 'settings', color: 'var(--c-gray)', show: () => can('settings') },
   { id: 'help', label: '使い方', sub: 'はじめての方へ', path: '/help', icon: 'help', color: 'var(--c-gray)' }
 ];
-/** 役割ごとの、はじめの並び */
+/** 役割ごとの、はじめの並び（「書類をつくる」は tilesFor がいつも入れる） */
 const DEFAULT_TILES = {
   staff: ['diary', 'weekly', 'notice', 'incident', 'consult', 'newsletter', 'event', 'monthly', 'records', 'materials', 'minutes', 'help'],
   leader: ['review', 'diary', 'weekly', 'incident', 'consult', 'notice', 'minutes', 'newsletter', 'event', 'records', 'templates', 'master', 'dashboard', 'materials'],
@@ -32,9 +33,16 @@ const DEFAULT_TILES = {
   hq: ['dashboard', 'audit', 'consult', 'minutes', 'records', 'templates', 'materials', 'master', 'notice', 'settings'],
   admin: ['settings', 'master', 'templates', 'dashboard', 'audit', 'consult', 'records', 'materials', 'trash', 'help']
 };
+/** 「書類をつくる」を入れる位置：保育者・主任はいちばん前、ほかの人は2つめ（3つめまでに。spec 1.5） */
+function makeTileAt(n) { return ['staff', 'leader'].indexOf(user().role) >= 0 ? 0 : Math.min(1, n); }
+/**
+ * ホームのタイル。ホームの並びを変えていても（prefs.home）、「書類をつくる」はいつも出す。
+ * 作れない書類のタイルは出さない（理由は「書類をつくる」の灰色のカードで伝える）
+ */
 function tilesFor() {
   const prefs = user().prefs || {};
-  const ids = (prefs.home && prefs.home.length) ? prefs.home : (DEFAULT_TILES[user().role] || DEFAULT_TILES.staff);
+  const ids = ((prefs.home && prefs.home.length) ? prefs.home : (DEFAULT_TILES[user().role] || DEFAULT_TILES.staff)).filter(id => id !== 'make');
+  ids.splice(makeTileAt(ids.length), 0, 'make');
   return ids.map(id => TILES.find(t => t.id === id)).filter(t => t && (!t.show || t.show()));
 }
 function tileHtml(t) {
@@ -95,6 +103,13 @@ route('/', 'ホーム', async (el) => {
   const alerts = [];
   if (c.review) alerts.push(`<button class="today-item" data-path="/review">${icon('stamp')}<div><b>確認待ち ${c.review}件</b><div class="tiny">提出された書類があります</div></div></button>`);
   if (c.returned) alerts.push(`<button class="today-item" data-path="/records?status=returned&mine=1">${icon('undo')}<div><b>差し戻し ${c.returned}件</b><div class="tiny">直して再提出してください</div></div></button>`);
+  // 今日の引き継ぎ（spec V2）：件数はサーバー（home.counts.handover）。数がまだ分からない前の版のサーバーでも、入口は出す
+  if (Handover.can() && ['staff', 'leader', 'director'].indexOf(u.role) >= 0) { // 本部・管理者はメニューから（園を選んで見る）
+    const hn = typeof c.handover === 'number' ? c.handover : null;
+    alerts.push(`<button class="today-item" data-path="/handover">${icon('board')}<div><b>今日の引き継ぎ${hn ? ' ' + hn + '件' : ''}</b><div class="tiny">${hn === 0 ? 'まだありません・書く' : '前の保育日と今日の連絡'}</div></div></button>`);
+  }
+  // 直された書類（WS-A の home.counts.edited）：確認する人が直して確認した自分の書類。開くと「直したところ」が出る
+  if (c.edited) alerts.push(`<button class="today-item" data-path="/records?status=approved&mine=1">${icon('stamp')}<div><b>直された書類 ${c.edited}件</b><div class="tiny">確認する人が直して確認しました</div></div></button>`);
   myClasses.forEach(cl => {
     const d = (c.todayDiary || {})[cl.id];
     const st = d ? (S.boot.statuses[d.status] || {}).label : 'まだ';
@@ -123,35 +138,83 @@ route('/', 'ホーム', async (el) => {
   Shell.refreshCounts();
 });
 
-/** パス（?つき）を開く */
-function openPath(p) {
-  const [path, qs] = p.split('?');
-  S.query = {};
-  (qs || '').split('&').filter(Boolean).forEach(kv => { const [k, v] = kv.split('='); S.query[k] = decodeURIComponent(v || ''); });
-  go(path);
-}
+/** パス（?つき）を開く（? のあとは S.query に入れる。js_core の openPathQ） */
+function openPath(p) { openPathQ(p); }
+
+/* ---------- 書類をつくる（spec 1.5・N1）：よく作る書類と、まとまりごとのすべての書類 ---------- */
+/** 園の書類がすべて灰色のとき（本部・担当範囲のない管理者）に上に出す、変え方のひとこと */
+const MAKE_HINT = {
+  '本部の方は、園の書類は見ることだけできます': '園の書類を作る・直すには、管理者が「アプリの設定」の「本部・経営の人が園の記録を直せる」をオンにします。',
+  '記録を扱う担当範囲がありません': '記録を作るには、管理者が「クラス・職員」で、あなたの担当する園を決めます。'
+};
+route('/make', '書類をつくる', async (el) => {
+  let byKey = {};
+  const draw = () => {
+    let groups = Make.groups();
+    const top = Make.top();
+    byKey = {};
+    groups.forEach(g => g.entries.forEach(e => { byKey[e.key] = e; }));
+    top.forEach(e => { byKey[e.key] = e; });
+    const facCards = docTypeOrder().map(t => byKey[t]).filter(Boolean);
+    const why = facCards.length && facCards.every(e => e.why) ? facCards[0].why : '';
+    const hqOk = groups.some(g => g.id === 'hq' && g.entries.some(e => !e.why));
+    // 園の書類がすべて作れない本部の人は、作れる「本部の書類」を先に（よく作る書類は本部の書類と同じになるので出さない）
+    if (why && hqOk) groups = groups.filter(g => g.id === 'hq').concat(groups.filter(g => g.id !== 'hq'));
+    el.innerHTML = `
+      ${why ? `<div class="notice warn mk-note">${icon('alert')}<div><b>${esc(why)}</b><div class="small">${esc(MAKE_HINT[why] || '')}${hqOk ? '本部の書類は、「本部の書類」から作れます。' : ''}</div></div></div>` : ''}
+      ${top.length && !why ? `<section class="section mk-sec mk-top"><h2 class="section-title">${icon('sparkle')}よく作る書類</h2><div class="mk-grid">${top.map(Make.card).join('')}</div></section>` : ''}
+      ${groups.map(g => `<section class="section mk-sec" data-group="${esc(g.id)}"><h2 class="section-title">${esc(g.label)}</h2><div class="mk-grid">${g.entries.map(Make.card).join('')}</div></section>`).join('')}`;
+    $$('[data-make]', el).forEach(b => b.onclick = () => Make.open(byKey[b.dataset.make]));
+  };
+  draw();
+  // 下書きの数・前回の日付は、開いたときに新しくする（カードだけ描き直す。並びは変えない）
+  const before = JSON.stringify([(S.boot.counts || {}).mine, (S.boot.counts || {}).make]);
+  await Shell.refreshCounts();
+  if (S.route !== '/make' || !document.contains(el)) return;
+  if (JSON.stringify([(S.boot.counts || {}).mine, (S.boot.counts || {}).make]) === before) return;
+  const fresh = Make.byKey();
+  Make.top().forEach(e => { fresh[e.key] = fresh[e.key] || e; });
+  $$('[data-make]', el).forEach(b => {
+    const e = fresh[b.dataset.make];
+    if (!e) return;
+    byKey[e.key] = e;
+    const t = document.createElement('template');
+    t.innerHTML = Make.card(e).trim();
+    const nb = t.content.firstElementChild;
+    nb.onclick = () => Make.open(byKey[nb.dataset.make]);
+    b.replaceWith(nb);
+  });
+});
 
 /* ---------- メニュー（スマホの「メニュー」） ---------- */
+/** メニューの丸の色（--c-* にない色は近い色に） */
+function menuColor(id) { const c = NAV_COLOR[id] || 'orange'; return c === 'sky' ? 'blue' : c === 'yellow' ? 'orange' : c; }
 route('/menu', 'メニュー', async (el) => {
   el.innerHTML = NAV.map(g => {
     const items = g.items.filter(i => !i.show || i.show());
+    if (!items.length) return '';
     return `<div class="section menu-group"><h2 class="section-title">${esc(g.group)}</h2><div class="list">${items.map(i => {
       const b = i.badge ? i.badge() : 0;
-      return `<button class="item" data-path="${esc(i.path)}"><span class="ti" style="background:var(--c-${NAV_COLOR[i.id] === 'sky' ? 'blue' : NAV_COLOR[i.id] || 'orange'})">${icon(i.icon)}</span><div class="body"><div class="t">${esc(i.label)} ${b ? `<span class="badge">${b}</span>` : ''}</div></div>${icon('next')}</button>`;
+      return `<button class="item" data-nav="${esc(i.id)}"${i.path ? ` data-path="${esc(i.path)}"` : ''}><span class="ti" style="background:var(--c-${menuColor(i.id)})">${icon(i.icon)}</span><div class="body"><div class="t">${esc(i.label)} ${b ? `<span class="badge">${b}</span>` : ''}</div></div>${icon('next')}</button>`;
     }).join('')}</div></div>`;
   }).join('') + `<p class="tiny" style="text-align:center;margin-top:18px">${esc(user().name)}（${esc(user().email)}）・${esc(S.boot.app.name)} ${esc(S.boot.app.version)}</p>`;
-  $$('[data-path]', el).forEach(b => b.onclick = () => go(b.dataset.path));
+  $$('[data-nav]', el).forEach(b => b.onclick = () => navGo(b.dataset.nav));
 });
 
 /* ---------- ホームの並び替え ---------- */
 route('/prefs', 'ホームの並びを変える', async (el) => {
-  let order = tilesFor().map(t => t.id);
-  const all = TILES.filter(t => !t.show || t.show());
+  // 「書類をつくる」は動かせない・隠せない（いつもホームに出る）ので、並べる一覧には入れない
+  let order = tilesFor().map(t => t.id).filter(id => id !== 'make');
+  const all = TILES.filter(t => !t.always && (!t.show || t.show()));
+  const mk = TILES.find(t => t.id === 'make');
+  const tiIcon = t => `<span class="ti" style="background:${t.color};width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:#fff">${icon(t.icon)}</span>`;
   const draw = () => {
     const hidden = all.filter(t => order.indexOf(t.id) < 0);
     el.innerHTML = `<p class="muted small">よく使う機能を上に。表示しない機能は「隠す」を押してください。</p>
-      <div class="field-list">${order.map((id, i) => { const t = TILES.find(x => x.id === id); return `<div class="fl-item"><span class="ti" style="background:${t.color};width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:#fff">${icon(t.icon)}</span><div class="grow"><b>${esc(t.label)}</b></div>
-        <button class="btn btn-sm btn-ghost" data-up="${i}" aria-label="上へ" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button><button class="btn btn-sm btn-ghost" data-down="${i}" aria-label="下へ" ${i === order.length - 1 ? 'disabled' : ''}>${icon('down')}</button><button class="btn btn-sm" data-hide="${i}">隠す</button></div>`; }).join('')}</div>
+      <div class="field-list"><div class="fl-item pf-fixed">${tiIcon(mk)}<div class="grow"><b>${esc(mk.label)}</b><div class="tiny">${['staff', 'leader'].indexOf(user().role) >= 0 ? 'いつもいちばん前に出ます' : 'いつも2つめに出ます'}</div></div>
+        <label class="check small pf-always"><input type="checkbox" checked disabled>いつも出ます</label></div></div>
+      <div class="field-list" style="margin-top:10px">${order.map((id, i) => { const t = TILES.find(x => x.id === id); return `<div class="fl-item">${tiIcon(t)}<div class="grow"><b>${esc(t.label)}</b></div>
+        <button class="btn btn-sm btn-ghost" data-up="${i}" aria-label="${esc(t.label)}を上へ" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button><button class="btn btn-sm btn-ghost" data-down="${i}" aria-label="${esc(t.label)}を下へ" ${i === order.length - 1 ? 'disabled' : ''}>${icon('down')}</button><button class="btn btn-sm" data-hide="${i}">隠す</button></div>`; }).join('')}</div>
       ${hidden.length ? `<h3 class="section-title" style="margin-top:18px">隠している機能</h3><div class="field-list">${hidden.map(t => `<div class="fl-item"><div class="grow">${esc(t.label)}</div><button class="btn btn-sm" data-show="${t.id}">${icon('plus')}表示する</button></div>`).join('')}</div>` : ''}
       <div class="actionbar"><button class="btn" id="pf-reset">はじめの並びに戻す</button><span class="spacer"></span><button class="btn btn-primary" id="pf-save">${icon('check')}保存する</button></div>`;
     $$('[data-up]', el).forEach(b => b.onclick = () => { const i = +b.dataset.up; [order[i - 1], order[i]] = [order[i], order[i - 1]]; draw(); });
@@ -169,6 +232,121 @@ route('/prefs', 'ホームの並びを変える', async (el) => {
     };
   };
   draw();
+});
+
+/* ---------- 今日の引き継ぎ（spec V2・4.1。サーバーは WS-B の handover.list・add・delete） ---------- */
+const Handover = {
+  /**
+   * 引き継ぎを見られる園：WS-B の boot.user.access.readFacilities（handover.list と同じ決まり）にある園だけ。本部の書類の場所 ALL は園ではない。
+   * IT担当だけの管理者（担当範囲なし）・担当する園のない本部は空になり、入口を出さない（押すと断られる入口を出さない）
+   */
+  facs() {
+    const all = S.boot.facilities || [];
+    const acc = user().access;
+    if (!acc || !Array.isArray(acc.readFacilities)) return all; // 前の版のサーバー（access がない）
+    return all.filter(f => f.id !== 'ALL' && acc.readFacilities.indexOf(f.id) >= 0);
+  },
+  /** 見られる人：園で働く人（保育者・主任・園長）と、記録を見られる園がある本部・管理者（園を選んで見る） */
+  can() {
+    const r = user().role;
+    const facs = Handover.facs();
+    if (!facs.length) return false;
+    return ['staff', 'leader', 'director'].indexOf(r) >= 0 ? facs.some(f => f.id === user().facilityId) : ['hq', 'admin'].indexOf(r) >= 0;
+  },
+  /** 書ける人：園の書類を作れる人（本部で見るだけの人・担当範囲のない管理者は書けない） */
+  canWrite() { return ['staff', 'leader', 'director'].indexOf(user().role) >= 0 || !Make.why('incident'); },
+  /** 「12/4 金」 */
+  day(iso) { const d = dUtc(iso); return d ? `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${DOW[d.getUTCDay()]}` : (iso || ''); },
+  /** 「うさぎ組（先生 一郎・14:05）」 */
+  who(it) {
+    const at = String(it.at || '').replace(' ', 'T');
+    const t = /T\d{2}:\d{2}/.test(at) ? at.slice(11, 16) : '';
+    return `${it.className || (it.classId ? className(it.classId) : '') || '園全体'}（${[it.by || '', t].filter(Boolean).join('・')}）`;
+  },
+  item(it) {
+    return `<div class="item hv-item" data-kind="${esc(it.kind || '')}">
+      <span class="ti" style="background:${it.kind === 'memo' ? 'var(--c-orange)' : 'var(--c-green)'}">${icon(it.kind === 'memo' ? 'edit' : 'book')}</span>
+      <div class="body"><div class="t hv-who">${esc(Handover.who(it))} <span class="chip">${it.kind === 'memo' ? '引き継ぎのメモ' : '日誌から'}</span></div>
+      <div class="hv-text">${nl2br(it.text || '')}</div>
+      ${it.recordId || (it.memoId && it.mine) ? `<div class="btn-row hv-acts">${it.recordId ? `<button type="button" class="btn btn-sm" data-hv-open="${esc(it.recordId)}">${icon('file')}日誌を開く</button>` : ''}${it.memoId && it.mine ? `<button type="button" class="btn btn-sm btn-ghost" data-hv-del="${esc(it.memoId)}">${icon('trash')}消す</button>` : ''}</div>` : ''}</div></div>`;
+  },
+  /** 「引き継ぎを書く」のシート：クラス・大きなマイク・文。「残す」で保存 */
+  write(fid, after) {
+    const classes = classesOf(fid);
+    const mine = (user().classIds || []).find(id => classes.some(c => c.id === id)) || '';
+    const hasVoice = typeof Voice !== 'undefined';
+    const m = UI.modal('引き継ぎを書く', `
+      <div class="field"><label for="hv-class">クラス</label><select class="input" id="hv-class"><option value="">クラスを決めない（園全体）</option>${classes.map(c => `<option value="${esc(c.id)}" ${c.id === mine ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+      ${user().shared ? '<div class="field"><label for="hv-writer">書いた人</label><input class="input" id="hv-writer" maxlength="40" autocomplete="off" placeholder="例：先生 一郎"></div>' : ''}
+      ${hasVoice ? `<button type="button" class="btn btn-lg btn-block hv-mic" id="hv-mic" data-mic>${icon('mic')}<span>話して入力</span></button>` : ''}
+      <div class="field"><label for="hv-text">引き継ぐこと</label><textarea class="input" id="hv-text" rows="5" maxlength="1000" placeholder="例：はなちゃん、午後から少し鼻水。お迎えのときに伝えてください"></textarea></div>
+      <p class="tiny" style="margin-top:-4px">この園の職員が、今日と次の保育日に見られます。</p>
+      <div class="btn-row end"><button type="button" class="btn" data-close>やめる</button><button type="button" class="btn btn-primary" id="hv-save">${icon('check')}残す</button></div>`,
+    { onClose: () => { if (typeof Voice !== 'undefined') Voice.stop(); } });
+    const ta = $('#hv-text', m.el), mic = $('#hv-mic', m.el);
+    // 声の入力（WS-C の Voice）：押したボタンを3つ目に渡す。録音中の印（.rec）は Voice が付け外しする（使えなかったときも消える）
+    if (mic) mic.onclick = () => Voice.toggle(ta, () => { autosize(ta); }, mic);
+    $('#hv-save', m.el).onclick = async () => {
+      if (typeof Voice !== 'undefined') Voice.stop(); // 話している途中の分まで文に入れてから
+      const text = ta.value.trim();
+      if (!text) { UI.toast('引き継ぐことを書いてください。', true); ta.focus(); return; }
+      const w = $('#hv-writer', m.el);
+      try {
+        await run('handover.add', { facilityId: fid, classId: $('#hv-class', m.el).value, text, writerName: w ? w.value.trim() : '' }, '残しています…');
+        m.close();
+        UI.toast('引き継ぎを残しました。');
+        Shell.refreshCounts();
+        if (after) after();
+      } catch (e) {
+        // 残せなかったときは、書いた文はシートに残したまま
+        if (e && e.code === 'NOT_READY') UI.toast('いまはまだ残せません（準備中です）。あとでもう一度お試しください。', true);
+        else showError(e);
+      }
+    };
+    return m;
+  }
+};
+route('/handover', '今日の引き継ぎ', async (el) => {
+  const facs = Handover.facs();
+  if (!Handover.can()) { el.innerHTML = `<div class="notice warn">${icon('alert')}<div>今日の引き継ぎは、園の記録を見られる人が使えます。</div></div>`; return; }
+  let fid = (facs.some(f => f.id === S.handoverFac) && S.handoverFac) || (facs.some(f => f.id === user().facilityId) && user().facilityId) || (facs[0] || {}).id || '';
+  el.innerHTML = `<p class="muted small hv-intro">今日と前の保育日の、日誌の「連絡・引き継ぎ」と、ここで書いたメモです。</p>
+    <div class="btn-row hv-top">${facs.length > 1 ? `<select class="input" id="hv-fac" aria-label="園">${facs.map(f => `<option value="${esc(f.id)}" ${f.id === fid ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>` : ''}
+    ${Handover.canWrite() ? `<button type="button" class="btn btn-primary" id="hv-write">${icon('edit')}引き継ぎを書く</button>` : ''}</div>
+    <div id="hv-list" class="hv-list"><div class="empty"><div class="spinner"></div></div></div>`;
+  const load = async () => {
+    const box = $('#hv-list', el);
+    if (!box) return;
+    let res;
+    try { res = await call('handover.list', fid ? { facilityId: fid } : {}); }
+    catch (e) {
+      // まだ使えないサーバー（NOT_READY）は、「まだありません」として出す
+      if (e && e.code === 'NOT_READY') res = { date: todayIso(), prevDay: '', items: [], notReady: true };
+      else { box.innerHTML = `<div class="notice danger">${icon('alert')}<div>${esc(e.message)}</div></div>`; return; }
+    }
+    if (!document.contains(box)) return;
+    const today = res.date || todayIso();
+    const prev = res.prevDay || '';
+    const items = res.items || [];
+    const onDay = d => items.filter(it => it.date === d);
+    const others = items.filter(it => it.date !== today && it.date !== prev);
+    const sec = (title, list) => list.length ? `<section class="section hv-sec"><h2 class="section-title">${esc(title)}</h2><div class="list">${list.map(Handover.item).join('')}</div></section>` : '';
+    const prevTitle = prev ? (prev === addDays(today, -1) ? `きのう（${Handover.day(prev)}）からの引き継ぎ` : `前の保育日（${Handover.day(prev)}）からの引き継ぎ`) : '';
+    box.innerHTML = items.length
+      ? sec(`今日（${Handover.day(today)}）`, onDay(today)) + (prev ? sec(prevTitle, onDay(prev)) : '') + sec('そのほか', others)
+      : `<div class="empty hv-empty">${icon('board')}<p>今日の引き継ぎはまだありません</p>${prev ? `<p class="tiny">${esc(prevTitle)}も、まだありません。</p>` : ''}</div>`;
+    $$('[data-hv-open]', box).forEach(b => b.onclick = () => go('/record/' + b.dataset.hvOpen));
+    $$('[data-hv-del]', box).forEach(b => b.onclick = async () => {
+      if (!(await UI.confirm('このメモを消しますか？', '引き継ぎのメモを消します。消したメモは、ほかの人にも見えなくなります。', '消す', true))) return;
+      try { await run('handover.delete', { memoId: b.dataset.hvDel }, '消しています…'); UI.toast('引き継ぎのメモを消しました。'); Shell.refreshCounts(); load(); }
+      catch (e) { showError(e); }
+    });
+  };
+  const fs = $('#hv-fac', el);
+  if (fs) fs.onchange = () => { fid = fs.value; S.handoverFac = fid; load(); };
+  const wb = $('#hv-write', el);
+  if (wb) wb.onclick = () => Handover.write(fid, load);
+  await load();
 });
 
 /* ---------- 記録をさがす ---------- */
@@ -198,7 +376,7 @@ route('/records', '記録をさがす', async (el) => {
   el.innerHTML = `
     <div class="filters">
       <input class="input" id="rf-q" type="search" placeholder="ことばで探す（例：水遊び、かみつき）" value="${esc(f.q)}" style="flex:2 1 220px">
-      <select class="input" id="rf-type"><option value="">すべての書類</option>${Object.keys(S.boot.docTypes).map(k => `<option value="${k}" ${f.docType === k ? 'selected' : ''}>${esc(docLabel(k))}</option>`).join('')}</select>
+      <select class="input" id="rf-type"><option value="">すべての書類</option>${docTypeOrder().map(k => `<option value="${k}" ${f.docType === k ? 'selected' : ''}>${esc(docLabel(k))}</option>`).join('')}</select>
       ${(S.boot.facilities || []).length > 1 ? `<select class="input" id="rf-fac">${facilityOptions('', { blank: 'すべての園' })}</select>` : ''}
       <select class="input" id="rf-class"><option value="">すべてのクラス</option>${(S.boot.classes || []).map(c => `<option value="${esc(c.id)}" ${f.classId === c.id ? 'selected' : ''}>${esc(c.name)}${(S.boot.facilities || []).length > 1 ? '（' + esc(facName(c.facilityId)) + '）' : ''}</option>`).join('')}</select>
       <select class="input" id="rf-status"><option value="">すべての状態</option>${Object.keys(S.boot.statuses).map(k => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${esc(S.boot.statuses[k].label)}</option>`).join('')}</select>
@@ -293,28 +471,166 @@ route('/trash', '削除したもの', async (el) => {
   });
 });
 
+/* ---------- 使い方の説明（spec 4.5・N6） ----------
+   「使い方」（/help）と、印刷できる2つの1枚ガイド（保育者・園長・主任）は、ここの同じ言葉を使う。
+   AIの利用ルール（設定の aiPolicy の初期の文。WS-C）も、同じ言葉にそろえる。
+   art は画面の小さな見本（飾りなので読み上げない。説明は text に書く） */
+const GUIDE = {
+  check: {
+    title: '確かめること（要確認）と『いまは分からない』', icon: 'check',
+    text: 'AIが下書きを書くと、確かめてほしいところに「要確認」の印がつきます。読んで、正しい文に直してください。すぐには分からないこと（例：受診結果待ち）は「いまは分からない」を押して理由を書くと、「（確認中：受診結果待ち）」として提出できます。',
+    art: () => `<span class="ga-lbl">出欠 <span class="chip req">要確認</span></span><span class="ga-in ga-ring">欠席1名（<span class="mark-check">要確認：欠席の理由</span>）</span><span class="ga-row"><span class="ga-btn">この項目へ</span><span class="ga-btn ga-ghost">いまは分からない</span></span>`
+  },
+  submit: {
+    title: '提出・差し戻し・再確認待ち', icon: 'send',
+    text: '「提出する」を押すと、確認する人（主任・園長）に届きます。直してほしいところがあると「差し戻し」になるので、理由を読んで直し、もう一度提出します。確認したあとに直された書類は「再確認待ち」になり、もう一度確認されます。',
+    art: () => `<span class="ga-row"><span class="chip draft">下書き</span><span class="ga-arrow">→</span><span class="chip submitted">確認待ち</span><span class="ga-arrow">→</span><span class="chip approved">確認済み</span></span><span class="ga-row"><span class="chip returned">差し戻し</span><span class="chip recheck">再確認待ち</span></span>`
+  },
+  reopen: {
+    title: '直す（確認をやり直す）と、直す理由', icon: 'edit',
+    text: '確認済みの書類は、内容が固定されています。直すときは「直す（確認をやり直す）」を押し、「直す理由」を4文字以上で書きます。前に確認された内容は「確認した版」として残ります。',
+    art: () => `<span class="ga-btn">直す（確認をやり直す）</span><span class="ga-lbl">直す理由</span><span class="ga-in">日付がまちがっていたため</span>`
+  },
+  material: {
+    title: '保存する と AIで要約して保存', icon: 'folder',
+    text: '園の資料を登録するとき、「保存する」はAIに送らずに、そのまま保存します。「AIで要約して保存」は、本文をAIの会社に送って、一覧に出る短い要約を作ります（登録した名前は記号に置き換えます）。',
+    art: () => `<span class="ga-row"><span class="ga-btn">保存する</span><span class="ga-btn ga-ai">AIで要約して保存</span></span><span class="ga-note">AIに送るのは「AIで要約して保存」だけ</span>`
+  },
+  extract: {
+    title: '文字だけ読む と AIで読む', icon: 'camera',
+    text: '写真・PDFを読むとき、「文字だけ読む」は法人のGoogleドライブの中で文字を読み取り、AIには送りません。「AIで読む」は手書きに強いですが、写真・PDFがそのままAIの会社（GPT・Gemini）に送られ、名前の置き換えはされません。顔・名前・連絡先が写っていないか確かめてから選んでください。',
+    art: () => `<span class="ga-opt">文字だけ読む<small>AIに送らない</small></span><span class="ga-opt ga-ai">AIで読む<small>写真をそのままAIの会社へ</small></span>`
+  },
+  voice: {
+    title: '録音・話して入力で、どこに声が送られるか', icon: 'mic',
+    text: '「この画面で話す」は、ブラウザの会社（Google・Apple）の音声認識を使います。「録音」と「録音ファイル」は、声をそのままAIの会社に送って文字にします（名前の置き換えはされません）。キーボードのマイクボタンは、端末の音声入力を使います。',
+    art: () => `<span class="ga-line">${icon('mic')}この画面で話す<b>→ Google・Apple</b></span><span class="ga-line">${icon('upload')}録音・録音ファイル<b>→ AIの会社</b></span><span class="ga-line">${icon('keyboard')}キーボードのマイク<b>→ 端末</b></span>`
+  },
+  scope: {
+    title: '見える範囲（担当クラスと園全体）', icon: 'users',
+    text: '保育者が見られるのは、担当クラスの書類（日誌・週案・月案）と、園全体の書類（ヒヤリハット・お知らせ・園だより・行事・会議など）です。前に担任だったクラスの記録は、担任だった期間の分だけ見られます。見られない記録は「この記録は見つからないか、見る権限がありません。」と出ます。',
+    art: () => `<span class="ga-row"><span class="ga-box">うさぎ組（担当）<small>日誌・週案・月案</small></span><span class="ga-box">園全体<small>ヒヤリハット・お知らせ</small></span><span class="ga-box ga-off">りす組<small>見られない</small></span></span>`
+  },
+  handover: {
+    title: '今日の引き継ぎ', icon: 'chat',
+    text: 'ホームの「今日の引き継ぎ」で、今日と前の保育日の日誌の「連絡・引き継ぎ」と、引き継ぎメモが見られます。「引き継ぎを書く」でクラスを選び、話すか書いて「残す」を押します。月曜日は、前の保育日（金曜日など）からの引き継ぎが出ます。',
+    art: () => `<span class="ga-card"><b>うさぎ組（先生 一郎・14:05）</b><span>あすは避難訓練。上ばきを確かめてください。</span></span><span class="ga-btn">引き継ぎを書く</span>`
+  },
+  shared: {
+    title: '共有のiPadで書くとき（記入者）', icon: 'users',
+    text: 'クラスのiPadなどの共有アカウントでは、保存するたびに「記入者（だれが書きましたか）」を選びます。共有アカウントでは確認（承認）はできません。使い終わったら、メニューの「この端末の書きかけを消す」を押してください。',
+    art: () => `<span class="ga-lbl">記入者（だれが書きましたか）</span><span class="ga-in ga-sel">先生 一郎</span>`
+  },
+  draft: {
+    title: '書きかけが端末に残るしくみと、消し方', icon: 'history',
+    text: '書いている内容は、保存する前でも、この端末に一時的に残ります（3日間。共有アカウントは12時間）。電波やログインが切れても、開き直すと「書きかけを戻す」で続きから書けます。端末の書きかけは予備なので、こまめに「下書き保存」を押し、いらないときは「すてる」で消してください。',
+    art: () => `<span class="ga-card"><span>この端末に、保存していない書きかけがあります（12/01 13:20）</span><span class="ga-row"><span class="ga-btn">書きかけを戻す</span><span class="ga-btn ga-ghost">すてる</span></span></span>`
+  },
+  stamp: {
+    title: '確認印は1件ずつ・版に押す', icon: 'stamp',
+    text: '確認印は、書類を開いて内容を読んでから、1件ずつ「この内容で確認しました」を押します。押したときの内容（版）が記録に残り、印刷には「版3・確認コード」が出ます。自分で作った書類は、自分では確認できません。',
+    art: () => `<span class="ga-row"><span class="ga-btn">この内容で確認しました</span><span class="chip approved">確認済み</span></span><span class="ga-code">版3・確認コード 3F9A-21C7</span>`
+  },
+  pending: {
+    title: '確認中のまま提出された項目', icon: 'alert',
+    text: '「（確認中：受診結果待ち）」のように、あとで確かめる項目を残したまま提出されることがあります。確認するときはその項目が一覧に出るので、読んで「確認中の項目があることを確かめました」にチェックしてから確認します。分かったら、作成した人に書き直してもらいましょう。',
+    art: () => `<span class="ga-card"><span>確認中のまま提出された項目：出欠（<span class="mark-pending">受診結果待ち</span>）</span><span class="ga-line"><span class="ga-ck"></span>確認中の項目があることを確かめました</span></span>`
+  },
+  away: {
+    title: '不在のあいだ確認を任せる', icon: 'calendar',
+    text: '休みや出張のときは、「不在のあいだ確認を任せる」で、期間（から・まで）と任せる人を入れます（理由は書かなくてもかまいません）。その期間は任せた人が代わりに確認でき、ホームに「12/3〜12/5 は 主任 美香さんが園長の確認を代わりにします」と出ます。',
+    art: () => `<span class="ga-row"><span class="ga-lbl">期間</span><span class="ga-in">12/3 〜 12/5</span></span><span class="ga-row"><span class="ga-lbl">任せる人</span><span class="ga-in ga-sel">主任 美香</span></span>`
+  },
+  printVersion: {
+    title: '確認した版を印刷', icon: 'print',
+    text: '確認済みの書類を直しているあいだも、前に確認された内容は「確認した版」として残っています。書類の下の「…」（ほかの操作）から「確認した版を印刷（版3）」を選ぶと、確認印のついた内容を印刷できます。',
+    art: () => `<span class="ga-menu"><span>${icon('print')}印刷</span><span class="on">${icon('print')}確認した版を印刷（版3）</span></span>`
+  },
+  calib: {
+    title: '用紙合わせ（かんたん）', icon: 'layout',
+    text: '今の用紙に印刷するときは、「書式の登録」の「用紙合わせ（かんたん）」で試し刷りをします。ものさしの100mmの線を定規で測って倍率を入れ、ずれは上下・左右の mm で直します。印刷するときは、倍率を100%（実際のサイズ）にしてください。',
+    art: () => `<span class="ga-ruler"><span class="ga-bar"></span><span class="ga-ticks"><span>0</span><span>50</span><span>100mm</span></span></span><span class="ga-note">倍率 100%・上下 +1mm</span>`
+  }
+};
+/** 説明の小さな見本（飾り） */
+function guideArt(k) { const g = GUIDE[k]; return g && g.art ? `<span class="ga" aria-hidden="true">${g.art()}</span>` : ''; }
+/** 保育者向けの話題（spec 4.5）と、園長・主任向けに足す話題 */
+const GUIDE_STAFF = ['check', 'submit', 'reopen', 'draft', 'handover', 'scope', 'extract', 'voice', 'material', 'shared'];
+const GUIDE_LEADER = ['stamp', 'pending', 'away', 'printVersion', 'calib'];
+/** 1枚ガイド（A4・1枚）。園長・主任の1枚には、確認する側から見た「提出・差し戻し」「直す」「要確認」も入れる */
+const GUIDE_SHEETS = {
+  staff: { title: '保育者のための1枚ガイド', lead: 'ほいくAIで書類を書くときに、知っておくと安心なこと', topics: GUIDE_STAFF, buddy: 'mimi' },
+  leader: { title: '園長・主任のための1枚ガイド', lead: '確認（承認）と印刷で、知っておくと安心なこと', topics: GUIDE_LEADER.concat(['submit', 'reopen', 'check']), buddy: 'moko',
+    note: '書くときのこと（書きかけ・写真の読み方・声の入力・引き継ぎ・見える範囲）は「保育者のための1枚ガイド」にあります。' }
+};
+function isLeaderRole() { return ['leader', 'director', 'hq', 'admin'].indexOf(user().role) >= 0; }
+
+route('/guide/:who', '1枚ガイド', async (el, p) => {
+  const key = GUIDE_SHEETS[p.who] ? p.who : 'staff';
+  const sh = GUIDE_SHEETS[key];
+  setTitle(sh.title);
+  const url = (S.boot.app || {}).url || '';
+  const corp = (S.boot.app || {}).corpName || '';
+  el.innerHTML = `
+    <div class="guide-tools no-print">
+      <div class="btn-row"><button class="btn btn-primary" id="gd-print">${icon('print')}印刷する</button>${url ? `<button class="btn" id="gd-tab">${icon('external')}新しいタブで開く</button>` : ''}
+        <button class="btn btn-ghost" id="gd-other">${icon('file')}${key === 'staff' ? (isLeaderRole() ? '園長・主任のための1枚ガイド' : '使い方をぜんぶ見る') : '保育者のための1枚ガイド'}</button></div>
+      <p class="tiny">A4の紙1枚に印刷できます。印刷の設定で、倍率を「100%（実際のサイズ）」にしてください。うまく印刷できないときは「新しいタブで開く」から印刷します。</p>
+    </div>
+    <article class="guide-sheet gs-${key}" aria-label="${esc(sh.title)}">
+      <header class="gs-head"><span class="brand-mark" aria-hidden="true">ほ</span>
+        <div class="gs-titles"><h2>${esc(sh.title)}</h2><p>${esc(sh.lead)}</p></div>
+        <span class="gs-buddy" aria-hidden="true">${mascot(sh.buddy, 'wave')}</span></header>
+      <div class="gs-grid">${sh.topics.map((k, i) => `<section class="gs-topic gs-c${i % 6}"><h3><span class="gs-n">${i + 1}</span>${esc(GUIDE[k].title)}</h3><p>${esc(GUIDE[k].text)}</p>${guideArt(k)}</section>`).join('')}</div>
+      <footer class="gs-foot">${sh.note ? `<span>${esc(sh.note)}</span>` : ''}<span>こまったときは、メニューの「使い方」へ。「こまったこと・ほしいこと」で本部に声を届けられます。</span><span>${esc(S.boot.app.name)} ${esc(S.boot.app.version)}${corp ? '・' + esc(corp) : ''}</span></footer>
+    </article>`;
+  $('#gd-print').onclick = () => { try { window.print(); } catch (e) { UI.toast('この画面からは印刷できませんでした。「新しいタブで開く」から印刷してください。', true); } };
+  const tab = $('#gd-tab');
+  if (tab) tab.onclick = () => UI.openTab(url + '#/guide/' + key, sh.title);
+  $('#gd-other').onclick = () => go(key === 'staff' ? (isLeaderRole() ? '/guide/leader' : '/help') : '/guide/staff');
+});
+
 /* ---------- 使い方 ---------- */
 route('/help', '使い方', async (el) => {
   const role = user().role;
+  const leader = isLeaderRole();
+  const topic = k => [GUIDE[k].title, GUIDE[k].icon, `<p>${esc(GUIDE[k].text)}</p>`, 'h-' + k, guideArt(k)];
   const sections = [
-    ['話して書類を作る', 'mic', `<ol><li>ホームで作りたい書類（保育日誌など）を押します。</li><li>「話して入力」を押して、今日あったことを普段の言葉で話します。メモを打ったり、写真やファイルから読み込んだりもできます。</li><li>「AIで下書きを作る」を押すと、項目ごとに下書きが入ります。黄色の欄がAIが書いたところです。必ず読んで直してください。</li><li>「下書き保存」または「提出する」を押します。</li></ol>`],
-    ['音声入力がうまくいかないとき', 'keyboard', `<ul><li>スマホのキーボードにある<b>マイクボタン</b>でも話して入力できます。</li><li>Googleサイトに埋め込んだ画面ではマイクが使えないことがあります。右上の「？」から開ける使い方の画面か、アプリを別のタブで開いてください。</li><li>会議などの長い話は、スマホの録音アプリで録って「録音ファイル」から読み込めます。</li></ul>`],
-    ['週案簿・日誌の用紙に印刷する', 'print', `<ul><li>記録を開いて「印刷」を押し、<b>書類として</b>（A4にきれいに）／<b>用紙の枠に合わせて</b>（今使っている週案簿などに直接）／<b>貼り付け用</b>（枠の大きさで切り取って貼る）から選びます。</li><li>枠に入りきらないときは、文字が自動で小さくなります。それでも入らないときは画面に表示されるので「枠に収まるように短く」を使ってください。</li><li>印刷するときは、印刷の設定で倍率を<b>100%（実際のサイズ）</b>にしてください。</li><li>用紙とずれるときは、印刷画面の「位置の調整」で mm 単位で直せます。</li></ul>`],
-    ['PDF・Word で保存する・まとめる', 'download', `<ul><li>記録を開いて「印刷」を押すと、<b>PDFをダウンロード</b>／<b>Word（.docx）をダウンロード</b>／<b>Googleドキュメントで開く</b>（編集できるコピー）／<b>PDFをドライブに保管</b>（園・年度・書類ごとのフォルダ）が選べます。</li><li>「記録をさがす」の<b>えらんでまとめる</b>で、いくつかの記録を1つのPDF・Wordに、または1件ずつのPDF（ZIP）にできます。<b>まとめて印刷・保存</b>では「この週の日誌」「この月の日誌」「この月のヒヤリハット」をすぐに作れます。</li><li><b>一覧を Excel・CSV に</b>で、表示している記録の一覧を表のファイルにできます（本部・監査の集計に）。</li><li>iPhone・iPad では「ファイルを開く」から開いて、共有ボタン →「ファイルに保存」で残せます。ダウンロードが始まらないときは「ドライブのリンクで受け取る」を使ってください。</li></ul>`],
-    ['保護者への連絡を配る', 'mail', `<ul><li>「連絡アプリ用にコピー」で、園で使っている連絡アプリやメールにそのまま貼り付けられます。</li><li>プリントで配るときは「印刷」から。日本語が得意でない保護者には「やさしい日本語」や「翻訳」も使えます。</li><li>園長の確認が必要な場合は「提出する」を押すと、確認待ちに入ります。</li></ul>`],
-    ['AIに相談する', 'chat', `<ul><li>「こんなとき、どう声をかけたらいい？」のように、普段の言葉で相談できます。続けて質問すると、前の話をふまえて答えます。</li><li>答えの下の「書類にする」で、そのまま連絡文や記録づくりに進めます。</li><li>${esc(S.boot.settings.consultNotice || '')}</li></ul>`],
-    ['まちがえて消した・変えたとき', 'undo', `<ul><li>削除した記録は「削除したもの」から元に戻せます。</li><li>内容を書き換えてしまったときは、記録を開いて「変更の記録」を押し、戻したい項目だけを選んで「元に戻す」を押します。</li></ul>`],
-    ['個人情報について', 'shield', `<ul><li><b>個人を特定できる情報（氏名・住所・電話番号・顔写真など）は入力しないでください。</b></li><li>${S.boot.settings.maskNames ? '入力した文章の中の、アプリに登録された子どもと職員の名前は、AIに送る前に [子ども1] のような記号に置き換えられ、返ってきた文章で元の名前に戻ります。登録していない名前や、写真・PDF・録音の中の名前は置き換えられず、そのまま送られます。' : '名前の置き換えは現在オフになっています。入力した文章・写真・ファイル・録音は、そのままAIに送られます。'}</li><li>AIが書いた文章は、必ず人が確かめてから使ってください。</li><li>だれがAIにどんな指示を出したかは、法人が指名した管理者が確認できます。</li></ul>`],
-    ['AIの利用ルール', 'check', policyHtml()]
-  ];
-  if (['leader', 'director', 'hq', 'admin'].includes(role)) {
-    sections.push(['園の書式に合わせる（主任・園長）', 'layout', `<ul><li>「書式の登録」で、今使っている用紙の写真を撮ると、AIが項目と枠の位置を読み取ります。</li><li>項目の名前は園の言い方に変えられます。法人の標準項目（「必須」マーク）は消せないので、必要な記録が漏れません。</li><li>「印刷の枠」で枠をドラッグして位置を合わせ、「位置合わせのテスト印刷」で用紙と重ねて確かめます。</li></ul>`]);
+    ['話して書類を作る', 'mic', `<ol><li>ホームの「書類をつくる」（スマホは下の「つくる」）から、作りたい書類を選びます。</li><li>「話して入力」を押して、今日あったことを普段の言葉で話します。メモを打ったり、写真やファイルから読み込んだりもできます。</li><li>「AIで下書きを作る」を押すと、項目ごとに下書きが入ります。色のついた欄がAIの書いたところです。必ず読んで直してください。</li><li>「下書き保存」または「提出する」を押します。</li></ol>`, 'h-start']
+  ].concat(GUIDE_STAFF.map(topic));
+  if (leader) sections.push(...GUIDE_LEADER.map(topic));
+  sections.push(
+    ['音声入力がうまくいかないとき', 'keyboard', `<ul><li>スマホのキーボードにある<b>マイクボタン</b>でも話して入力できます。</li><li>Googleサイトに埋め込んだ画面ではマイクが使えないことがあります。右上の「？」から開ける使い方の画面か、アプリを別のタブで開いてください。</li><li>会議などの長い話は、スマホの録音アプリで録って「録音ファイル」から読み込めます。</li></ul>`, 'h-mic'],
+    ['週案簿・日誌の用紙に印刷する', 'print', `<ul><li>記録を開いて「印刷」を押し、<b>書類として</b>（A4にきれいに）／<b>用紙の枠に合わせて</b>（今使っている週案簿などに直接）／<b>貼り付け用</b>（枠の大きさで切り取って貼る）から選びます。</li><li>枠に入りきらないときは、文字が自動で小さくなります。それでも入らないときは画面に表示されるので「枠に収まるように短く」を使ってください。</li><li>印刷するときは、印刷の設定で倍率を<b>100%（実際のサイズ）</b>にしてください。</li><li>用紙とずれるときは、印刷画面の「位置の調整」で mm 単位で直せます。</li></ul>`, 'h-print'],
+    ['PDF・Word で保存する・まとめる', 'download', `<ul><li>記録を開いて「印刷」を押すと、<b>PDFをダウンロード</b>／<b>Word（.docx）をダウンロード</b>／<b>Googleドキュメントで開く</b>（編集できるコピー）／<b>PDFをドライブに保管</b>（園・年度・書類ごとのフォルダ）が選べます。</li><li>「記録をさがす」の<b>えらんでまとめる</b>で、いくつかの記録を1つのPDF・Wordに、または1件ずつのPDF（ZIP）にできます。<b>まとめて印刷・保存</b>では「この週の日誌」「この月の日誌」「この月のヒヤリハット」をすぐに作れます。</li><li><b>一覧を Excel・CSV に</b>で、表示している記録の一覧を表のファイルにできます（本部・監査の集計に）。</li><li>iPhone・iPad では「ファイルを開く」から開いて、共有ボタン →「ファイルに保存」で残せます。ダウンロードが始まらないときは「ドライブのリンクで受け取る」を使ってください。</li></ul>`, 'h-pdf'],
+    ['保護者への連絡を配る', 'mail', `<ul><li>「連絡アプリ用にコピー」で、園で使っている連絡アプリやメールにそのまま貼り付けられます。</li><li>プリントで配るときは「印刷」から。日本語が得意でない保護者には「やさしい日本語」や「翻訳」も使えます。</li><li>園長の確認が必要な場合は「提出する」を押すと、確認待ちに入ります。</li></ul>`, 'h-notice'],
+    ['AIに相談する', 'chat', `<ul><li>「こんなとき、どう声をかけたらいい？」のように、普段の言葉で相談できます。続けて質問すると、前の話をふまえて答えます。</li><li>答えの下の「書類にする」で、そのまま連絡文や記録づくりに進めます。</li><li>${esc(S.boot.settings.consultNotice || '')}</li></ul>`, 'h-consult'],
+    ['まちがえて消した・変えたとき', 'undo', `<ul><li>削除した記録は「削除したもの」から元に戻せます。</li><li>内容を書き換えてしまったときは、記録を開いて「変更の記録」を押し、戻したい項目だけを選んで「元に戻す」を押します。</li></ul>`, 'h-undo'],
+    ['個人情報について', 'shield', `<ul><li><b>個人を特定できる情報（氏名・住所・電話番号・顔写真など）は入力しないでください。</b></li><li>${S.boot.settings.maskNames ? '入力した文章の中の、アプリに登録された子どもと職員の名前は、AIに送る前に [子ども1] のような記号に置き換えられ、返ってきた文章で元の名前に戻ります。登録していない名前や、写真・PDF・録音の中の名前は置き換えられず、そのまま送られます。' : '名前の置き換えは現在オフになっています。入力した文章・写真・ファイル・録音は、そのままAIに送られます。'}</li><li>AIが書いた文章は、必ず人が確かめてから使ってください。</li><li>だれがAIにどんな指示を出したかは、法人が指名した管理者が確認できます。</li></ul>`, 'h-privacy'],
+    ['AIの利用ルール', 'check', policyHtml(), 'h-policy']
+  );
+  if (['leader', 'director', 'hq', 'admin'].indexOf(role) >= 0) {
+    sections.push(['園の書式に合わせる（主任・園長）', 'layout', `<ul><li>「書式の登録」で、今使っている用紙の写真を撮ると、AIが項目と枠の位置を読み取ります。</li><li>項目の名前は園の言い方に変えられます。法人の標準項目（「必須」マーク）は消せないので、必要な記録が漏れません。</li><li>「印刷の枠」で枠をドラッグして位置を合わせ、「位置合わせのテスト印刷」で用紙と重ねて確かめます。</li></ul>`, 'h-tpl']);
   }
-  if (['hq', 'admin'].includes(role) || user().auditor) {
-    sections.push(['利用記録の確認（指名された管理者）', 'shield', `<ul><li>「利用記録の確認」で、担当する園の職員がAIにどんな指示を出し、何を入力・相談したかを確認できます。</li><li>確認したこと自体も記録に残ります。必要に応じてスプレッドシートに書き出せます。</li></ul>`]);
+  if (['hq', 'admin'].indexOf(role) >= 0 || user().auditor) {
+    sections.push(['利用記録の確認（指名された管理者）', 'shield', `<ul><li>「利用記録の確認」で、担当する園の職員がAIにどんな指示を出し、何を入力・相談したかを確認できます。</li><li>確認したこと自体も記録に残ります。必要に応じてスプレッドシートに書き出せます。</li></ul>`, 'h-audit']);
   }
-  el.innerHTML = sections.map(s => `<div class="card help-card"><h2>${icon(s[1])}${esc(s[0])}</h2><div class="small" style="line-height:1.9">${s[2]}</div></div>`).join('') +
-    `<p class="tiny" style="text-align:center;margin-top:16px">${esc(S.boot.app.name)} ${esc(S.boot.app.version)}</p>`;
+  el.innerHTML = `
+    <div class="card help-top">
+      <h2>${icon('file')}印刷できる1枚ガイド</h2>
+      <p class="small" style="margin-top:0">大事なことを、A4の紙1枚にまとめました。職員室やクラスに貼っておけます。</p>
+      <div class="btn-row"><button class="btn" data-go="/guide/staff">${icon('file')}保育者のための1枚ガイド</button>${leader ? `<button class="btn" data-go="/guide/leader">${icon('file')}園長・主任のための1枚ガイド</button>` : ''}
+        <button class="btn btn-ghost" data-feedback>${icon('bulb')}こまったこと・ほしいこと</button></div>
+    </div>
+    <details class="help-toc-box"${window.innerWidth >= 1024 ? ' open' : ''}><summary class="btn btn-ghost">${icon('menu')}もくじ（${sections.length}）</summary>
+      <nav class="help-toc" aria-label="もくじ">${sections.map(s => `<button type="button" class="chip" data-to="${esc(s[3])}">${esc(s[0])}</button>`).join('')}</nav></details>
+    ${sections.map(s => `<section class="card help-card" id="${esc(s[3])}"><h2>${icon(s[1])}${esc(s[0])}</h2><div class="help-body small"><div class="help-text">${s[2]}</div>${s[4] || ''}</div></section>`).join('')}
+    <p class="tiny" style="text-align:center;margin-top:16px">${esc(S.boot.app.name)} ${esc(S.boot.app.version)}</p>`;
+  $$('[data-go]', el).forEach(b => b.onclick = () => go(b.dataset.go));
+  $$('[data-to]', el).forEach(b => b.onclick = () => {
+    const t = document.getElementById(b.dataset.to);
+    if (t) { try { t.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' }); } catch (e) { t.scrollIntoView(); } }
+  });
 });
 /* この行までが js_home。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
 (window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_home'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_home = '6.0.0';

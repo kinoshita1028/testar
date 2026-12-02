@@ -427,6 +427,9 @@ var RecordLife = (function () {
     var out = RecordRead.slim(r);
     out.content = body ? (body.content || {}) : {};
     out.integrity = ig.state;
+    // 今の内容を書いた保存の ID（画面が、返事の来なかった保存が入ったかを読み直して確かめる。WS-D の SavePath.reread）。
+    // 同じ保存を2回書かない決まり（writeContent の bodySaveId と版）と同じものを返す。だれが保存したか（メールアドレス）は返さない
+    out.lastSaveId = body && U.str(body.bodySaveId) && Number(body.bodyVersion) === (Number(r.version) || 1) ? U.str(body.bodySaveId) : U.str(r.lastSaveId);
     var mine = lower(r.createdBy) === ctx.email;
     var two = twoStage(r);
     var stage = Approval.stageOf(r);

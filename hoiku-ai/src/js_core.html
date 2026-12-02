@@ -159,18 +159,147 @@ function confetti(box, n) {
   }
 }
 
-/* ---------- 書類の種類ごとの見た目 ---------- */
+/* ---------- 書類の種類ごとの見た目（sub は「書類をつくる」のカードのひとこと） ---------- */
 const DOC_LOOK = {
-  diary: { icon: 'book', color: 'var(--c-green)' },
-  weekly: { icon: 'calendar', color: 'var(--c-teal)' },
-  monthly: { icon: 'month', color: 'var(--c-blue)' },
-  notice: { icon: 'mail', color: 'var(--c-orange)' },
-  newsletter: { icon: 'news', color: 'var(--c-pink)' },
-  event: { icon: 'flag', color: 'var(--c-purple)' },
-  incident: { icon: 'alert', color: 'var(--c-red)' },
-  minutes: { icon: 'minutes', color: 'var(--c-indigo)' },
-  custom: { icon: 'file', color: 'var(--c-brown)' }
+  diary: { icon: 'book', color: 'var(--c-green)', sub: '話すだけで、今日の日誌の下書き' },
+  weekly: { icon: 'calendar', color: 'var(--c-teal)', sub: '先週の日誌から来週の計画を' },
+  monthly: { icon: 'month', color: 'var(--c-blue)', sub: '前月の姿から今月の計画を' },
+  notice: { icon: 'mail', color: 'var(--c-orange)', sub: 'お知らせ・お願いの文章を作って配る' },
+  newsletter: { icon: 'news', color: 'var(--c-pink)', sub: '日誌から各クラスの様子を集めて' },
+  event: { icon: 'flag', color: 'var(--c-purple)', sub: '計画書と保護者向けの案内を一緒に' },
+  incident: { icon: 'alert', color: 'var(--c-red)', sub: 'その場で話して、報告書に' },
+  minutes: { icon: 'minutes', color: 'var(--c-indigo)', sub: '録音から議事録を作る' },
+  custom: { icon: 'file', color: 'var(--c-brown)', sub: '園独自の書式で作る' }
 };
+
+/* ---------- 書類のまとまり（spec 1.5） ----------
+   「書類をつくる」（/make）・サイドメニュー・AIに相談の「書類にする」・記録をさがすの種類・書式の登録の順番は、ここ1つから決める。
+   本部の書類は本部・管理者だけ。園の書式には、見られる独自の書式（その他の書類）を1つずつ自分の名前で出す */
+const DOC_GROUPS = [
+  { id: 'daily', label: '毎日の記録', types: ['diary', 'incident'] },
+  { id: 'plan', label: '計画', types: ['weekly', 'monthly'] },
+  { id: 'parents', label: '保護者へ', types: ['notice', 'newsletter'] },
+  { id: 'events', label: '行事・会議', types: ['event', 'minutes'] },
+  { id: 'forms', label: '園の書式', types: ['custom'], templates: true },
+  { id: 'hq', label: '本部の書類', hq: true, items: [
+    { type: 'minutes', label: '会議・研修の記録', sub: '園長会・法人の研修など（本部の書類）' },
+    { type: 'notice', label: '法人全体のお知らせ', sub: 'すべての園へのお知らせ（本部の書類）' },
+    { type: 'custom', label: '本部の書式', sub: '法人で決めた書式で作る（本部の書類）' }
+  ] },
+  { id: 'unsure', label: 'まよったら', items: [
+    { key: 'consult', label: 'AIに相談（何を書くか相談する）', sub: 'どの書類にするか・何を書けばよいかを相談できます', path: '/consult', icon: 'chat', color: 'var(--c-indigo)' }
+  ] }
+];
+/** 書類の種類の順番（記録をさがす・書式の登録・AIに相談の「書類にする」） */
+function docTypeOrder() {
+  const all = Object.keys(S.boot.docTypes || {});
+  const out = [];
+  DOC_GROUPS.forEach(g => (g.types || []).forEach(t => { if (all.indexOf(t) >= 0 && out.indexOf(t) < 0) out.push(t); }));
+  all.forEach(t => { if (out.indexOf(t) < 0) out.push(t); });
+  return out;
+}
+/** よく作る書類がまだないときの、役割ごとのおすすめ */
+const MAKE_TOP_DEFAULT = {
+  staff: ['diary', 'incident', 'weekly', 'notice', 'monthly', 'newsletter', 'event', 'minutes'],
+  leader: ['diary', 'weekly', 'incident', 'minutes', 'monthly', 'notice', 'newsletter', 'event'],
+  director: ['notice', 'newsletter', 'minutes', 'incident', 'event', 'diary'],
+  hq: ['hq:minutes', 'hq:notice', 'minutes', 'notice', 'hq:custom'], admin: ['hq:minutes', 'hq:notice', 'minutes', 'notice', 'hq:custom']
+};
+/** 「書類をつくる」のカード（サーバーの home.counts の mine・make を使う。どれも呼ばれたときに S.boot を見る） */
+const Make = {
+  /** 作れない理由（作れるときは ''）。サーバーが make を返さないとき（前の版）は、担当クラスのない保育者のクラスの書類だけ灰色に */
+  why(type, templateId) {
+    const m = (S.boot.counts || {}).make;
+    if (m) return (templateId ? (m.templates || {})[templateId] : (m.types || {})[type]) || '';
+    const dt = (S.boot.docTypes || {})[type] || {};
+    if (user().role === 'staff' && !(user().classIds || []).length && dt.view === 'class') return 'クラスの書類は、担当クラスがある人が作ります';
+    return '';
+  },
+  hqWhy() { const m = (S.boot.counts || {}).make; return m ? (m.hq || '') : ''; },
+  /** 自分の書類の数（{ n60, last, drafts }）。key は書類の種類か「custom:書式ID」 */
+  mine(key) { return ((((S.boot.counts || {}).mine) || {}).types || {})[key] || null; },
+  /**
+   * 見られる独自の書式（その他の書類の書式）。別保存の書式と、法人共通の「いつも使う」書式（初期設定の「その他の書類（法人標準）」など）は出さない：
+   * それは「その他の書類」のカードが開く書式なので、同じカードが2枚にならないように（ほかの書式に切りかえるのは、書類の画面の「書式」から）
+   */
+  templates() {
+    return (S.boot.templates || []).filter(t => t.docType === 'custom' && !t.conflictOf && !t.builtin && !(t.facilityId === 'ALL' && t.isDefault))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
+  },
+  typeEntry(type) {
+    const look = DOC_LOOK[type] || DOC_LOOK.custom;
+    return { key: type, type, label: docLabel(type), sub: look.sub || '', icon: look.icon, color: look.color, path: '/make/' + type, why: Make.why(type), mine: Make.mine(type) };
+  },
+  templateEntry(t) {
+    const look = DOC_LOOK.custom;
+    const sub = t.facilityId === 'ALL' ? '法人共通の書式' : ((S.boot.facilities || []).length > 1 ? facName(t.facilityId) + 'の書式' : '園の書式');
+    const q = 'templateId=' + encodeURIComponent(t.id) + (t.facilityId && t.facilityId !== 'ALL' ? '&facilityId=' + encodeURIComponent(t.facilityId) : '');
+    return { key: 'custom:' + t.id, type: 'custom', templateId: t.id, facilityId: t.facilityId === 'ALL' ? '' : t.facilityId, label: t.name || docLabel('custom'), sub,
+      icon: look.icon, color: look.color, path: '/make/custom?' + q, why: Make.why('custom', t.id), mine: Make.mine('custom:' + t.id) };
+  },
+  /** まとまりごとのカード → [{ id, label, entries }]。opts.consult：AIに相談の「書類にする」（「まよったら」は出さない） */
+  groups(opts) {
+    opts = opts || {};
+    const hqRole = ['hq', 'admin'].indexOf(user().role) >= 0;
+    const types = S.boot.docTypes || {};
+    return DOC_GROUPS.filter(g => (!g.hq || hqRole) && !(opts.consult && g.id === 'unsure')).map(g => {
+      let entries = (g.types || []).filter(t => types[t]).map(Make.typeEntry);
+      if (g.templates) entries = entries.concat(Make.templates().map(Make.templateEntry));
+      if (g.hq) {
+        entries = g.items.filter(i => types[i.type]).map(i => {
+          const look = DOC_LOOK[i.type] || DOC_LOOK.custom;
+          return { key: 'hq:' + i.type, type: i.type, facilityId: 'ALL', label: i.label, sub: i.sub, icon: look.icon, color: look.color, path: '/make/' + i.type + '?facilityId=ALL', why: Make.hqWhy(), mine: null };
+        });
+      }
+      if (g.id === 'unsure') entries = g.items.map(i => Object.assign({ type: '', why: '', mine: null }, i));
+      return { id: g.id, label: g.label, entries };
+    }).filter(g => g.entries.length);
+  },
+  /** key → カード */
+  byKey() {
+    const all = {};
+    Make.groups().forEach(g => g.entries.forEach(e => { if (!all[e.key]) all[e.key] = e; }));
+    return all;
+  },
+  /** よく作る書類（60日・4つまで）。4つに足りないときは役割のおすすめで埋める。作れないものは出さない（本部の人は本部の書類に置きかえる） */
+  top() {
+    const all = Make.byKey();
+    const pick = k => { const e = all[k]; if (e && !e.why) return e; const h = all['hq:' + k]; return h && !h.why ? h : null; };
+    const keys = ((S.boot.counts || {}).mine || {}).top || [];
+    let out = [];
+    keys.forEach(k => { const e = pick(k); if (e && out.indexOf(e) < 0) out.push(e); });
+    (MAKE_TOP_DEFAULT[user().role] || MAKE_TOP_DEFAULT.staff).forEach(k => { const e = out.length < 4 ? pick(k) : null; if (e && out.indexOf(e) < 0) out.push(e); });
+    return out.slice(0, 4);
+  },
+  /** カードの札：「下書き 2」「前回 11/28」 */
+  badges(e) {
+    const m = e.mine;
+    if (!m) return '';
+    const d = dUtc(m.last);
+    return (m.drafts ? `<span class="chip mk-draft">下書き ${m.drafts}</span>` : '') + (d ? `<span class="chip mk-last">前回 ${d.getUTCMonth() + 1}/${d.getUTCDate()}</span>` : '');
+  },
+  /** カード1枚（button）。灰色のカードも押せて、理由を伝える */
+  card(e) {
+    const b = e.why ? '' : Make.badges(e);
+    return `<button type="button" class="item mk-card${e.why ? ' blocked' : ''}" data-make="${esc(e.key)}"${e.why ? ' aria-disabled="true"' : ''}>
+      <span class="ti" style="background:${e.color}">${icon(e.icon)}</span>
+      <span class="mk-body"><span class="t">${softBreak(e.label)}</span>${e.why ? `<span class="mk-why">${softBreak(e.why)}</span>` : `<span class="s">${softBreak(e.sub || '')}</span>`}${b ? `<span class="mk-badges">${b}</span>` : ''}</span></button>`;
+  },
+  /** カードを押したとき：灰色なら理由を伝え、作れるなら書類の画面へ（extra は書類の画面に渡すもの：相談の答えなど） */
+  open(e, extra) {
+    if (!e) return;
+    if (e.why) { UI.toast(e.why, true); return; }
+    if (extra) S.pending = Object.assign({}, extra, e.facilityId ? { facilityId: e.facilityId } : {}, e.templateId ? { templateId: e.templateId } : {});
+    openPathQ(e.path);
+  }
+};
+/** パス（?つき）を開く（? のあとは S.query に入れる） */
+function openPathQ(p) {
+  const i = String(p).indexOf('?');
+  S.query = {};
+  if (i >= 0) String(p).slice(i + 1).split('&').filter(Boolean).forEach(kv => { const j = kv.indexOf('='); const k = j < 0 ? kv : kv.slice(0, j); S.query[decodeURIComponent(k)] = decodeURIComponent(j < 0 ? '' : kv.slice(j + 1)); });
+  go(i >= 0 ? String(p).slice(0, i) : p);
+}
 
 /* ---------- 小さな道具 ---------- */
 const $ = (sel, el) => (el || document).querySelector(sel);
@@ -202,8 +331,12 @@ function fmtMd(iso) { const d = dUtc(iso); return d ? `${d.getUTCMonth() + 1}/${
 function fmtAt(at) { if (!at) return ''; const s = String(at); return s.slice(0, 10).replace(/-/g, '/') + ' ' + s.slice(11, 16); }
 function addDays(iso, n) { const d = dUtc(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function weekStart(iso) { const d = dUtc(iso); const dow = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dow); return d.toISOString().slice(0, 10); }
-function todayIso() { return S.boot.today || new Date().toISOString().slice(0, 10); }
-function nowLocalInput() { const d = new Date(); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }
+/** 日本時間の今日（'yyyy-MM-dd'）。サーバーの時計に合わせた時刻（Clock.now）で決める（端末の時計がずれていても、開いたまま日付が変わっても正しい） */
+function todayIso() { return Clock.jst(Clock.now()).slice(0, 10); }
+/** いまの日時（日本時間、datetime-local の形 'yyyy-MM-ddTHH:mm'） */
+function nowLocalInput() { return Clock.jst(Clock.now()).slice(0, 16); }
+/** 時刻（ミリ秒）→ 日本時間の「12/01 13:20」 */
+function fmtMsJst(ms) { const s = Clock.jst(ms); return s.slice(5, 7) + '/' + s.slice(8, 10) + ' ' + s.slice(11, 16); }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function uid() { return Math.random().toString(36).slice(2, 9); }
 function facName(id) { if (id === 'ALL') return '法人共通'; if (id === '本部') return '本部'; const f = (S.boot.facilities || []).find(x => x.id === id); return f ? f.name : (id || ''); }
@@ -248,37 +381,91 @@ document.addEventListener('click', e => {
 /** サーバーからのエラー。code は種類（NOT_FOUND など）、detail は続きの案内に使う情報（サーバーの AppError の detail） */
 class AppErr extends Error { constructor(m, code, detail) { super(m); this.code = code; this.detail = detail === undefined ? null : detail; } }
 /**
- * 操作ごとに待つ時間の上限（ミリ秒）。google.script.run には時間切れがないので、画面の側で区切る。
- * ここにない操作は、今までどおり返事が来るまで待つ。WS-D fills this in（spec 5.6：読む 30秒・保存 45秒・AI 150秒 など）
+ * 操作ごとに待つ時間の上限（ミリ秒。spec 5.6）。google.script.run には時間切れがないので、画面の側で区切る。
+ * Apps Script は画面があきらめたあとも動き続けるので、自動でやり直すのは「同じ保存」だと分かる records.save だけ（saveId。js_savepath の SavePath.send）。
+ *   read   … 読むだけの操作 30秒
+ *   save   … records.save 45秒（同じ saveId で1回だけ黙ってやり直し、だめなら読み直して確かめる：js_savepath）
+ *   status … records.status・records.reopen 45秒（やり直さない。読み直して、ほんとうの状態を出す）
+ *   ai     … AIを呼ぶ操作 150秒（自動ではやり直さない）
+ *   long   … 書き出し（export.* など）・異動などの手続き（master.transition）・ドライブの点検 330秒（自動ではやり直さない）
+ *   write  … そのほかの書く操作 60秒（spec の表にないもの。やり直さない。サーバーのロック待ちの30秒より長く）
  */
-const CALL_TIMEOUTS = {};
-function callTimeout(action) { return CALL_TIMEOUTS[action] || 0; }
+const CALL_TIMEOUTS = { read: 30000, save: 45000, status: 45000, ai: 150000, long: 330000, write: 60000 };
+/** 読むだけの操作（サーバーの MAINTENANCE_OPEN と同じ。AIの操作はのぞく） */
+const READ_ACTIONS = ['boot', 'home.counts', 'records.list', 'records.get', 'records.review', 'records.refs', 'records.version', 'records.find',
+  'handover.list', 'consult.list', 'consult.get', 'templates.list', 'templates.get', 'templates.bg', 'materials.list', 'materials.get',
+  'master.load', 'access.preview', 'shares.list', 'jobs.status', 'feedback.list', 'history.list', 'trash.list', 'audit.search', 'audit.detail',
+  'dash.overview', 'dash.incidents', 'dash.trial', 'settings.get'];
+/** AIを呼ぶ操作（ai.* のほか）。資料の保存は「AIで要約して保存」のときにAIを呼ぶので、こちらに */
+const AI_ACTIONS = ['consult.send', 'dash.analyze', 'templates.ai', 'master.ai', 'materials.save', 'settings.test', 'settings.models', 'settings.key'];
+/** 長くかかる操作（export.* のほか） */
+const LONG_ACTIONS = ['master.transition', 'master.bulk', 'records.doc', 'records.pdf', 'audit.export', 'shares.scan', 'shares.step'];
+function callKind(action) {
+  if (action === 'records.save') return 'save';
+  if (action === 'records.status' || action === 'records.reopen') return 'status';
+  if (/^ai\./.test(action) || AI_ACTIONS.indexOf(action) >= 0) return 'ai';
+  if (/^export\./.test(action) || LONG_ACTIONS.indexOf(action) >= 0) return 'long';
+  if (READ_ACTIONS.indexOf(action) >= 0) return 'read';
+  return 'write';
+}
+function callTimeout(action) { return CALL_TIMEOUTS[callKind(action)] || 0; }
+/** 時間切れのときの知らせ（AI・書き出しは spec 4.1・5.6 の文） */
+const TIMEOUT_TEXT = {
+  read: '読みこみに時間がかかっています。電波のよい場所で、もう一度開いてください。',
+  save: '保存できたか確かめています…',
+  status: '時間がかかっています。いまの状態を読み直します。押したことが反映されていないときは、少し待ってから、もう一度押してください。',
+  ai: '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。',
+  long: '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。',
+  write: '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。'
+};
+/** Apps Script の失敗（withFailureHandler）を、種類（code）つきのエラーにする */
+function callFailure(action, e) {
+  const m = String((e && e.message) || e || '');
+  if (/Exceeded maximum execution time|最大実行時間|timed out|Timeout/i.test(m)) {
+    const ai = callKind(action) === 'ai';
+    return new AppErr(ai
+      ? 'AIの処理に時間がかかりすぎて止まりました。入力を短くするか、管理者に「考える深さ」を浅くしてもらってください。'
+      : '処理に時間がかかりすぎて止まりました。まとめて書き出すときは件数を減らして、もう一度お試しください。', 'TIMEOUT', { action, server: true });
+  }
+  // ログインが切れた（Google のログインの期限）：書いている内容を端末に残して「開き直す」（Session.expired）
+  if (/authoriz|権限|ログイン|HTTP 401/i.test(m)) return new AppErr('ログインが切れました。画面を開き直してください。', 'AUTH');
+  if (/NetworkError|Failed to fetch|network|ScriptError|server error|サーバー/i.test(m)) return new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK');
+  return new AppErr('通信でエラーが起きました：' + m, 'NETWORK');
+}
+/**
+ * サーバーの api(action, payload) を呼ぶ。返事の版（v）を見て新しい版の知らせを出し、
+ * 利用停止（STOPPED など）・更新中（MAINTENANCE）・ログイン切れ（AUTH）・古い画面（OLD_CLIENT）は Net.failed で画面全体として扱う
+ */
 function call(action, payload) {
   return new Promise((resolve, reject) => {
+    if (Lockout.on) { reject(Lockout.error()); return; }
     if (!window.google || !google.script || !google.script.run) { reject(new AppErr('この画面はGoogleのWebアプリとして開いてください。')); return; }
-    const limit = callTimeout(action);
+    const kind = callKind(action);
+    const limit = CALL_TIMEOUTS[kind] || 0;
     // 時間切れのあとに返事が来ても、もう決まった結果は変わらない（Promise は1回しか決まらない）
-    const timer = limit ? setTimeout(() => reject(new AppErr('時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。', 'TIMEOUT', { action, limit })), limit) : 0;
+    let done = false;
+    const fail = (err) => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      Net.failed(action, payload, err);
+      reject(err);
+    };
+    const timer = limit ? setTimeout(() => {
+      if (done) return;
+      done = true;
+      Net.timedOut(action, payload, kind);
+      reject(new AppErr(TIMEOUT_TEXT[kind] || TIMEOUT_TEXT.write, 'TIMEOUT', { action, limit, kind }));
+    }, limit) : 0;
     google.script.run
       .withSuccessHandler(r => {
-        clearTimeout(timer);
         let res;
-        try { res = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { reject(new AppErr('返事を読み取れませんでした。')); return; }
-        if (res && res.ok) resolve(res.data); else reject(new AppErr((res && res.error) || 'エラーが起きました。', res && res.code, res && res.detail));
+        try { res = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { fail(new AppErr('返事を読み取れませんでした。')); return; }
+        if (res && res.v) Version.seen(res.v);
+        if (done) return;
+        if (res && res.ok) { done = true; clearTimeout(timer); Net.ok(action, kind); resolve(res.data); }
+        else fail(new AppErr((res && res.error) || 'エラーが起きました。', res && res.code, res && res.detail));
       })
-      .withFailureHandler(e => {
-        clearTimeout(timer);
-        const m = String((e && e.message) || e || '');
-        if (/Exceeded maximum execution time|最大実行時間|timed out|Timeout/i.test(m)) {
-          const aiish = /^(ai\.|consult\.send|dash\.analyze|templates\.ai|master\.ai|materials\.save|settings\.test)/.test(action);
-          reject(new AppErr(aiish
-            ? 'AIの処理に時間がかかりすぎて止まりました。入力を短くするか、管理者に「考える深さ」を浅くしてもらってください。'
-            : '処理に時間がかかりすぎて止まりました。まとめて書き出すときは件数を減らして、もう一度お試しください。', 'TIMEOUT'));
-        }
-        else if (/NetworkError|Failed to fetch|network/i.test(m)) reject(new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK'));
-        else if (/authoriz|ScriptError|権限/i.test(m)) reject(new AppErr('ログインの確認に失敗しました。画面を開き直してください。', 'AUTH'));
-        else reject(new AppErr('通信でエラーが起きました：' + m, 'NETWORK'));
-      })
+      .withFailureHandler(e => fail(callFailure(action, e)))
       .api(action, payload || {});
   });
 }
@@ -289,7 +476,10 @@ async function run(action, payload, message) {
   finally { UI.loading(false); }
 }
 function showError(e) {
-  console.error(e);
+  // もう画面に出したエラー（利用停止の画面・ログイン切れ・保存できなかったときのシート）は、重ねて出さない
+  if (e && e.shown) return;
+  // サーバー・通信が種類（code）つきで返した、分かっている知らせは warn。思わぬエラー（code なし・画面のプログラムのエラー）だけ error
+  if (e instanceof AppErr && e.code && e.code !== 'ERROR') console.warn(e); else console.error(e);
   // 部品のファイルが欠けているために動かない操作（「〜 is not defined」）は、英語のエラーではなく理由を伝える
   const miss = App.missingParts();
   if (miss.length && (e instanceof ReferenceError || /is not defined|is not a function/.test(String(e && e.message)))) {
@@ -302,6 +492,15 @@ function showError(e) {
   }
   if (e && (e.code === 'AI_KEY' || e.code === 'AI_MODEL' || e.code === 'AI_QUOTA') && can('settings')) {
     UI.alert('AIの設定を確かめてください', esc(e.message), [{ label: '設定を開く', primary: true, fn: () => go('/settings') }, { label: 'とじる' }]);
+    return;
+  }
+  // 時間切れ：自動ではやり直さない（Apps Script はまだ動いているかもしれない）。見落とさないようにシートで
+  if (e && e.code === 'TIMEOUT') {
+    UI.alert('時間がかかっています', `<p class="tmo-msg" style="margin:0">${softBreak(e.message)}</p>`, [{ label: 'わかりました', primary: true }]);
+    return;
+  }
+  if (e && e.code === 'OLD_CLIENT') {
+    UI.alert('新しい版になりました', softBreak(e.message), [{ label: 'とじる' }, { label: '開き直す', primary: true, fn: () => App.reopen() }]);
     return;
   }
   UI.toast((e && e.message) || String(e), true);
@@ -349,6 +548,14 @@ const UI = {
       UI._lback = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
       try { box.focus({ preventScroll: true }); } catch (e) { box.focus(); }
     }
+  },
+  /** 待っているあいだの文だけを変える（「保存できたか確かめています…」など。待つ表示の数は変えない） */
+  loadingText(msg) {
+    const ov = $('#overlay'), el = $('#overlay-msg');
+    if (!ov || ov.hidden || !el) return;
+    el.innerHTML = softBreak(msg);
+    ov.classList.toggle('ai', false);
+    ov.setAttribute('aria-label', 'しばらくお待ちください');
   },
   /** 提出のお祝い（全画面）。role で、はんこのことばを変える */
   celebrate(opts) {
@@ -491,6 +698,332 @@ const UI = {
   }
 };
 
+/* ---------- こまったこと・ほしいこと（spec 1.6・N6。保存はサーバーの feedback.add → 「意見」のシート） ---------- */
+const Feedback = {
+  /** 一緒に送る「画面の場所」：画面のパスだけ（書いた内容・記録の中身・? のあとは入れない）。メニューから開いたときは、その前の画面 */
+  place() {
+    const st = S.stack || [];
+    let p = S.route || '/';
+    if (p === '/menu' && st.length > 1) p = st[st.length - 2] || p;
+    return String(p).split('?')[0].slice(0, 200);
+  },
+  /** 画面の場所の呼び名（画面の名前。名前のない画面はパスのまま） */
+  placeLabel(p) {
+    const m = match(p);
+    const t = m && m.r && m.r.title;
+    return t ? t + '（' + p + '）' : p;
+  },
+  /** 使っている端末のおおまかな種類（機種・ブラウザ・画面の幅）。問い合わせの手がかりにだけ使う */
+  device() {
+    const ua = navigator.userAgent || '';
+    const touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+    const kind = /iPad/.test(ua) || touchMac ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : 'その他';
+    const br = /Edg\//.test(ua) ? 'Edge' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
+    return [kind, br, (window.innerWidth || 0) + 'px'].filter(Boolean).join('・');
+  },
+  open() {
+    const where = Feedback.place();
+    const m = UI.modal('こまったこと・ほしいこと', `
+      <p class="small muted" style="margin-top:0">使っていてこまったこと、こうなるといいなと思うことを、本部に送れます。だれが送ったかは本部に伝わります。子どもや保護者の名前など、個人を特定できることは書かないでください。</p>
+      <div class="field"><label for="fb-text">こまったこと・ほしいこと</label><textarea class="input" id="fb-text" rows="5" maxlength="2000" placeholder="例：日誌の「出欠」を毎日同じように書くのが手間です"></textarea></div>
+      <label class="check small"><input type="checkbox" id="fb-where" checked><span>この画面の場所を一緒に送る（書いた内容は送りません）</span></label>
+      <p class="tiny fb-place" id="fb-place">送る場所：${esc(Feedback.placeLabel(where))}</p>
+      <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="fb-send">${icon('send')}送る</button></div>`);
+    const ta = $('#fb-text', m.el), chk = $('#fb-where', m.el), btn = $('#fb-send', m.el);
+    chk.onchange = () => { $('#fb-place', m.el).hidden = !chk.checked; };
+    btn.onclick = async () => {
+      const text = ta.value.trim();
+      if (!text) { UI.toast('こまったこと・ほしいことを書いてから送ってください。', true); ta.focus(); return; }
+      btn.disabled = true;
+      try {
+        await run('feedback.add', { text, route: chk.checked ? where : '', device: Feedback.device() }, '送っています…');
+        m.close();
+        UI.toast('ありがとうございます。本部に届きました。');
+      } catch (e) {
+        // 送れなかったときは、書いた文はシートに残したまま（もう一度「送る」を押せる）
+        btn.disabled = false;
+        if (e && e.code === 'NOT_READY') UI.toast('いまはまだ送れません（準備中です）。あとでもう一度お試しください。', true);
+        else showError(e);
+      }
+    };
+    return m;
+  }
+};
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('[data-feedback]') : null;
+  if (b) { e.preventDefault(); Feedback.open(); }
+});
+
+/* ---------- 時計（spec 5.7・N4）：サーバーの時計に合わせ、開いたまま日付が変わったら知らせる ---------- */
+const Clock = {
+  /** サーバーの時刻（ミリ秒）で、端末の時計とのずれ（S.clockSkew）を合わせる。起動の boot.nowMs と、ホームの件数の nowMs で */
+  set(nowMs) {
+    const n = Number(nowMs);
+    if (n > 0 && isFinite(n)) S.clockSkew = n - Date.now();
+  },
+  /** サーバーに合わせたいまの時刻（ミリ秒）。サーバーの時刻を知らないとき（前の版）は端末の時計 */
+  now() { return Date.now() + (typeof S.clockSkew === 'number' ? S.clockSkew : 0); },
+  /** ミリ秒 → 日本時間の 'yyyy-MM-ddTHH:mm:ss'（日本は夏時間がないので、9時間足すだけ） */
+  jst(ms) { return new Date(Number(ms) + 9 * 3600 * 1000).toISOString().slice(0, 19); },
+  _fns: [],
+  /** 日付が変わったときに呼ぶ（fn(前の日, 今日)） */
+  onDay(fn) { Clock._fns.push(fn); },
+  start() {
+    Clock.set(S.boot.nowMs);
+    S.lastDay = todayIso();
+    if (Clock._t) return;
+    // 見えているあいだは1分ごとに、日付が変わったかを確かめる（計算だけ。サーバーは呼ばない）
+    Clock._t = setInterval(() => { if (!document.hidden) Clock.check(); }, 60000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { Clock._hiddenAt = Date.now(); return; }
+      const away = Clock._hiddenAt ? Date.now() - Clock._hiddenAt : 0;
+      Clock._hiddenAt = 0;
+      // 10分より長く隠れていたあと（タブレットを閉じていたなど）は、サーバーの時計・件数とも合わせ直す
+      if (away > 10 * 60000) Shell.refreshCounts(); else Clock.check();
+    });
+  },
+  /** 日付が変わっていたら、知らせる（ホームは描き直す・書類の画面は js_savepath が「今日の日誌にしますか？」） */
+  check() {
+    const t = todayIso();
+    if (!S.lastDay) { S.lastDay = t; return; }
+    if (t === S.lastDay) return;
+    const prev = S.lastDay;
+    S.lastDay = t;
+    Clock._fns.forEach(fn => { try { fn(prev, t); } catch (e) { console.error(e); } });
+  },
+  stop() { clearInterval(Clock._t); Clock._t = 0; }
+};
+Clock.onDay(() => {
+  // ホームを開いたままなら、今日の日誌・件数を新しい日付で描き直す（シートを開いているときはじゃましない）
+  if (S.route === '/' && !$('.modal')) render('/');
+  else Shell.refreshCounts();
+});
+
+/* ---------- 書きかけ（spec 4.4・N2）：保存していない内容を、この端末（ブラウザ）に一時的に残す ----------
+   キーは hoiku-draft:<メール>:<記録ID か new:<種類>:<画面のキー>>。72時間（共有アカウントは12時間）で消え、1人10件まで。
+   ブラウザの保存は、使えない・消える・Apps Script の版で分かれることがあるので、いつも「できればよい」もの（try/catch）。
+   ここだけが唯一の写しにならないように、保存したら消す。書類の画面とのつなぎ（いつ残す・戻すカード）は js_savepath */
+const Draft = {
+  PREFIX: 'hoiku-draft:',
+  MAX: 10,
+  HOURS: 72,
+  SHARED_HOURS: 12,
+  /** 残しておく時間（ミリ秒）。共有アカウント（クラスのiPadなど）は短く */
+  ttl() { return (user().shared ? Draft.SHARED_HOURS : Draft.HOURS) * 3600 * 1000; },
+  ls() { try { return window.localStorage || null; } catch (e) { return null; } },
+  prefix(email) { return Draft.PREFIX + String(email || user().email || '').toLowerCase() + ':'; },
+  /** 残す → 残せたら true */
+  write(id, data) {
+    const ls = Draft.ls();
+    if (!ls || !user().email || !id) return false;
+    let text;
+    try { text = JSON.stringify(Object.assign({}, data, { at: Clock.now() })); } catch (e) { return false; }
+    for (let i = 0; i < 3; i++) {
+      try { ls.setItem(Draft.prefix() + id, text); Draft.trim(id); return true; }
+      catch (e) { if (!Draft.dropOldest(id)) return false; } // いっぱいなら、いちばん古い書きかけを消してもう一度
+    }
+    return false;
+  },
+  read(id) { const d = Draft.list().find(x => x.id === id); return d ? d.data : null; },
+  remove(id) { try { const ls = Draft.ls(); if (ls && id) ls.removeItem(Draft.prefix() + id); } catch (e) { /* 消せない環境 */ } },
+  /** この人の書きかけ（新しい順）。期限を過ぎたものは、ここで消す */
+  list() {
+    const ls = Draft.ls();
+    if (!ls || !user().email) return [];
+    const pre = Draft.prefix(), ttl = Draft.ttl(), now = Clock.now(), out = [];
+    Draft.keys(ls, pre).forEach(k => {
+      let d = null;
+      try { d = JSON.parse(ls.getItem(k)); } catch (e) { d = null; }
+      if (!d || typeof d !== 'object' || !(d.at > 0) || now - d.at > ttl || d.at - now > ttl) { try { ls.removeItem(k); } catch (e) { /* なし */ } return; }
+      out.push({ id: k.slice(pre.length), data: d });
+    });
+    return out.sort((a, b) => b.data.at - a.data.at);
+  },
+  keys(ls, pre) {
+    const out = [];
+    try { for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k && k.indexOf(pre) === 0) out.push(k); } } catch (e) { /* 読めない環境 */ }
+    return out;
+  },
+  /** 1人10件まで（古いものから消す。keep は消さない） */
+  trim(keep) { Draft.list().filter(x => x.id !== keep).slice(Draft.MAX - 1).forEach(x => Draft.remove(x.id)); },
+  dropOldest(keep) {
+    const all = Draft.list().filter(x => x.id !== keep);
+    if (!all.length) return false;
+    Draft.remove(all[all.length - 1].id);
+    return true;
+  },
+  /** この人の書きかけをすべて消す → 消した数（利用停止のとき・「この端末の書きかけを消す」） */
+  clearUser(email) {
+    const ls = Draft.ls();
+    if (!ls) return 0;
+    const ks = Draft.keys(ls, Draft.prefix(email));
+    ks.forEach(k => { try { ls.removeItem(k); } catch (e) { /* なし */ } });
+    return ks.length;
+  },
+  /** 起動のとき：期限を過ぎた書きかけを消す（ほかの人の分は、長いほうの72時間で） */
+  sweep() {
+    Draft.list();
+    const ls = Draft.ls();
+    if (!ls) return;
+    const now = Clock.now(), max = Draft.HOURS * 3600 * 1000;
+    Draft.keys(ls, Draft.PREFIX).forEach(k => {
+      let d = null;
+      try { d = JSON.parse(ls.getItem(k)); } catch (e) { d = null; }
+      if (!d || !(d.at > 0) || now - d.at > max) { try { ls.removeItem(k); } catch (e) { /* なし */ } }
+    });
+  },
+  /** メニューの「この端末の書きかけを消す」（共有アカウント） */
+  async clearDialog() {
+    const n = Draft.list().length;
+    if (!n) { UI.toast('この端末に、保存していない書きかけはありません。'); return; }
+    const ok = await UI.confirm('この端末の書きかけを消しますか？', `この端末に残っている、保存していない書きかけ（${n}件）を消します。消したものは戻せません。保存した記録は消えません。`, '消す', true);
+    if (!ok) return;
+    Draft.clearUser();
+    if (typeof E !== 'undefined') E.draftOffer = null;
+    const card = $('#sp-draft'); if (card) card.remove();
+    UI.toast('この端末の書きかけを消しました。');
+  }
+};
+
+/* ---------- 画面の上の知らせの帯（更新中・新しい版・ログイン切れ） ---------- */
+const Banners = {
+  show(id, html, cls) {
+    const box = $('#app-banners');
+    if (!box) return null;
+    let el = $('#bn-' + id);
+    if (!el) { el = document.createElement('div'); el.id = 'bn-' + id; box.appendChild(el); }
+    el.className = 'app-banner ' + (cls || '');
+    el.setAttribute('role', 'status');
+    el.innerHTML = html;
+    return el;
+  },
+  hide(id) { const el = $('#bn-' + id); if (el) el.remove(); }
+};
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('[data-reopen]') : null;
+  if (b) { e.preventDefault(); App.reopen(); }
+});
+
+/* ---------- 更新中（spec 1.6）：書く操作は断られる。読むことはでき、書いている内容は端末に残す ---------- */
+const Maint = {
+  info: null,
+  show(m) {
+    Maint.info = m || {};
+    const done = Math.max(0, Number(Maint.info.done) || 0), total = Math.max(0, Number(Maint.info.total) || 0);
+    const pct = total ? Math.min(100, Math.floor(done * 100 / total)) : 0;
+    Banners.show('maint', `${icon('settings')}<div class="grow"><b>アプリを更新しています（数分）。</b>読むことはできます。書いている内容は、この端末に残ります。` +
+      (total ? `<div class="bn-prog"><progress max="${total}" value="${Math.min(done, total)}" aria-label="更新の進み具合"></progress><span class="tiny nw">${pct}%（${done} / ${total}）</span></div>` : '') +
+      '</div>', 'warn');
+    // 1分ごとに、更新が終わったかを確かめる（読むだけの boot は更新中も使える）
+    if (!Maint._t) Maint._t = setInterval(Maint.poll, 60000);
+  },
+  async poll() {
+    try {
+      const b = await call('boot');
+      Clock.set(b && b.nowMs);
+      if (b && b.maintenance) Maint.show(b.maintenance); else Maint.done();
+    } catch (e) { /* 次の1分で */ }
+  },
+  done() {
+    if (!Maint.info) return;
+    Maint.info = null;
+    clearInterval(Maint._t); Maint._t = 0;
+    Banners.hide('maint');
+    UI.toast('アプリの更新が終わりました。いつもどおり保存できます。');
+  }
+};
+
+/* ---------- 新しい版（spec 5.7）：返事の v が、開いたときの版とちがったら、1回だけ知らせる ---------- */
+const Version = {
+  shown: false,
+  seen(v) {
+    const mine = (S.boot.app || {}).version;
+    if (!v || !mine || String(v) === String(mine)) return;
+    Version.banner();
+  },
+  banner() {
+    if (Version.shown) return;
+    Version.shown = true;
+    Banners.show('ver', `${icon('sparkle')}<div class="grow"><b>新しい版になりました。</b>保存してから『開き直す』を押してください。</div><button type="button" class="btn btn-sm btn-primary" data-reopen>${icon('undo')}開き直す</button>`, 'info');
+  }
+};
+
+/* ---------- ログインが切れたとき（spec 4.1）：書いている内容を端末に残して「開き直す」 ---------- */
+const Session = {
+  expired() {
+    if (Session._shown) return;
+    Session._shown = true;
+    // 書類の画面なら、いまの内容を書きかけとして残す（null：残すものがない・true：残せた・false：残せなかった）
+    let kept = null;
+    try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
+    const text = kept === true ? 'ログインが切れました。いまの内容はこの端末に一時保存しました。『開き直す』を押すと続きから書けます。'
+      : kept === false ? 'ログインが切れました。いまの内容を、この端末に残せませんでした。『開き直す』の前に「内容をコピー」で写しておいてください。'
+      : 'ログインが切れました。『開き直す』を押して、もう一度ログインしてください。';
+    const btns = [{ label: '開き直す', primary: true, fn: () => App.reopen() }];
+    if (kept === false && typeof Editor !== 'undefined') btns.unshift({ label: '内容をコピー', fn: () => { UI.copy(Editor.plainText()); } });
+    UI.alert('ログインが切れました', `<p class="auth-msg" style="margin:0">${softBreak(text)}</p>`, btns);
+    Banners.show('auth', `${icon('alert')}<div class="grow"><b>ログインが切れました。</b>『開き直す』を押すと、続きから使えます。</div><button type="button" class="btn btn-sm btn-primary" data-reopen>${icon('undo')}開き直す</button>`, 'danger');
+  }
+};
+
+/* ---------- 利用が止められたとき（spec 4.1「Stopped while open」）：画面を空にして、書きかけも消す ---------- */
+const Lockout = {
+  on: false,
+  error() { const e = new AppErr('このアカウントは現在利用が止められています。管理者にお問い合わせください。', 'STOPPED'); e.shown = true; return e; },
+  lock(err) {
+    if (Lockout.on) return;
+    Lockout.on = true;
+    const email = user().email;
+    const app = S.boot.app || {};
+    S.dirty = false;
+    try { if (typeof Voice !== 'undefined') Voice.stop(); } catch (e) { /* なし */ }
+    $$('.modal, .celebrate').forEach(m => m.remove());
+    const ov = $('#overlay'); if (ov) ov.hidden = true;
+    UI._lc = 0;
+    const t = $('#toast'); if (t) t.hidden = true;
+    const v = $('#view'); if (v) v.innerHTML = '';
+    // 見ていた記録・一時的な読みこみ・書きかけ（この人の hoiku-draft:*）を消す
+    if (typeof E !== 'undefined') Object.keys(E).forEach(k => { delete E[k]; });
+    S.cache = {}; S.pending = null; S.query = {}; S.stack = []; S.params = {};
+    Draft.clearUser(email);
+    Clock.stop();
+    clearInterval(Maint._t); Maint._t = 0;
+    if (Shell._footObs) { Shell._footObs.disconnect(); Shell._footObs = null; }
+    S.boot = { state: 'register', code: 'STOPPED', message: (err && err.message) || Lockout.error().message, email: '', app: { name: app.name || 'ほいくAI', url: app.url || '' } };
+    Register.render();
+  }
+};
+
+/* ---------- 通信のあとしまつ（call から呼ぶ） ---------- */
+const Net = {
+  /** 失敗したとき：画面全体にかかわるものは、ここで扱う（shown にしたものは showError が重ねて出さない） */
+  failed(action, payload, err) {
+    const c = err && err.code;
+    if (c === 'STOPPED' || c === 'NOT_REGISTERED' || c === 'PENDING') { err.shown = true; Lockout.lock(err); return; }
+    if (c === 'MAINTENANCE') { Maint.show(err.detail || {}); return; }
+    if (c === 'OLD_CLIENT') { Version.banner(); return; }
+    if (c === 'AUTH') { err.shown = true; Session.expired(); }
+  },
+  /** 時間切れのとき：確認・差し戻し・開き直しは、やり直さずに読み直して、ほんとうの状態を出す */
+  timedOut(action, payload, kind) {
+    if (kind === 'status' && payload && payload.id) setTimeout(() => Net.reread(payload.id), 0);
+  },
+  /** うまくいったとき：書く操作が通ったら、更新は終わっている */
+  ok(action, kind) {
+    if (Maint.info && (kind === 'save' || kind === 'status' || kind === 'write')) Maint.done();
+  },
+  async reread(id) {
+    if (typeof E === 'undefined' || !E.rec || E.rec.id !== id) return;
+    try {
+      const fresh = await call('records.get', { id });
+      if (typeof E === 'undefined' || !E.rec || E.rec.id !== id || S.route !== '/record/' + id || S.dirty) return;
+      E.rec = fresh; E.content = fresh.content;
+      Editor.render($('#view'));
+      UI.toast('いまの状態を読み直しました。');
+    } catch (e) { /* 読み直せないときは、そのまま（開き直しは画面から） */ }
+  }
+};
+
 /* ---------- ファイル・写真を選ぶ（pickFile・FileChoice・Img）と音声入力（Voice）は js_input にあります ---------- */
 
 /* ---------- 画面の切り替え ---------- */
@@ -508,7 +1041,12 @@ function match(path) {
 async function go(path, opts) {
   opts = opts || {};
   if (S.dirty && !opts.force) {
-    const ok = await UI.confirm('保存していない内容があります', 'このまま移動すると、保存していない内容は消えます。移動しますか？', '移動する', true);
+    // 書類の画面なら、移動する前に書きかけとしてこの端末に残す（残せたときだけ「残ります」と伝える）
+    let kept = null;
+    try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
+    const ok = await UI.confirm('保存していない内容があります', kept === true
+      ? '保存していない内容は、書きかけとしてこの端末に残ります（同じ書類をもう一度開くと戻せます）。移動しますか？'
+      : 'このまま移動すると、保存していない内容は消えます。移動しますか？', '移動する', true);
     if (!ok) return;
   }
   S.dirty = false;
@@ -531,6 +1069,9 @@ async function render(path) {
     m = miss.length ? { r: { pattern: path, title: '開けませんでした', view: async (el) => { el.innerHTML = App.partsCard(miss); } }, params: {} } : match('/');
   }
   S.route = path; S.params = m.params;
+  S.viewSeq = (S.viewSeq || 0) + 1; // 画面を開いた回数（書類の画面の描き直しと、新しく開いたのを見分ける。js_savepath）
+  // その画面についてのシート（data-view：同じ書類があるとき・日付が変わったとき）は、画面を移ったら閉じる
+  $$('.modal[data-view]').forEach(x => { x.parentNode.removeChild(x); });
   S.stack = S.stack || [];
   if (S.stack[S.stack.length - 1] !== path) S.stack.push(path);
   if (S.stack.length > 40) S.stack.shift();
@@ -569,20 +1110,25 @@ function setTitle(t) { const h = $('#page-title'); if (h) h.textContent = t; }
 /* ---------- 共通の骨組み（サイドメニュー・下のメニュー） ---------- */
 /** メニューのクレヨンの色（ホームのタイルと同じ色） */
 const NAV_COLOR = {
-  home: 'orange', diary: 'green', weekly: 'teal', notice: 'orange', incident: 'red', consult: 'indigo', records: 'sky', review: 'red',
-  materials: 'brown', dashboard: 'teal', audit: 'gray', templates: 'blue', master: 'purple', trash: 'gray', settings: 'gray', help: 'gray'
+  home: 'orange', make: 'yellow', diary: 'green', weekly: 'teal', notice: 'orange', incident: 'red', consult: 'indigo', records: 'sky', review: 'red',
+  materials: 'brown', dashboard: 'teal', audit: 'gray', templates: 'blue', master: 'purple', trash: 'gray', settings: 'gray', help: 'gray',
+  guideStaff: 'green', guideLeader: 'pink', feedback: 'yellow', handover: 'teal', drafts: 'gray'
 };
+/**
+ * サイドメニューとスマホの「メニュー」（spec 1.5）。path の代わりに action を持つ項目は、押すとその場で開く（こまったこと・ほしいこと）。
+ * 「つくる」の日誌・ヒヤリハットは、作れない人には出さない（理由は「書類をつくる」のカードで伝える）
+ */
 const NAV = [
   { group: 'つくる', items: [
     { id: 'home', label: 'ホーム', icon: 'home', path: '/' },
-    { id: 'diary', label: '保育日誌', icon: 'book', path: '/make/diary' },
-    { id: 'weekly', label: '週案', icon: 'calendar', path: '/make/weekly' },
-    { id: 'notice', label: '保護者への連絡', icon: 'mail', path: '/make/notice' },
-    { id: 'incident', label: 'ヒヤリハット', icon: 'alert', path: '/make/incident' },
+    { id: 'make', label: '書類をつくる', icon: 'edit', path: '/make' },
+    { id: 'diary', label: '保育日誌', icon: 'book', path: '/make/diary', show: () => !Make.why('diary') },
+    { id: 'incident', label: 'ヒヤリハット', icon: 'alert', path: '/make/incident', show: () => !Make.why('incident') },
     { id: 'consult', label: 'AIに相談', icon: 'chat', path: '/consult' }
   ]},
   { group: 'さがす・確認する', items: [
     { id: 'records', label: '記録をさがす', icon: 'search', path: '/records' },
+    { id: 'handover', label: '今日の引き継ぎ', icon: 'board', path: '/handover', show: () => typeof Handover !== 'undefined' && Handover.can() },
     { id: 'review', label: '確認・承認', icon: 'stamp', path: '/review', show: () => can('approve'), badge: () => (S.boot.counts || {}).review },
     { id: 'materials', label: '園の資料', icon: 'folder', path: '/materials' },
     { id: 'dashboard', label: '園の状況', icon: 'chart', path: '/dashboard', show: () => can('dashboard') || can('approve') },
@@ -592,10 +1138,27 @@ const NAV = [
     { id: 'templates', label: '書式の登録', icon: 'layout', path: '/templates', show: () => can('manageTemplates') },
     { id: 'master', label: 'クラス・職員', icon: 'users', path: '/master', show: () => can('manageClasses') || can('manageUsers') },
     { id: 'trash', label: '削除したもの', icon: 'trash', path: '/trash' },
-    { id: 'settings', label: 'アプリの設定', icon: 'settings', path: '/settings', show: () => can('settings') },
-    { id: 'help', label: '使い方', icon: 'help', path: '/help' }
+    { id: 'drafts', label: 'この端末の書きかけを消す', icon: 'trash', action: () => Draft.clearDialog(), show: () => !!user().shared },
+    { id: 'settings', label: 'アプリの設定', icon: 'settings', path: '/settings', show: () => can('settings') }
+  ]},
+  { group: 'こまったとき', items: [
+    { id: 'help', label: '使い方', icon: 'help', path: '/help' },
+    { id: 'guideStaff', label: '保育者のための1枚ガイド', icon: 'file', path: '/guide/staff' },
+    { id: 'guideLeader', label: '園長・主任のための1枚ガイド', icon: 'file', path: '/guide/leader', show: () => ['leader', 'director', 'hq', 'admin'].indexOf(user().role) >= 0 },
+    { id: 'feedback', label: 'こまったこと・ほしいこと', icon: 'bulb', action: () => Feedback.open() }
   ]}
 ];
+/** メニューの項目（id から） */
+function navItem(id) {
+  for (const g of NAV) for (const i of g.items) if (i.id === id) return i;
+  return null;
+}
+/** メニューの項目を押したとき（action があればその場で開き、なければその画面へ） */
+function navGo(id) {
+  const i = navItem(id);
+  if (!i) return;
+  if (i.action) i.action(); else go(i.path);
+}
 /** きせかえ：じどう（端末の設定に合わせる）→ ノート → 黒板 → よぞら */
 const THEMES = [['', 'じどう'], ['light', 'ノート'], ['board', '黒板'], ['night', 'よぞら']];
 const Shell = {
@@ -620,10 +1183,12 @@ const Shell = {
             <button class="btn btn-ghost btn-icon" id="btn-theme" aria-label="きせかえ" title="きせかえ">${icon('sun', 't-light')}${icon('board', 't-board')}${icon('moon', 't-night')}</button>
             <button class="btn btn-ghost btn-icon" id="btn-help" aria-label="使い方">${icon('help')}</button>
           </header>
+          <div id="app-banners" class="app-banners no-print" aria-live="polite"></div>
           <main class="content" id="view"></main>
         </div>
         <nav class="bottomnav" aria-label="メニュー">
           <button data-path="/">${icon('home')}<span>ホーム</span></button>
+          <button data-path="/make">${icon('edit')}<span>つくる</span></button>
           <button data-path="/consult">${icon('chat')}<span>AIに相談</span></button>
           <button data-path="/records">${icon('search')}<span>さがす</span></button>
           <button data-path="/menu">${icon('menu')}<span>メニュー</span></button>
@@ -652,6 +1217,25 @@ const Shell = {
       }
     }));
     Shell.renderSide();
+    Shell.foot();
+  },
+  /** どの画面のいちばん下にも「こまったこと・ほしいこと」（画面を描き直しても、いつもいちばん下に戻す） */
+  foot() {
+    const main = $('#view');
+    if (!main || Shell._footObs) return;
+    const ensure = () => {
+      // 画面の骨組みが外されたら（利用停止の画面など）見張るのをやめる。探すのは #view の中だけ（外したあとに作り直し続けないように）
+      if (!document.contains(main)) { if (Shell._footObs) Shell._footObs.disconnect(); return; }
+      let f = $('#view-foot', main);
+      if (!f) {
+        f = document.createElement('div');
+        f.id = 'view-foot'; f.className = 'view-foot no-print';
+        f.innerHTML = `<button type="button" class="btn btn-ghost btn-sm" data-feedback>${icon('bulb')}こまったこと・ほしいこと</button>`;
+      }
+      if (main.lastElementChild !== f) main.appendChild(f);
+    };
+    if (typeof MutationObserver === 'function') { Shell._footObs = new MutationObserver(ensure); Shell._footObs.observe(main, { childList: true }); }
+    ensure();
   },
   applyTheme(t) {
     const R = document.documentElement;
@@ -668,16 +1252,23 @@ const Shell = {
       if (!items.length) return '';
       return `<div class="side-group"><span>${esc(g.group)}</span>${items.map(i => {
         const b = i.badge ? i.badge() : 0;
-        return `<button class="side-link" data-path="${esc(i.path)}" data-id="${i.id}" style="--sc:var(--cr-${NAV_COLOR[i.id] || 'orange'})">${icon(i.icon)}<span>${esc(i.label)}</span>${b ? `<span class="badge">${b}</span>` : ''}</button>`;
+        return `<button class="side-link" ${i.path ? `data-path="${esc(i.path)}" ` : ''}data-id="${i.id}" style="--sc:var(--cr-${NAV_COLOR[i.id] || 'orange'})">${icon(i.icon)}<span>${esc(i.label)}</span>${b ? `<span class="badge">${b}</span>` : ''}</button>`;
       }).join('')}</div>`;
     }).join('');
-    $$('.side-link', el).forEach(b => b.onclick = () => go(b.dataset.path));
+    $$('.side-link', el).forEach(b => b.onclick = () => navGo(b.dataset.id));
     Shell.markSide();
   },
-  /** いまの画面のメニューに印をつける（件数の更新で描き直したあとも消えないように） */
+  /** いまの画面のメニューに印をつける（件数の更新で描き直したあとも消えないように）。いちばんよく合う1つだけ（/make/diary は「保育日誌」） */
   markSide() {
     const p = Shell._path || '';
-    $$('.side-link').forEach(b => b.classList.toggle('on', b.dataset.path === p || (b.dataset.path !== '/' && p.indexOf(b.dataset.path) === 0)));
+    let best = null;
+    $$('.side-link').forEach(b => {
+      const bp = b.dataset.path;
+      if (!bp) return;
+      const hit = bp === p || (bp !== '/' && p.indexOf(bp) === 0 && p.charAt(bp.length) === '/');
+      if (hit && (!best || bp.length > best.dataset.path.length)) best = b;
+    });
+    $$('.side-link').forEach(b => b.classList.toggle('on', b === best));
   },
   update(r, path) {
     Shell._path = path;
@@ -686,11 +1277,18 @@ const Shell = {
     $('#btn-back').style.display = isHome ? 'none' : '';
     $('#brand').style.display = isHome ? '' : 'none';
     Shell.markSide();
-    const tab = path === '/' ? '/' : path.indexOf('/consult') === 0 ? '/consult' : (path.indexOf('/records') === 0 || path.indexOf('/record/') === 0) ? '/records' : '/menu';
+    const tab = path === '/' ? '/' : path === '/make' || path.indexOf('/make/') === 0 ? '/make' : path.indexOf('/consult') === 0 ? '/consult'
+      : (path.indexOf('/records') === 0 || path.indexOf('/record/') === 0) ? '/records' : '/menu';
     $$('.bottomnav button').forEach(b => b.classList.toggle('on', b.dataset.path === tab && (tab !== '/menu' || path === '/menu')));
   },
   async refreshCounts() {
-    try { S.boot.counts = await call('home.counts'); Shell.renderSide(); } catch (e) { /* 表示だけなので無視 */ }
+    try {
+      S.boot.counts = await call('home.counts');
+      // サーバーの時計に合わせ直す（開いたまま日付が変わったかも、ここで確かめる）
+      Clock.set(S.boot.counts && S.boot.counts.nowMs);
+      Shell.renderSide();
+      Clock.check();
+    } catch (e) { /* 表示だけなので無視 */ }
   }
 };
 
@@ -701,7 +1299,10 @@ const App = {
     App.decorate();
     if (b.state === 'register') return Register.render();
     if (b.state !== 'ok') return App.message(b);
+    Clock.start();
+    Draft.sweep();
     Shell.mount();
+    if (b.maintenance) Maint.show(b.maintenance);
     window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
     if (window.google && google.script && google.script.history) {
       google.script.history.setChangeHandler(e => { const p = (e.state && e.state.path) || (e.location && e.location.hash) || '/'; S.dirty = false; render(p.charAt(0) === '/' ? p : '/' + p); });
@@ -709,6 +1310,22 @@ const App = {
     const startAt = p => render(p && p.charAt(0) === '/' ? p : (p ? '/' + p : '/'));
     if (window.google && google.script && google.script.url) google.script.url.getLocation(loc => startAt(loc.hash));
     else startAt('/');
+  },
+  /**
+   * 開き直す（新しい版・ログイン切れ）：書類の画面なら書きかけを端末に残してから、いまの画面のアドレスで読み込み直す。
+   * Apps Script の画面は iframe の中なので、いちばん外（_top）をアプリのアドレスで開き直す（押したときだけ動かせる）
+   */
+  reopen() {
+    let kept = null;
+    try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
+    if (kept !== false) S.dirty = false; // 端末に残したので「移動しますか？」を出さない
+    const url = (S.boot.app || {}).url || '';
+    const path = S.route && S.route !== '/' ? S.route : '';
+    try {
+      if (!url) throw new Error('no url');
+      // 同じアドレス（# だけ同じ）だと読み込み直さないので、毎回ちがう印（reopen=…）を付ける。サーバーはこの印を使わない
+      window.open(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'reopen=' + Date.now().toString(36) + (path ? '#' + path : ''), '_top');
+    } catch (e) { try { location.reload(); } catch (e2) { /* なし */ } }
   },
   /** 読み込めなかった画面の部品（ファイル名） */
   missingParts() {
@@ -737,7 +1354,7 @@ const App = {
   partsPages(miss) {
     const pages = {
       js_input: '書類をつくる・AIに相談・書式の登録・園の資料（話す・写真・ファイル）', js_export: 'ホーム・印刷・保存',
-      js_home: 'ホーム・記録をさがす・確認・園の状況・利用記録', js_editor: '書類をつくる・書類の履歴・書式の登録・クラスと職員',
+      js_home: 'ホーム・書類をつくる・今日の引き継ぎ・記録をさがす・使い方・1枚ガイド', js_editor: '書類をつくる・書類の履歴・書式の登録・クラスと職員',
       js_review: '書類をつくる・ひらく・確認・承認', js_savepath: '書類の保存・提出',
       js_consult: 'AIに相談', js_manage: '書式の登録・クラスと職員・園の資料', js_admin: '園の状況・利用記録・設定'
     };
