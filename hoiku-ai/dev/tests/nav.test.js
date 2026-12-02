@@ -232,6 +232,46 @@ module.exports = function (t) {
     } finally { g.state.now = null; }
   });
 
+  /* ---------- 新しい版・古い画面（spec 5.7・N4） ---------- */
+
+  test('新しい版：どの返事にもサーバーの版（v）。知らない操作（古い画面がなくなった操作を呼んだ）は OLD_CLIENT で「新しい版になりました」', () => {
+    fresh();
+    g.as(USERS.staff);
+    const ver = C().APP_VERSION;
+    const ok = JSON.parse(C().api('home.counts', {}));
+    assert.strictEqual(ok.ok, true);
+    assert.strictEqual(ok.v, ver, 'うまくいった返事に版がない');
+    const old = JSON.parse(C().api('records.oldAction', { id: 'x' }));
+    assert.strictEqual(old.ok, false);
+    assert.strictEqual(old.code, 'OLD_CLIENT');
+    assert.strictEqual(old.error, '新しい版になりました。保存してから『開き直す』を押してください。');
+    assert.strictEqual(old.v, ver, 'エラーの返事に版がない');
+    assert.deepStrictEqual(old.detail, { action: 'records.oldAction' });
+    // 画面が時間切れのあとに読み直す操作・同じ書類を探す操作は、更新中も使える（読むだけ）
+    ['records.get', 'records.find', 'home.counts', 'boot', 'handover.list'].forEach(a => assert(C().MAINTENANCE_OPEN.indexOf(a) >= 0, a + ' が更新中に使えない'));
+  });
+
+  test('更新中：保存は MAINTENANCE（進み具合 {done, total} つき）で断られ、何も書かれない。開いたときの boot にも進み具合', () => {
+    fresh();
+    g.as(USERS.staff);
+    // 更新中の印は、サーバーがキャッシュに少し覚えることがある（WS-B）。テストではキャッシュも消してから
+    const dropCache = () => { Object.keys(g.state.cache.script || {}).filter(k => /^maintenance/.test(k)).forEach(k => { delete g.state.cache.script[k]; }); };
+    g.state.props.MAINTENANCE = JSON.stringify({ since: C().U.now(), by: USERS.admin, step: 'records', label: 'v6への更新', job: 'migrate', done: 120, total: 400 });
+    dropCache();
+    try {
+      const before = C().Db.all('records').length;
+      const res = JSON.parse(C().api('records.save', { docType: 'incident', facilityId: f1, classId: usagi, content: { situation: '更新中に書いた' }, saveId: 'sv-maint-0001' }));
+      assert.strictEqual(res.code, 'MAINTENANCE');
+      assert.deepStrictEqual(res.detail, { done: 120, total: 400 });
+      C().Db.reset();
+      assert.strictEqual(C().Db.all('records').length, before, '更新中なのに記録ができた');
+      const b = g.api('boot', {});
+      assert(b.maintenance && b.maintenance.done === 120 && b.maintenance.total === 400, '開いたときに進み具合がない: ' + JSON.stringify(b.maintenance));
+      assert(!('by' in b.maintenance), '更新した人のメールアドレスが画面に出る');
+      assert(typeof b.nowMs === 'number' && b.nowMs > 0, 'boot に nowMs がない');
+    } finally { delete g.state.props.MAINTENANCE; dropCache(); }
+  });
+
   /* ---------- こまったこと・ほしいこと（feedback.*：サーバーは WS-B。spec V8・N6） ---------- */
 
   test('こまったこと・ほしいこと：送った声は、画面の場所つきで本部・管理者の一覧に出る（WS-B のサーバーを取りこんだら確かめる）', () => {

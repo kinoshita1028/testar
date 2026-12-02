@@ -1387,6 +1387,53 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
   .gs-topic .ga-bar { height: 2.4mm; border-width: .3mm; }
   .gs-foot { font-size: 7.6pt; margin-top: 2mm; padding-top: 1.4mm; border-top-width: .3mm; }
 }
+/* 画面の上の知らせの帯（更新中・新しい版・ログイン切れ）。中身の幅に合わせる */
+/* 上の旗かざり（26px）にかからないように。帯があるときは、下の中身の上の余白を詰める */
+.app-banners { width: 100%; max-width: 1120px; margin: 0 auto; padding: 34px 16px 0; display: flex; flex-direction: column; gap: 10px; }
+.app-banners:empty { display: none; }
+.app-banners:not(:empty) + .content { padding-top: 18px; }
+@media (min-width: 1024px) { .app-banners { padding: 40px 32px 0; } .app-banners:not(:empty) + .content { padding-top: 22px; } }
+.app-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border-radius: 14px; font-size: 15px; line-height: 1.7;
+  background: var(--info-soft); color: var(--text); border: 2px solid var(--info); word-break: keep-all; overflow-wrap: anywhere;
+}
+.app-banner.warn { background: var(--warn-soft); border-color: var(--warn); }
+.app-banner.danger { background: var(--danger-soft); border-color: var(--danger); }
+.app-banner > .icon { flex: none; width: 24px; height: 24px; }
+.app-banner .grow { flex: 1 1 200px; min-width: 0; }
+.app-banner b { font-weight: 900; }
+.app-banner .btn { flex: none; margin-left: auto; }
+.bn-prog { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.bn-prog progress { flex: 1 1 auto; min-width: 0; height: 12px; accent-color: var(--warn); }
+/* 「保存しました 13:24」：スマホでは下のボタンの上に小さな札で（ボタンの幅を変えない）。PC ではボタンの横に */
+.actionbar .save-state {
+  position: absolute; right: 12px; top: -40px; z-index: 1; pointer-events: none; display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px;
+  border-radius: 999px; background: var(--ok-soft); color: var(--text); border: 2px solid var(--ok); font-size: 13px; font-weight: 800; white-space: nowrap;
+}
+@media (min-width: 1024px) { .actionbar .save-state { position: static; pointer-events: auto; margin-left: 4px; } }
+/* 書きかけを戻すカード（書類の画面の上） */
+.draft-card { margin-bottom: 14px; }
+.draft-card .grow { flex: 1 1 auto; min-width: 0; }
+.draft-card .btn-row { margin-top: 8px; flex-wrap: wrap; }
+/* 同じ書類があるとき・日付が変わったとき・保存できなかったとき（シートの文） */
+.find-msg, .day-msg, .save-fail, .auth-msg, .tmo-msg { font-size: 16px; line-height: 1.8; word-break: keep-all; overflow-wrap: anywhere; }
+/* 今日の引き継ぎ */
+.hv-intro { margin-top: 0; }
+.hv-top { margin: 6px 0 4px; flex-wrap: wrap; }
+.hv-top select { flex: 1 1 200px; min-width: 0; width: auto; }
+.hv-list { margin-top: 10px; }
+.hv-sec { margin-top: 18px; }
+.hv-sec .section-title { font-size: 19px; }
+.hv-item { cursor: default; }
+.hv-item:hover { transform: none; box-shadow: 0 0 0 2px var(--line-strong), 3px 4px 0 2px var(--shadow-ink); }
+.hv-who { font-weight: 900; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.hv-who .chip { font-size: 13px; min-height: 24px; padding: 0 8px; }
+.hv-text { margin-top: 4px; line-height: 1.8; overflow-wrap: anywhere; }
+.hv-acts { margin-top: 8px; flex-wrap: wrap; }
+.hv-empty p { margin: 4px 0; }
+.hv-mic { min-height: 64px; font-size: 18px; margin: 4px 0 14px; gap: 10px; }
+.hv-mic .icon { width: 28px; height: 28px; }
+.hv-mic.rec { background: var(--danger-soft); border-color: var(--danger); }
 /* ==== WS-E ==== */
 
 /* シートが開いているときのお知らせは、いつも上に（ほかの位置の指定より後に書く） */

@@ -33,7 +33,8 @@ function api(action, payload) {
     if (action === 'register.request') return ok_(Master.requestAccess(payload));
     var ctx = Auth.context();
     var h = Handlers_()[action];
-    if (!h) throw new AppError('この操作は見つかりませんでした（' + action + '）。アプリを開き直してください。');
+    // 知らない操作：古い画面が、なくなった操作を呼んでいる（新しい版になった）。画面は「新しい版になりました」を出す（spec 5.7・WS-D）
+    if (!h) throw new AppError(ERROR_TEXT.OLD_CLIENT, 'OLD_CLIENT', { action: U.str(action) });
     return ok_(h(payload, ctx));
   } catch (e) {
     var isApp = e instanceof AppError || e.name === 'AppError';

@@ -1,6 +1,11 @@
 /**
- * 画面の流れ（ホーム・書類をつくる・メニュー・使い方・1枚ガイド・こまったこと）の確認 — 担当：WS-D（spec 6.5 Navigation / Feedback）
- * delayApi(page, 'records.save', 50000) で、その操作の返事を遅らせられます（元に戻す関数が返る）。
+ * 画面の流れの確認 — 担当：WS-D（spec 6.5 Navigation / Drafts / Timeouts / Duplicates, clock, version banner, maintenance banner / Feedback / Lockout）
+ *  1〜6 ホーム・書類をつくる・メニュー・使い方・1枚ガイド・こまったこと
+ *  7〜8 書きかけ（読み込み直し・保存で消える・電波がない・72時間と共有アカウントの12時間・ほかの人・メニューから消す）
+ *  9 同じ日誌（records.find）  10 開いたまま日付が変わる（/__clock）  11 時間切れ（delayApi('records.save', 50秒)・AI はやり直さない）
+ *  12 切れた保存のやり直し  13 新しい版・更新中・ログイン切れ  14 今日の引き継ぎ  15 利用が止められた
+ * WS-E の保存の強さ（saveId）・WS-B の引き継ぎ（handover.*）がまだのサーバーでは、その確かめだけを書き出して飛ばします。
+ * 保存の時間切れは本当に45秒待つので、このファイルは数分かかります。
  */
 'use strict';
 module.exports = async function (t) {
@@ -13,6 +18,8 @@ module.exports = async function (t) {
   /** 書類をつくるのカード（よく作る書類ではなく、まとまりの中のもの） */
   const card = (page, key) => page.locator(`.mk-sec[data-group] [data-make="${key}"]`).first();
   const toastText = async (page) => { await page.waitForSelector('#toast:not([hidden])', { timeout: 4000 }); return page.locator('#toast').innerText(); };
+  /** わざと通信を切った区間で、ブラウザが出す知らせ（Failed to load resource: net::ERR_…）は失敗に数えない（from：区間のはじめの errors の数） */
+  const dropNetErrors = (from) => { for (let i = errors.length - 1; i >= from; i--) if (/Failed to load resource: net::ERR_(INTERNET_DISCONNECTED|CONNECTION_RESET|FAILED)/.test(errors[i])) errors.splice(i, 1); };
   const call = (page, action, payload) => page.evaluate(([a, p]) => call(a, p).then(r => ({ ok: true, r }), e => ({ ok: false, code: e.code, msg: e.message })), [action, payload || {}]);
 
   /* ---------- 1. 準備：主任が園の独自の書式（保健日誌）を作る ---------- */
@@ -279,14 +286,538 @@ module.exports = async function (t) {
         if ((await a.page.locator('#view').innerText()).indexOf('日誌の出欠を毎日同じように書くのが手間です') < 0) err('/feedback に送った声が出ない');
       }
       await a.ctx.close();
-      return finish();
     }
+    if (!ready) await ctx.close();
+  }
+
+  /* ---------- 準備：WS-E の保存の強さ（自分の前の保存 prevSaveId だけなら、古い版でも別保存にしない）がサーバーにあるか ----------
+     同じ内容のやり直しは、前の版のサーバーでも「変わっていない」になるので別保存はできない。
+     返事が届かなかったあとに書き足して保存するときは WS-E の prevSaveId が要るので、取りこむ前はその確かめだけを飛ばす */
+  const idem = await (async () => {
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', pc);
+    const fid = await page.evaluate(() => user().facilityId);
+    const c = s => ({ date: '2026-01-05', kind: '職員会議', agenda: '保存の強さ', summary: s });
+    const a = await call(page, 'records.save', { docType: 'minutes', facilityId: fid, content: c('1') });
+    const v = a.r.version;
+    const b1 = await call(page, 'records.save', { id: a.r.id, docType: 'minutes', facilityId: fid, baseVersion: v, saveId: 'sv-probe-000001', content: c('2') });
+    const b2 = await call(page, 'records.save', { id: a.r.id, docType: 'minutes', facilityId: fid, baseVersion: v, saveId: 'sv-probe-000002', prevSaveId: 'sv-probe-000001', content: c('3') });
+    await ctx.close();
+    const ok = b1.ok && b2.ok && b2.r.id === a.r.id && !b2.r.conflict;
+    if (!ok) console.log('    （WS-E の保存の強さ（prevSaveId）はまだ：返事が切れたあとに書き足した保存が別保存にならないことは、取りこんでから確かめる）');
+    return ok;
+  })();
+
+  /* ---------- 7. 書きかけ（spec 4.4・N2）：読み込み直しても戻せる・保存したら消える・電波がないとき・ほかの人には出さない ---------- */
+  {
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', phone);
+    await nav(page, '/make/incident');
+    await page.waitForSelector('#mk-fields');
+    await page.fill('[data-key="situation"]', 'すべり台の階段で足をすべらせそうになった（書きかけ）');
+    await page.waitForTimeout(2000); // 入力が止まって1.5秒で、この端末に残る
+    let keys = await draftKeys(page);
+    if (keys.length !== 1 || keys[0].indexOf('hoiku-draft:' + t.U.staff + ':new:incident:') !== 0) err('書きかけが端末に残らない: ' + JSON.stringify(keys));
+    // 読み込み直す（タブが閉じた・電池が切れた）→ 同じ書類を開くと「書きかけを戻す」
+    await page.reload();
+    await page.waitForSelector('#mk-fields');
+    await waitIdle(page);
+    const card = await page.locator('#sp-draft').innerText().catch(() => '');
+    if (!/この端末に、保存していない書きかけがあります（\d{2}\/\d{2} \d{2}:\d{2}）/.test(card) || !/書きかけを戻す/.test(card) || !/すてる/.test(card)) err('書きかけを戻すカード: ' + card);
+    const top = await page.evaluate(() => { const c = document.getElementById('sp-draft'), m = document.querySelector('#view > .make'); return !!c && !!m && !!(c.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING); });
+    if (!top) err('書きかけのカードが書類の画面の上にない');
+    await shot(page, 'phone_draft_restore', { widths: [390, 360] });
+    await page.click('#sp-draft [data-dr="restore"]');
+    await page.waitForTimeout(300);
+    if (!/書きかけ/.test(await page.inputValue('[data-key="situation"]'))) err('書きかけが戻らない');
+    if (await page.locator('#sp-draft').count()) err('戻したのにカードが残っている');
+    // 保存したら、端末の書きかけは消え、下に「保存しました 13:24」が残る
+    await page.click('#ac-save');
+    await waitIdle(page);
+    keys = await draftKeys(page);
+    if (keys.length) err('保存したのに書きかけが残っている: ' + JSON.stringify(keys));
+    const st = await page.locator('#mk-actions #sp-state').innerText().catch(() => '');
+    if (!/^保存しました \d{2}:\d{2}$/.test(st)) err('「保存しました 13:24」が出ない: ' + st);
+    await page.waitForTimeout(2800); // お知らせ（toast）が消えてから
+    await shot(page, 'phone_saved_state');
+    const recId = await page.evaluate(() => E.rec.id);
+
+    // 電波がない：保存できない → 端末に残り「もう一度保存する」
+    await page.fill('[data-key="response"]', 'すぐに体を支え、けががないことを確かめた');
+    const offline = r => r.abort('internetdisconnected');
+    const e0 = errors.length;
+    await page.route('**/__run', offline);
+    await page.click('#ac-save');
+    await page.waitForSelector('.modal .save-fail', { timeout: 20000 });
+    const fail = await page.locator('.modal .save-fail').innerText();
+    if (fail.replace(/\s/g, '') !== '保存できませんでした（電波が弱いようです）。書いた内容はこの端末に残っています。電波のよい場所で、もう一度『保存』を押してください。') err('電波がないときの知らせ: ' + fail);
+    keys = await draftKeys(page);
+    if (keys.indexOf('hoiku-draft:' + t.U.staff + ':' + recId) < 0) err('保存できなかった内容が端末に残っていない: ' + JSON.stringify(keys));
+    await shot(page, 'phone_save_network', { widths: [390, 360] });
+    await page.unroute('**/__run', offline);
+    dropNetErrors(e0);
+    await page.click('.modal button:has-text("もう一度保存する")');
+    await waitIdle(page);
+    const saved = await call(page, 'records.get', { id: recId });
+    if (!saved.ok || !/けががないことを確かめた/.test((saved.r.content || {}).response || '')) err('「もう一度保存する」で保存されない');
+    if ((await draftKeys(page)).length) err('保存できたのに書きかけが残っている');
+
+    // 72時間までは残る：13時間前の書きかけも、保育者には出る（共有アカウントは12時間。下の 8.）
+    await plantDraft(page, t.U.staff, 'new:incident:ck-old-000001', { docType: 'incident', content: { situation: '13時間前の書きかけ' } }, 13);
+    await nav(page, '/make/incident');
+    await page.waitForSelector('#mk-fields');
+    await page.waitForTimeout(300);
+    if (!(await page.locator('#sp-draft').count())) err('13時間前の書きかけが、保育者に出ない（72時間まで残る）');
+    await page.click('#sp-draft [data-dr="drop"]');
+    if ((await draftKeys(page)).length) err('「すてる」で書きかけが消えない');
+
+    // ほかの人の書きかけは出さない（同じ端末で、ちがうアカウントに切りかえる）
+    await page.fill('[data-key="situation"]', '先生 一郎の書きかけ');
+    await page.waitForTimeout(2000);
+    const mineKeys = await draftKeys(page);
+    await page.goto(`${t.BASE}/exec?as=${encodeURIComponent(t.U.staffAll)}`);
+    await page.waitForSelector('#view .tile');
+    await nav(page, '/make/incident');
+    await page.waitForSelector('#mk-fields');
+    await page.waitForTimeout(300);
+    if (await page.locator('#sp-draft').count()) err('ほかの人（先生 一郎）の書きかけが出た');
+    const after = await draftKeys(page);
+    if (!mineKeys.length || mineKeys.some(k => after.indexOf(k) < 0)) err('ほかの人が開いたら、先生 一郎の書きかけが消えた');
+    await ctx.close();
+  }
+
+  /* ---------- 8. 共有アカウント（クラスのiPad）：書きかけは12時間・「この端末の書きかけを消す」 ---------- */
+  {
+    const { ctx, page } = await t.open('ipadUsagi', phone);
+    if (!(await page.evaluate(() => !!user().shared))) {
+      console.log('    （boot の user.shared は WS-B が足す：取りこむまでは、画面の中で共有アカウントにして確かめる）');
+      await page.evaluate(() => { S.boot.user.shared = true; Shell.renderSide(); });
+    }
+    const ttl = await page.evaluate(() => Draft.ttl());
+    if (ttl !== 12 * 3600 * 1000) err('共有アカウントの書きかけの期限が12時間でない: ' + ttl);
+    await plantDraft(page, t.U.ipadUsagi, 'new:incident:ck-old-000002', { docType: 'incident', content: { situation: '13時間前' } }, 13);
+    await nav(page, '/make/incident');
+    await page.waitForSelector('#mk-fields');
+    await page.waitForTimeout(300);
+    if (await page.locator('#sp-draft').count()) err('共有アカウントで、12時間より前の書きかけが出た');
+    if ((await draftKeys(page)).length) err('共有アカウントの期限切れの書きかけが消えていない');
+    await page.fill('[data-key="situation"]', 'iPad で書いた書きかけ');
+    await page.waitForTimeout(2000);
+    if ((await draftKeys(page)).length !== 1) err('共有アカウントで書きかけが残らない');
+    await page.evaluate(() => { S.dirty = false; });
+    await nav(page, '/menu');
+    const menu = await page.locator('#view').innerText();
+    if (menu.indexOf('この端末の書きかけを消す') < 0) err('共有アカウントのメニューに「この端末の書きかけを消す」がない');
+    await shot(page, 'phone_menu_shared');
+    await page.click('[data-nav="drafts"]');
+    await page.waitForSelector('.modal');
+    await page.locator('.modal button:has-text("消す")').last().click();
+    if (!/この端末の書きかけを消しました/.test(await toastText(page))) err('書きかけを消したお知らせがない');
+    if ((await draftKeys(page)).length) err('「この端末の書きかけを消す」で消えない');
+    await ctx.close();
+    const s = await t.open('staff', phone);
+    await nav(s.page, '/menu');
+    if ((await s.page.locator('#view').innerText()).indexOf('この端末の書きかけを消す') >= 0) err('ひとりのアカウントのメニューに「この端末の書きかけを消す」');
+    await s.ctx.close();
+  }
+
+  /* ---------- 9. 同じ日誌がもうあるとき（N3：records.find） ---------- */
+  {
+    await t.server.reset();
+    const A = await t.open('staffAll', pc);
+    const info = await A.page.evaluate(() => ({ fid: user().facilityId, usagi: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id, today: todayIso() }));
+    const made = await call(A.page, 'records.save', { docType: 'diary', facilityId: info.fid, classId: info.usagi, content: { date: info.today, activities: '先に作った日誌' } });
+    if (!made.ok) err('先に作る日誌が作れない: ' + made.msg);
+    await A.ctx.close();
+    const { ctx, page } = await t.open('staff', phone);
+    await nav(page, '/make/diary');
+    await page.waitForSelector('.modal .find-msg', { timeout: 10000 });
+    const md = info.today.slice(5, 7) + '/' + info.today.slice(8, 10);
+    const msg = await page.locator('.modal .find-msg').innerText();
+    if (msg.replace(/\s/g, '') !== ('うさぎ組の ' + md + ' の日誌は、高橋 みどりさんがもう作っています').replace(/\s/g, '')) err('同じ日誌の知らせ: ' + msg);
+    const btns = await page.$$eval('.modal [data-find]', bs => bs.map(b => b.innerText.trim()));
+    if (btns.join('/') !== '別に新しく作る/その日誌を開く') err('同じ日誌のボタン: ' + btns.join('/'));
+    await shot(page, 'phone_find_duplicate', { widths: [390, 360] });
+    await page.click('.modal [data-find="new"]');
+    await page.waitForSelector('.modal', { state: 'detached' });
+    if ((await page.evaluate(() => S.route)) !== '/make/diary') err('「別に新しく作る」で画面が変わった');
+    await page.waitForTimeout(400);
+    if (await page.locator('.modal .find-msg').count()) err('「別に新しく作る」のあとに、また聞かれた');
+    await nav(page, '/make/diary');
+    await page.waitForSelector('.modal .find-msg', { timeout: 10000 });
+    await page.click('.modal [data-find="open"]');
+    await page.waitForSelector('[data-key="activities"]');
+    await waitIdle(page);
+    if ((await page.evaluate(() => S.route)) !== '/record/' + (made.r || {}).id) err('「その日誌を開く」で、その日誌が開かない');
+    await ctx.close();
+  }
+
+  /* ---------- 10. 開いたまま日付が変わる（N4。サーバーの時計 /__clock で） ---------- */
+  {
+    await t.server.reset();
+    const real = await t.server.clock();
+    const jst = ms => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    const day1 = jst(real.nowMs);
+    const d2 = new Date(day1 + 'T00:00:00Z'); d2.setUTCDate(d2.getUTCDate() + 1);
+    const day2 = d2.toISOString().slice(0, 10);
+    try {
+      await t.server.clock({ set: day1 + 'T23:58:00+09:00' });
+      const { ctx, page } = await t.open('staff', phone);
+      await nav(page, '/make/diary');
+      await page.waitForSelector('[data-key="date"]');
+      await waitIdle(page);
+      if ((await page.inputValue('[data-key="date"]')) !== day1) err('日付が変わる前の日誌の日付: ' + (await page.inputValue('[data-key="date"]')));
+      await page.fill('[data-key="activities"]', '夜おそくに書きはじめた日誌');
+      await t.server.clock({ set: day2 + 'T00:05:00+09:00' });
+      await page.evaluate(() => Shell.refreshCounts()); // サーバーの時刻を知る（ホームの件数の nowMs）
+      await page.waitForSelector('.modal .day-msg', { timeout: 8000 });
+      const want = '日付が変わりました。今日（' + Number(day2.slice(5, 7)) + '/' + Number(day2.slice(8, 10)) + '）の日誌にしますか？';
+      const got = await page.locator('.modal .day-msg').innerText();
+      if (got.replace(/\s/g, '') !== want) err('日付が変わったときの知らせ: ' + got);
+      const b = await page.$$eval('.modal [data-i]', bs => bs.map(x => x.innerText.trim()));
+      if (b.join('/') !== 'このまま/今日にする') err('日付が変わったときのボタン: ' + b.join('/'));
+      await shot(page, 'phone_day_change', { widths: [390, 360] });
+      await page.locator('.modal button:has-text("今日にする")').click();
+      await page.waitForTimeout(300);
+      if ((await page.inputValue('[data-key="date"]')) !== day2) err('「今日にする」で日付が変わらない: ' + (await page.inputValue('[data-key="date"]')));
+      if (!/夜おそく/.test(await page.inputValue('[data-key="activities"]'))) err('「今日にする」で書いた内容が消えた');
+      await page.evaluate(() => { S.dirty = false; });
+      await nav(page, '/');
+      await page.waitForSelector('.hello-meta');
+      const meta = await page.locator('.hello-meta').innerText();
+      if (meta.indexOf(Number(day2.slice(5, 7)) + '月' + Number(day2.slice(8, 10)) + '日') < 0) err('ホームの日付が新しい日にならない: ' + meta);
+      await nav(page, '/make/diary');
+      await page.waitForSelector('[data-key="date"]');
+      if ((await page.inputValue('[data-key="date"]')) !== day2) err('新しく開いた日誌が新しい日にならない');
+      await page.evaluate(() => { S.dirty = false; });
+      await ctx.close();
+    } finally { await t.server.clock({ reset: 1 }); }
+  }
+
+  /* ---------- 11. 時間切れ（spec 5.6・N5） ---------- */
+  {
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', phone);
+    // 待つ時間の表：読む30秒・保存45秒・確認45秒・AI150秒・書き出しと手続き330秒
+    const tbl = await page.evaluate(() => ({ t: Object.assign({}, CALL_TIMEOUTS), k: ['records.get', 'records.list', 'records.save', 'records.status', 'records.reopen', 'ai.draft', 'consult.send', 'export.bulk', 'master.transition', 'templates.save'].map(callKind) }));
+    if (tbl.t.read !== 30000 || tbl.t.save !== 45000 || tbl.t.status !== 45000 || tbl.t.ai !== 150000 || tbl.t.long !== 330000) err('待つ時間の表: ' + JSON.stringify(tbl.t));
+    if (tbl.k.join(',') !== 'read,read,save,status,status,ai,ai,long,long,write') err('操作の種類: ' + tbl.k.join(','));
+    // 保存の返事が50秒来ない → 45秒で「保存できたか確かめています…」（同じ saveId で1回やり直す）→ 読み直して「保存できた」
+    const fid = await page.evaluate(() => user().facilityId);
+    const made = await call(page, 'records.save', { docType: 'minutes', facilityId: fid, content: { date: '2026-01-06', kind: '職員会議', agenda: '時間切れ', summary: 'はじめ' } });
+    const id = made.r.id;
+    await nav(page, '/record/' + id);
+    await page.waitForSelector('[data-key="decisions"]');
+    await page.fill('[data-key="decisions"]', '50秒待ってから保存できた');
+    const countOf = async () => { const r = await call(page, 'records.list', { docType: 'minutes' }); return r.ok ? r.r.items.filter(x => x.id === id || x.conflictOf === id).length : -1; };
+    const before = await countOf();
+    let saves = 0;
+    const undo = await t.delayApi(page, 'records.save', 50000);
+    const counter = r => { try { const b = r.request().postDataJSON(); if (b && b.args && b.args[0] === 'records.save') saves++; } catch (e) { /* なし */ } return r.fallback(); };
+    await page.route('**/__run', counter);
+    const t0 = Date.now();
+    await page.click('#ac-save');
+    await page.waitForFunction(() => /保存できたか確かめています/.test(document.getElementById('overlay-msg').textContent) && !document.getElementById('overlay').hidden, null, { timeout: 60000 });
+    const at = Math.round((Date.now() - t0) / 1000);
+    if (at < 40 || at > 55) err('「保存できたか確かめています…」が45秒ごろに出ない: ' + at + '秒');
+    await shot(page, 'phone_save_checking');
+    await page.waitForFunction(() => document.getElementById('overlay').hidden, null, { timeout: 70000 });
+    if (await page.locator('.modal .save-fail').count()) err('時間切れのあと、保存できていたのに「保存できませんでした」が出た');
+    const st = await page.locator('#mk-actions #sp-state').innerText().catch(() => '');
+    if (!/^保存しました \d{2}:\d{2}$/.test(st)) err('時間切れのあと「保存しました」が出ない: ' + st);
+    if (!/50秒待って/.test(await page.inputValue('[data-key="decisions"]'))) err('時間切れのあとの内容');
+    if (saves !== 2) err('保存を送った回数（1回目と、同じ saveId のやり直し1回）: ' + saves);
+    // 遅れて届く2回目（同じ saveId）を待ってから：記録は1つのまま（別保存ができない）
+    await page.waitForTimeout(Math.max(0, 100000 - (Date.now() - t0)));
+    await page.unroute('**/__run', counter);
+    await undo();
+    const after = await countOf();
+    if (after !== before) err('時間切れのやり直しで記録がふえた: ' + before + ' → ' + after);
+    if ((await draftKeys(page)).length) err('保存できたのに書きかけが残っている（時間切れのあと）');
+
+    // AI は自動でやり直さない（150秒の代わりに3秒にして確かめる：待つ時間の表は上で確かめた）
+    await nav(page, '/make/incident');
+    await page.waitForSelector('#mk-input');
+    await page.evaluate(() => { CALL_TIMEOUTS.ai = 3000; });
+    let ai = 0;
+    const undoAi = await t.delayApi(page, 'ai.draft', 6000);
+    const aiCount = r => { try { const b = r.request().postDataJSON(); if (b && b.args && b.args[0] === 'ai.draft') ai++; } catch (e) { /* なし */ } return r.fallback(); };
+    await page.route('**/__run', aiCount);
+    await page.fill('#mk-input', '園庭で転びそうになった子がいた。けがはなし');
+    await page.click('#mk-draft');
+    await page.waitForSelector('.modal .tmo-msg', { timeout: 10000 });
+    const tm = await page.locator('.modal .tmo-msg').innerText();
+    if (tm.replace(/\s/g, '') !== '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。') err('AIの時間切れの知らせ: ' + tm);
+    await shot(page, 'phone_ai_timeout');
+    await page.waitForTimeout(6000);
+    if (ai !== 1) err('AIの下書きが自動でやり直された: ' + ai + '回');
+    await page.unroute('**/__run', aiCount);
+    await undoAi();
+    await page.evaluate(() => { CALL_TIMEOUTS.ai = 150000; S.dirty = false; });
+    await ctx.close();
+  }
+
+  /* ---------- 12. 返事が切れた保存（サーバーには届いた）：同じ内容のやり直しも、書き足しての保存も、別保存にならない ---------- */
+  {
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', phone);
+    const fid = await page.evaluate(() => user().facilityId);
+    const made = await call(page, 'records.save', { docType: 'minutes', facilityId: fid, content: { date: '2026-01-07', kind: '職員会議', agenda: '切れた保存', summary: 'はじめ' } });
+    const id = made.r.id;
+    const cutSaves = async (n) => {
+      // サーバーが保存したあとで、返事だけを n 回（1回目・やり直し・読み直し）切る
+      let cut = 0;
+      const cutter = async r => {
+        let b = null; try { b = r.request().postDataJSON(); } catch (e) { b = null; }
+        if (cut < n && b && b.args && (b.args[0] === 'records.save' || b.args[0] === 'records.get')) { cut++; await r.fetch().catch(() => null); return r.abort('connectionreset'); }
+        return r.fallback();
+      };
+      const e0 = errors.length;
+      await page.route('**/__run', cutter);
+      await page.click('#ac-save');
+      await page.waitForSelector('.modal .save-fail', { timeout: 20000 });
+      await page.unroute('**/__run', cutter);
+      dropNetErrors(e0);
+    };
+    const state = () => page.evaluate(() => ({ id: E.rec && E.rec.id, copy: (E.rec && E.rec.conflictOf) || '', conflict: !!document.querySelector('.modal .conflict-msg') }));
+    await nav(page, '/record/' + id);
+    await page.waitForSelector('[data-key="decisions"]');
+    // a. 同じ内容で「もう一度保存する」（同じ saveId）
+    await page.fill('[data-key="decisions"]', 'サーバーには届いたが、返事が切れた');
+    await cutSaves(3);
+    await page.click('.modal button:has-text("もう一度保存する")');
+    await waitIdle(page);
+    await page.waitForTimeout(500);
+    let st = await state();
+    if (st.conflict || st.id !== id || st.copy) err('返事が切れた保存を同じ内容でやり直したら、別保存になった: ' + JSON.stringify(st));
+    // b. 返事が切れたあとに書き足して保存（新しい saveId と、前の保存 prevSaveId）
+    await page.fill('[data-key="decisions"]', '返事が切れたあとに書き足した（1）');
+    await cutSaves(3);
+    await page.click('.modal button:has-text("とじる")');
+    await page.fill('[data-key="decisions"]', '返事が切れたあとに書き足した（2）');
+    await page.click('#ac-save');
+    await waitIdle(page);
+    await page.waitForTimeout(500);
+    st = await state();
+    if (idem && (st.conflict || st.id !== id || st.copy)) err('返事が切れたあとに書き足して保存したら、別保存になった: ' + JSON.stringify(st));
+    const saved = await call(page, 'records.get', { id });
+    if (idem && !/（2）/.test((saved.r.content || {}).decisions || '')) err('書き足した内容が元の記録に入らない');
+    await page.evaluate(() => { S.dirty = false; });
+    await ctx.close();
+  }
+
+  /* ---------- 13. 新しい版・更新中・ログイン切れ ---------- */
+  {
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', phone);
+    // 返事の版（v）が開いたときとちがう → 「新しい版になりました」を1回だけ
+    const bump = async r => {
+      const res = await r.fetch();
+      const j = await res.json();
+      try { const inner = JSON.parse(j.result); inner.v = '9.9.9'; j.result = JSON.stringify(inner); } catch (e) { /* そのまま */ }
+      return r.fulfill({ response: res, json: j });
+    };
+    await page.route('**/__run', bump);
+    await page.evaluate(() => Shell.refreshCounts());
+    await page.evaluate(() => Shell.refreshCounts());
+    await page.waitForSelector('#bn-ver');
+    await page.waitForTimeout(300);
+    const n = await page.locator('#app-banners .app-banner').count();
+    const vt = await page.locator('#bn-ver').innerText();
+    if (n !== 1 || vt.indexOf('新しい版になりました。保存してから『開き直す』を押してください。') < 0 || vt.indexOf('開き直す') < 0) err('新しい版の知らせ: ' + n + '件 ' + vt);
+    await shot(page, 'phone_new_version', { widths: [390, 360] });
+    await page.unroute('**/__run', bump);
+    // 古い画面が知らない操作を呼んだ → OLD_CLIENT（知らせは同じ帯のまま、ふえない）
+    const old = await call(page, 'records.oldAction', {});
+    if (old.code !== 'OLD_CLIENT') err('知らない操作が OLD_CLIENT にならない: ' + JSON.stringify(old));
+    if ((await page.locator('#app-banners .app-banner').count()) !== 1) err('新しい版の知らせが2回出た');
+    await ctx.close();
+  }
+  {
+    // 更新中（MAINTENANCE）：帯と進み具合。保存はやり直さず、書きかけは端末に残る。終われば帯が消えて保存できる
+    await t.server.reset();
+    await t.server.set({ props: { MAINTENANCE: JSON.stringify({ since: '', by: '', step: 'records', label: 'v6への更新', job: 'migrate', done: 120, total: 400 }) } });
+    const { ctx, page } = await t.open('staff', phone);
+    try {
+      await page.waitForSelector('#bn-maint');
+      const mt = await page.locator('#bn-maint').innerText();
+      if (mt.replace(/\s/g, '').indexOf('アプリを更新しています（数分）。読むことはできます。書いている内容は、この端末に残ります。') < 0 || mt.indexOf('30%（120 / 400）') < 0) err('更新中の帯: ' + mt);
+      await shot(page, 'phone_maintenance_banner', { widths: [390, 360] });
+      await nav(page, '/make/incident');
+      await page.waitForSelector('#mk-fields');
+      await page.fill('[data-key="situation"]', '更新中に書いた内容');
+      let saves = 0;
+      const counter = r => { try { const b = r.request().postDataJSON(); if (b && b.args && b.args[0] === 'records.save') saves++; } catch (e) { /* なし */ } return r.fallback(); };
+      await page.route('**/__run', counter);
+      await page.click('#ac-save');
+      await page.waitForSelector('.modal .save-fail', { timeout: 15000 });
+      const mm = await page.locator('.modal .save-fail').innerText();
+      if (mm.indexOf('アプリを更新しています（数分）') < 0 || mm.indexOf('この端末に残ります') < 0) err('更新中に保存したときの知らせ: ' + mm);
+      if (saves !== 1) err('更新中の保存をやり直した: ' + saves + '回');
+      if ((await draftKeys(page)).length !== 1) err('更新中に保存しようとした内容が端末に残っていない');
+      await shot(page, 'phone_maintenance_save');
+      await page.unroute('**/__run', counter);
+      await page.click('.modal button:has-text("わかりました")');
+      await t.server.set({ props: { MAINTENANCE: null } });
+      await page.evaluate(() => Maint.poll());
+      await page.waitForSelector('#bn-maint', { state: 'detached', timeout: 5000 });
+      await page.click('#ac-save');
+      await waitIdle(page);
+      if (!(await page.evaluate(() => !!(E.rec && E.rec.id)))) err('更新が終わっても保存できない');
+      if ((await draftKeys(page)).length) err('更新のあとに保存したのに書きかけが残っている');
+    } finally { await t.server.set({ props: { MAINTENANCE: null } }); }
+    await ctx.close();
+  }
+  {
+    // ログインが切れた：いまの内容を端末に残し、「開き直す」で同じ画面から続きを書ける
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', phone);
+    await nav(page, '/make/incident');
+    await page.waitForSelector('#mk-fields');
+    await page.fill('[data-key="situation"]', 'ログインが切れる前に書いた');
+    const expire = r => {
+      let b = null; try { b = r.request().postDataJSON(); } catch (e) { b = null; }
+      if (b && b.args && b.args[0] === 'records.save') return r.fulfill({ json: { error: 'Authorization is required to perform that action.' } });
+      return r.fallback();
+    };
+    await page.route('**/__run', expire);
+    await page.click('#ac-save');
+    await page.waitForSelector('.modal .auth-msg', { timeout: 10000 });
+    const am = await page.locator('.modal .auth-msg').innerText();
+    if (am.replace(/\s/g, '') !== 'ログインが切れました。いまの内容はこの端末に一時保存しました。『開き直す』を押すと続きから書けます。') err('ログインが切れたときの知らせ: ' + am);
+    if ((await draftKeys(page)).length !== 1) err('ログインが切れたとき、内容が端末に残っていない');
+    if (!(await page.locator('#bn-auth').count())) err('ログインが切れた帯がない');
+    await shot(page, 'phone_login_expired');
+    await page.unroute('**/__run', expire);
+    await Promise.all([page.waitForNavigation({ timeout: 15000 }), page.locator('.modal button:has-text("開き直す")').click()]);
+    await page.waitForSelector('#mk-fields', { timeout: 15000 });
+    await waitIdle(page);
+    if ((await page.evaluate(() => S.route)) !== '/make/incident') err('開き直したら、同じ画面に戻らない: ' + (await page.evaluate(() => S.route)));
+    await page.waitForSelector('#sp-draft [data-dr="restore"]', { timeout: 5000 });
+    await page.click('#sp-draft [data-dr="restore"]');
+    await page.waitForTimeout(300);
+    if ((await page.inputValue('[data-key="situation"]')) !== 'ログインが切れる前に書いた') err('開き直したあと、書いた内容が戻らない');
+    await page.evaluate(() => { S.dirty = false; });
+    await ctx.close();
+  }
+
+  /* ---------- 14. 今日の引き継ぎ（V2 の画面。サーバーは WS-B） ---------- */
+  {
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', phone);
+    const ready = (await call(page, 'handover.list', {})).code !== 'NOT_READY';
+    const homeCard = page.locator('.today-item[data-path="/handover"]');
+    if (!(await homeCard.count())) err('ホームに「今日の引き継ぎ」がない');
+    await homeCard.click();
+    await page.waitForSelector('#hv-list .item, #hv-list .empty:not(:has(.spinner))', { timeout: 10000 });
+    if ((await title(page)) !== '今日の引き継ぎ') err('「今日の引き継ぎ」が開かない: ' + (await title(page)));
+    if (!ready) {
+      console.log('    （handover.list はまだ NOT_READY：引き継ぎの中身・月曜の「前の保育日」の確かめは WS-B を取りこんでから。いまは「まだありません」と書くシート）');
+      const v = await page.locator('#hv-list').innerText();
+      if (v.indexOf('今日の引き継ぎはまだありません') < 0) err('引き継ぎがないときの文: ' + v);
+      await shot(page, 'phone_handover_empty', { widths: [390, 360] });
+    }
+    await page.click('#hv-write');
+    await page.waitForSelector('.modal #hv-text');
+    const parts = await page.evaluate(() => ({ cls: document.querySelector('.modal #hv-class') && document.querySelector('.modal #hv-class').selectedOptions[0].textContent, mic: !!document.querySelector('.modal #hv-mic'), save: !!document.querySelector('.modal #hv-save') }));
+    if (parts.cls !== 'うさぎ組' || !parts.mic || !parts.save) err('引き継ぎを書くシート: ' + JSON.stringify(parts));
+    const micH = await page.locator('.modal #hv-mic').evaluate(b => b.getBoundingClientRect().height);
+    if (micH < 56) err('引き継ぎの話して入力のボタンが小さい: ' + micH);
+    await page.fill('.modal #hv-text', 'はなちゃん、午後から少し鼻水。お迎えのときに伝えてください');
+    await shot(page, 'phone_handover_write', { widths: [390, 360] });
+    await page.click('.modal #hv-save');
+    const msg = await toastText(page);
+    if (!ready) {
+      if (!/準備中/.test(msg)) err('引き継ぎが NOT_READY のときの知らせ: ' + msg);
+      if ((await page.inputValue('.modal #hv-text')) === '') err('残せなかったのに、書いた文が消えた');
+      await page.click('.modal [data-close]');
+    } else {
+      if (msg.indexOf('引き継ぎを残しました。') < 0) err('引き継ぎを残したお知らせ: ' + msg);
+      await page.waitForSelector('#hv-list .hv-item');
+      const list = await page.locator('#hv-list').innerText();
+      if (!/うさぎ組（先生 一郎・\d{2}:\d{2}）/.test(list) || list.indexOf('お迎えのときに伝えてください') < 0) err('残した引き継ぎが出ない: ' + list.slice(0, 200));
+      await shot(page, 'phone_handover', { widths: [390, 360] });
+      await nav(page, '/');
+      await page.waitForTimeout(800);
+      const hc = await page.locator('.today-item[data-path="/handover"]').innerText();
+      if (!/今日の引き継ぎ \d+件/.test(hc)) err('ホームの「今日の引き継ぎ n件」: ' + hc);
+      // 月曜日：前の保育日（金曜など）の日誌の「連絡・引き継ぎ」が出る
+      const real = await t.server.clock();
+      const jd = new Date(real.nowMs + 9 * 3600 * 1000); jd.setUTCHours(0, 0, 0, 0);
+      jd.setUTCDate(jd.getUTCDate() + (((8 - jd.getUTCDay()) % 7) || 7));
+      const monday = jd.toISOString().slice(0, 10);
+      try {
+        await t.server.clock({ set: monday + 'T09:00:00+09:00' });
+        const h = await call(page, 'handover.list', {});
+        const prev = h.ok ? h.r.prevDay : '';
+        const info = await page.evaluate(() => ({ fid: user().facilityId, usagi: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id }));
+        await call(page, 'records.save', { docType: 'diary', facilityId: info.fid, classId: info.usagi, content: { date: prev, activities: '前の保育日', contact: '前の保育日の引き継ぎ：かばんの名札を確かめる' } });
+        await page.reload();
+        await page.waitForSelector('#view .tile');
+        await nav(page, '/handover');
+        await page.waitForSelector('#hv-list .hv-item', { timeout: 10000 });
+        const pd = new Date(prev + 'T00:00:00Z');
+        const want = '前の保育日（' + (pd.getUTCMonth() + 1) + '/' + pd.getUTCDate() + ' ' + '日月火水木金土'[pd.getUTCDay()] + '）からの引き継ぎ';
+        const v = await page.locator('#hv-list').innerText();
+        if (v.indexOf(want) < 0 || v.indexOf('かばんの名札を確かめる') < 0) err('月曜の引き継ぎ（' + want + '）: ' + v.slice(0, 200));
+        if (!(await page.locator('#hv-write').count())) err('月曜の引き継ぎに「引き継ぎを書く」がない');
+        await shot(page, 'phone_handover_monday', { widths: [390, 360] });
+      } finally { await t.server.clock({ reset: 1 }); }
+    }
+    await ctx.close();
+  }
+
+  /* ---------- 15. 利用が止められた（開いたまま）：画面を空にし、シートを閉じ、書きかけを消して、止まった画面に ---------- */
+  {
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', phone);
+    await nav(page, '/make/incident');
+    await page.waitForSelector('#mk-fields');
+    await page.fill('[data-key="situation"]', '止められる前の書きかけ');
+    await page.waitForTimeout(2000);
+    await plantDraft(page, 'someone-else@example-hoiku.jp', 'new:diary:ck-other-000001', { docType: 'diary', content: { activities: 'ほかの人' } }, 1);
+    if ((await draftKeys(page)).length !== 2) err('止める前の書きかけの準備');
+    await page.click('#view-foot [data-feedback]');
+    await page.waitForSelector('#fb-text');
+    const A = await t.open('admin', pc);
+    const tr = await call(A.page, 'master.transition', { email: t.U.staff, kind: 'stop', note: 'e2e' });
+    if (!tr.ok) {
+      const users = ((await call(A.page, 'master.load', {})).r || {}).users || [];
+      const u = users.find(x => x.email === t.U.staff);
+      const r2 = await call(A.page, 'master.user', { item: Object.assign({}, u, { status: 'stopped' }) });
+      if (!r2.ok) err('職員を止められない: ' + (tr.msg || '') + ' / ' + r2.msg);
+    }
+    await A.ctx.close();
+    await page.evaluate(() => { Shell.refreshCounts(); });
+    await page.waitForSelector('text=利用が止められています', { timeout: 10000 });
+    const st = await page.evaluate(() => ({
+      view: !!document.getElementById('view'), modals: document.querySelectorAll('.modal').length, nav: !!document.querySelector('.bottomnav'),
+      keys: Object.keys(localStorage).filter(k => k.indexOf('hoiku-draft:') === 0), cache: Object.keys(S.cache || {}).length, rec: typeof E !== 'undefined' && !!E.rec
+    }));
+    if (st.view || st.modals || st.nav) err('止められたのに画面・シートが残っている: ' + JSON.stringify(st));
+    if (st.keys.some(k => k.indexOf('hoiku-draft:' + t.U.staff + ':') === 0)) err('止められた人の書きかけが端末に残っている');
+    if (!st.keys.some(k => k.indexOf('hoiku-draft:someone-else@') === 0)) err('ほかの人の書きかけまで消えた');
+    if (st.cache) err('止められたのに読みこんだものが残っている');
+    const after = await page.evaluate(() => call('home.counts').then(() => 'ok', e => e.code));
+    if (after !== 'STOPPED') err('止められたあとも呼べる: ' + after);
+    await shot(page, 'phone_stopped_lockout', { widths: [390, 360] });
     await ctx.close();
   }
   return finish();
 
+  /** この端末の書きかけのキー（hoiku-draft:*） */
+  async function draftKeys(page) { return page.evaluate(() => Object.keys(localStorage).filter(k => k.indexOf('hoiku-draft:') === 0).sort()); }
+  /** 書きかけを直接置く（hoursAgo 時間前に書いたことにする） */
+  async function plantDraft(page, email, id, data, hoursAgo) {
+    await page.evaluate(([email, id, data, h]) => {
+      const d = Object.assign({ v: 1, facilityId: user().facilityId, classId: '', templateId: '', input: '', baseVersion: '', clientKey: id.split(':')[2] || '', prevSaveId: '' }, data, { at: Clock.now() - h * 3600 * 1000 });
+      localStorage.setItem('hoiku-draft:' + email + ':' + id, JSON.stringify(d));
+    }, [email, id, data, hoursAgo]);
+  }
+
   /** 返事を遅らせる道具（delayApi）が効くこと */
   async function finish() {
+    await t.server.reset(); // 上の 15. で止めた保育者を元に戻す
     const { ctx, page } = await t.open('staff', phone);
     const undo = await t.delayApi(page, 'records.list', 1200);
     const ms = await page.evaluate(async () => { const s = Date.now(); await call('records.list', {}); return Date.now() - s; });

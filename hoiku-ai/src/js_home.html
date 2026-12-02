@@ -103,6 +103,13 @@ route('/', 'ホーム', async (el) => {
   const alerts = [];
   if (c.review) alerts.push(`<button class="today-item" data-path="/review">${icon('stamp')}<div><b>確認待ち ${c.review}件</b><div class="tiny">提出された書類があります</div></div></button>`);
   if (c.returned) alerts.push(`<button class="today-item" data-path="/records?status=returned&mine=1">${icon('undo')}<div><b>差し戻し ${c.returned}件</b><div class="tiny">直して再提出してください</div></div></button>`);
+  // 今日の引き継ぎ（spec V2）：件数はサーバー（home.counts.handover）。数がまだ分からない前の版のサーバーでも、入口は出す
+  if (Handover.can() && ['staff', 'leader', 'director'].indexOf(u.role) >= 0) { // 本部・管理者はメニューから（園を選んで見る）
+    const hn = typeof c.handover === 'number' ? c.handover : null;
+    alerts.push(`<button class="today-item" data-path="/handover">${icon('board')}<div><b>今日の引き継ぎ${hn ? ' ' + hn + '件' : ''}</b><div class="tiny">${hn === 0 ? 'まだありません・書く' : '前の保育日と今日の連絡'}</div></div></button>`);
+  }
+  // 直された書類（WS-A の home.counts.edited）：確認する人が直して確認した自分の書類。開くと「直したところ」が出る
+  if (c.edited) alerts.push(`<button class="today-item" data-path="/records?status=approved&mine=1">${icon('stamp')}<div><b>直された書類 ${c.edited}件</b><div class="tiny">確認する人が直して確認しました</div></div></button>`);
   myClasses.forEach(cl => {
     const d = (c.todayDiary || {})[cl.id];
     const st = d ? (S.boot.statuses[d.status] || {}).label : 'まだ';
@@ -225,6 +232,109 @@ route('/prefs', 'ホームの並びを変える', async (el) => {
     };
   };
   draw();
+});
+
+/* ---------- 今日の引き継ぎ（spec V2・4.1。サーバーは WS-B の handover.list・add・delete） ---------- */
+const Handover = {
+  /** 見られる人：園で働く人（保育者・主任・園長）と、担当する園がある本部・管理者（園を選んで見る） */
+  can() {
+    const r = user().role;
+    if (!(S.boot.facilities || []).length) return false;
+    return ['staff', 'leader', 'director'].indexOf(r) >= 0 ? !!user().facilityId : ['hq', 'admin'].indexOf(r) >= 0;
+  },
+  /** 書ける人：園の書類を作れる人（本部で見るだけの人・担当範囲のない管理者は書けない） */
+  canWrite() { return ['staff', 'leader', 'director'].indexOf(user().role) >= 0 || !Make.why('incident'); },
+  /** 「12/4 金」 */
+  day(iso) { const d = dUtc(iso); return d ? `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${DOW[d.getUTCDay()]}` : (iso || ''); },
+  /** 「うさぎ組（先生 一郎・14:05）」 */
+  who(it) {
+    const at = String(it.at || '').replace(' ', 'T');
+    const t = /T\d{2}:\d{2}/.test(at) ? at.slice(11, 16) : '';
+    return `${it.className || (it.classId ? className(it.classId) : '') || '園全体'}（${[it.by || '', t].filter(Boolean).join('・')}）`;
+  },
+  item(it) {
+    return `<div class="item hv-item" data-kind="${esc(it.kind || '')}">
+      <span class="ti" style="background:${it.kind === 'memo' ? 'var(--c-yellow)' : 'var(--c-green)'}">${icon(it.kind === 'memo' ? 'edit' : 'book')}</span>
+      <div class="body"><div class="t hv-who">${esc(Handover.who(it))} <span class="chip">${it.kind === 'memo' ? '引き継ぎのメモ' : '日誌から'}</span></div>
+      <div class="hv-text">${nl2br(it.text || '')}</div>
+      ${it.recordId || (it.memoId && it.mine) ? `<div class="btn-row hv-acts">${it.recordId ? `<button type="button" class="btn btn-sm" data-hv-open="${esc(it.recordId)}">${icon('file')}日誌を開く</button>` : ''}${it.memoId && it.mine ? `<button type="button" class="btn btn-sm btn-ghost" data-hv-del="${esc(it.memoId)}">${icon('trash')}消す</button>` : ''}</div>` : ''}</div></div>`;
+  },
+  /** 「引き継ぎを書く」のシート：クラス・大きなマイク・文。「残す」で保存 */
+  write(fid, after) {
+    const classes = classesOf(fid);
+    const mine = (user().classIds || []).find(id => classes.some(c => c.id === id)) || '';
+    const hasVoice = typeof Voice !== 'undefined';
+    const m = UI.modal('引き継ぎを書く', `
+      <div class="field"><label for="hv-class">クラス</label><select class="input" id="hv-class"><option value="">クラスを決めない（園全体）</option>${classes.map(c => `<option value="${esc(c.id)}" ${c.id === mine ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+      ${user().shared ? '<div class="field"><label for="hv-writer">書いた人</label><input class="input" id="hv-writer" maxlength="40" autocomplete="off" placeholder="例：先生 一郎"></div>' : ''}
+      ${hasVoice ? `<button type="button" class="btn btn-lg btn-block hv-mic" id="hv-mic">${icon('mic')}<span>話して入力</span></button>` : ''}
+      <div class="field"><label for="hv-text">引き継ぐこと</label><textarea class="input" id="hv-text" rows="5" maxlength="1000" placeholder="例：はなちゃん、午後から少し鼻水。お迎えのときに伝えてください"></textarea></div>
+      <p class="tiny" style="margin-top:-4px">この園の職員が、今日と次の保育日に見られます。</p>
+      <div class="btn-row end"><button type="button" class="btn" data-close>やめる</button><button type="button" class="btn btn-primary" id="hv-save">${icon('check')}残す</button></div>`,
+    { onClose: () => { if (typeof Voice !== 'undefined') Voice.stop(); } });
+    const ta = $('#hv-text', m.el), mic = $('#hv-mic', m.el);
+    if (mic) mic.onclick = () => { if (!Voice.cur) mic.classList.add('rec'); Voice.toggle(ta, () => { autosize(ta); }); };
+    $('#hv-save', m.el).onclick = async () => {
+      if (typeof Voice !== 'undefined') Voice.stop(); // 話している途中の分まで文に入れてから
+      if (mic) mic.classList.toggle('rec', false);
+      const text = ta.value.trim();
+      if (!text) { UI.toast('引き継ぐことを書いてください。', true); ta.focus(); return; }
+      const w = $('#hv-writer', m.el);
+      try {
+        await run('handover.add', { facilityId: fid, classId: $('#hv-class', m.el).value, text, writerName: w ? w.value.trim() : '' }, '残しています…');
+        m.close();
+        UI.toast('引き継ぎを残しました。');
+        Shell.refreshCounts();
+        if (after) after();
+      } catch (e) {
+        // 残せなかったときは、書いた文はシートに残したまま
+        if (e && e.code === 'NOT_READY') UI.toast('いまはまだ残せません（準備中です）。あとでもう一度お試しください。', true);
+        else showError(e);
+      }
+    };
+    return m;
+  }
+};
+route('/handover', '今日の引き継ぎ', async (el) => {
+  const facs = S.boot.facilities || [];
+  let fid = (facs.some(f => f.id === S.handoverFac) && S.handoverFac) || user().facilityId || (facs[0] || {}).id || '';
+  el.innerHTML = `<p class="muted small hv-intro">今日と前の保育日の、日誌の「連絡・引き継ぎ」と、ここで書いたメモです。</p>
+    <div class="btn-row hv-top">${facs.length > 1 ? `<select class="input" id="hv-fac" aria-label="園">${facilityOptions(fid)}</select>` : ''}
+    ${Handover.canWrite() ? `<button type="button" class="btn btn-primary" id="hv-write">${icon('edit')}引き継ぎを書く</button>` : ''}</div>
+    <div id="hv-list" class="hv-list"><div class="empty"><div class="spinner"></div></div></div>`;
+  const load = async () => {
+    const box = $('#hv-list', el);
+    if (!box) return;
+    let res;
+    try { res = await call('handover.list', fid ? { facilityId: fid } : {}); }
+    catch (e) {
+      // まだ使えないサーバー（NOT_READY）は、「まだありません」として出す
+      if (e && e.code === 'NOT_READY') res = { date: todayIso(), prevDay: '', items: [], notReady: true };
+      else { box.innerHTML = `<div class="notice danger">${icon('alert')}<div>${esc(e.message)}</div></div>`; return; }
+    }
+    if (!document.contains(box)) return;
+    const today = res.date || todayIso();
+    const prev = res.prevDay || '';
+    const items = res.items || [];
+    const onDay = d => items.filter(it => it.date === d);
+    const others = items.filter(it => it.date !== today && it.date !== prev);
+    const sec = (title, list) => list.length ? `<section class="section hv-sec"><h2 class="section-title">${esc(title)}</h2><div class="list">${list.map(Handover.item).join('')}</div></section>` : '';
+    const prevTitle = prev ? (prev === addDays(today, -1) ? `きのう（${Handover.day(prev)}）からの引き継ぎ` : `前の保育日（${Handover.day(prev)}）からの引き継ぎ`) : '';
+    box.innerHTML = items.length
+      ? sec(`今日（${Handover.day(today)}）`, onDay(today)) + (prev ? sec(prevTitle, onDay(prev)) : '') + sec('そのほか', others)
+      : `<div class="empty hv-empty">${icon('board')}<p>今日の引き継ぎはまだありません</p>${prev ? `<p class="tiny">${esc(prevTitle)}も、まだありません。</p>` : ''}</div>`;
+    $$('[data-hv-open]', box).forEach(b => b.onclick = () => go('/record/' + b.dataset.hvOpen));
+    $$('[data-hv-del]', box).forEach(b => b.onclick = async () => {
+      if (!(await UI.confirm('このメモを消しますか？', '引き継ぎのメモを消します。消したメモは、ほかの人にも見えなくなります。', '消す', true))) return;
+      try { await run('handover.delete', { memoId: b.dataset.hvDel }, '消しています…'); UI.toast('引き継ぎのメモを消しました。'); Shell.refreshCounts(); load(); }
+      catch (e) { showError(e); }
+    });
+  };
+  const fs = $('#hv-fac', el);
+  if (fs) fs.onchange = () => { fid = fs.value; S.handoverFac = fid; load(); };
+  const wb = $('#hv-write', el);
+  if (wb) wb.onclick = () => Handover.write(fid, load);
+  await load();
 });
 
 /* ---------- 記録をさがす ---------- */
