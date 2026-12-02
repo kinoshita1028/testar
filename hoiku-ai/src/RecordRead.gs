@@ -15,8 +15,24 @@ var RecordRead = (function () {
       stage: U.str(r.stage), openChecks: Number(r.openChecks) || 0, pendingCount: Number(r.pendingCount) || 0,
       createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt, submittedAt: r.submittedAt || '',
       updatedAt: r.updatedAt, deleted: !!r.deleted, hasDoc: !!r.docUrl, hasPdf: !!r.pdfUrl,
-      facets: r.facets || {}, version: Number(r.version) || 1, conflictOf: r.conflictOf || ''
+      facets: r.facets || {}, version: Number(r.version) || 1, conflictOf: r.conflictOf || '',
+      writerName: r.writerName || ''   // WS-E：共有の端末で書いた人（記入者。印刷の「記入：」）。名前だけ（メールアドレスは送らない）
     };
+  }
+
+  /** 元の記録が見られない別保存の conflictOf（元の記録の ID のかわり。「別保存である」ことだけが分かる） */
+  var COPY_HIDDEN = 'hidden';
+
+  /**
+   * 別保存の元の記録の ID（conflictOf）は、元の記録が見られる人にだけ渡す（WS-E の同じ日の書類の別保存は、見られない人の
+   * 書類の別保存になることがある。見られない人には COPY_HIDDEN だけ。画面は originalHidden で「元の記録を開く」「見くらべる」を出さない。
+   * spec 1.2・5.6）。out：slim・decorate の結果（書きかえて返す）
+   */
+  function maskCopy(ctx, out) {
+    if (!out || !out.conflictOf || out.conflictOf === COPY_HIDDEN) return out;
+    var orig = Db.get('records', out.conflictOf);
+    if (!orig || !Access.canView(ctx, orig)) out.conflictOf = COPY_HIDDEN;
+    return out;
   }
 
   function className(id) {
@@ -49,14 +65,15 @@ var RecordRead = (function () {
       return a.updatedAt < b.updatedAt ? 1 : -1;
     });
     var total = rows.length;
-    return { total: total, items: rows.slice(0, p.limit || 200).map(slim) };
+    return { total: total, items: rows.slice(0, p.limit || 200).map(function (r) { return maskCopy(ctx, slim(r)); }) };
   }
 
   /** 1件を開く：見られなければ「見つからない」。画面に出す情報は RecordLife.decorate が組み立てる */
   function get(p, ctx) {
     var r = Access.assertView(ctx, Db.get('records', p.id));
     var body = Db.get('bodies', p.id);
-    return RecordLife.decorate(ctx, r, body);
+    // WS-E：別保存のわけ・元の記録が見られるか（見られなければ元の記録の ID も渡さない）
+    return maskCopy(ctx, RecordSave.copyInfo(ctx, r, RecordLife.decorate(ctx, r, body)));
   }
 
   /** AIに渡す参考資料の候補（前の日の日誌、先週の日誌など） */
@@ -469,7 +486,7 @@ var RecordRead = (function () {
     list: list, get: get, suggestRefs: suggestRefs, asText: asText, countRows: countRows, countsBase: countsBase,
     handover: handover, handoverAdd: handoverAdd, handoverDelete: handoverDelete, sweepMemos: sweepMemos,
     prevOpenDay: prevOpenDay, openDayRule: openDayRule,
-    slim: slim, className: className
+    slim: slim, maskCopy: maskCopy, className: className, COPY_HIDDEN: COPY_HIDDEN
   };
 })();
 

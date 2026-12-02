@@ -1730,6 +1730,25 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .hv-mic .icon { width: 28px; height: 28px; }
 .hv-mic.rec { background: var(--danger-soft); border-color: var(--danger); }
 /* ==== WS-E ==== */
+/* 項目の下の小さな知らせ（週案の期間・件名のすすめ）と、長すぎる項目の知らせ・共有の端末の記入者 */
+.fnote { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 15px; font-weight: 700; line-height: 1.5; color: var(--text); }
+.fnote:empty { display: none; }
+.fnote .icon { width: 20px; height: 20px; }
+.fnote .tiny { flex-basis: 100%; font-weight: 500; color: var(--text-2); }
+.fnote.soft { flex-wrap: nowrap; align-items: flex-start; font-weight: 500; font-size: 14.5px; color: var(--text-2); background: var(--surface-2); border-radius: 12px; padding: 8px 10px; }
+.fnote.soft span { min-width: 0; overflow-wrap: anywhere; }
+.fbox .flong { margin: 10px 0 0; font-size: 14.5px; }
+.writer-box select.input, .writer-box input.input { max-width: 420px; }
+/* 用紙合わせ（かんたん）：3つの手順 */
+.calib-steps { counter-reset: cstep; display: flex; flex-direction: column; gap: 12px; }
+.calib-step { position: relative; padding: 12px 14px 12px 52px; border-radius: 16px; background: var(--surface-2); }
+.calib-step::before { counter-increment: cstep; content: counter(cstep); position: absolute; left: 12px; top: 12px; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; background: var(--wax); color: var(--wax-ink); border: 2px solid var(--ink); }
+.calib-step h3 { margin: 0 0 6px; font-size: 16px; }
+.calib-step ul { margin: 4px 0 8px; padding-left: 1.2em; }
+.calib-step li.on { font-weight: 800; color: var(--text); }
+.calib-step li.on::marker { content: "▶ "; }
+.calib-step .row { align-items: flex-end; }
+.calib-result:empty { display: none; }
 
 /* シートが開いているときのお知らせは、いつも上に（ほかの位置の指定より後に書く） */
 body:has(.modal) .toast { top: calc(var(--top-h) + 30px); bottom: auto; }

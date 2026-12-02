@@ -77,4 +77,60 @@ const customTemplate = {
 };
 const customContent = { date: '2026-12-02', subject: '12月の避難訓練', drill: '地震', minutes: '3分20秒', body: '地震を想定し、園庭へ避難した。全員の安全を確認した。' };
 
-module.exports = { byType, customTemplate, customContent };
+/** 園だよりの「各クラスの様子」の列の名前・キーを変えた書式（WS-E：印刷で列のキーを決めつけない。spec 5.1） */
+const newsletterRenamedColumns = [{ key: 'c1', label: '組' }, { key: 'c2', label: 'ようす' }];
+const newsletterRenamedClasses = [{ c1: 'ひよこ組', c2: '名前を変えた列のようす★' }, { c1: 'ぱんだ組', c2: '雪だるまを作りました★' }];
+
+/**
+ * 書き出したもの（印刷・PDF・Word・ドキュメント・CSV）に、書いた値がすべて出ているかを確かめる（spec 6.4.9 の coverage）。
+ *   text：書き出したものの文字 / values：書いた値（byType[docType] など） / fields：書式の項目（template.fields）
+ *   opt.omit：わざと出さない項目のキー（例：保護者への連絡の「種類」は手紙の形では出さない）
+ *   opt.only：この項目だけ確かめる（用紙の枠に合わせて印刷するときは、枠のある項目だけ）
+ * → 出ていない値の一覧（「項目のキー：値」）。空なら全部出ている
+ * 日付は「2026-12-02」か「2026年12月2日」（週のはじめは「11月30日（」でもよい）、日時は日付と「10:40」、月は「2026-12」か「2026年12月」。
+ * 文章は1行ずつ、表はマスごとに確かめる
+ */
+function coverage(text, docType, values, fields, opt) {
+  opt = opt || {};
+  const omit = opt.omit || [];
+  const only = opt.only || null;
+  const missing = [];
+  const has = s => text.indexOf(s) >= 0;
+  const dateForms = (v) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+    if (!m) return [v];
+    return [m[0], `${+m[1]}年${+m[2]}月${+m[3]}日`, `${+m[2]}月${+m[3]}日（`];
+  };
+  Object.keys(values).forEach(key => {
+    if (omit.indexOf(key) >= 0 || (only && only.indexOf(key) < 0)) return;
+    const f = (fields || []).find(x => x.key === key) || { key, type: 'text' };
+    const v = values[key];
+    if (v === '' || v === null || v === undefined) return;
+    if (f.type === 'table' || Array.isArray(v)) {
+      (v || []).forEach((r, i) => Object.keys(r || {}).forEach(k => {
+        if (k === 'row' || !String(r[k] || '').trim()) return;
+        String(r[k]).split('\n').map(x => x.trim()).filter(Boolean).forEach(line => { if (!has(line)) missing.push(`${key}[${i}].${k}：${line}`); });
+      }));
+      return;
+    }
+    const s = String(v);
+    if (f.type === 'date') { if (!dateForms(s).some(has)) missing.push(`${key}：${s}`); return; }
+    if (f.type === 'datetime') {
+      const ok = dateForms(s.slice(0, 10)).some(has) && has(s.slice(11, 16));
+      if (!ok) missing.push(`${key}：${s}`);
+      return;
+    }
+    if (f.type === 'month') {
+      const m = /^(\d{4})-(\d{2})/.exec(s);
+      if (!(has(s) || (m && has(`${+m[1]}年${+m[2]}月`)))) missing.push(`${key}：${s}`);
+      return;
+    }
+    s.split('\n').map(x => x.trim()).filter(Boolean).forEach(line => { if (!has(line)) missing.push(`${key}：${line}`); });
+  });
+  return missing;
+}
+
+/** わざと出さない項目（手紙の形の書き出しでは、保護者への連絡の「種類」は出さない。spec 6.4.9・design HD-01） */
+const OMIT = { letter: { notice: ['kind'] } };
+
+module.exports = { byType, customTemplate, customContent, newsletterRenamedColumns, newsletterRenamedClasses, coverage, OMIT };

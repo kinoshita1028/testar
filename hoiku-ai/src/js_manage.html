@@ -247,6 +247,7 @@ const TplEditor = {
         <button class="btn" id="pp-bg">${icon('camera')}用紙の写真を背景にする</button>
         ${T.bg ? `<button class="btn btn-ghost" id="pp-bgoff">背景を消す</button>` : ''}
         <button class="btn" id="pp-test" ${T.tpl.id ? '' : 'disabled title="先に保存してください"'}>${icon('print')}位置合わせのテスト印刷</button>
+        <button class="btn" id="pp-fit">${icon('layout')}用紙合わせ（かんたん）</button>
       </div>
       <div class="paper-wrap"><div class="paper" id="pp-paperbox"></div></div>
       <div id="pp-selpanel" style="margin-top:12px"></div>
@@ -277,6 +278,7 @@ const TplEditor = {
       if (S.dirty && !(await TplEditor.save(true))) return;
       UI.openTab(`${S.boot.app.url}?page=print&template=${encodeURIComponent(T.tpl.id)}&mode=test`, 'テスト印刷を開く');
     };
+    $('#pp-fit').onclick = () => PaperFit.open();
     TplEditor.drawPaper();
   },
   paperSize() {
@@ -408,6 +410,108 @@ const TplEditor = {
       TplEditor.render($('#view'));
       return true;
     } catch (e) { showError(e); return false; }
+  }
+};
+
+/* ---------- 用紙合わせ（かんたん）（WS-E・spec 5.4 H6） ----------
+   1. 白い紙に試し刷り（ブラウザごとの印刷の設定）→ 2. 10cmの線を測る（9.9〜10.1cm なら倍率の補正を決める。それ以外は設定を直して刷り直し）
+   → 3. 実際の用紙と重ねたずれ（mm）。保存は印刷の枠の保存（templates.boxes）と同じで、書式の print.scale・offsetX・offsetY だけを書く */
+const PaperFit = {
+  /** いま使っているブラウザ（印刷の設定の案内を合わせる） */
+  browser() {
+    const ua = navigator.userAgent || '';
+    if (/CriOS|FxiOS|EdgiOS/.test(ua)) return 'safari'; // iPhone・iPad のブラウザは、印刷は Safari と同じ
+    if (/Edg\//.test(ua)) return 'edge';
+    if (/Chrome\//.test(ua)) return 'chrome';
+    if (/Safari\//.test(ua)) return 'safari';
+    return '';
+  },
+  async open() {
+    if (T.tpl.builtin || !T.tpl.id || String(T.tpl.id).indexOf('builtin-') === 0) {
+      UI.alert('用紙合わせ（かんたん）', '標準の書式は変えられません。「書式の登録」で園の書式を作って（または複製して）から、用紙に合わせてください。');
+      return;
+    }
+    if (S.dirty && !(await TplEditor.save(true))) return;
+    const p = T.tpl.print || {};
+    const st = { scale: Number(p.scale) || 1, ox: Number(p.offsetX) || 0, oy: Number(p.offsetY) || 0 };
+    const b = PaperFit.browser();
+    const on = (...k) => k.indexOf(b) >= 0 ? ' class="on"' : '';
+    const m = UI.modal('用紙合わせ（かんたん）', `
+      <p class="small">今使っている日誌・週案などの用紙に、ずれずに印刷できるように合わせます。白い紙と定規を用意してください。プリンターや用紙を変えたときも、もう一度合わせます。</p>
+      <div class="calib-steps">
+        <div class="calib-step"><h3>試し刷り</h3>
+          <p class="small" style="margin:0">「試し刷りを開く」で開いた画面の「印刷する」を押して、白い紙に印刷します。印刷の設定は次のとおりにします。</p>
+          <ul class="small">
+            <li${on('chrome', 'edge')}><b>Chrome・Edge</b>：「詳細設定」で「倍率：カスタム100・余白：なし・ヘッダーとフッター：オフ」</li>
+            <li${on('safari')}><b>Safari</b>（iPhone・iPad・Mac）：「拡大縮小 100%」</li>
+          </ul>
+          ${b ? `<p class="tiny" style="margin:0">いまお使いのブラウザ：<b>${b === 'edge' ? 'Edge' : b === 'chrome' ? 'Chrome' : 'Safari'}</b></p>` : ''}
+          <div class="btn-row" style="margin-top:8px"><button class="btn" id="pf-test">${icon('print')}試し刷りを開く</button></div>
+        </div>
+        <div class="calib-step"><h3>10cmの線は何cmでしたか</h3>
+          <p class="small" style="margin:0 0 6px">試し刷りの「ここが10cmになっていれば倍率100%」の線を、定規で測って入れます。</p>
+          <div class="row"><div class="field" style="flex:0 1 180px;margin:0"><label for="pf-cm">測った長さ（cm）</label><input class="input" type="number" inputmode="decimal" step="0.01" min="5" max="15" id="pf-cm" placeholder="例：9.95"></div>
+            <button class="btn" id="pf-check" style="flex:0 0 auto;margin-bottom:2px">${icon('check')}たしかめる</button></div>
+          <div class="calib-result" id="pf-cm-res" role="status"></div>
+        </div>
+        <div class="calib-step"><h3>実際の用紙と重ねて、右・下に何mmずれていましたか</h3>
+          <p class="small" style="margin:0 0 6px">試し刷りを実際の用紙に重ねて光にすかし、試し刷りの四すみの十字や枠が、用紙の枠から右・下にどれだけずれているかを測ります。左・上にずれていたときは、マイナス（−2 など）で入れます。ずれていなければ 0 のままにします。</p>
+          <div class="row"><div class="field" style="flex:0 1 140px;margin:0"><label for="pf-dx">右へ（mm）</label><input class="input" type="number" inputmode="decimal" step="0.5" id="pf-dx" value="0"></div>
+            <div class="field" style="flex:0 1 140px;margin:0"><label for="pf-dy">下へ（mm）</label><input class="input" type="number" inputmode="decimal" step="0.5" id="pf-dy" value="0"></div></div>
+          <p class="tiny" style="margin:6px 0 0" id="pf-now"></p>
+        </div>
+      </div>
+      <div class="btn-row end" style="margin-top:14px"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="pf-save">${icon('check')}この合わせ方を保存する</button></div>`, { wide: true });
+    const now = () => {
+      const dx = Number($('#pf-dx', m.el).value) || 0, dy = Number($('#pf-dy', m.el).value) || 0;
+      const ox = PaperFit.round(st.ox - dx), oy = PaperFit.round(st.oy - dy);
+      $('#pf-now', m.el).textContent = `保存すると、印刷の位置の調整は「右へ ${ox}mm・下へ ${oy}mm」、倍率の補正は ${(st.scale * 100).toFixed(1)}% になります。`;
+      return { ox, oy };
+    };
+    now();
+    $('#pf-dx', m.el).oninput = now;
+    $('#pf-dy', m.el).oninput = now;
+    $('#pf-test', m.el).onclick = () => UI.openTab(`${S.boot.app.url}?page=print&template=${encodeURIComponent(T.tpl.id)}&mode=test`, '試し刷りを開く');
+    $('#pf-check', m.el).onclick = () => {
+      const r = PaperFit.measure($('#pf-cm', m.el).value);
+      const box = $('#pf-cm-res', m.el);
+      box.innerHTML = `<div class="notice ${r.ok ? 'ok' : 'warn'}" style="margin-top:8px">${icon(r.ok ? 'check' : 'alert')}<div class="small">${esc(r.message)}</div></div>`;
+      if (r.ok) st.scale = r.scale;
+      now();
+    };
+    $('#pf-save', m.el).onclick = async () => {
+      // 測った長さが入っていれば、保存の前にもう一度たしかめる（9.9〜10.1cm でなければ保存しない）
+      const cm = $('#pf-cm', m.el).value;
+      if (String(cm).trim() !== '') {
+        const r = PaperFit.measure(cm);
+        if (!r.ok) { $('#pf-check', m.el).click(); $('#pf-cm', m.el).focus(); return; }
+        st.scale = r.scale;
+      }
+      const pos = now();
+      try {
+        const res = await run('templates.boxes', { id: T.tpl.id, version: T.tpl.version, scale: st.scale, offsetX: pos.ox, offsetY: pos.oy }, '保存しています…');
+        m.close();
+        T.tpl = res;
+        S.dirty = false;
+        await refreshTemplates();
+        if (res.conflict) UI.alert('ほかの人が先に保存していました', `この書式は、開いているあいだにほかの人が保存していました。上書きせずに「${esc(res.name)}」として保存しました。`);
+        else UI.toast('用紙合わせを保存しました。もう一度試し刷りして、10cmの線と枠の位置を確かめてください。');
+        if (res.conflict) go('/template/' + res.id); else TplEditor.render($('#view'));
+      } catch (e) { showError(e); }
+    };
+  },
+  round(v) { return Math.round((Number(v) || 0) * 10) / 10; },
+  /**
+   * 10cmの線を測った長さ（cm）→ { ok, scale, cm, message }。9.9〜10.1cm なら倍率の補正（10 ÷ 測った長さ。0.95〜1.05）を決める。
+   * 試し刷りの10cmの線には倍率の補正をかけないので、いつも 10 ÷ 測った長さ（前の補正にかけ合わせない）
+   */
+  measure(v) {
+    const cm = Number(String(v || '').replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)));
+    if (!String(v || '').trim() || !isFinite(cm) || cm <= 0) return { ok: false, message: '測った長さを数字で入れてください（例：9.95）。' };
+    if (cm < 9.9 || cm > 10.1) return { ok: false, cm, message: '倍率が100%になっていません。設定を直して、もう一度試し刷りしてください。' };
+    const scale = Math.round(Math.min(1.05, Math.max(0.95, 10 / cm)) * 1000) / 1000;
+    const message = scale === 1 ? 'ぴったりです。倍率の補正はいりません（100%）。' : `プリンターが少し${cm < 10 ? '小さく' : '大きく'}印刷しています。倍率の補正を ${(scale * 100).toFixed(1)}% にします。`;
+    return { ok: true, scale, cm, message };
   }
 };
 

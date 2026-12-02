@@ -422,12 +422,12 @@ module.exports = function (t) {
     const added = h.api('records.save', { docType: 'diary', facilityId: 'F-v5-sakura', classId: 'K-v5-usagi', content: fullDiary({ date: '2026-10-20' }) });
     C.Db.reset();
     assert.strictEqual(C.Db.get('records', added.id).schemaV, 6, '新しく作った記録が v6 の行になっていない');
-    assert.strictEqual(C.Db.get('records', added.id).slotKey, '', '書類の枠は、まだ保存のときには書かない（WS-E）');
+    assert.strictEqual(C.Db.get('records', added.id).slotKey, 'diary|K-v5-usagi|2026-10-20', '書類の枠は保存のときに書く（WS-E）');
 
     // もう一度：何も変わらない（鍵も同じ）
     const dump = () => ['記録', '記録の内容', '設定', '職員'].map(n => JSON.stringify(h.db().getSheetByName(n).data)).join('\n');
     C.Setup.RUN_MS = 4 * 60 * 1000;
-    // 更新のあとに作った記録は、はじめから schemaV=6（書類の枠などを保存のときに書くのは WS-E。もう一度動かすと埋まる）
+    // 更新のあとに作った記録は、はじめから schemaV=6 と書類の枠（WS-E）。内容の版・指紋は、もう一度動かすと埋まる
     const snapKey = h.state.props.INTEGRITY_KEY;
     const r2 = asMenu(h, () => C.Setup.migrateV6());
     assert.strictEqual(r2.state, 'done');

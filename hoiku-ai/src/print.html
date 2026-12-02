@@ -188,6 +188,14 @@ table.inner td.rh { width: 9mm; text-align: center; font-weight: 700; background
 .grid-line { position: absolute; background: rgba(53,103,181,.25); }
 .ruler-n { position: absolute; font-size: 5.5pt; color: #3567b5; }
 .tbox { position: absolute; outline: 0.3mm solid #3567b5; background: rgba(53,103,181,.06); font-size: 7pt; color: #1d3f78; padding: 0.5mm 1mm; overflow: hidden; }
+/* 位置の調整と倍率の補正をかける入れ物（WS-E） */
+.fit-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
+/* 位置合わせのテストの10cmの線（倍率をかけない。WS-E・spec 5.4） */
+.ruler { position: absolute; color: #000; z-index: 2; pointer-events: none; }
+.ruler-bar { display: block; overflow: visible; }
+.ruler-cap { display: inline-block; font-size: 8.5pt; font-weight: 700; white-space: nowrap; margin-bottom: 1mm; padding: 0 1mm; background: #fff; }
+.cross.center { width: 12mm; height: 12mm; z-index: 2; }
+.cross.center::before, .cross.center::after { background: #b8423a; }
 .cross { position: absolute; width: 8mm; height: 8mm; }
 .cross::before, .cross::after { content: ""; position: absolute; background: #000; }
 .cross::before { left: 50%; top: 0; bottom: 0; width: 0.2mm; }
@@ -241,11 +249,19 @@ const st = {
   mode: D.mode === 'test' ? 'test' : (['sheet', 'form', 'paste'].indexOf(D.mode) >= 0 ? D.mode : 'sheet'),
   onForm: true,               // 用紙に直接（枠線・項目名なし）
   ox: Number(P.offsetX) || 0, oy: Number(P.offsetY) || 0,
+  scale: scaleOf(P.scale),     // 試し刷りで合わせた倍率の補正（0.95〜1.05。WS-E・spec 5.4）
+  ruler: true,                // 位置合わせのテスト：10cmの線
   fontMax: Number(P.fontMax) || 10.5, fontMin: Number(P.fontMin) || 6,
   sheetFont: 10.5,
   pasteSel: {}, pasteSize: {}, pasteLabels: true,
   grid: true
 };
+/** 倍率の補正：0.95〜1.05（サーバーの Templates.printScale と同じ）。数でないときは 1 */
+function scaleOf(v) { const n = Number(v); return v === '' || v === null || v === undefined || !isFinite(n) || n <= 0 ? 1 : Math.round(Math.min(1.05, Math.max(0.95, n)) * 1000) / 1000; }
+/** 用紙の枠の入れ物にかける位置の調整と倍率（用紙の左上を原点に、右・下へ動かしてから大きさを合わせる） */
+function layerTransform() { return `translate(${st.ox}mm, ${st.oy}mm) scale(${st.scale})`; }
+/** ツールバーの「倍率の補正」（%。用紙合わせ（かんたん）で保存した値） */
+function scaleInput() { return `<label>倍率の補正 <input type="number" step="0.1" min="95" max="105" id="o-scale" value="${(st.scale * 100).toFixed(1)}">%</label>`; }
 const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = s => document.querySelector(s);
 const DOW = '日月火水木金土';
@@ -260,18 +276,35 @@ function val(f, v) {
   if (f.type === 'weekStart') return v;
   return String(v);
 }
-function weekLabel(v) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); if (!m) return v || ''; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); const e = new Date(d); e.setUTCDate(e.getUTCDate() + 5); return `${+m[2]}月${+m[3]}日（月）〜${e.getUTCMonth() + 1}月${e.getUTCDate()}日（土）`; }
+/** 週案の期間（WS-E）：はじめの日から、日ごとの表の行の数だけ。曜日はほんとうの曜日（例「11月30日（月）〜12月5日（土）」） */
+function weekLabel(v, rows) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || '');
+  if (!m) return v || '';
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  const e = new Date(d);
+  e.setUTCDate(e.getUTCDate() + Math.max(1, (rows && rows.length) || 6) - 1);
+  const md = x => `${x.getUTCMonth() + 1}月${x.getUTCDate()}日（${DOW[x.getUTCDay()]}）`;
+  return `${md(d)}〜${md(e)}`;
+}
+/** 日ごとの表（行の名前が決まっている表）の行 */
+function weekRows() { const t = (TPL.fields || []).find(x => x.type === 'table' && x.rows && x.rows.length); return t ? t.rows : null; }
 function fieldText(f, c) {
   const v = c[f.key];
-  if (f.key === 'weekStart') return weekLabel(v);
+  if (f.key === 'weekStart') return weekLabel(v, weekRows());
   return val(f, v);
+}
+/** 表の列（WS-E）：振り返りで書く列（週案の「実際・変更」など）は、書いてあるときか振り返りの段階のときだけ（計画の表がせまくならないように） */
+function tableColumns(f, rows) {
+  const review = !!(R && R.stage === 'review');
+  return (f.columns || []).filter(c => c.stage !== 'review' || review || (rows || []).some(r => String((r || {})[c.key] || '').trim()));
 }
 function innerTable(f, rows) {
   rows = Array.isArray(rows) ? rows : [];
   const fixed = !!(f.rows && f.rows.length);
   if (!rows.length && !fixed) return '';
   const data = fixed ? f.rows.map((r, i) => Object.assign({ row: r }, rows[i] || {})) : rows;
-  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${f.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${f.columns.map(c => `<td>${mk(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const cols = tableColumns(f, data);
+  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${cols.map(c => `<td>${mk(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 /** 文章を表示用に（「要確認」「確認中」の印に色をつける。spec 5.4） */
 function mk(s) {
@@ -365,6 +398,21 @@ function crayonTitle(s) {
   let n = 0;
   return Array.from(String(s)).map(ch => /\s/.test(ch) ? esc(ch) : `<span class="r${n++ % 6}">${esc(ch)}</span>`).join('');
 }
+/**
+ * 園だよりの「各クラスの様子」（WS-E）：表の1列目を見出し、2列目からを文章にする（園が列の名前・キーを変えても出る）
+ */
+function classSections(sec) {
+  const c = R.content || {};
+  const f = (TPL.fields || []).find(x => x.key === 'classes' && x.type === 'table');
+  const cols = (f && f.columns) || [];
+  if (!cols.length) return '';
+  const head = cols.length > 1 ? cols[0].key : '';
+  const body = cols.length > 1 ? cols.slice(1) : cols;
+  return (Array.isArray(c.classes) ? c.classes : []).map(r => {
+    const text = body.map(col => String((r || {})[col.key] || '').trim()).filter(Boolean).join('\n');
+    return text ? sec(head ? (r[head] || '') : f.label, `<div class="tx">${mk(text)}</div>`) : '';
+  }).join('');
+}
 function renderSheet() {
   const style = D.printStyle;
   const c = R.content || {};
@@ -400,13 +448,14 @@ function renderSheet() {
       </div>
       ${c.greeting ? `<div class="nl-sec"><div class="tx">${esc(c.greeting)}</div></div>` : ''}
       ${sec(lab('schedule'), innerTable(fields.find(f => f.key === 'schedule') || { columns: [{ key: 'date', label: '日にち' }, { key: 'event', label: '行事' }] }, c.schedule))}
-      <div class="nl-cols">${(Array.isArray(c.classes) ? c.classes : []).filter(r => r.text).map(r => sec(r.class, `<div class="tx">${esc(r.text)}</div>`)).join('')}
+      <div class="nl-cols">${classSections(sec)}
       ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => sec(f.label, f.type === 'table' ? innerTable(f, c[f.key]) : `<div class="tx">${mk(val(f, c[f.key]))}</div>`)).join('')}</div>
       ${c.closing ? `<div class="nl-sec" style="margin-top:4mm"><div class="tx">${esc(c.closing)}</div></div>` : ''}
       <svg class="nl-town" viewBox="0 0 1140 72" aria-hidden="true" focusable="false"><use href="#pr-town"/></svg></div>`;
   } else {
     const fac = D.facility || {};
-    const meta = [fac.name, D.className, R.createdByName ? '記入：' + R.createdByName : ''].filter(Boolean).join('　');
+    const writer = R.writerName || R.createdByName;
+    const meta = [fac.name, D.className, writer ? '記入：' + writer : ''].filter(Boolean).join('　');
     h = `<div class="doc-head"><div><h1>${esc(D.docLabel)}</h1><div class="doc-meta">${esc(R.title)}<br>${esc(meta)}</div></div>${stampsHtml()}</div>
       <table class="ft"><tbody>${fields.map(f => {
         if (f.type === 'table') return `<tr><th>${esc(f.label)}</th><td style="padding:1mm">${innerTable(f, c[f.key]) || ''}</td></tr>`;
@@ -477,19 +526,22 @@ function renderForm() {
 }
 
 /* ---------- 枠ごとに切り取って貼る ---------- */
+/** 切り取って貼る項目（WS-E）：どの項目も出す。日付・日時・月・選ぶ項目（場所・種類・けがの程度など）は、はじめはチェックなし */
+const PASTE_TYPED = ['date', 'datetime', 'month', 'select'];
 function pasteItems() {
   const items = [];
   TPL.fields.forEach(f => {
-    if (f.type === 'date' || f.type === 'datetime' || f.type === 'month' || f.type === 'select') return;
+    const typed = PASTE_TYPED.indexOf(f.type) >= 0;
+    const small = f.type === 'text' || typed;
     const box = (P.boxes || []).find(b => b.field === f.key && (b.row === null || b.row === undefined));
-    items.push({ key: f.key, f, w: box ? box.w : (f.type === 'table' ? 180 : f.type === 'text' ? 80 : 120), h: box ? box.h : (f.type === 'table' ? 80 : f.type === 'text' ? 10 : 40), hasBox: !!box });
+    items.push({ key: f.key, f, typed, w: box ? box.w : (f.type === 'table' ? 180 : small ? 80 : 120), h: box ? box.h : (f.type === 'table' ? 80 : small ? 10 : 40), hasBox: !!box });
   });
   return items;
 }
 function renderPasteList() {
   const c = R.content || {};
   const items = pasteItems();
-  if (!Object.keys(st.pasteSel).length) items.forEach(it => { const v = c[it.key]; st.pasteSel[it.key] = Array.isArray(v) ? v.some(r => Object.keys(r).some(k => k !== 'row' && r[k])) : !!String(v || '').trim(); });
+  if (!Object.keys(st.pasteSel).length) items.forEach(it => { const v = c[it.key]; st.pasteSel[it.key] = !it.typed && (Array.isArray(v) ? v.some(r => Object.keys(r).some(k => k !== 'row' && r[k])) : !!String(v || '').trim()); });
   items.forEach(it => { if (!st.pasteSize[it.key]) st.pasteSize[it.key] = { w: it.w, h: it.h }; });
   $('#paste-list').innerHTML = items.map(it => `<label><input type="checkbox" data-ps="${it.key}" ${st.pasteSel[it.key] ? 'checked' : ''}><b style="min-width:7em">${esc(it.f.label)}</b> <span class="ps-size">幅<input type="number" step="0.5" data-pw="${it.key}" value="${st.pasteSize[it.key].w}">×高さ<input type="number" step="0.5" data-ph="${it.key}" value="${st.pasteSize[it.key].h}">mm</span></label>`).join('');
   document.querySelectorAll('[data-ps]').forEach(x => x.onchange = () => { st.pasteSel[x.dataset.ps] = x.checked; renderPaste(); });
@@ -530,10 +582,49 @@ function renderTest() {
     for (let x = 10; x < size.w; x += 10) g += `<div class="grid-line" style="left:${x}mm;top:0;width:0.15mm;height:${size.h}mm"></div><span class="ruler-n" style="left:${x + 0.5}mm;top:1mm">${x}</span>`;
     for (let y = 10; y < size.h; y += 10) g += `<div class="grid-line" style="top:${y}mm;left:0;height:0.15mm;width:${size.w}mm"></div><span class="ruler-n" style="top:${y + 0.3}mm;left:1mm">${y}</span>`;
   }
-  const cr = [[5, 5], [size.w - 13, 5], [5, size.h - 13], [size.w - 13, size.h - 13]].map(p => `<div class="cross" style="left:${p[0] + st.ox}mm;top:${p[1] + st.oy}mm"></div>`).join('');
+  // 四すみの十字と枠は、用紙の枠に合わせて印刷するときと同じ位置の調整・倍率の補正をかける（.fit-layer）
+  const cr = [[5, 5], [size.w - 13, 5], [5, size.h - 13], [size.w - 13, size.h - 13]].map(p => `<div class="cross" style="left:${p[0]}mm;top:${p[1]}mm"></div>`).join('');
   const lab = b => { const f = TPL.fields.find(x => x.key === b.field); if (!f) return b.field; return f.label + (b.row !== null && b.row !== undefined && f.rows ? '：' + f.rows[b.row] : '') + (b.col ? '・' + ((f.columns || []).find(c => c.key === b.col) || {}).label : ''); };
-  $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${g}${cr}${(P.boxes || []).map(b => `<div class="tbox" style="left:${b.x + st.ox}mm;top:${b.y + st.oy}mm;width:${b.w}mm;height:${b.h}mm">${esc(lab(b))}<br>${b.w}×${b.h}mm</div>`).join('')}</div>`;
+  const boxes = (P.boxes || []).map(b => `<div class="tbox" style="left:${b.x}mm;top:${b.y}mm;width:${b.w}mm;height:${b.h}mm">${esc(lab(b))}<br>${b.w}×${b.h}mm</div>`).join('');
+  $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${g}${st.ruler ? rulerHtml(size) : ''}<div class="fit-layer" style="transform:${layerTransform()}">${cr}${boxes}</div></div>`;
   $('#warns').innerHTML = '';
+}
+/**
+ * 10cmの線（WS-E・spec 5.4 H6）：横と縦に100mmの線と1mmごとの目もり、まん中の十字。
+ * 倍率の補正はかけない（プリンターがどれだけ縮めたり広げたりするかを、定規で測るための線）
+ */
+function rulerHtml(size) {
+  const ticks = (vertical) => {
+    let t = '';
+    for (let i = 0; i <= 100; i++) {
+      const len = i % 10 === 0 ? 4 : i % 5 === 0 ? 2.8 : 1.7;
+      const w = i === 0 || i === 100 ? 0.35 : 0.15;
+      t += vertical ? `<line x1="1.2" y1="${i}" x2="${1.2 + len}" y2="${i}" stroke="#000" stroke-width="${w}"/>` : `<line x1="${i}" y1="1.2" x2="${i}" y2="${1.2 + len}" stroke="#000" stroke-width="${w}"/>`;
+      if (i % 10 === 0) t += vertical ? `<text x="7.2" y="${i + 0.9}" font-size="2.6">${i / 10}</text>` : `<text x="${i}" y="8.4" font-size="2.6" text-anchor="middle">${i / 10}</text>`;
+    }
+    return t;
+  };
+  const hx = Math.round((size.w - 100) / 2 * 10) / 10, vy = Math.round((size.h - 100) / 2 * 10) / 10;
+  const cap = 'ここが10cmになっていれば倍率100%';
+  return `<div class="ruler h" style="left:${hx}mm;top:20mm"><div class="ruler-cap">${cap}</div>
+      <svg class="ruler-bar" data-ruler="h" width="100mm" height="9mm" viewBox="0 0 100 9" aria-label="横の10cmの線"><rect x="0" y="0" width="100" height="1.2" fill="#000"/>${ticks(false)}</svg></div>
+    <div class="ruler v" style="left:8mm;top:${vy - 6}mm"><div class="ruler-cap">たても10cm</div><svg class="ruler-bar" data-ruler="v" width="9mm" height="100mm" viewBox="0 0 9 100" aria-label="縦の10cmの線"><rect x="0" y="0" width="1.2" height="100" fill="#000"/>${ticks(true)}</svg></div>
+    <div class="cross center" style="left:${size.w / 2 - 6}mm;top:${size.h / 2 - 6}mm" aria-hidden="true"></div>`;
+}
+/** 用紙の枠に合わせて（WS-E）：枠を入れ物（.fit-layer）に入れて、位置の調整（translate）と倍率の補正（scale）をかける */
+function scaleForm() {
+  const page = document.querySelector('#pages .page');
+  if (!page) return;
+  const boxes = P.boxes || [];
+  const layer = document.createElement('div');
+  layer.className = 'fit-layer';
+  layer.style.transform = layerTransform();
+  page.querySelectorAll('.fbox[data-i]').forEach(el => {
+    const b = boxes[+el.dataset.i];
+    if (b) { el.style.left = b.x + 'mm'; el.style.top = b.y + 'mm'; }
+    layer.appendChild(el);
+  });
+  page.insertBefore(layer, page.firstChild);
 }
 
 /* ---------- ツールバー ---------- */
@@ -548,16 +639,16 @@ function toolbar() {
     opts = `<label>文字の大きさ <select id="o-font"><option value="9.5" ${st.sheetFont === 9.5 ? 'selected' : ''}>小さめ</option><option value="10.5" ${st.sheetFont === 10.5 ? 'selected' : ''}>ふつう</option><option value="12" ${st.sheetFont === 12 ? 'selected' : ''}>大きめ</option></select></label>`;
   } else if (st.mode === 'form') {
     opts = hasBoxes ? `<div class="seg" role="group" aria-label="印刷する紙"><button data-on="1" class="${st.onForm ? 'on' : ''}" aria-pressed="${st.onForm}">用紙に直接印刷（文字だけ）</button><button data-on="0" class="${!st.onForm ? 'on' : ''}" aria-pressed="${!st.onForm}">白い紙に印刷（枠と項目名あり）</button></div>
-      <label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label>
+      <label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label>${scaleInput()}
       <label>最大の文字 <input type="number" step="0.5" id="o-fmax" value="${st.fontMax}">pt</label>
       ${D.canSaveBoxes ? '<button class="btn" id="o-save">この位置の調整を書式に保存</button>' : ''}` : '<b style="color:#b8423a">この書式には印刷の枠がありません。「書式の登録」で枠を設定してください。</b>';
   } else if (st.mode === 'paste') {
     opts = `<label><input type="checkbox" id="o-cap" ${st.pasteLabels ? 'checked' : ''}>項目名と大きさを枠の外に書く</label><label>最大の文字 <input type="number" step="0.5" id="o-fmax" value="${st.fontMax}">pt</label>
       ${D.canSaveBoxes ? '<button class="btn" id="o-savesize">この大きさを書式に保存</button>' : ''}<span class="hint">週案簿の枠の大きさを定規で測って入れてください。点線で切って貼ります。</span>`;
   } else {
-    opts = `<label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label><label><input type="checkbox" id="o-grid" ${st.grid ? 'checked' : ''}>方眼（10mmごと）</label>
+    opts = `<label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label>${scaleInput()}<label><input type="checkbox" id="o-grid" ${st.grid ? 'checked' : ''}>方眼（10mmごと）</label><label><input type="checkbox" id="o-ruler" ${st.ruler ? 'checked' : ''}>10cmの線</label>
       ${D.canSaveBoxes ? '<button class="btn" id="o-save">この位置の調整を書式に保存</button>' : ''}
-      <span class="hint">白い紙に印刷し、実際の用紙と重ねて光にすかしてずれを測り、「位置の調整」に入れます。</span>`;
+      <span class="hint">白い紙に印刷し、まず10cmの線を定規で測ります（10cmでなければ、印刷の設定の倍率を100%に）。次に実際の用紙と重ねて光にすかしてずれを測り、「位置の調整」に入れます。</span>`;
   }
   $('#toolbar').innerHTML = `<div class="tb-head"><svg class="tb-moja${toolbar.drawn ? '' : ' hop'}" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><use href="#m-mojapo"/></svg><h1>印刷：${esc(R ? R.title : TPL.name)}</h1><span class="tb-say" aria-hidden="true">きれいに でますように！</span></div>
     <div class="tb-row"><div class="seg" role="group" aria-label="印刷のしかた">${modes.map(m => `<button data-mode="${m[0]}" class="${cur === m[0] ? 'on' : ''}" aria-pressed="${cur === m[0]}">${m[1]}</button>`).join('')}</div>
@@ -582,7 +673,9 @@ function toolbar() {
   on('o-fmax', 'onchange', e => { st.fontMax = Number(e.target.value) || 10.5; draw(); });
   on('o-grid', 'onchange', e => { st.grid = e.target.checked; draw(); });
   on('o-cap', 'onchange', e => { st.pasteLabels = e.target.checked; draw(); });
-  on('o-save', 'onclick', () => saveTemplate({ offsetX: st.ox, offsetY: st.oy }));
+  on('o-ruler', 'onchange', e => { st.ruler = e.target.checked; draw(); });
+  on('o-scale', 'onchange', e => { st.scale = scaleOf(Number(e.target.value) / 100); draw(); });
+  on('o-save', 'onclick', () => saveTemplate({ offsetX: st.ox, offsetY: st.oy, scale: st.scale }));
   on('o-savesize', 'onclick', () => {
     const boxes = (P.boxes || []).slice();
     let n = 0;
@@ -603,7 +696,7 @@ function saveTemplate(extra) {
     const res = JSON.parse(r);
     btns.forEach(b => { b.disabled = false; b.textContent = res.ok ? '✓ 書式に保存しました' : '保存できませんでした'; });
     if (res.ok) {
-      P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes;
+      P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes; P.scale = res.data.print.scale;
       // ほかの人が先にこの書式を保存していたら、「（別保存）」の書式に保存されている。次からはそちらに保存する
       if (res.data.conflict) { TPL.id = res.data.id; btns.forEach(b => { b.textContent = '✓ 別保存の書式に保存しました'; }); alert('この書式は、開いているあいだにほかの人が保存していました。上書きせずに「' + res.data.name + '」として保存しました。'); }
       TPL.version = res.data.version;
@@ -615,7 +708,7 @@ function saveTemplate(extra) {
 function draw() {
   toolbar();
   if (st.mode === 'sheet') renderSheet();
-  else if (st.mode === 'form') { if ((P.boxes || []).length) renderForm(); else $('#pages').innerHTML = ''; }
+  else if (st.mode === 'form') { if ((P.boxes || []).length) { renderForm(); scaleForm(); } else $('#pages').innerHTML = ''; }
   else if (st.mode === 'paste') { renderPasteList(); renderPaste(); }
   else renderTest();
 }

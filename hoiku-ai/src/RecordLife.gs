@@ -428,8 +428,9 @@ var RecordLife = (function () {
     out.content = body ? (body.content || {}) : {};
     out.integrity = ig.state;
     // 今の内容を書いた保存の ID（画面が、返事の来なかった保存が入ったかを読み直して確かめる。WS-D の SavePath.reread）。
-    // 同じ保存を2回書かない決まり（writeContent の bodySaveId と版）と同じものを返す。だれが保存したか（メールアドレス）は返さない
-    out.lastSaveId = body && U.str(body.bodySaveId) && Number(body.bodyVersion) === (Number(r.version) || 1) ? U.str(body.bodySaveId) : U.str(r.lastSaveId);
+    // 同じ保存を2回書かない決まり（RecordSave.repeated：記録の行の lastSaveId）と同じものを返す。
+    // だれが保存したか（lastSaveBy・メールアドレス）は返さない
+    out.lastSaveId = U.str(r.lastSaveId);
     var mine = lower(r.createdBy) === ctx.email;
     var two = twoStage(r);
     var stage = Approval.stageOf(r);
@@ -542,22 +543,14 @@ var RecordLife = (function () {
     var res;
     if (p.id) {
       RecordSave.warm();
-      res = mutate(p.id, ctx, function (rec, tx) {
-        // ヒヤリハット：保存の前のけがの程度（「受診が必要なけが」に変わったときに第一報を送るため）
-        var inc = rec.docType === 'incident';
-        var prev = inc ? { level: U.str(tx.content().level), escalatedAt: U.str(rec.escalatedAt) } : null;
-        var r = writeContent(p, ctx, rec, tx);
-        if (!inc) return r;
-        // 内容を受けとった記録で第一報を決める：ふつうは元の記録。別保存（開いたあとにほかの人が保存・削除していた）なら別保存の記録
-        if (!r.conflict) r.report = firstReportDue(rec, tx, prev.level);
-        else r.report = mutate(r.id, ctx, function (copy, txc) { return firstReportDue(copy, txc, '', prev); });
-        return r;
-      });
+      res = saveExisting(p, ctx);
     } else {
-      var id = RecordSave.insertNew(RecordSave.prepare(p, ctx, null), ctx);
-      res = { id: id, created: true };
+      // WS-E：作り直し（clientKey。そのときは saveExisting を通る＝retried）・同じ日の書類（sameDay の別保存）・大きさの確かめ。spec 5.6
+      res = RecordSave.create(p, ctx);
+      var id = res.id;
       var text = JSON.stringify(p.content || {});
-      if ((p.checksAdd && [].concat(p.checksAdd).length) || p.docType === 'incident' || /要確認|確認中/.test(text)) {
+      // 新しく作った記録（同じ日の書類の別保存も）：確かめること・要確認の数・第一報。作り直し（retried）は saveExisting で済んでいる
+      if (!res.retried && ((p.checksAdd && [].concat(p.checksAdd).length) || p.docType === 'incident' || /要確認|確認中/.test(text))) {
         res.report = mutate(id, ctx, function (rec, tx) {
           if (!addChecks(rec, tx, ctx, p.checksAdd)) {
             var c = Approval.counts(Approval.readiness(rec, tx.body(), tplOf(rec, ctx)));
@@ -588,7 +581,26 @@ var RecordLife = (function () {
       if (submitInfo.noApprover) out.noApprover = true;
     }
     if (reportSent !== null) out.firstReport = reportOut(reportSent);
+    RecordSave.annotate(out, p, res);   // WS-E：adjusted（週のはじめ）・retried・duplicateOf・slotMoved・dateWarning
     return out;
+  }
+
+  /**
+   * 今ある記録への保存（records.save の id があるとき・RecordSave.create の作り直し（clientKey）から）。
+   * ロックの中で内容を書き、ヒヤリハットなら第一報の準備（res.report）もする。→ writeContent の返り値
+   */
+  function saveExisting(p, ctx) {
+    return mutate(p.id, ctx, function (rec, tx) {
+      // ヒヤリハット：保存の前のけがの程度（「受診が必要なけが」に変わったときに第一報を送るため）
+      var inc = rec.docType === 'incident';
+      var prev = inc ? { level: U.str(tx.content().level), escalatedAt: U.str(rec.escalatedAt) } : null;
+      var r = writeContent(p, ctx, rec, tx);
+      if (!inc) return r;
+      // 内容を受けとった記録で第一報を決める：ふつうは元の記録。別保存（開いたあとにほかの人が保存・削除していた）なら別保存の記録
+      if (!r.conflict) r.report = firstReportDue(rec, tx, prev.level);
+      else r.report = mutate(r.id, ctx, function (copy, txc) { return firstReportDue(copy, txc, '', prev); });
+      return r;
+    });
   }
 
   /**
@@ -634,15 +646,17 @@ var RecordLife = (function () {
     Access.assertEdit(ctx, existing);
     var id = existing.id;
     if (p.untouched) { if (!existing.deleted) addChecks(existing, tx, ctx, p.checksAdd); return { id: id, unchanged: true }; }
-    // 同じ保存（saveId）がもう書かれている（通信のやり直し・保存の途中で止まって直したあと）→ 書いたことにする
+    // 同じ保存（saveId）のくり返し（通信のやり直し・保存の途中で止まって直したあと）→ 今の記録（1回目に作った別保存）を返す。
+    // 決まりは WS-E の RecordSave.repeated だけ（記録の行の lastSaveId・lastSaveBy。保存の途中で止まった記録は repairTorn が
+    // 記録の内容の bodySaveId から lastSaveId を戻す）。spec 5.6
+    var again = RecordSave.repeated(existing, p, ctx);
+    if (again) return again;
     var body0 = existing.deleted ? null : tx.body();
-    if (p.saveId && body0 && U.str(body0.bodySaveId) === U.str(p.saveId) && Number(body0.bodyVersion) === (Number(existing.version) || 1)) {
-      return { id: id, unchanged: true, already: true };
-    }
-    var d = RecordSave.prepare(p, ctx, existing);
+    var d = RecordSave.prepare(p, ctx, existing, tx.content());
     if (existing.deleted) {
       // 開いているあいだに、ほかの人がこの記録を削除していた → 書いた内容はゴミ箱に入れず、同じ場所に新しい記録として残す
       var newId = RecordSave.insertNew(d, ctx);
+      if (d.conflict) return { id: newId, conflict: d.conflict };   // WS-E：同じ日の書類がもうあった → その別保存（spec 5.6）
       History.add(ctx, 'records', id, existing.facilityId, '別保存', {}, { conflictCopy: newId }, ['conflictCopy']);
       return {
         id: newId,
@@ -656,7 +670,8 @@ var RecordLife = (function () {
     if (planLive(existing, body0)) d.meta.templateId = U.str(existing.templateId);   // 計画の封印の書式（contentGate と同じ）
     var cur = Number(existing.version) || 1;
     var base = p.baseVersion;
-    var stale = base !== undefined && base !== null && base !== '' && Number(base) !== cur;
+    // 開いた版が古くても、間の版がこの人の前の保存（prevSaveId）だけなら別保存にしない（WS-E。spec 5.6）
+    var stale = base !== undefined && base !== null && base !== '' && Number(base) !== cur && !RecordSave.sameSaver(existing, p, ctx);
     // 「いまは分からない」で（確認中：…）に書きかえた項目（版は上がらない）を、書きかえを見ていない画面から保存した：
     // その項目を直していなければ書きかえを残し、直していれば別保存にする（書きかえも、書いた文も、なくさない）
     var fix = stale ? '' : keepMarkerFixes(body0, oldContent, d.content, cur, p.pendSeen);
@@ -684,6 +699,10 @@ var RecordLife = (function () {
         }
       };
     }
+    // WS-E：日付・クラスを変えて、ほかの元の記録がある枠に移る → その別保存（開いていた記録はそのまま）。
+    // 同じ日の書類の別保存を移したときは、d.meta を元の記録・ほかの元の記録の別保存に書きかえる（spec 5.6）
+    var moved = RecordSave.moveCheck(existing, d, ctx, p);
+    if (moved) return moved;
     var w = writeBody(existing, tx, ctx, {
       action: '更新', before: before, after: after, changed: changed, meta: Object.assign(d.meta, gate), content: d.content, tpl: d.tpl,
       saveId: p.saveId, checks: mergeChecks(tx.body(), p.checksAdd, ctx)
@@ -756,6 +775,9 @@ var RecordLife = (function () {
         };
         // 確認済みは反映しない。計画の確認が生きていれば、振り返りの部分だけ（書式は計画を確認したときのまま）
         Object.assign(meta, contentGate(orig, tx.body(), tx.content(), content, meta, tpl));
+        // WS-E：書類の枠を決め直す（ほかの元の記録がある枠なら SLOT_TAKEN、元の記録とちがう日の同じ日の書類の別保存は
+        // COPY_MOVED で、何も書かない。spec 5.6）
+        meta.slotKey = RecordSave.applySlot(copy, orig, Object.assign({}, orig, meta), content, ctx);
         var before = RecordSave.flatten(orig, tx.content());
         var after = RecordSave.flatten(Object.assign({}, orig, meta), content);
         var changed = History.diff(before, after);
@@ -808,10 +830,10 @@ var RecordLife = (function () {
       // （振り返りの部分を直さなくても出せるように。それ以外の確認済みは INVALID_STATE）
       var planDone = twoStage(rec) && rec.status === 'approved' && Approval.stageOf(rec) === 'plan';
       if (rec.status === 'approved' && !planDone) throw invalid(rec);
-      if (rec.conflictOf) {
-        var orig = Db.get('records', rec.conflictOf);
-        if (orig && !orig.deleted) throw new AppError(ERROR_TEXT.COPY, 'COPY', { originalId: rec.conflictOf });
-      }
+      // 別保存は提出できない（COPY）。決まりは WS-E の RecordSave.assertNotCopy だけ：元の記録が削除された別保存・
+      // 元の記録とちがう日に移した同じ日の書類の別保存は、その日が空いていれば元の記録になって提出でき（tx で書く）、
+      // ほかの元の記録があればその別保存になって COPY（spec 5.6）
+      RecordSave.assertNotCopy(rec, tx, ctx);
       var body = tx.body();
       if (planDone) {
         if (!Approval.planSealOf(body)) throw invalid(rec);
@@ -1168,8 +1190,10 @@ var RecordLife = (function () {
       var rule = restoreRuleOf(ctx, r);
       Auth.assert(rule.can, !rule.edit ? APPROVAL_TEXT.RESTORE_NO_EDIT : rule.kind === 'approved' ? APPROVAL_TEXT.RESTORE_APPROVED : rule.kind === 'draft' ? '元に戻せるのは作成した人か、主任・園長です。' : APPROVAL_TEXT.RESTORE_WAITING);
       if (!r.deleted) return;
+      // WS-E：削除していたあいだに、同じクラス・日の書類がほかに作られていたら戻さない（SLOT_TAKEN で何も書かない。spec 5.6）
+      var slot = RecordSave.slotFor(r, Object.assign({}, r, { deleted: false }), tx.content(), ctx, 'undelete');
       History.add(ctx, 'records', r.id, r.facilityId, '復元', { deleted: true }, { deleted: false }, ['deleted']);
-      tx.saveRecord({ deleted: false, updatedAt: U.now(), updatedBy: ctx.email });
+      tx.saveRecord({ deleted: false, slotKey: slot, updatedAt: U.now(), updatedBy: ctx.email });
       Logs.op(ctx, '削除した記録を復元', r.id, r.title + (r.deleteReason ? '（削除の理由だったこと：' + U.str(r.deleteReason) + '）' : ''), r.facilityId);
     });
     return RecordRead.get({ id: p.id }, ctx);
@@ -1212,6 +1236,8 @@ var RecordLife = (function () {
       var changed = History.diff(before, after);
       if (!changed.length) return null;
       var oldLevel = U.str(oldContent.level);
+      // WS-E：書類の枠を決め直す（ほかの元の記録がある枠なら SLOT_TAKEN で何も書かない。spec 5.6）
+      patch.slotKey = RecordSave.slotFor(r, Object.assign({}, r, patch), content, ctx, 'restore');
       writeBody(r, tx, ctx, { action: '復元', before: before, after: after, changed: changed, meta: patch, content: content, tpl: tpl });
       Logs.op(ctx, '記録の項目を元に戻す', r.id, r.title + '：' + changed.map(function (k) { return RecordSave.labelOf(k, tpl); }).join('、'), r.facilityId);
       // ヒヤリハット：けがの程度を「受診が必要なけが」に戻した
@@ -1447,7 +1473,7 @@ var RecordLife = (function () {
   }
 
   return {
-    mutate: mutate, inMutate: inMutate, save: save, writeContent: writeContent, setStatus: setStatus, reopen: reopen,
+    mutate: mutate, inMutate: inMutate, save: save, saveExisting: saveExisting, writeContent: writeContent, setStatus: setStatus, reopen: reopen,
     remove: remove, undelete: undelete, restoreFields: restoreFields, applyCopy: applyCopy, review: review,
     decorate: decorate, countsApproval: countsApproval, check: check, alert: alert, version: version,
     missingRequired: missingRequired, reopenModes: reopenModes, contentStamp: contentStamp, hashOf: hashOf, restoreRuleOf: restoreRuleOf

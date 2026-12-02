@@ -23,20 +23,19 @@ var RecordFind = (function () {
   /** よく作る書類を数える日数 */
   var TOP_DAYS = 60;
 
-  /** 書類の枠の日付（週案は週のはじめの月曜、月案は月の1日）。日付でなければ '' */
-  function slotDate(docType, date) {
-    var d = U.str(date).trim();
-    if (/^\d{4}-\d{2}$/.test(d)) d += '-01';
-    d = d.slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return '';
-    if (docType === 'weekly') return U.weekStart(d);
-    if (docType === 'monthly') return d.slice(0, 7) + '-01';
-    return d;
+  /**
+   * 書類の枠の日付（週案は週のはじめの日、月案は月の1日）。日付でなければ ''。
+   * 決まりは WS-E の RecordSave.slotDate だけ（週案の週のはじめの曜日は書式の日ごとの表の1行目。anchor を省くと月曜）
+   */
+  function slotDate(docType, date, anchor) {
+    return RecordSave.slotDate(docType, date, anchor);
   }
 
   /**
    * 同じ書類（種類・クラス・日付）の元の記録を探す → { match } か、見つからないときは {}。
    * 見られない記録・削除した記録・別保存は「ない」のと同じ（あるかどうかを探られないように。spec 1.2）。
+   * 書類の枠は保存と同じ決まり（WS-E の RecordSave.slotKey。週案はそのクラスの園の書式（p.templateId があればその書式）の
+   * 週のはじめの曜日から。日曜はじまりの書式でも、保存のときの「同じ日の書類」と同じ週で探す）。
    * 記録はまるごと読まない：書類の枠（slotKey）の列を TextFinder で探し、なければ日付の列で探す
    * （v6 の保存より前に作られて、まだ枠が入っていない行のため。どちらも当たった行のまわりだけを読む）
    */
@@ -45,15 +44,18 @@ var RecordFind = (function () {
     var docType = U.str(p.docType);
     var classId = U.str(p.classId).trim();
     if (SLOT_TYPES.indexOf(docType) < 0 || !classId) return {};
-    var date = slotDate(docType, p.date);
-    if (!date) return {};
+    var cls = Db.all('classes').filter(function (c) { return c.id === classId; })[0];
+    if (!cls) return {};
+    var facilityId = U.str(p.facilityId) || (cls ? U.str(cls.facilityId) : '');
+    var key = RecordSave.slotKey({ docType: docType, classId: classId, date: p.date, facilityId: facilityId, templateId: U.str(p.templateId) });
+    if (!key) return {};
+    // 記録の行の枠（v6 の保存のあとは行の slotKey。前の行は記録の日付・クラスから。RecordSave.storedSlot）
     var ok = function (r) {
       return !!r && r.docType === docType && r.classId === classId && !r.deleted && !r.conflictOf &&
-        slotDate(docType, r.date) === date && Access.canView(ctx, r);
+        RecordSave.storedSlot(r) === key && Access.canView(ctx, r);
     };
-    var key = RecordSave.slotKey({ docType: docType, classId: classId, date: date });
-    var hits = key ? Db.whereEquals('records', 'slotKey', key).filter(ok) : [];
-    if (!hits.length) hits = Db.whereEquals('records', 'date', date).filter(ok);
+    var hits = Db.whereEquals('records', 'slotKey', key).filter(ok);
+    if (!hits.length) hits = Db.whereEquals('records', 'date', key.split('|')[2]).filter(ok);
     if (!hits.length) return {};
     // 前の版で同じ枠に2つできていたときは、先に作られたほうが元の記録
     hits.sort(function (a, b) { return U.str(a.createdAt) < U.str(b.createdAt) ? -1 : U.str(a.createdAt) > U.str(b.createdAt) ? 1 : 0; });

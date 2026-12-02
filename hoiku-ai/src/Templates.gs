@@ -324,6 +324,8 @@ var Templates = (function () {
     t.print.boxes = p.boxes || t.print.boxes;
     if (p.offsetX !== undefined) t.print.offsetX = p.offsetX;
     if (p.offsetY !== undefined) t.print.offsetY = p.offsetY;
+    // 用紙合わせ（かんたん）の倍率の補正（WS-E。0.95〜1.05 におさめるのは normalizePrint の printScale）
+    if (p.scale !== undefined) t.print.scale = p.scale;
     return save({ template: t }, ctx);
   }
 

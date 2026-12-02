@@ -61,10 +61,24 @@ var Exporter = (function () {
     if (rec && rec.deleted) throw new AppError('ゴミ箱（削除したもの）の記録は書き出せません。「削除したもの」から元に戻してからお試しください。', 'DELETED');
   }
 
-  /** 保管先：書類／園／年度／書類の種類 */
+  /**
+   * 保管先：書類／園／年度／書類の種類。その他の書類は、園の書式ごとに「その他の書類／<書式名>」（WS-E。spec 5.1。標準の書式はそのまま）
+   */
   function folderPath(rec) {
     var fac = Db.get('facilities', rec.facilityId) || {};
-    return ['書類', fac.name || rec.facilityId, U.fiscalYear(rec.date) + '年度', (DOC_TYPES[rec.docType] || {}).label || 'その他'];
+    var path = ['書類', fac.name || rec.facilityId, U.fiscalYear(rec.date) + '年度', (DOC_TYPES[rec.docType] || {}).label || 'その他'];
+    if (rec.docType === 'custom') {
+      // 法人標準・標準の書式（「その他の書類（法人標準）」など）は分けない。園が作った書式だけ、書式の名前のフォルダに
+      var name = cleanName(templateName(rec), 60);
+      if (name && !/^その他の書類\s*([（(][^）)]*[）)])?$/.test(name)) path.push(name);
+    }
+    return path;
+  }
+
+  /** 記録の書式の名前（標準の書式は ''）。rec.template（Records.get の結果）がなければ書式を探す */
+  function templateName(rec, ctx) {
+    var t = rec.template || (DOC_TYPES[rec.docType] ? Templates.resolve(rec.docType, rec.facilityId, rec.templateId, ctx) : null);
+    return t && !t.builtin ? U.str(t.name).trim() : '';
   }
   function folderFor(rec) {
     return Folders.get(folderPath(rec));
@@ -225,7 +239,7 @@ var Exporter = (function () {
     }
     var title = w.para(rec.title).setHeading(style === 'newsletter' ? H.TITLE : H.HEADING1);
     if (style === 'newsletter') title.setAlignment(A.CENTER);
-    var meta = [fac.name || '', rec.classId ? Records.className(rec.classId) : '', rec.createdByName ? '作成：' + rec.createdByName : '',
+    var meta = [fac.name || '', rec.classId ? Records.className(rec.classId) : '', writerLine(rec),
       (STATUS_DEFS[rec.status] || {}).label || ''].filter(String).join('　');
     if (meta && !S.parents) soft(w.para(meta), 10);
     if (!S.parents && S.final && !opts.editCopy) {
@@ -549,6 +563,22 @@ var Exporter = (function () {
     return valueText(f, v);
   }
 
+  /**
+   * 書いた人（WS-E。spec 5.1・H1）：共有の端末（クラスのiPadなど）では記入者。印刷の「記入：…」と同じ。
+   * 書類の見出しは「記入：山田 花子」、一覧の「作成者」の列は「山田 花子（うさぎ組 iPad）」（どの端末で書いたかも残す）
+   */
+  function writerOf(rec) {
+    return U.str(rec.writerName).trim() || U.str(rec.createdByName);
+  }
+  function writerLine(rec) {
+    var w = writerOf(rec);
+    return w ? '記入：' + w : '';
+  }
+  function writerCell(rec) {
+    var w = U.str(rec.writerName).trim();
+    return w ? w + (rec.createdByName && rec.createdByName !== w ? '（' + rec.createdByName + '）' : '') : U.str(rec.createdByName);
+  }
+
   /** 表計算ソフトで式として動かないように */
   function safeCell(v) {
     v = U.str(v);
@@ -556,33 +586,75 @@ var Exporter = (function () {
     return /^[=+\-@\t\r]/.test(v) ? "'" + v : v;
   }
 
+  /**
+   * 一覧の表（Excel・CSV）。書類の種類を選んだときは、書類の項目も列にする（WS-E。spec 5.1）：
+   * 列は、一覧に出る記録の書式（園ごと・その他の書類は書式ごと）の項目をあわせたもの（同じキーは1列。名前は先に出てきた書式のもの）と「書式」。
+   * p.templateId で、その書式の記録だけにできる
+   */
   function listRows(p, ctx) {
     var q = U.pick(p, ['q', 'docType', 'facilityId', 'classId', 'status', 'mine', 'from', 'to', 'deleted']);
     q.limit = LIM.list;
     var res = Records.list(q, ctx);
     var items = res.items;
+    var only = U.str(p.templateId).trim();
+    if (only) items = items.filter(function (r) { return U.str(r.templateId) === only || (only.indexOf('builtin-') === 0 && !r.templateId); });
     var head = ['日付', '書類の種類', 'タイトル', '園', 'クラス', '状態', '作成者', '提出日時', '確認した人', '更新日時', '概要', '記録ID'];
     var fields = [];
-    if (p.docType && DOC_TYPES[p.docType]) {
+    var tplCache = {};
+    var current = function (r) {
+      var k = r.docType + '|' + r.facilityId + '|' + U.str(r.templateId);
+      if (!tplCache[k]) tplCache[k] = Templates.resolve(r.docType, r.facilityId, r.templateId, ctx);
+      return tplCache[k];
+    };
+    // 確認済み（final）の記録は、確認したときの書式で出す（WS-A。spec 1.1-12）。書式を確認のあとに変えていなければ今の書式と同じなので、
+    // 確認した版の行を読むのは、書式が記録の最後の更新（確認）より新しいときだけ（一覧の速さ）
+    var pinned = {};
+    var tplOf = function (r) {
+      var t = current(r);
+      if (!(r.stamps && r.stamps.final) || t.builtin || !(U.str(t.updatedAt) > U.str(r.updatedAt))) return t;
+      if (pinned[r.id] === undefined) {
+        var row = null;
+        try { row = Approval.snapshotFor(r.id, r.version); } catch (e) { row = null; }
+        pinned[r.id] = row && row.template && row.template.fields ? Object.assign({}, t, { fields: row.template.fields }) : null;
+      }
+      return pinned[r.id] || t;
+    };
+    var byType = !!(p.docType && DOC_TYPES[p.docType]);
+    var bodies = byType ? Db.getMany('bodies', items.map(function (r) { return r.id; })) : {};
+    var contentOf = function (r) { return bodies[r.id] ? bodies[r.id].content || {} : {}; };
+    if (byType) {
       var dt = DOC_TYPES[p.docType];
+      var at = {};
+      // 同じキーは1列（WS-E）。書式によって名前がちがうときは「子どもの姿／子どもの様子」のように両方の名前を出す
+      var add = function (f) {
+        if (at[f.key] === undefined) { at[f.key] = fields.length; fields.push(Object.assign({}, f)); return; }
+        var g = fields[at[f.key]];
+        if (U.str(g.label).split('／').indexOf(U.str(f.label)) < 0) g.label = g.label + '／' + f.label;
+      };
+      if (items.length) {
+        items.forEach(function (r) { tplOf(r).fields.forEach(add); });
+        // 今の書式にない項目（書式から消した項目の値）も落とさない（WS-A。「（今の書式にない項目）天気」）
+        items.forEach(function (r) { Approval.orphanFields(tplOf(r), contentOf(r), r.docType).forEach(function (f) { if (at[f.key] === undefined) add(f); }); });
+      } else dt.fields.forEach(add);
       // 日付は一覧の列にあるので、日付だけの項目は入れない（時刻つきは入れる）
-      fields = dt.fields.filter(function (f) { return !(f.key === dt.dateKey && f.type === 'date'); });
+      fields = fields.filter(function (f) { return !(f.key === dt.dateKey && f.type === 'date'); });
     }
-    var bodies = fields.length ? Db.getMany('bodies', items.map(function (r) { return r.id; })) : {};
     var facNames = {};
     Db.all('facilities').forEach(function (f) { facNames[f.id] = f.name; });
     var rows = items.map(function (r) {
       var row = [r.date, (DOC_TYPES[r.docType] || {}).label || r.docType, r.title, facNames[r.facilityId] || r.facilityId, Records.className(r.classId),
-        (STATUS_DEFS[r.status] || {}).label || r.status, r.createdByName, U.str(r.submittedAt).replace('T', ' '),
+        (STATUS_DEFS[r.status] || {}).label || r.status, writerCell(r), U.str(r.submittedAt).replace('T', ' '),
         r.stamps && r.stamps.final ? U.str(r.stamps.by) : '',   // 確認した人：確認した版が今の版のときだけ。封印に入る確認の記録から（WS-A。Approval.listStamps）
         U.str(r.updatedAt).replace('T', ' '), r.summary, r.id];
-      if (fields.length) {
-        var c = bodies[r.id] ? bodies[r.id].content || {} : {};
+      if (byType) {
+        var t = tplOf(r);
+        row.push(t.builtin ? '標準' : t.name);
+        var c = contentOf(r);
         fields.forEach(function (f) { row.push(cellText(f, c[f.key])); });
       }
       return row.map(safeCell);
     });
-    return { head: head.concat(fields.map(function (f) { return f.label; })), rows: rows, total: res.total };
+    return { head: head.concat(byType ? ['書式'] : []).concat(fields.map(function (f) { return f.label; })), rows: rows, total: only ? items.length : res.total };
   }
 
   function csvText(table) {

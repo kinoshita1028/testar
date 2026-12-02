@@ -89,8 +89,9 @@ module.exports = function (t) {
     assert.strictEqual(x.r.match.id, id);
     assert.strictEqual(x.io.fullReads, 0, '記録をまるごと読んだ: ' + JSON.stringify(x.io));
     assert(x.io.rowReads <= 3, '読んだ行が多い: ' + JSON.stringify(x.io));
-    // 書類の枠がまだない行（v6 の保存より前の行）も、日付の列で見つける
-    patchRecord(id, { slotKey: '' });
+    // 書類の枠がまだない行（v6 の保存より前の行）も、日付の列で見つける。
+    // WS-E と合わせたあとは、v6 の行（schemaV 6）の空の枠は「日付が読めない・枠なし」の意味なので、前の行は schemaV も空にしてまねる
+    patchRecord(id, { slotKey: '', schemaV: '' });
     x = run({ docType: 'diary', classId: usagi, date: d });
     assert.strictEqual(x.r.match.id, id);
     assert.strictEqual(x.io.fullReads, 0, '記録をまるごと読んだ: ' + JSON.stringify(x.io));

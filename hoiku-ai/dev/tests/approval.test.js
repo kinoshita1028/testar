@@ -17,13 +17,23 @@ module.exports = function (t) {
   let seq = 0;
   /** 1件ずつちがう日付（2026年の春〜秋） */
   const uniqDate = () => { seq++; const m = 3 + Math.floor(seq / 27); return '2026-' + String(m).padStart(2, '0') + '-' + String(1 + (seq % 27)).padStart(2, '0'); };
+  /**
+   * 書類の枠が重ならない日付（WS-E と合わせたとき：同じクラスの同じ週の週案・同じ月の月案は、2つ目が「別保存」になって提出できない。
+   * そのため週案は週ごと（月曜）、月案は月ごとにずらす。ほかの書類は uniqDate）
+   */
+  let wseq = 0, mseq = 0;
+  const uniqSlotDate = (docType) => {
+    if (docType === 'weekly') { wseq++; return C().U.addDays('2025-01-06', 7 * (wseq % 100)); }
+    if (docType === 'monthly') { mseq++; const n = mseq % 120; return (2016 + Math.floor(n / 12)) + '-' + String(1 + (n % 12)).padStart(2, '0') + '-01'; }
+    return uniqDate();
+  };
   const as = (who) => g.as(USERS[who] || who);
   const get = (id) => g.api('records.get', { id });
   /** その人で作る（submit: true なら提出も） */
   const make = (who, docType, over, extra) => {
     as(who);
     const dt = C().DOC_TYPES[docType];
-    const date = uniqDate();
+    const date = uniqSlotDate(docType);
     const content = fullContent(docType, Object.assign({ [dt.dateKey]: docType === 'incident' ? date + 'T10:15' : docType === 'monthly' ? date.slice(0, 7) : date }, over || {}));
     return g.api('records.save', Object.assign({ docType, facilityId: f1, classId: dt.perClass ? usagi : '', content }, extra || {}));
   };
@@ -1241,7 +1251,7 @@ module.exports = function (t) {
   const planApproved = (docType, over) => {
     as('staff');
     const dt = C().DOC_TYPES[docType];
-    const date = uniqDate();
+    const date = uniqSlotDate(docType);
     const content = fullContent(docType, Object.assign({ [dt.dateKey]: docType === 'monthly' ? date.slice(0, 7) : date }, over || {}), { plan: true });
     const s = g.api('records.save', { docType, facilityId: f1, classId: dt.perClass ? usagi : '', content, submit: true });
     assert.strictEqual(s.status, 'submitted', docType + ' の計画を提出できない: ' + JSON.stringify(s.submitBlocked || s.readiness));

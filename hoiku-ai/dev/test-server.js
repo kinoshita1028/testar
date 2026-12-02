@@ -191,7 +191,7 @@ test('がんばりシール：今月自分が提出した数だけを数える�
 
 test('差し戻しには理由が必要', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-04', children: 'a' }) });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-10-04', children: 'a' }) });
   g.as(USERS.leader);
   assert.throws(() => g.api('records.status', { id: r.id, action: 'return', version: r.version, comment: '' }));
   const rt = g.api('records.status', { id: r.id, action: 'return', version: r.version, comment: '健康の欄を書いてください' });
@@ -733,7 +733,8 @@ test('書き出し：9種類すべての書類 × PDF・Word・Googleドキュ�
   DOC_TYPE_KEYS.forEach(docType => {
     const r = fullRecord(docType, date);
     const label = g.context.DOC_TYPES[docType].label;
-    const expect = '2026-12-01_' + label + (g.context.DOC_TYPES[docType].perClass ? '_うさぎ組' : '');
+    // 週案は週のはじめの月曜日（2026-11-30）にそろう（WS-E。spec 5.1）
+    const expect = (docType === 'weekly' ? '2026-11-30_' : '2026-12-01_') + label + (g.context.DOC_TYPES[docType].perClass ? '_うさぎ組' : '');
     const pdf = g.api('export.record', { id: r.id, format: 'pdf' });
     assert(pdf.name.indexOf(expect) === 0 && /\.pdf$/.test(pdf.name), docType + ' のPDFの名前: ' + pdf.name);
     const pdfText = b64(pdf.data);
@@ -969,7 +970,7 @@ test('保存したファイルを開く：見られる人だけに、そのと�
 
 test('同時に保存：後から保存した人の内容は上書きせず、同じ場所に「別保存」として残る', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-20', children: 'はじめの姿', activities: '砂遊び' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-10-20', children: 'はじめの姿', activities: '砂遊び' } });
   assert.strictEqual(r.version, 1);
   // 先生と主任が同じ記録（版1）を開いている
   const opened = g.api('records.get', { id: r.id });
@@ -1005,7 +1006,7 @@ test('同時に保存：後から保存した人の内容は上書きせず、�
 
 test('同時に保存：確認・提出など状態の変更は「内容の版」を進めないので、別保存にならない', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-21', children: 'a', activities: 'b' }) });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-10-21', children: 'a', activities: 'b' }) });
   const v = r.version;
   g.as(USERS.director);
   const ap = g.api('records.status', { id: r.id, action: 'approve', version: v });
@@ -1026,7 +1027,7 @@ test('同時に保存：確認・提出など状態の変更は「内容の版�
 
 test('同時に保存：何も変えていない人が提出だけしても、別保存は作らない', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-11-22', children: 'a', activities: 'b' }) });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-10-22', children: 'a', activities: 'b' }) });
   g.as(USERS.leader);
   g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, content: Object.assign({}, r.content, { children: '主任が足した' }) });
   g.as(USERS.staff);
@@ -1040,7 +1041,7 @@ test('同時に保存：何も変えていない人が提出だけしても、�
 
 test('別保存を元の記録に反映：編集できる人だけ・見くらべた版のときだけ・変更の記録に残る', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-11-23', children: 'もと', activities: 'もと' } });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: { date: '2026-10-23', children: 'もと', activities: 'もと' } });
   g.as(USERS.leader);
   const l = g.api('records.save', { id: r.id, docType: 'diary', baseVersion: 1, content: Object.assign({}, r.content, { activities: '主任版' }) });
   g.as(USERS.staff);
@@ -1687,7 +1688,7 @@ test('確認：管理者は「確認できる園」の指名がなければ確�
 
 test('提出中・確認済みを直したとき（spec 1.1）：提出中は状態のまま版だけ上がる。確認済みは直せない（REOPEN_REQUIRED・管理者でも）', () => {
   g.as(USERS.staff);
-  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-11-05' }) });
+  const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, submit: true, content: fullDiary({ date: '2026-10-05' }) });
   const edit = (who, base, text) => { g.as(who); return g.api('records.save', { id: r.id, docType: 'diary', baseVersion: base.version, content: Object.assign({}, base.content, { children: text }) }); };
   // 管理者・乳児主任が提出中を直す → 提出中のまま、版だけ上がる（前の版への確認は数えなくなる）
   const a = edit(USERS.admin, r, '管理者が直した');

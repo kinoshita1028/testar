@@ -117,6 +117,9 @@ var History = (function () {
     records: '記録', templates: '書式', materials: '資料', facilities: '園', classes: 'クラス',
     users: '職員', children: '園児', threads: '相談'
   };
+  /** 変更前・変更後の1つのセルの上限（JSON の文字数。Db.CELL_LIMIT より小さく）と、切ったときの印（WS-E。spec 5.7） */
+  var BUDGET = 45000;
+  var SHRINK_MARK = '…（長いため一部だけ記録）';
 
   /** 2つの「平らなオブジェクト」の違い */
   function diff(before, after) {
@@ -163,15 +166,52 @@ var History = (function () {
     return entry;
   }
 
-  function shrink(obj) {
-    var s = JSON.stringify(obj || {});
-    if (s.length < Db.CELL_LIMIT - 1000) return obj;
-    var o = {};
-    Object.keys(obj).forEach(function (k) {
-      var v = U.norm(obj[k]);
-      o[k] = v.length > 8000 ? v.slice(0, 8000) + '…（省略）' : obj[k];
-    });
+  /**
+   * 変更前・変更後を1つのセルに入る大きさにする（WS-E。spec 5.7）。JSON が budget（省くと BUDGET＝4万5千字）をこえるあいだ、
+   * いちばん長い値から順に切って「…（長いため一部だけ記録）」を付ける。こえなければ obj をそのまま返す。
+   * 記録の内容そのものは切らない（RecordSave.sizeCheck が書く前に確かめる）。切れるのは変更の記録だけ
+   */
+  function shrink(obj, budget) {
+    budget = Number(budget) || BUDGET;
+    if (!obj || typeof obj !== 'object') return obj;
+    if (JSON.stringify(obj).length <= budget) return obj;
+    var o = {}, done = {};
+    Object.keys(obj).forEach(function (k) { o[k] = obj[k]; });
+    for (var guard = 0; guard < 100; guard++) {
+      var total = JSON.stringify(o).length;
+      if (total <= budget) break;
+      var big = null, bigLen = -1;
+      Object.keys(o).forEach(function (k) {
+        var n = JSON.stringify(o[k] === undefined ? null : o[k]).length;
+        if (!done[k] && n > bigLen) { big = k; bigLen = n; }
+      });
+      if (big === null) break;
+      var text = U.norm(o[big]);
+      if (isShrunk(text)) text = text.slice(0, text.length - SHRINK_MARK.length);
+      // JSON にすると長くなる文字（改行・" など）もあるので、こえた分を JSON の長さとの割合で見積もり、少し多めに切る
+      var cut = Math.ceil((total - budget) * text.length / Math.max(1, bigLen)) + SHRINK_MARK.length + 20;
+      var keep = text.length - cut;
+      if (keep <= 0) { keep = 0; done[big] = true; }
+      o[big] = text.slice(0, keep) + SHRINK_MARK;
+    }
     return o;
+  }
+
+  /** shrink で切った値か（元に戻すとき、切れた値で上書きしないように使う） */
+  function isShrunk(v) {
+    var s = U.norm(v);
+    return s.length >= SHRINK_MARK.length && s.slice(s.length - SHRINK_MARK.length) === SHRINK_MARK;
+  }
+
+  /**
+   * 元に戻す前の確かめ（Restore.apply）：選んだ項目の「変更前」が shrink で切った値なら HISTORY_SHRUNK
+   * （切れた値で上書きすると、表の項目がこわれたり、長い文が短くなったりするため。WS-E。spec 5.7）
+   */
+  function assertRestorable(entry, keys) {
+    var cut = (keys || []).filter(function (k) { return isShrunk(((entry && entry.before) || {})[k]); });
+    if (!cut.length) return;
+    var more = cut.length < (keys || []).length ? 'ほかの項目は、この項目を外すと元に戻せます。' : '';
+    throw new AppError(ERROR_TEXT.HISTORY_SHRUNK + more, 'HISTORY_SHRUNK', { keys: cut });
   }
 
   /** ある対象の変更履歴（新しい順） */
@@ -196,7 +236,10 @@ var History = (function () {
     return null;
   }
 
-  return { diff: diff, add: add, addStatus: addStatus, listFor: listFor, getEntry: getEntry, LABELS: ENTITY_LABELS };
+  return {
+    diff: diff, add: add, addStatus: addStatus, listFor: listFor, getEntry: getEntry, LABELS: ENTITY_LABELS,
+    shrink: shrink, isShrunk: isShrunk, assertRestorable: assertRestorable, BUDGET: BUDGET, SHRINK_MARK: SHRINK_MARK
+  };
 })();
 
 /** ドライブのフォルダ */

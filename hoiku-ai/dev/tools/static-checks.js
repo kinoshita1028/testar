@@ -39,18 +39,23 @@ const GUARDS = {
     // 画面には記録を出さない。spec 1.4）
     allow: [
       'Access.gs:original', 'Access.gs:preview',
+      // WS-E：保存の中だけで使う（画面に返すのは、元の記録が見られるときだけ。Access.canView を通す。spec 5.6）。
+      // findRows（書類の枠・clientKey・saveId を TextFinder で探す）・storedContent（書式にない項目を残す）・create・
+      // copyState（別保存の元の記録の枠と、削除されたか）・sameContent（同じ saveId の保存で作った記録の内容と同じか）
+      'RecordSave.gs:copyState', 'RecordSave.gs:create', 'RecordSave.gs:findRows', 'RecordSave.gs:sameContent', 'RecordSave.gs:storedContent',
       'Export.gs:autoArchive', 'Export.gs:collect', 'Export.gs:listRows', 'Export.gs:openSaved',
       'Oversight.gs:incidentRows', 'Oversight.gs:measures', 'Oversight.gs:overview',
       // Oversight.trash：Records.list（Access.filter を通る）が返した削除済みの記録の、削除した人と理由だけを行から読む（WS-A）
       'Oversight.gs:trash',
       // RecordLife：mutate（ロックの中で読み直す）・body（その中の記録の内容）・review（Access.filter を通す）・
-      // submit（別保存の元の記録があるかだけを、ロックの中で見る。中身は返さない）・
-      // integrityBanner（「アプリの外で変わった」書類の数だけを数えて管理者のお知らせの印に。記録は返さない）
-      'RecordLife.gs:body', 'RecordLife.gs:integrityBanner', 'RecordLife.gs:mutate', 'RecordLife.gs:review', 'RecordLife.gs:submit',
+      // integrityBanner（「アプリの外で変わった」書類の数だけを数えて管理者のお知らせの印に。記録は返さない）。
+      // 提出のときの別保存の確かめは WS-E の RecordSave.assertNotCopy（copyState）だけになったので、submit は直接読まない
+      'RecordLife.gs:body', 'RecordLife.gs:integrityBanner', 'RecordLife.gs:mutate', 'RecordLife.gs:review',
       // records.find（WS-D）：書類の枠・日付の列を TextFinder で探し、当たった行だけを Access.canView で絞る
       'RecordFind.gs:find',
+      // RecordRead.maskCopy：別保存の元の記録が見られるか（Access.canView）だけを見て、見られなければ元の記録の ID を渡さない
       'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:handover', 'RecordRead.gs:handoverCount',
-      'RecordRead.gs:list', 'RecordRead.gs:suggestRefs',
+      'RecordRead.gs:list', 'RecordRead.gs:maskCopy', 'RecordRead.gs:suggestRefs',
       'Shares.gs:fileRecords', 'Shares.gs:revokeForRecord', 'Shares.gs:unjustified'
     ],
     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'

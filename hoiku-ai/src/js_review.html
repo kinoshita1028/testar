@@ -137,8 +137,10 @@ const Review = {
     const waiting = r.status === 'submitted' || r.status === 'recheck';
     const who = Review.names(r.candidates);
     let h = '';
-    if (r.conflictOf && !r.deleted) h += `<div class="notice" style="margin-top:10px">${icon('copy')}<div><b>この記録は「別保存」です</b><br><span class="small">同じ記録をほかの人が先に保存していたため、上書きせずに別に保存しました。</span>
-          <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" id="cf-open">${icon('file')}元の記録を開く</button><button class="btn btn-sm btn-primary" id="cf-cmp">${icon('copy')}見くらべる</button></div></div></div>`;
+    // 別保存のわけの文は WS-E の Conflict.reason（同じ日の書類・同時に保存・元の記録が削除された・日付を移した）。
+    // 元の記録が見られない・削除された（originalHidden）ときは「元の記録を開く」「見くらべる」を出さない
+    if (r.conflictOf && !r.deleted) h += `<div class="notice" style="margin-top:10px">${icon('copy')}<div><b>この記録は「別保存」です</b><br><span class="small">${esc(Conflict.reason(r))}</span>
+          ${r.originalHidden ? '' : `<div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" id="cf-open">${icon('file')}元の記録を開く</button><button class="btn btn-sm btn-primary" id="cf-cmp">${icon('copy')}見くらべる</button></div>`}</div></div>`;
     if (r.status === 'returned' && r.lastReturn) h += `<div class="notice danger" style="margin-top:10px">${icon('undo')}<div><b>${esc(r.lastReturn.name)}さんから差し戻されました（${esc(Review.mdhm(r.lastReturn.at))}）</b><br>${nl2br(r.lastReturn.comment)}</div></div>`;
     if (r.integrity === 'changed-outside') h += `<div class="notice danger" style="margin-top:10px" role="alert">${icon('alert')}<div><b>確認したあとに、アプリの外で内容が変わっています。</b><br><span class="small">確認印と確認コードは出していません。管理者に知らせてください（操作記録に残っています）。</span></div></div>`;
     if (r.locked && r.status === 'approved') h += Review.lockedNotice(r);
@@ -494,7 +496,10 @@ const Review = {
         return;
       }
       if (e && e.code === 'COPY') {
-        UI.alert('別保存のままでは提出できません', esc(e.message), [{ label: 'とじる' }, { label: '見くらべる', primary: true, fn: () => Conflict.compare(E.rec.id) }]);
+        // 提出のときに、別保存の元の記録がほかの元の記録に変わることがある（WS-E の assertNotCopy）。読み直してから、見くらべられるときだけ出す
+        await Review.reload();
+        const hidden = !E.rec || E.rec.originalHidden;
+        UI.alert('別保存のままでは提出できません', esc(e.message), hidden ? [{ label: 'とじる' }] : [{ label: 'とじる' }, { label: '見くらべる', primary: true, fn: () => Conflict.compare(E.rec.id) }]);
         return;
       }
       showError(e);
