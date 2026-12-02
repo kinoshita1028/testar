@@ -178,21 +178,23 @@ var RecordRead = (function () {
     return out;
   }
 
-  /** 設定「休園日」（1行に1日。2026-12-29・2026/12/29 のどちらでも、うしろにメモがあってもよい）→ { 'yyyy-MM-dd': true } */
+  /** 設定「休園日」（1行に1日。2026-12-29・2026/12/29 のどちらでも、うしろにメモがあってもよい）→ { 'yyyy-MM-dd': 'メモ' } */
   function closedSet() {
     var out = {};
-    var re = /(\d{4})[-\/.年](\d{1,2})[-\/.月](\d{1,2})/g, m;
-    var text = U.str(Settings.get('closedDates'));
-    while ((m = re.exec(text))) {
-      out[m[1] + '-' + (m[2].length < 2 ? '0' : '') + m[2] + '-' + (m[3].length < 2 ? '0' : '') + m[3]] = true;
-    }
+    var re = /^\s*(\d{4})\s*[-\/.年]\s*(\d{1,2})\s*[-\/.月]\s*(\d{1,2})\s*日?\s*(.*)$/;
+    U.str(Settings.get('closedDates')).split(/\r?\n/).forEach(function (line) {
+      var m = re.exec(line);
+      if (m) out[m[1] + '-' + (m[2].length < 2 ? '0' : '') + m[2] + '-' + (m[3].length < 2 ? '0' : '') + m[3]] = U.str(m[4]).trim();
+    });
     return out;
   }
 
   /**
    * その園の「保育日」か を返す関数。保育日＝園の「開いている曜日」（openDays。空欄は 月火水木金）にあり、
    * 設定の休園日（closedDates）ではなく、祝日（U.jpHolidays）でもない日。
-   * 祝日も開いている園（休日保育）は、openDays に「祝」を入れる（例：月火水木金土祝）
+   * 祝日も開いている園（休日保育）は、openDays に「祝」を入れる（例：月火水木金土祝）。
+   * 休園日の行のうち、祝日の日でメモが祝日の名前の行（設定の「今年の祝日を入れる」で入れた行）は、祝日の印なので、
+   * 祝日も開いている園では休みにしない（「祝」の印のほうが先）。法人で休む祝日は、メモを「年始休み」のように書けば休みになる
    */
   function openDayRule(facilityId) {
     var fac = Db.all('facilities').filter(function (f) { return f.id === facilityId; })[0] || {};
@@ -200,17 +202,22 @@ var RecordRead = (function () {
     var closed = closedSet();
     var holidaysOpen = open.indexOf('祝') >= 0;
     var hol = {};
-    var holiday = function (iso) {
+    var holidayName = function (iso) {
       var y = iso.slice(0, 4);
-      if (!hol[y]) { hol[y] = {}; U.jpHolidays(y).forEach(function (h) { hol[y][h.date] = true; }); }
-      return !!hol[y][iso];
+      if (!hol[y]) { hol[y] = {}; U.jpHolidays(y).forEach(function (h) { hol[y][h.date] = U.str(h.name) || '祝日'; }); }
+      return hol[y][iso] || '';
     };
     return function (iso) {
       var d = U.dateUtc(iso);
       if (!d) return false;
       if (open.indexOf('日月火水木金土'.charAt(d.getUTCDay())) < 0) return false;
-      if (closed[iso]) return false;
-      if (!holidaysOpen && holiday(iso)) return false;
+      var hn = holidayName(iso);
+      if (closed[iso] !== undefined) {
+        var note = closed[iso];
+        var holidayLine = !!hn && (note === hn || note === '祝日');
+        if (!(holidaysOpen && holidayLine)) return false;
+      }
+      if (!holidaysOpen && hn) return false;
       return true;
     };
   }
@@ -269,27 +276,46 @@ var RecordRead = (function () {
     return n + memosFor(fid, days).length;
   }
 
+  /** 'yyyy-MM-dd' の形で、ほんとうにある日か（2026-13-45・2026-02-30 は false） */
+  function realDay(s) {
+    s = U.str(s);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    var d = U.dateUtc(s);
+    return !!d && d.toISOString().slice(0, 10) === s;
+  }
+
   /**
    * 今日の引き継ぎ（handover.list）：その園の、今日と前の保育日の日誌の「連絡・引き継ぎ」と、引き継ぎメモ。
    * 引き継ぎの文は、延長保育やフリーの先生が困らないように、同じ園の人にはクラスに関係なく見せる（spec 1.2・V2）。
-   * 記録を開くための recordId は、その記録を見られる人にだけ付ける（Access.canView）。
+   * ただし、クラスに関係なく見せるのは「いまのボード」（今日と、今日の前の保育日）の分だけ。p.date でほかの日を指定したときは、
+   * その記録を見られる人にだけ文を出す（設定 staffView=class を、引き継ぎの欄からさかのぼって崩さないように）。
+   * 引き継ぎメモも同じ（ほかの日のメモは、そのクラスを見られる人・書いた人・クラスを決めないメモだけ）。
+   * 記録を開くための recordId は、その記録を見られる人にだけ付ける（Access.canView）。日付の形でない・ない日の p.date は断る
    * → { date, prevDay, facilityId, items: [{ kind: 'diary'|'memo', classId, className, date, text, by, at, recordId?, memoId?, mine? }] }
    */
   function handover(p, ctx) {
-    var date = /^\d{4}-\d{2}-\d{2}$/.test(U.str(p.date)) ? U.str(p.date) : U.today();
+    var today = U.today();
+    var asked = U.str(p.date).trim();
+    if (asked && !realDay(asked)) throw new AppError('日付が正しくありません。2026-12-07 の形で、ある日を指定してください。');
+    var date = asked || today;
     var fid = handoverFacility(p, ctx);
     if (!fid) return { date: date, prevDay: U.addDays(date, -1), facilityId: '', items: [] };
     var prevDay = prevOpenDay(fid, date);
     var days = [date, prevDay];
+    var board = date === today ? days : [today, prevOpenDay(fid, today)];
+    var onBoard = function (d) { return board.indexOf(U.str(d)) >= 0; };
     var keys = handoverKeys();
     var all = Db.all('records');
+    var v = Access.viewer(ctx, all);
     var rows = all.filter(function (r) { return !r.deleted && r.facilityId === fid && keys[r.docType] && days.indexOf(r.date) >= 0; });
     // 別保存は、元の記録があれば出さない（同じクラス・同じ日が2つ並ばないように）
     var orig = {};
     rows.forEach(function (r) { if (!r.conflictOf) orig[r.id] = true; });
     rows = rows.filter(function (r) { return !r.conflictOf || !orig[r.conflictOf]; });
+    // ボードの外の日は、見られる記録だけ（本文を読む前にしぼる）
+    var see = {};
+    rows = rows.filter(function (r) { see[r.id] = v.can(r); return see[r.id] || onBoard(r.date); });
     var bodies = rows.length ? Db.getMany('bodies', rows.map(function (r) { return r.id; })) : {};
-    var v = Access.viewer(ctx, all);
     var cls = {};
     Db.all('classes').forEach(function (c) { cls[c.id] = c; });
     var items = [];
@@ -301,10 +327,16 @@ var RecordRead = (function () {
         kind: 'diary', classId: U.str(r.classId), className: cls[r.classId] ? cls[r.classId].name : '', date: r.date, text: text,
         by: r.writerName || r.createdByName || '', at: r.contentAt || r.updatedAt || ''
       };
-      if (v.can(r)) it.recordId = r.id;
+      if (see[r.id]) it.recordId = r.id;
       items.push(it);
     });
-    memosFor(fid, days).forEach(function (m) {
+    // ボードの外の日のメモ：主任・園長・本部・管理者、書いた人、クラスを決めないメモ、見られるクラスのメモ（staffView=facility ならすべて）
+    var myCls = ctx.classIds || [];
+    var memoOk = function (m) {
+      if (onBoard(m.date) || ctx.role !== 'staff' || m.email === ctx.email || !U.str(m.classId)) return true;
+      return Access.staffView() === 'facility' || myCls.indexOf('*') >= 0 || myCls.indexOf(U.str(m.classId)) >= 0;
+    };
+    memosFor(fid, days).filter(memoOk).forEach(function (m) {
       items.push({
         kind: 'memo', classId: U.str(m.classId), className: cls[m.classId] ? cls[m.classId].name : '', date: m.date, text: U.str(m.text),
         by: m.name || '', at: m.at || '', memoId: m.id, mine: m.email === ctx.email
@@ -334,9 +366,12 @@ var RecordRead = (function () {
       var c = Db.all('classes').filter(function (x) { return x.id === classId; })[0];
       if (!c || c.deleted || c.facilityId !== fid) throw new AppError('クラスは、この園のクラスから選んでください。');
     }
+    // 共有の端末（クラスのiPadなど）は、だれが書いたか（記入者）が要る（spec 1.2。記録の保存と同じ決まり）
+    var writer = U.truncate(U.str(p.writerName).replace(/\s+/g, ' ').trim(), 40);
+    if (ctx.shared && !writer) throw new AppError('共有の端末で書くときは「書いた人」を入れてください。', 'WRITER_REQUIRED');
     var m = {
       id: U.id('H'), facilityId: fid, classId: classId, date: U.today(), at: U.now(), email: ctx.email,
-      name: ctx.shared && p.writerName ? U.truncate(U.str(p.writerName).trim(), 40) : ctx.name, text: text, kind: 'handover', deleted: false
+      name: ctx.shared ? writer : ctx.name, text: text, kind: 'handover', deleted: false
     };
     Db.insert('memos', m);
     Logs.op(ctx, '引き継ぎを書く', m.id, className(classId) || 'クラスなし', fid);
@@ -359,16 +394,20 @@ var RecordRead = (function () {
 
   /**
    * 古い引き継ぎメモを消す（毎晩の自動処理 Jobs.nightly_ から。設定 memoKeepDays、ないときは60日）。
-   * 残す日数より前の月のシートはまるごと消し、境目の月は古い行の文を消して「削除」にする → { deleted, sheets }
+   * 残す日数より前の月のシートはまるごと消し、境目の月は古い行の文を消して「削除」にする（短いロックで、まとめて書く）。
+   * budgetMs（既定 60 秒）を過ぎたら、のこりは次の晩に → { deleted, sheets, remaining }
    */
-  function sweepMemos(today) {
+  function sweepMemos(today, budgetMs) {
+    var started = Date.now();
+    var budget = budgetMs === undefined ? 60000 : Math.max(0, Number(budgetMs) || 0);
     today = today || U.today();
     var keep = Math.max(1, Number(Settings.get('memoKeepDays')) || 60);
     var cutoff = U.addDays(today, -keep);
     var cutMonth = cutoff.slice(0, 7);
-    var out = { deleted: 0, sheets: 0 };
+    var out = { deleted: 0, sheets: 0, remaining: 0 };
     Db.parts('memos').forEach(function (mo) {
       if (!/^\d{4}-\d{2}$/.test(mo) || mo > cutMonth) return;
+      if (Date.now() - started >= budget) { out.remaining++; return; }
       var name = Db.partName('memos', mo);
       if (mo < cutMonth) {
         var sh = Db.sheet('memos', name, false);
@@ -380,12 +419,23 @@ var RecordRead = (function () {
         }
         return;
       }
-      Db.all('memos', name).forEach(function (m) {
-        if (U.str(m.date) < cutoff && (!m.deleted || U.str(m.text))) {
-          Db.update('memos', m.id, { deleted: true, text: '' }, name);
-          out.deleted++;
-        }
-      });
+      var ids = Db.all('memos', name).filter(function (m) { return U.str(m.date) < cutoff && (!m.deleted || U.str(m.text)); })
+        .map(function (m) { return String(m.id); });
+      for (var i = 0; i < ids.length; i += 200) {
+        if (Date.now() - started >= budget) { out.remaining += ids.length - i; break; }
+        var part = ids.slice(i, i + 200);
+        Db.withLock(function () {
+          var found = Db.rowsById('memos', part, name);
+          var writes = [];
+          part.forEach(function (id) {
+            var it = found[id];
+            var patch = it ? Db.diff('memos', it.obj, { deleted: true, text: '' }) : null;
+            if (patch) writes.push({ row: it.row, raw: it.raw, patch: patch });
+          });
+          Db.writeRows('memos', writes, name);
+          out.deleted += writes.length;
+        }, ['memos']);
+      }
     });
     return out;
   }

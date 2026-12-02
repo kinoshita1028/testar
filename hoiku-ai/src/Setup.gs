@@ -107,13 +107,14 @@ function setup() {
 /**
  * 初期設定・更新・点検の入口の確かめ（Webアプリの画面から google.script.run で呼ばれても、持ち主・管理者でなければ断る）。
  *  - 動かしている人（getActiveUser）が分かるとき：スクリプトの持ち主か、職員の表で「管理者」（利用中）の人だけ
- *  - 分からないとき（空。Workspace の設定やアカウントの種類によっては、持ち主がエディタ・メニューから動かしても空になる）：
+ *  - 分からないとき（空。Workspace の設定やアカウントの種類によっては、持ち主がメニューから動かしても空になる）：
  *    1. このスクリプトのトリガーから動いたとき（e.triggerUid が今あるトリガーのもの）
  *    2. はじめての導入で、アプリの持ち主（OWNER_EMAIL）がまだ決まっていないとき（初期設定を動かせるように）
- *    3. 動かしているアカウント（getEffectiveUser）がアプリの持ち主で、スプレッドシートから動かしたとき（エディタ・メニュー）。
- *       Webアプリの画面（google.script.run）からは、デプロイしたアカウント（＝持ち主）として動くので、開いているスプレッドシート
- *       （getActiveSpreadsheet）がないときは断る。ただし、これは用心で、確かな見分けではありません。Webアプリは DOMAIN 公開
- *       （appsscript.json）なので、画面から呼ばれたときは、ふつうは開いている人が分かり、上の「分かるとき」の決まりで確かめます
+ *    3. 動かしているアカウント（getEffectiveUser）がアプリの持ち主で、スプレッドシートのメニューから動かしたとき。
+ *       メニューかどうかは SpreadsheetApp.getUi() が使えるかで見分ける（Webアプリの画面・トリガー・エディタからは使えない）。
+ *       開いているスプレッドシート（getActiveSpreadsheet）では見分けない：スプレッドシートに付いたスクリプトの Webアプリでも、
+ *       そのスプレッドシートが返るため。Webアプリは DOMAIN 公開（appsscript.json）なので、画面から呼ばれたときは、ふつうは開いている人が
+ *       分かり、上の「分かるとき」の決まりで確かめます
  * e：トリガーから呼ばれたときのイベント（migrateStep など）。ほかの入口は渡さない
  */
 function guardOwner_(e) {
@@ -127,9 +128,9 @@ function guardOwner_(e) {
     var owner = '';
     try { owner = U.str(Props.get('OWNER_EMAIL')).trim().toLowerCase(); } catch (e4) { owner = ''; }
     if (!owner) return;
-    var bound = null;
-    try { bound = SpreadsheetApp.getActiveSpreadsheet(); } catch (e5) { bound = null; }
-    if (me && me === owner && bound) return;
+    var menu = false;
+    try { menu = !!SpreadsheetApp.getUi(); } catch (e5) { menu = false; }
+    if (me && me === owner && menu) return;
     throw deny();
   }
   if (me && active === me) return;

@@ -516,15 +516,35 @@ function userStatusHtml(it, f) {
   const st = it.status || 'active';
   const left = String(it.leftAt || '').slice(0, 10);
   const label = { active: '利用中', pending: '申請中', stopped: '利用を止めています' }[st] || st;
-  const future = left && left > todayIso() && st === 'active';
-  const kinds = !f.canAct ? [] : st === 'stopped' ? (f.isAdmin ? ['resume'] : []) : st === 'active' ? ['move', 'stop', 'leave'] : [];
+  const future = left && left >= todayIso() && st === 'active';
+  // 異動先に選べる園がない人（園長・1つの園だけを担当する本部）には「異動する」を出さない（選べない画面にしない）
+  const canMove = Transition.destinations(it).length > 0;
+  let kinds = !f.canAct ? [] : st === 'stopped' ? (f.isAdmin ? ['resume'] : []) : st === 'active' ? ['move', 'stop', 'leave'] : [];
+  if (!canMove) kinds = kinds.filter(k => k !== 'move');
+  const moveNote = f.canAct && st === 'active' && !canMove && ['staff', 'leader', 'director'].includes(it.role) ? '<div class="tiny" style="margin-top:6px">ほかの園への異動は、本部・管理者が行います。</div>' : '';
   return `<div class="field" id="mu-status"><div class="label">状態</div>
-    <div class="user-state"><span class="chip ${st === 'active' ? 'ok' : st === 'stopped' ? 'st-bad' : 'st-warn'}">${esc(label)}</span>${left ? `<span class="tiny">${future ? '契約の終わりの日' : '退職の日'}：${esc(fmtDate(left))}</span>` : ''}${it.movedAt ? `<span class="tiny">異動した日：${esc(fmtDate(String(it.movedAt).slice(0, 10)))}</span>` : ''}</div>
-    ${kinds.length ? `<div class="btn-row" style="margin-top:8px">${kinds.map(k => `<button type="button" class="btn btn-sm ${k === 'stop' || k === 'leave' ? 'btn-danger' : ''}" data-tr="${k}">${icon(TRANSITIONS[k].icon)}${esc(TRANSITIONS[k].button)}</button>`).join('')}</div>`
+    <div class="user-state"><span class="st-text ${st === 'active' ? 'ok' : st === 'stopped' ? 'st-bad' : 'st-warn'}">${esc(label)}</span>${left ? `<span class="tiny">${future ? '契約の終わりの日（この日まで使えます）' : '退職の日'}：${esc(fmtDate(left))}</span>` : ''}${it.movedAt ? `<span class="tiny">異動した日：${esc(fmtDate(String(it.movedAt).slice(0, 10)))}</span>` : ''}</div>
+    ${kinds.length ? `<div class="btn-row" style="margin-top:8px">${kinds.map(k => `<button type="button" class="btn btn-sm ${k === 'stop' || k === 'leave' ? 'btn-danger' : ''}" data-tr="${k}">${icon(TRANSITIONS[k].icon)}${esc(TRANSITIONS[k].button)}</button>`).join('')}</div>${moveNote}
+      <div class="tiny" style="margin-top:6px">手続きは、この画面の「保存」とは別に、すぐに行います。</div>`
       : `<div class="tiny" style="margin-top:6px">${f.self ? '自分の手続きはできません。ほかの管理者に頼んでください。' : st === 'stopped' ? '利用を再開できるのは管理者です。' : 'この職員の手続きは、本部・管理者が行います。'}</div>`}</div>`;
 }
+/** 職員の変更の画面の、いまの入力（手続きの前に、保存していない変更がないかをくらべる） */
+function userFormState(m) {
+  const box = $('.away-box', m.el);
+  return JSON.stringify($$('input, select, textarea', m.el).filter(x => !x.closest('.away-add')).map(x => x.type === 'checkbox' || x.type === 'radio' ? x.checked : x.value))
+    + (box && box._dirty ? '|away' : '');
+}
 function userStatusBind(m, it, f) {
-  $$('[data-tr]', m.el).forEach(b => b.onclick = () => Transition.open(it, b.dataset.tr, () => { m.close(); render('/master/users'); }));
+  // ほかの項目の準備（bind）がすんだあとの入力を、はじめの形として覚える
+  setTimeout(() => { m._start = userFormState(m); }, 0);
+  $$('[data-tr]', m.el).forEach(b => b.onclick = async () => {
+    // 保存していない変更があるときは、先に知らせる（手続きのあとはこの画面を閉じるため、変更が消える）
+    if (m._start !== undefined && userFormState(m) !== m._start) {
+      const go = await UI.confirm('保存していない変更があります', 'このまま手続きをすると、この画面で変えた内容（名前・担当クラスなど）は保存されません。先に「保存」を押すときは「やめる」を選んでください。', '変更を保存せずに手続きへ', true);
+      if (!go) return;
+    }
+    Transition.open(it, b.dataset.tr, () => { m.close(); render('/master/users'); });
+  });
 }
 
 /**
@@ -550,7 +570,7 @@ function userFieldsB(it, f) {
         if (p.shared && p.role !== 'staff') { UI.toast('共有アカウント（クラスのiPadなど）は「保育者」の役割だけにできます。', true); return false; }
       } },
     { id: 'leftAt', order: 64, html: () => `<div class="field"><label for="mu-left">契約の終わりの日（パート・派遣）</label><input class="input" type="date" id="mu-left" value="${esc(String(it.leftAt || '').slice(0, 10))}" aria-describedby="mu-left-h">
-        <div class="tiny" id="mu-left-h">この日になると、毎晩の自動処理が利用を止めて、ドライブの共有を外します。今日で辞める人は「退職する」を使ってください。</div></div>`,
+        <div class="tiny" id="mu-left-h">この日まで使えます。次の日の朝に、毎晩の自動処理が利用を止めて、ドライブの共有を外します。今日で辞める人は「退職する」を使ってください。</div></div>`,
       read: (m, p) => { p.leftAt = $('#mu-left', m.el).value; } },
     { id: 'away', order: 66, show: awayOk,
       html: () => `<div class="field" id="mu-away-field"><div class="label" id="mu-away-l">不在のあいだ確認を任せる</div>${AwayEditor.html(it, S.master.users || [])}</div>`,
@@ -720,15 +740,19 @@ const TRANSITIONS = {
   resume: { button: '利用を再開する', title: '利用を再開する', ok: '再開する', icon: 'check' }
 };
 const Transition = {
+  /** 異動先に選べる園（自分が扱える園のうち、いまの園でないもの。園長は自分の園だけなので、ない） */
+  destinations(u) {
+    return ((S.master && S.master.facilities) || []).filter(f => f.id !== u.facilityId && f.id !== 'ALL');
+  },
   /** 手続きの画面。先に dryRun で「何が起きるか」を出し、押したら行う。共有がのこったら shares.step で外しきる */
   open(u, kind, done) {
     const T0 = TRANSITIONS[kind];
-    const facs = (S.master.facilities || []).filter(f => f.id !== u.facilityId);
+    const facs = Transition.destinations(u);
     const today = todayIso();
     const m = UI.modal(T0.title + '：' + (u.name || u.email), `
       ${kind === 'move' ? `<div class="field"><label for="tr-fac">異動先の園</label><select class="input" id="tr-fac"><option value="">選んでください</option>${facs.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select></div>
         <div class="field"><div class="label" id="tr-cls-l">異動先の担当クラス</div><div id="tr-cls" role="group" aria-labelledby="tr-cls-l"><span class="tiny">先に異動先の園を選んでください。</span></div></div>` : ''}
-      ${kind === 'leave' ? `<div class="field"><label for="tr-left">退職の日（契約の終わりの日）</label><input class="input" type="date" id="tr-left" value="${esc(String(u.leftAt || '').slice(0, 10) > today ? String(u.leftAt).slice(0, 10) : today)}"><div class="tiny">今日なら、すぐ利用を止めます。先の日付なら、その日に毎晩の自動処理が止めます。</div></div>` : ''}
+      ${kind === 'leave' ? `<div class="field"><label for="tr-left">退職の日（契約の終わりの日）</label><input class="input" type="date" id="tr-left" value="${esc(String(u.leftAt || '').slice(0, 10) > today ? String(u.leftAt).slice(0, 10) : today)}"><div class="tiny">今日なら、すぐ利用を止めます。先の日付なら、その日まで使えて、次の日の朝に毎晩の自動処理が止めます。</div></div>` : ''}
       ${kind !== 'resume' ? `<div class="field"><label for="tr-note">メモ（任意・変更の記録に残ります）</label><input class="input" id="tr-note" maxlength="40" placeholder="${kind === 'stop' ? '例：育児休業' : kind === 'move' ? '例：4月の異動' : '例：契約の終わり'}"></div>` : ''}
       <div id="tr-prev" class="tr-prev" aria-live="polite"><div class="empty small"><div class="spinner"></div></div></div>
       <div class="btn-row end" style="margin-top:12px"><button class="btn" data-close>やめる</button><button class="btn ${kind === 'stop' || kind === 'leave' ? 'btn-danger' : 'btn-primary'}" id="tr-ok" disabled>${esc(T0.ok)}</button></div>`);
@@ -815,12 +839,12 @@ const AccessPreview = {
         <div class="ap-head small">
           <div><b>${esc(u.title || u.roleLabel)}</b>${u.facilityName ? '・' + esc(u.facilityName) : ''}${u.shared ? '・<span class="chip">共有アカウント</span>' : ''}</div>
           ${u.role === 'staff' ? `<div>担当クラス：${esc((u.classNames || []).join('、') || 'なし（園全体の書類だけ）')}</div>
-            ${(u.pastClasses || []).length ? `<div>前に担当したクラス：${esc(u.pastClasses.map(x => x.className + '（' + fmtDate(x.until) + 'まで）').join('、'))}</div>` : ''}
+            ${(u.pastClasses || []).length ? `<div>前に担当したクラス：${esc(u.pastClasses.map(x => x.className + '（' + (x.from ? fmtDate(x.from) + '〜' : '') + fmtDate(x.until) + 'まで）').join('、'))}</div>` : ''}
             <div class="tiny">設定「保育者が見られる記録の範囲」：${esc(sv)}</div>` : ''}
           ${['hq', 'admin'].indexOf(u.role) >= 0 ? `<div>記録を扱う範囲：${esc((u.recordScope || []).join('、') || 'なし')}</div>${u.hqReadOnly ? '<div class="tiny">本部の方は、園の記録は見ることだけできます（設定で変えられます）。</div>' : ''}` : ''}
         </div>
         ${d.stoppedNote ? `<div class="notice warn small" style="margin:10px 0">${icon('alert')}<div>${esc(d.stoppedNote)}</div></div>` : ''}
-        <div class="ap-total"><span class="chip">見られる ${d.total.view}件</span><span class="chip">直せる ${d.total.edit}件</span><span class="chip">確認できる ${d.total.approve}件</span></div>
+        <ul class="stat-line ap-total"><li>見られる <b>${d.total.view}件</b></li><li>直せる <b>${d.total.edit}件</b></li><li>確認できる <b>${d.total.approve}件</b></li></ul>
         ${rows.length ? `<div class="table-wrap"><table class="tbl ap-tbl"><thead><tr><th>書類の種類</th><th>見られる範囲</th><th>件数</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.docLabel)}</b></td><td>${esc(r.facilityName)}${r.className ? '・' + esc(r.className) : r.classId ? '' : '<span class="tiny">（園全体）</span>'}</td><td class="nw">見る ${r.view}${r.edit ? '・直す ' + r.edit : ''}${r.approve ? '・確認 ' + r.approve : ''}</td></tr>`).join('')}</tbody></table></div>`
           : '<div class="empty small">見られる記録はありません。</div>'}
         <h3>見られない記録の例</h3>
@@ -842,8 +866,17 @@ function userClassText(u) {
 function userStateHtml(u) {
   const st = u.status || 'active';
   const left = String(u.leftAt || '').slice(0, 10);
-  const chip = st === 'stopped' ? '<span class="chip st-bad">止めています</span>' : st === 'pending' ? '<span class="chip st-warn">申請中</span>' : '<span class="chip ok">利用中</span>';
-  return chip + (left && st === 'active' ? `<div class="tiny">${esc(fmtDate(left))}まで</div>` : '');
+  const text = st === 'stopped' ? '<span class="st-text st-bad">止めています</span>' : st === 'pending' ? '<span class="st-text st-warn">申請中</span>' : '<span class="st-text ok">利用中</span>';
+  return text + (left && st === 'active' ? `<div class="tiny">${esc(fmtDate(left))}まで</div>` : '');
+}
+/** 職員の一覧（スマホ）：横にすべらせなくても「変更」まで届くように、1人ずつのカードにする（表はタブレット・PC） */
+function userCardsHtml(rows, roleLabel) {
+  return `<div class="list mu-cards">${rows.map(u => `<div class="item mu-card"><div class="body">
+      <div class="t">${esc(u.name)}${isOn(u.shared) ? ' <span class="tiny">（共有アカウント）</span>' : ''}</div>
+      <div class="m">${esc(u.title || roleLabel(u.role))}${userClassText(u) ? '・' + esc(userClassText(u)) : ''}</div>
+      <div class="tiny">${esc(u.email)}</div>
+      <div class="mu-card-st">${userStateHtml(u)}</div></div>
+    <button class="btn btn-sm" data-e="${esc(u.email)}" aria-label="${esc(u.name)}を変更">${icon('edit')}変更</button></div>`).join('') || '<div class="empty small">まだ職員がいません。</div>'}</div>`;
 }
 function promotesNames(c) {
   const ids = String(c.promotesTo || '').split(',').filter(Boolean);
@@ -887,10 +920,12 @@ const Master = {
         <p class="tiny">「進級先のクラス」を決めると、4月から進級先の担任が、前の年度のこのクラスの記録を見られます（決められるのは園長・管理者）。</p>`;
     } else if (tab === 'users') {
       const rows = d.users.filter(u => u.facilityId === fid || (!u.facilityId && ['hq', 'admin'].includes(u.role)) || (u.status === 'pending' && !u.facilityId));
+      // スマホ（はば 600px より下）は1人ずつのカード、タブレット・PCは表（WS-B）
+      const phoneList = !!(window.matchMedia && window.matchMedia('(max-width: 599px)').matches);
       const pend = rows.filter(u => u.status === 'pending');
       body.innerHTML = `${pend.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--accent)"><h2>${icon('user')}利用の申請（${pend.length}件）</h2>${pend.map(u => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(u.name)}</div><div class="m">${esc(u.email)}・${esc(roleLabel(u.role))}${u.note ? '・' + esc(u.note) : ''}</div></div><button class="btn btn-primary btn-sm" data-ok="${esc(u.email)}">確かめて承認</button></div>`).join('')}</div>` : ''}
         <div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}職員を足す</button>${aiBtn}</div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th>氏名</th><th>役割</th><th>担当クラス</th><th>状態</th>${user().role === 'admin' ? '<th>利用記録の確認</th>' : ''}<th></th></tr></thead><tbody>${rows.filter(u => u.status !== 'pending').map(u => `<tr><td><b>${esc(u.name)}</b><div class="tiny">${esc(u.email)}</div></td><td>${esc(roleLabel(u.role))}${u.title ? `<div class="tiny">${esc(u.title)}</div>` : ''}${isOn(u.shared) ? '<div><span class="chip">共有アカウント</span></div>' : ''}</td><td>${esc(userClassText(u))}</td><td>${userStateHtml(u)}</td>${user().role === 'admin' ? `<td>${u.auditor ? '✅ ' + esc(u.auditScope === '*' ? 'すべての園' : String(u.auditScope || '').split(',').map(facName).join('、')) : ''}</td>` : ''}<td><button class="btn btn-sm" data-e="${esc(u.email)}">${icon('edit')}変更</button></td></tr>`).join('')}</tbody></table></div>
+        ${phoneList ? userCardsHtml(rows.filter(u => u.status !== 'pending'), roleLabel) : `<div class="table-wrap mu-table"><table class="tbl"><thead><tr><th>氏名</th><th>役割</th><th>担当クラス</th><th>状態</th>${user().role === 'admin' ? '<th>利用記録の確認</th>' : ''}<th></th></tr></thead><tbody>${rows.filter(u => u.status !== 'pending').map(u => `<tr><td><b>${esc(u.name)}</b><div class="tiny">${esc(u.email)}</div></td><td>${esc(roleLabel(u.role))}${u.title ? `<div class="tiny">${esc(u.title)}</div>` : ''}${isOn(u.shared) ? '<div><span class="chip">共有アカウント</span></div>' : ''}</td><td>${esc(userClassText(u))}</td><td>${userStateHtml(u)}</td>${user().role === 'admin' ? `<td>${u.auditor ? '✅ ' + esc(u.auditScope === '*' ? 'すべての園' : String(u.auditScope || '').split(',').map(facName).join('、')) : ''}</td>` : ''}<td><button class="btn btn-sm" data-e="${esc(u.email)}">${icon('edit')}変更</button></td></tr>`).join('')}</tbody></table></div>`}
         ${user().role === 'admin' ? '<p class="tiny">「利用記録の確認」は、AIへの指示や相談の内容を確認できる人です。法人が指名する経営層に、担当する園の範囲で設定してください。</p>' : ''}`;
       $$('[data-ok]', body).forEach(b => b.onclick = () => Master.editUser(d.users.find(u => u.email === b.dataset.ok), fid, true));
     } else if (tab === 'children') {

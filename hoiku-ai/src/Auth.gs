@@ -180,8 +180,19 @@ var Auth = (function () {
     var st = statusKey(u.status);
     if (st === 'pending') throw new AppError('利用の申請を受け付けています。園長または管理者の承認をお待ちください。', 'PENDING');
     if (st !== 'active') throw new AppError('このアカウントは現在利用が止められています。管理者にお問い合わせください。', 'STOPPED');
+    // 契約の終わりの日を過ぎた人は、毎晩の自動処理が止める前でも使えない（自動処理が動いていないときのため）
+    if (leftOver(u)) throw new AppError('契約の終わりの日を過ぎたため、このアカウントは使えません。管理者にお問い合わせください。', 'STOPPED');
     memo = build(u);
     return memo;
+  }
+
+  /**
+   * 契約の終わりの日（users.leftAt）を過ぎたか。契約の終わりの日は「その日まで使える」日（その日をふくむ）で、
+   * 次の日から使えない（毎晩の自動処理は、次の日の 2時10分ごろに利用を止めて共有を外す）。today を省くと今日
+   */
+  function leftOver(u, today) {
+    var la = U.str(u && u.leftAt).trim().slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(la) && la < (today || U.today());
   }
 
   /** その園の情報を扱えるか。本部の書類の場所（ALL）は、記録を扱う範囲に本部が入っている本部・管理者だけ */
@@ -212,7 +223,7 @@ var Auth = (function () {
   }
 
   return {
-    email: email, context: context, build: build, roleKey: roleKey, statusKey: statusKey,
+    email: email, context: context, build: build, roleKey: roleKey, statusKey: statusKey, leftOver: leftOver,
     assertFacility: assertFacility, assert: assert, canView: canView, canEdit: canEdit, canApprove: canApprove,
     activeFacilityIds: activeFacilityIds, parseRecordScope: parseRecordScope, AUDIT_ROLES: AUDIT_ROLES,
     reset: function () { memo = null; }

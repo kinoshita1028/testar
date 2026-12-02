@@ -566,14 +566,23 @@ var AppSettings = (function () {
 
   /**
    * 設定を保存したあと（WS-B）：保育者が見られる範囲（staffView）を変えたら、ドライブの共有を見直す（spec 1.4。ロックの外で20秒まで）。
+   * 「残す共有」（keepShares）から消した人の残す共有（kept）は、すぐ見直す（理由のない共有は外し、ある共有はふつうの期限に戻す）。
    * p.confirm === 'accounts'：進み具合の「1人1アカウント」を、管理者が確かめた印（ACCOUNTS_CHECKED）
    */
   function afterSaveB(p, ctx, after) {
     var out = null;
+    var add = function (r) {
+      if (!r) return;
+      out = out || { checked: 0, revoked: 0, remaining: 0, failed: 0 };
+      ['checked', 'revoked', 'remaining', 'failed'].forEach(function (k) { out[k] += Number(r[k]) || 0; });
+    };
     if (after.staffView !== undefined) {
-      try { out = Shares.revalidateAll('保育者が見られる範囲の変更', { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS }); } catch (e) { console.error('共有の見直し: ' + e); }
+      try { add(Shares.revalidateAll('保育者が見られる範囲の変更', { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS })); } catch (e) { console.error('共有の見直し: ' + e); }
     }
-    if (after.keepShares !== undefined) { try { CacheService.getScriptCache().remove('db-sharing'); } catch (e2) { /* なし */ } }
+    if (after.keepShares !== undefined) {
+      try { CacheService.getScriptCache().remove('db-sharing'); } catch (e2) { /* なし */ }
+      try { add(Shares.releaseKept({ ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS })); } catch (e3) { console.error('残す共有の見直し: ' + e3); }
+    }
     if (p.confirm === 'accounts') {
       Props.set('ACCOUNTS_CHECKED', JSON.stringify({ at: U.now(), by: ctx.email }));
       Logs.op(ctx, '1人1アカウントを確かめた', '設定', '共有アカウント ' + sharedAccounts() + '件');

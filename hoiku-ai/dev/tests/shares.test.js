@@ -287,7 +287,7 @@ module.exports = function (t) {
     assert.strictEqual(u.classIds, momo);
     assert.strictEqual(u.pastFacilityIds, f1);
     assert.strictEqual(u.movedAt, C().U.today());
-    assert(u.pastClasses.some(pc => pc.classId === usagi && pc.facilityId === f1), JSON.stringify(u.pastClasses));
+    assert(u.pastClasses.some(pc => pc.classId === usagi && pc.facilityId === f1 && pc.until), JSON.stringify(u.pastClasses));
     // もう前の園の記録は見られない
     g.as(USERS.staff);
     throwsCode(() => g.api('records.get', { id: R.R1 }), 'NOT_FOUND');
@@ -556,14 +556,14 @@ module.exports = function (t) {
     g.state.now = null;
   });
 
-  test('契約の終わりの日（leftAt が先の日付）：その日の毎晩の自動処理で利用を止めて、共有を外す', () => {
+  test('契約の終わりの日（leftAt が先の日付）：その日までは使え、次の日の毎晩の自動処理で利用を止めて、共有を外す', () => {
     t.fresh();
     installJobs();
     const { url } = r1Pdf();
     g.as(USERS.admin);
     const until = C().U.addDays(C().U.today(), 3);
     const dry = g.api('master.transition', { email: USERS.staff, kind: 'leave', leftAt: until, dryRun: true });
-    assert(dry.preview.some(x => x.indexOf('になると、毎晩の自動処理がこの人の利用を止めて、ドライブの共有を外します。') > 0), JSON.stringify(dry.preview));
+    assert(dry.preview.some(x => x.indexOf('まで使えます。次の日の朝に、毎晩の自動処理がこの人の利用を止めて、ドライブの共有を外します。') > 0), JSON.stringify(dry.preview));
     assert(dry.preview.indexOf('名前は、過去の記録に残るため、AIに送る前の置き換えに引き続き使います。') >= 0);
     const res = g.api('master.transition', { email: USERS.staff, kind: 'leave', leftAt: until });
     assert.strictEqual(res.status, 'active');
@@ -573,14 +573,23 @@ module.exports = function (t) {
     g.as(USERS.staff);
     assert(g.api('records.list', {}).items.length > 0, '契約の終わりの日の前に止まった');
     assert(peekShares(url).some(x => x.email === USERS.staff));
+    // 契約の終わりの日（その日の朝の自動処理のあと）：まだ使える（最後の日に締め出さない）
     days(1);
+    nightly();
+    g.as(USERS.staff);
+    assert(g.api('records.list', {}).items.length > 0, '契約の終わりの日（最後の日）に止まった');
+    assert(peekShares(url).some(x => x.email === USERS.staff), '最後の日に共有が外れた');
+    // 次の日：毎晩の自動処理が動く前でも、もう使えない（自動処理が止まっていても締め出す）
+    days(1);
+    g.as(USERS.staff);
+    throwsCode(() => g.api('records.list', {}), 'STOPPED');
     nightly();
     g.as(USERS.staff);
     throwsCode(() => g.api('records.list', {}), 'STOPPED');
     assert(!peekShares(url).some(x => x.email === USERS.staff), '共有が外れていない');
     assert(opsText().indexOf('職員の手続き：利用の停止（契約の終わりの日（' + until + '））') >= 0, '操作記録にない');
     g.state.now = null;
-    // 職員の画面で契約の終わりの日を今日にしたときは、利用は毎晩の自動処理が止めるが、共有はその場で外す
+    // 職員の画面で契約の終わりの日を過去にしたときは、利用は毎晩の自動処理が止めるが、共有はその場で外す（今日なら、今日までは使えるので外さない）
     t.fresh();
     const r1 = r1Pdf();
     g.as(USERS.leader);
@@ -588,8 +597,15 @@ module.exports = function (t) {
     assert(peekShares(r1.url).some(x => x.email === USERS.leader));
     g.as(USERS.admin);
     g.api('master.user', { item: { email: USERS.leader, name: '主任 美香', role: 'leader', facilityId: f1, classIds: risu, leftAt: C().U.today() } });
-    assert(!peekShares(r1.url).some(x => x.email === USERS.leader), '契約の終わりの日を今日にしても共有が残った');
+    assert(peekShares(r1.url).some(x => x.email === USERS.leader), '契約の終わりの日を今日にしたら、今日のうちに共有が外れた');
+    g.as(USERS.leader);
+    assert(g.api('records.list', {}).items.length > 0, '契約の終わりの日（今日）なのに使えない');
+    g.as(USERS.admin);
+    g.api('master.user', { item: { email: USERS.leader, name: '主任 美香', role: 'leader', facilityId: f1, classIds: risu, leftAt: C().U.addDays(C().U.today(), -1) } });
+    assert(!peekShares(r1.url).some(x => x.email === USERS.leader), '契約の終わりの日を過去にしても共有が残った');
     assert.strictEqual(rowsOf(USERS.leader, r1.fid)[0].state, 'revoked');
+    g.as(USERS.leader);
+    throwsCode(() => g.api('records.list', {}), 'STOPPED');
   });
 
   test('退職（leave 今日）：利用を止め、名前はAIに送る前の置き換えに使い続ける（職員の行は消さない）。再開は管理者だけ', () => {
@@ -873,5 +889,201 @@ module.exports = function (t) {
     g.as(USERS.director);
     throwsCode(() => g.api('feedback.list', {}), 'FORBIDDEN');
     throwsCode(() => g.api('feedback.mark', { id: a.id, state: 'seen' }), 'FORBIDDEN');
+  });
+
+  /* ===== 1回目の指摘の直し（WS-B fix1） ===== */
+
+  test('残す共有（kept）から外した人：設定を保存するとすぐ見直す。期限切れは外し、理由のある共有は active に戻す。止めた人の kept も数えて外せる', () => {
+    t.fresh();
+    installJobs();
+    g.state.driveRefuseExpiry = true;   // ドライブの期限なし（台帳の期限で外すドライブ）
+    g.as(USERS.admin);
+    g.api('settings.save', { values: { keepShares: USERS.leader } });
+    const { url, fid } = r1Pdf();
+    g.as(USERS.leader);
+    g.api('export.open', { id: R.R1, kind: 'pdf' });
+    days(8);
+    nightly();
+    assert.strictEqual(rowsOf(USERS.leader, fid)[0].state, 'kept', '期限が来た残す共有が kept にならない');
+    assert(peekShares(url).some(x => x.email === USERS.leader));
+    // 止める前に、残す共有の人だと知らせる
+    g.as(USERS.admin);
+    const dry = g.api('master.transition', { email: USERS.leader, kind: 'stop', dryRun: true });
+    assert(dry.preview.some(x => x.indexOf('「残す共有（バックアップの管理者など）」に入っているので、ドライブの共有は外しません') >= 0), JSON.stringify(dry.preview));
+    // 止めた人の kept は「止めた職員に残っている共有」に数え、一覧（開けるもの）にも出る
+    g.api('master.transition', { email: USERS.leader, kind: 'stop' });
+    let l = g.api('shares.list', {});
+    assert.strictEqual(l.counts.stoppedUsers, 1, JSON.stringify(l.counts));
+    assert.strictEqual(l.counts.kept, 1);
+    assert(g.api('shares.list', { state: 'live' }).items.some(x => x.email === USERS.leader && x.state === 'kept'));
+    // 「残す共有」から消す → 設定の保存で、すぐ見直して外す（止めた人・期限切れ）
+    const saved = g.api('settings.save', { values: { keepShares: '' } });
+    assert(saved.revalidated && saved.revalidated.revoked === 1, JSON.stringify(saved.revalidated));
+    assert(!peekShares(url).some(x => x.email === USERS.leader), '残す共有から外しても、ドライブに共有が残った');
+    assert.strictEqual(rowsOf(USERS.leader, fid)[0].state, 'revoked');
+    l = g.api('shares.list', {});
+    assert.strictEqual(l.counts.stoppedUsers, 0);
+    g.state.now = null;
+    g.state.driveRefuseExpiry = false;
+
+    // 理由のある kept（期限の前・今も見られる人）は active に戻り、ふつうの期限で外れる。毎晩の sweep も同じ
+    t.fresh();
+    installJobs();
+    g.as(USERS.admin);
+    g.api('settings.save', { values: { keepShares: USERS.director } });
+    const p2 = r1Pdf();
+    g.as(USERS.director);
+    g.api('export.open', { id: R.R1, kind: 'pdf' });
+    // 外す順番待ちになった共有は、残す共有の人なら kept になる
+    const row = rowsOf(USERS.director, p2.fid)[0];
+    C().Db.update('shares', row.id, { state: 'revoking' });
+    nightly();
+    assert.strictEqual(rowsOf(USERS.director, p2.fid)[0].state, 'kept');
+    // シートで「残す共有」を直接書きかえた（設定の保存を通らない）→ 毎晩の sweep が見直して active に戻す
+    C().Db.reset(); C().Settings.reset();
+    C().Settings.set('keepShares', '');
+    nightly();
+    const back = rowsOf(USERS.director, p2.fid)[0];
+    assert.strictEqual(back.state, 'active', JSON.stringify(back));
+    assert(peekShares(p2.url).some(x => x.email === USERS.director), '理由のある共有まで外した');
+    // 管理者が選んで外すときは、残す共有（kept）も外せる
+    C().Db.update('shares', back.id, { state: 'kept' });
+    g.as(USERS.admin);
+    const rv = g.api('shares.revoke', { ids: [back.id] });
+    assert.strictEqual(rv.done, 1);
+    assert(!peekShares(p2.url).some(x => x.email === USERS.director));
+    g.state.now = null;
+  });
+
+  test('開き直し：前からある共有は Drive.Permissions.update で期限をのばす（作りなおさない）。期限つきを断るドライブは役割だけ。DriveApp（お知らせのメール）では共有しない', () => {
+    t.fresh();
+    const { url, fid } = r1Pdf();
+    g.as(USERS.leader);
+    g.api('export.open', { id: R.R1, kind: 'pdf' });
+    const first = peekShares(url).find(x => x.email === USERS.leader);
+    assert(first.expirationTime, 'ドライブの期限がない');
+    days(3);
+    g.state.driveLog = [];
+    g.as(USERS.leader);
+    g.api('export.open', { id: R.R1, kind: 'pdf' });
+    const ops = g.state.driveLog.map(x => x.op);
+    assert(ops.indexOf('permissions.update') >= 0, '期限をのばしていない: ' + JSON.stringify(ops));
+    assert(ops.indexOf('permissions.create') < 0, '作りなおした: ' + JSON.stringify(ops));
+    const again = peekShares(url).find(x => x.email === USERS.leader);
+    assert(Date.parse(again.expirationTime) > Date.parse(first.expirationTime) + 2 * DAY, 'ドライブの期限がのびていない');
+    const rows = rowsOf(USERS.leader, fid);
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(Date.parse(rows[0].expiresAt + '+09:00'), Math.floor(Date.parse(again.expirationTime) / 1000) * 1000, '台帳とドライブの期限がちがう');
+    // 期限つきを断るドライブで前からある共有（driveExpiry:false）：役割だけを update（期限は台帳で守る）
+    g.state.now = null;
+    t.fresh();
+    g.state.driveRefuseExpiry = true;
+    const p2 = r1Pdf();
+    g.as(USERS.director);
+    g.api('export.open', { id: R.R1, kind: 'pdf' });
+    g.state.driveLog = [];
+    g.api('export.open', { id: R.R1, kind: 'pdf' });
+    assert.deepStrictEqual(g.state.driveLog.filter(x => /^permissions\.(create|update)$/.test(x.op)).map(x => x.op), ['permissions.update']);
+    assert.strictEqual(rowsOf(USERS.director, p2.fid)[0].driveExpiry, false);
+    // ドライブで手で外された共有：update が見つからない → 作りなおす
+    C().Drive.Permissions.remove(p2.fid, g.drive.permId(USERS.director));
+    g.api('export.open', { id: R.R1, kind: 'pdf' });
+    assert(peekShares(p2.url).some(x => x.email === USERS.director), '手で外された共有を作りなおさない');
+    g.state.driveRefuseExpiry = false;
+    // 高度なサービス Drive が使えないときは、共有しない（DriveApp の addViewer はお知らせのメールを送るので使わない）
+    t.fresh();
+    const p3 = r1Pdf();
+    const keep = C().Drive;
+    g.state.driveLog = [];
+    C().Drive = undefined;
+    try {
+      const r = quiet(() => C().Shares.grant(p3.fid, USERS.leader, 'reader', { kind: 'open', recordId: R.R1, facilityId: f1 }));
+      assert.strictEqual(r, null);
+    } finally { C().Drive = keep; }
+    assert(!g.state.driveLog.some(x => /^add(Viewer|Editor)/.test(x.op)), 'DriveApp で共有した（お知らせのメールが届く）');
+    assert(!peekShares(p3.url).some(x => x.email === USERS.leader));
+  });
+
+  test('今までの共有を外す（confirm）：調べた結果の「外す予定」だけを外す（調べたあとに増えた共有は外さない）。続きの印は管理者ごと', () => {
+    t.fresh();
+    const { fid } = r1Pdf();
+    g.as(USERS.admin);
+    const D = C().Drive;
+    const opt = { sendNotificationEmail: false };
+    D.Permissions.create({ role: 'reader', type: 'user', emailAddress: USERS.staff2 }, fid, opt);   // ほかの園の人 → 外す予定
+    const dry = g.api('shares.scan', { dryRun: true });
+    assert.strictEqual(dry.toRevoke.length, 1);
+    // 調べたあとに、ほかの人への共有が増えた（画面で見せていない）
+    const loose = C().Folders.root().createFile('あとから.txt', 'x', 'text/plain');
+    D.Permissions.create({ role: 'writer', type: 'user', emailAddress: USERS.staff }, loose.getId(), opt);
+    // ほかの管理者は、この人の調べた結果では外せない（自分で調べてから）
+    g.api('master.user', { item: { email: 'kanri3@example-hoiku.jp', name: '管理 三子', role: 'admin', facilityId: '', scope: '*' } });
+    g.as('kanri3@example-hoiku.jp');
+    throwsCode(() => g.api('shares.scan', { confirm: true }), 'SCAN_FIRST');
+    g.as(USERS.admin);
+    const go = g.api('shares.scan', { confirm: true });
+    assert.strictEqual(go.result.revoked, 1, JSON.stringify(go.result));
+    assert.strictEqual(go.skipped, 1, '外す予定になかった共有の数');
+    assert(!peekShares(fid).some(x => x.email === USERS.staff2), '外す予定の共有が残った');
+    assert(peekShares(loose.getId()).some(x => x.email === USERS.staff), '外す予定になかった共有まで外した');
+    // 外したあとは、もう一度調べるまで confirm できない（同じ結果で2回外さない）
+    throwsCode(() => g.api('shares.scan', { confirm: true }), 'SCAN_FIRST');
+    // 次に調べると、増えた共有が「外す予定」に出る
+    const dry2 = g.api('shares.scan', { dryRun: true });
+    assert(dry2.toRevoke.some(x => x.fileName === 'あとから.txt'), JSON.stringify(dry2.toRevoke));
+  });
+
+  test('毎晩の点検の続き（SHARE_WALK）：8000字をこえる続きも分けて覚える（大きなフォルダでも毎晩はじめからにならない）', () => {
+    t.fresh();
+    const S = C().Shares;
+    const big = 'あ'.repeat(6000) + 'x'.repeat(5000) + '😀'.repeat(1000);   // 18000 + 5000 + 4000 バイト
+    assert.strictEqual(S.putBig('TEST_BIG', big, 5), true);
+    assert.strictEqual(g.state.props.TEST_BIG_N, '4');
+    assert.strictEqual(S.getBig('TEST_BIG'), big);
+    assert.strictEqual(S.putBig('TEST_BIG', 'みじかい', 5), true);
+    assert.strictEqual(g.state.props.TEST_BIG_1, undefined, '前の分が残った');
+    assert.strictEqual(S.getBig('TEST_BIG'), 'みじかい');
+    assert.strictEqual(S.putBig('TEST_BIG', big, 2), false, '入りきらないのに書いた');
+    S.delBig('TEST_BIG');
+    assert.strictEqual(S.getBig('TEST_BIG'), '');
+    // フォルダを途中で止める（時間0）と、続きを覚える。次の呼び出しで続きから歩き終わり、印を消す
+    const root = C().Folders.root();
+    for (let i = 0; i < 3; i++) root.createFolder('フォルダ' + i);
+    const r1 = quiet(() => S.inspect(0));
+    assert.strictEqual(r1.done, false);
+    assert(Number(g.state.props.SHARE_WALK_N) >= 1, '続きを覚えていない');
+    const r2 = quiet(() => S.inspect(60000));
+    assert.strictEqual(r2.done, true);
+    assert.strictEqual(g.state.props.SHARE_WALK_N, undefined, '歩き終わったのに続きが残った');
+  });
+
+  test('引き継ぎメモの片づけ：時間の上限があり（毎晩の自動処理が6分をこえない）、境目の月はまとめて書く', () => {
+    t.fresh();
+    g.as(USERS.staff);
+    g.state.now = '2026-10-01T09:00:00+09:00';
+    for (let i = 0; i < 5; i++) g.api('handover.add', { text: '10月はじめのメモ' + i });
+    g.state.now = '2026-12-01T09:00:00+09:00';
+    C().Db.reset(); C().Settings.reset();
+    const none = C().RecordRead.sweepMemos('2026-12-01', 0);
+    assert.strictEqual(none.deleted, 0);
+    assert(none.remaining > 0, JSON.stringify(none));
+    g.state.driveLog = [];
+    const r = C().RecordRead.sweepMemos('2026-12-01', 60000);
+    assert.strictEqual(r.deleted, 5, JSON.stringify(r));
+    C().Db.reset();
+    assert(C().Db.all('memos', C().Db.partName('memos', '2026-10')).every(m => m.deleted && !m.text), '文が残った');
+    g.state.now = null;
+  });
+
+  test('持ち主の確かめ（guardOwner_）：スプレッドシートに付いたWebアプリ（開いているスプレッドシートが返る）から、開いている人が分からないときは断る', () => {
+    t.fresh();
+    g.state.boundWebApp = true;
+    try {
+      g.as('');
+      assert.throws(() => g.call('selfTest'), /スクリプトの持ち主/);
+      // メニュー（getUi が使える）からの持ち主は通る
+      const ok = g.withContext({ call: 'menu', user: '', effectiveUser: USERS.admin }, () => quiet(() => g.call('selfTest')));
+      assert(ok.items.length > 0);
+    } finally { g.state.boundWebApp = false; g.as(USERS.admin); }
   });
 };

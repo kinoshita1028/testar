@@ -2,13 +2,14 @@
  * ほいくAI — 毎晩の自動処理（spec 1.4・V5）
  *
  * Jobs.nightly_ は、毎晩 2時10分ごろ、アプリの持ち主（デプロイしたアカウント）のトリガーで動きます。1回のロックは3秒まで（台帳は短いロックで）。
- *  1. 契約の終わりの日（leftAt）が来た人の利用を止めて、共有を外す
- *  2. 期限の切れた共有・外す順番待ちの共有を外す（利用記録の書き出しは、期限が来たらファイルも消す）
+ *  1. 契約の終わりの日（leftAt）を過ぎた人の利用を止めて、共有を外す（契約の終わりの日は、その日まで使える。次の日の朝に止める）
+ *  2. 期限の切れた共有・外す順番待ちの共有を外す（利用記録の書き出しは、期限が来たらファイルも消す）。
+ *     「残す共有」から外された人の共有（kept）も、ここで見直す
  *  3. 開ける共有を順番に見直す（見られなくなった記録の共有を外す）
  *  4. 14日より前の一時ファイル（ダウンロード用）を消す
  *  5. 期限を過ぎた利用記録の書き出しを消す
- *  6. アプリのフォルダとデータのスプレッドシートの、リンク・組織全体への共有を止め、人への共有を報告する（外さない）
- *  7. 古い引き継ぎメモを消す（設定 memoKeepDays）
+ *  6. 古い引き継ぎメモを消す（設定 memoKeepDays）
+ *  7. アプリのフォルダとデータのスプレッドシートの、リンク・組織全体への共有を止め、人への共有を報告する（外さない）
  * 結果はスクリプトのプロパティ JOB_STATUS { lastRun, ok, steps, errors, owner, … } と操作記録に残します。
  * 26時間動いていないときは、管理者のホームを開いたあとに、画面が jobs.status { sweep: true } で20秒だけ片づけます。
  *
@@ -171,7 +172,8 @@ var Jobs = {
   },
 
   /**
-   * 契約の終わりの日（leftAt）が今日までの、利用中の人の利用を止めて共有を外す（master.transition の stop と同じ）
+   * 契約の終わりの日（leftAt）を過ぎた、利用中の人の利用を止めて共有を外す（master.transition の stop と同じ）。
+   * 契約の終わりの日は、その日まで使える（Auth.leftOver）ので、次の日の朝に止める
    * → { stopped, revoked, remaining }
    */
   stopLeavers: function (budgetMs) {
@@ -179,7 +181,7 @@ var Jobs = {
     var today = U.today();
     var out = { stopped: 0, revoked: 0, remaining: 0 };
     var list = Db.all('users').filter(function (u) {
-      return !u.deleted && Auth.statusKey(u.status) === 'active' && /^\d{4}-\d{2}-\d{2}$/.test(U.str(u.leftAt)) && U.str(u.leftAt) <= today;
+      return !u.deleted && Auth.statusKey(u.status) === 'active' && Auth.leftOver(u, today);
     });
     var ctx = Shares.sysCtx();
     list.forEach(function (u) {
@@ -217,7 +219,7 @@ var Jobs = {
       if (Date.now() - started >= budgetMs) { out.remaining++; return; }
       if (Shares.removeFile(id)) { out.removed++; done[id] = true; }
     });
-    var rows = Db.all('shares').filter(function (r) { return done[r.fileId] && Shares.LIVE.indexOf(r.state) >= 0; });
+    var rows = Db.all('shares').filter(function (r) { return done[r.fileId] && Shares.HELD.indexOf(r.state) >= 0; });
     var reason = kind === 'audit' ? '期限を過ぎた利用記録の書き出しを消した' : '一時ファイルを片づけた';
     Shares.writeLedger(rows.map(function (r) {
       return { id: r.id, patch: { state: kind === 'audit' ? 'expired' : 'gone', revokedAt: U.now(), revokedBy: Shares.sysCtx().email, revokeReason: reason } };
@@ -242,8 +244,9 @@ var Jobs = {
       { key: 'rotate', label: '共有の見直し（順番に）', run: function () { return Shares.rotate(left(30000)); } },
       { key: 'temp', label: '一時ファイルの片づけ', run: function () { return Jobs.trashOld(Exporter.TEMP_FOLDER, Shares.TEMP_DAYS, 'temp', left(30000)); } },
       { key: 'audit', label: '利用記録の書き出しの片づけ', run: function () { return Jobs.trashOld(Shares.AUDIT_FOLDER, Shares.daysFor('audit'), 'audit', left(30000)); } },
-      { key: 'links', label: 'リンクの共有を止める・フォルダの共有の報告', run: function () { return Shares.inspect(left(60000)); } },
-      { key: 'memos', label: '古い引き継ぎメモを消す', run: function () { return RecordRead.sweepMemos(U.today()); } }
+      // 引き継ぎメモ（子どもの様子が書いてある）は、フォルダを歩く点検より先に（時間が足りないときに残らないように）
+      { key: 'memos', label: '古い引き継ぎメモを消す', run: function () { return RecordRead.sweepMemos(U.today(), left(30000)); } },
+      { key: 'links', label: 'リンクの共有を止める・フォルダの共有の報告', run: function () { return Shares.inspect(left(60000)); } }
     ];
     var out = {}, errors = [];
     steps.forEach(function (s) {

@@ -219,14 +219,20 @@ var Master = (function () {
     }
     if (role !== 'hq' && role !== 'admin' && !facilityId) throw new AppError('所属する園を選んでください。');
     if (facilityId && (facilityId === 'ALL' || !Db.get('facilities', facilityId))) throw new AppError('所属する園を選び直してください。');
-    // 状態は送られてきたときだけ変える（送られていなければ今のまま。v6 の画面は、停止・再開を master.transition で行い、ここには送らない。
-    // 前は送られていないと「利用中」になり、止めた職員を開いて保存しただけで、利用中に戻ろうとしていた）
-    var status = u.status !== undefined && u.status !== '' ? Auth.statusKey(u.status) : (live ? Auth.statusKey(live.status) : 'active');
-    // 止められている職員を「利用中」に戻せるのは管理者だけ（「元に戻す」で状態を戻せるのが管理者だけなのと同じ）。申請の承認（申請中→利用中）はできる
-    if (ctx.role !== 'admin' && live && Auth.statusKey(live.status) === 'stopped' && status !== 'stopped') {
-      throw new AppError('利用を止めた職員を使えるように戻せるのは管理者です。管理者に頼んでください。', 'FORBIDDEN');
+    // 状態は master.transition（異動・利用の停止・退職・再開）で変える（spec 3.2。職員の画面はここに状態を送らない）。
+    // ここで変えられるのは、申請の承認（申請中→利用中）だけ。管理者だけは、前からの使い方（API・テスト）のために状態を送ってよいが、
+    // そのときも手続きと同じ片づけをする（止めたら共有を見直す・再開したら過ぎた契約の終わりの日を消す・操作記録）。
+    // 園長・本部が状態を送ってきたら断る（手続きの確かめと、共有を外す進み具合を飛ばさないように）
+    var liveStatus = live ? Auth.statusKey(live.status) : 'active';
+    var askedStatus = u.status !== undefined && u.status !== '' ? Auth.statusKey(u.status) : liveStatus;
+    var status = liveStatus;
+    var statusByAdmin = false;
+    if (askedStatus !== liveStatus) {
+      if (self) throw new AppError('自分の利用を止めることはできません。', 'FORBIDDEN');
+      if (live && liveStatus === 'pending' && askedStatus === 'active') status = 'active';
+      else if (ctx.role === 'admin') { status = askedStatus; statusByAdmin = !!live; }
+      else throw new AppError('利用を止める・再開するときは、職員の変更の「利用を止める」「退職する」「利用を再開する」のボタンを使ってください（再開できるのは管理者です）。', 'FORBIDDEN');
     }
-    if (self && live && status !== Auth.statusKey(live.status)) throw new AppError('自分の利用を止めることはできません。', 'FORBIDDEN');
     // 担当クラス（spec 1.2）：その人が所属する園のクラスだけ。* は「すべてのクラス（フリー・延長保育・看護師など）」。本部・管理者は持たない
     var classes = role === 'hq' || role === 'admin' ? [] : U.list(u.classIds);
     if (classes.indexOf('*') >= 0) classes = ['*'];
@@ -266,8 +272,13 @@ var Master = (function () {
     // v6 の職員の項目（spec 2.4）。送られてきた項目だけを変える
     if (u.title !== undefined) item.title = U.truncate(U.str(u.title).trim(), 20);
     if (u.shared !== undefined) item.shared = shared;
-    // 契約の終わりの日（パート・派遣）。先の日付でよい（その日になると、毎晩の自動処理が利用を止めて共有を外す）
+    // 契約の終わりの日（パート・派遣）。その日まで使える。先の日付でよい（次の日の朝に、毎晩の自動処理が利用を止めて共有を外す）
     if (u.leftAt !== undefined) item.leftAt = /^\d{4}-\d{2}-\d{2}$/.test(U.str(u.leftAt).trim()) ? U.str(u.leftAt).trim() : '';
+    // 管理者が状態を「利用中」に戻した：再開（master.transition resume）と同じく、過ぎた契約の終わりの日は消す（毎晩また止まらないように）
+    if (statusByAdmin && status === 'active') {
+      var laNow = U.str(item.leftAt !== undefined ? item.leftAt : live.leftAt).slice(0, 10);
+      if (laNow && laNow <= U.today()) item.leftAt = '';
+    }
     // 代理で確認できる園は、管理者だけが決める（ほかの人から送られても変えない）
     if (ctx.role === 'admin' && u.approveScope !== undefined) item.approveScope = approveScopeValue(u.approveScope);
     // 不在のあいだ確認を任せる（spec 1.1-3）：送られてきたときだけ。主任・園長でなくなったら、任せは終わりにする
@@ -277,21 +288,11 @@ var Master = (function () {
       // 前の値（キャッシュの行）を書きかえないように写してから「終わった」にする
       item.away = JSON.parse(JSON.stringify(U.parseJson(item.away !== undefined ? item.away : live.away, []))).map(function (a) { if (a && !a.ended) a.ended = true; return a; });
     }
-    // 前に担当したクラス（spec 1.2-7）：外したクラスは、今日までの記録を見られるように残す（異動で園が変わったときも残る）
-    if (live) {
-      var oldClasses = U.list(live.classIds);
-      var removed = oldClasses.filter(function (id) { return classes.indexOf(id) < 0 || facilityId !== U.str(live.facilityId); });
-      if (removed.length) {
-        var past = U.parseJson(live.pastClasses, []);
-        if (!Array.isArray(past)) past = [];
-        var today = U.today();
-        removed.forEach(function (id) {
-          past = past.filter(function (pc) { return !(pc && pc.classId === id && U.str(pc.facilityId) === U.str(live.facilityId)); });
-          past.push({ classId: id, until: today, facilityId: U.str(live.facilityId) });
-        });
-        item.pastClasses = past.slice(-40);
-      }
-    }
+    // 前に担当したクラス（spec 1.2-7）：外したクラスは、担任だった期間（始めた日〜今日）の記録を見られるように残す（異動で園が変わったときも残る）
+    // 始めた日の印は、利用中・止めている職員のクラスを変えたときだけ（新しく登録する人・申請の承認は、前から担任していることが多いので付けない）
+    var hist = classHistory(live ? live.pastClasses : '', live ? live.facilityId : '', live ? U.list(live.classIds) : [], facilityId, classes, U.today(),
+      !!live && liveStatus !== 'pending');
+    if (hist !== null) item.pastClasses = hist;
     if (before) {
       Db.update('users', email, item);
       var b = clean(before);
@@ -310,19 +311,57 @@ var Master = (function () {
       Logs.op(ctx, '利用記録の確認を外す（役割の変更）', email, ROLE_DEFS[role].label + 'には任せられないため', facilityId);
     }
     if (item.away !== undefined) logAway(ctx, item, awayBefore, item.away);
+    if (statusByAdmin) Logs.op(ctx, '職員の手続き：' + (status === 'active' ? '利用の再開' : '利用の停止') + '（職員の情報の保存から）', email, item.name, facilityId);
     // 見られる範囲が変わったら、ドライブの共有を見直す（spec 1.4。ロックの外で）
     if (live) {
       var changed = beforeRole !== role || U.str(live.classIds) !== item.classIds || U.str(live.facilityId) !== facilityId ||
         (item.scope !== undefined && U.str(live.scope) !== item.scope) || (U.bool(live.auditor) && item.auditor === false) ||
         (Auth.statusKey(live.status) === 'active' && status !== 'active') ||
-        // 契約の終わりの日を今日か過去にした（利用は毎晩の自動処理が止めるが、共有はすぐ外す）
-        (item.leftAt !== undefined && U.str(item.leftAt) !== U.str(live.leftAt) && !!item.leftAt && item.leftAt <= U.today());
+        // 契約の終わりの日を過去にした（その日まで使える。利用は毎晩の自動処理が止めるが、共有はすぐ外す）
+        (item.leftAt !== undefined && U.str(item.leftAt) !== U.str(live.leftAt) && Auth.leftOver(item));
       if (changed) {
         try { Shares.revalidate(email, '職員の情報の変更', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
       }
     }
     // 確認する人がいない書類ができていないか（spec 3.2 coverageWarnings・1.1-4。画面が保存のあとに知らせる）
     return { email: email, coverageWarnings: coverageFor([facilityId, live ? U.str(live.facilityId) : '']) };
+  }
+
+  /**
+   * 担当クラスの移り変わり（users.pastClasses。spec 1.2-7）→ 新しい pastClasses（変わらなければ null）
+   *  - 外したクラス：{ classId, facilityId, from, until }。from は担当を始めた日（印のない、前からの担当でわからないときは書かない＝さかのぼって見られる）。
+   *    Access は from〜until の日付の記録だけを見せる（「担任だった期間の分だけ見られます」）
+   *  - いま担当しているクラスの、始めた日の印：{ classId, facilityId, since }（until がないので、見られる範囲には使わない）。
+   *    mark が false（新しく登録する人・申請の承認）のときは付けない（登録の前から担任していることが多いため。外したときは until までさかのぼって見られる）
+   *  - 今日足して今日外したクラス（まちがえて選んだ）は、前のクラスとして残さない
+   * 前の期間の分は消さない（同じクラスをまた担当して外しても、前の期間も見られる）。前のクラスは新しい40件まで
+   */
+  function classHistory(pastJson, oldFac, oldClasses, newFac, newClasses, today, mark) {
+    var list = U.parseJson(pastJson, []);
+    if (!Array.isArray(list)) list = [];
+    list = list.filter(function (x) { return x && x.classId; });
+    var sameFac = U.str(oldFac) === U.str(newFac);
+    var key = function (cid, fid) { return cid + '|' + U.str(fid); };
+    var removed = (oldClasses || []).filter(function (id) { return !sameFac || newClasses.indexOf(id) < 0; });
+    var added = (newClasses || []).filter(function (id) { return !sameFac || oldClasses.indexOf(id) < 0; });
+    if (!removed.length && !(mark && added.length)) return null;
+    var since = {};
+    list.forEach(function (x) { if (!x.until) since[key(x.classId, x.facilityId)] = U.str(x.since); });
+    var drop = {};
+    removed.forEach(function (id) { drop[key(id, oldFac)] = true; });
+    added.forEach(function (id) { drop[key(id, newFac)] = true; });
+    list = list.filter(function (x) { return !!x.until || !drop[key(x.classId, x.facilityId)]; });
+    removed.forEach(function (id) {
+      var from = since[key(id, oldFac)] || '';
+      if (from && from >= today) return;   // 今日足して今日外した（まちがえて選んだ）
+      var e = { classId: id, facilityId: U.str(oldFac), until: today };
+      if (from) e.from = from;
+      var dup = list.some(function (x) { return x.until && x.classId === e.classId && U.str(x.facilityId) === e.facilityId && U.str(x.from) === U.str(e.from) && U.str(x.until) === e.until; });
+      if (!dup) list.push(e);
+    });
+    if (mark) added.forEach(function (id) { list.push({ classId: id, facilityId: U.str(newFac), since: today }); });
+    var past = list.filter(function (x) { return !!x.until; }), marks = list.filter(function (x) { return !x.until; });
+    return past.slice(-40).concat(marks);
   }
 
   /** 今日かかっている、または先の「任せ」（終わっていないもの） */
@@ -591,7 +630,7 @@ var Master = (function () {
    * 異動・停止・退職・再開（master.transition。spec 3.3・4.3・V6）
    *  move  ：ほかの園へ（facilityId・classIds）。前の園は pastFacilityIds に、外したクラスは前のクラス（pastClasses）に残す
    *  stop  ：利用を止める（休職など）
-   *  leave ：退職。leftAt が先の日付なら、その日に毎晩の自動処理が止める。今日までなら、すぐ止める。行は消さない
+   *  leave ：退職。leftAt（退職の日＝その日まで使える）が先の日付なら、次の日の朝に毎晩の自動処理が止める。今日か過去なら、すぐ止める。行は消さない
    *          （名前は過去の記録に残るので、AIに送る前の置き換えに使い続ける）
    *  resume：利用を再開（管理者だけ）
    * 決まりは職員の画面（saveUser）と同じ（園長は自分の園の保育者・主任、本部は担当する園の園長まで、自分の手続きはできない）。
@@ -641,13 +680,9 @@ var Master = (function () {
       }
       var pastFac = U.list(u.pastFacilityIds);
       if (u.facilityId && pastFac.indexOf(u.facilityId) < 0) pastFac.push(u.facilityId);
-      var past = U.parseJson(u.pastClasses, []);
-      if (!Array.isArray(past)) past = [];
-      U.list(u.classIds).forEach(function (id) {
-        past = past.filter(function (pc) { return !(pc && pc.classId === id && U.str(pc.facilityId) === U.str(u.facilityId)); });
-        past.push({ classId: id, until: today, facilityId: U.str(u.facilityId) });
-      });
-      patch = { facilityId: to, classIds: classes.join(','), pastFacilityIds: pastFac.join(','), movedAt: today, pastClasses: past.slice(-40) };
+      var past = classHistory(u.pastClasses, u.facilityId, U.list(u.classIds), to, classes, today, true);
+      patch = { facilityId: to, classIds: classes.join(','), pastFacilityIds: pastFac.join(','), movedAt: today };
+      if (past !== null) patch.pastClasses = past;
       preview.push(facName(u.facilityId) + 'の記録は見られなくなります（担任だった期間の記録は、前のクラスとして残ります）。');
     } else if (kind === 'stop') {
       if (st === 'stopped') throw new AppError('この職員の利用は、もう止まっています。', 'INVALID_STATE');
@@ -658,7 +693,7 @@ var Master = (function () {
       if (!la) la = today;
       patch.leftAt = la;
       if (la <= today) patch.status = USER_STATUS.stopped;
-      else preview.push(U.dateJa(la) + 'になると、毎晩の自動処理がこの人の利用を止めて、ドライブの共有を外します。');
+      else preview.push(U.dateJa(la) + 'まで使えます。次の日の朝に、毎晩の自動処理がこの人の利用を止めて、ドライブの共有を外します。');
     }
     // 外す共有の数：変えたあとの職員で、いまの共有を見直す（退職の日が先なら、その日まではまだ外さない）
     var after = clean(u);
@@ -668,6 +703,10 @@ var Master = (function () {
     if (stopping) preview.unshift('利用を止めると、この人に共有していたドライブのファイル（' + bad.length + '件）も見られなくなります。');
     else if (kind === 'move') preview.push(bad.length ? 'ドライブで共有しているファイル ' + bad.length + '件の共有を外します。' : 'ドライブで共有しているファイルで、外すものはありません。');
     if (kind === 'leave') preview.push('名前は、過去の記録に残るため、AIに送る前の置き換えに引き続き使います。');
+    // 設定「残す共有」に入っている人は、どの手続きでもドライブの共有を外さない（先に知らせる）
+    if (kind !== 'resume' && Shares.keepList().indexOf(email) >= 0) {
+      preview.push('この人は、設定の「残す共有（バックアップの管理者など）」に入っているので、ドライブの共有は外しません。外すときは、先に設定の「残す共有」から消してください。');
+    }
     if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: bad.length, revoked: 0, remaining: 0 };
 
     // 職員の行（ロックの中で短く）。変更の記録には、変えた項目だけを残す
@@ -685,7 +724,7 @@ var Master = (function () {
     if (bad.length) r = Shares.revalidate(email, TRANSITION_KINDS[kind], { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS, user: after });
     var toast;
     if (stopping) toast = (kind === 'stop' ? '利用を止めました。' : '退職の手続きをしました。') + '共有していたファイル ' + r.revoked + '件の共有を外しました。';
-    else if (kind === 'leave') toast = U.dateJa(patch.leftAt) + 'に利用を止めます。';
+    else if (kind === 'leave') toast = U.dateJa(patch.leftAt) + 'まで使えます（次の日の朝に利用を止めます）。';
     else if (kind === 'move') toast = facName(patch.facilityId) + 'に異動しました。' + (r.revoked ? '共有していたファイル ' + r.revoked + '件の共有を外しました。' : '');
     else toast = '利用を再開しました。';
     if (r.remaining) toast += 'のこり ' + r.remaining + '件は、このあと外します。';

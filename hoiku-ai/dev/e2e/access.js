@@ -118,8 +118,8 @@ module.exports = async function (t) {
 
     /* 5. ドライブの共有（PC）：札・一覧・今までの共有を調べる（まだ外さない）→ この内容で共有を外す */
     await t.nav(page, '/shares');
-    await page.waitForSelector('.sh-chips');
-    const chips = await page.textContent('.sh-chips');
+    await page.waitForSelector('.sh-stats');
+    const chips = await page.textContent('.sh-stats');
     for (const w of ['開けるようになっている共有', '止めた職員に残っている共有', '期限切れを待つ共有', 'フォルダの共有（報告だけ）', '最後の点検']) if (chips.indexOf(w) < 0) err('ドライブの共有の札がない: ' + w);
     if (!(await page.$('#sh-list [data-revoke]'))) err('ドライブの共有の一覧に「共有を外す」がない');
     if (!/アプリでは回収できません/.test(await page.textContent('#view'))) err('ドライブの共有の画面に、回収できないものの注意がない');
@@ -156,7 +156,7 @@ module.exports = async function (t) {
   {
     const { ctx, page } = await t.open('admin', phone);
     await t.nav(page, '/shares');
-    await page.waitForSelector('.sh-chips');
+    await page.waitForSelector('.sh-stats');
     await page.selectOption('#sh-state', '');
     await t.waitIdle(page);
     await page.waitForSelector('#sh-list .sh-row');
@@ -181,6 +181,17 @@ module.exports = async function (t) {
     if (!/共有アカウントでは、だれが書いたかを毎回えらびます。確認（承認）はできません。/.test(note)) err('共有アカウントの注意の文がちがう: ' + note);
     await page.uncheck('.modal #mu-shared');
     await t.shot(page, 'pc_user_editor_v6');
+    // 保存していない変更があるときは、手続きの前に知らせる（「やめる」なら手続きの画面を開かず、入力はそのまま）
+    const nameBefore = await page.inputValue('.modal #mu-name');
+    await page.fill('.modal #mu-name', nameBefore + '（改）');
+    await page.click('.modal [data-tr="stop"]');
+    try {
+      await page.waitForFunction(() => /保存していない変更があります/.test((Array.from(document.querySelectorAll('.modal')).pop() || {}).textContent || ''), null, { timeout: 5000 });
+      await topModal(page).locator('button', { hasText: 'やめる' }).click();
+      if (await page.$('.modal #tr-ok')) err('「やめる」なのに手続きの画面が開いた');
+      if ((await page.inputValue('.modal #mu-name')) !== nameBefore + '（改）') err('「やめる」のあと、入力が消えた');
+    } catch (e) { err('保存していない変更があるのに、手続きの前に知らせない'); }
+    await page.fill('.modal #mu-name', nameBefore);
     // 異動する：先に何が起きるかを見せる
     await page.click('.modal [data-tr="move"]');
     await page.waitForSelector('.modal #tr-fac');
@@ -242,8 +253,19 @@ module.exports = async function (t) {
     // 利用を止める（主任。共有が4件ある）。ドライブを呼ぶたびに8秒（モックの時計）かかるようにして、20秒では外しきれないようにする
     await t.server.set({ driveCallMs: 8000 });
     await t.nav(page, '/master/users');
-    await page.click(`#ms-body [data-e="${U.leader}"]`);
+    // スマホの職員の一覧は1人ずつのカード（横にすべらせなくても「変更」に届く）
+    await page.waitForSelector('#ms-body .mu-cards .mu-card');
+    if (await page.$('#ms-body .mu-table')) err('スマホなのに職員の表が出ている（カードにならない）');
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (over > 1) err('職員の一覧が横にはみ出している: ' + over + 'px');
+    const cardBtn = await page.locator(`#ms-body .mu-cards [data-e="${U.leader}"]`).boundingBox();
+    if (!cardBtn || cardBtn.x + cardBtn.width > 390) err('カードの「変更」が画面の外にある');
+    await t.shot(page, 'phone_user_cards', { widths: [390, 360] });
+    await page.click(`#ms-body .mu-cards [data-e="${U.leader}"]`);
     await page.waitForSelector('.modal [data-tr="stop"]');
+    // 園長は異動先の園を選べないので、「異動する」を出さず、本部・管理者が行うと知らせる
+    if (await page.$('.modal [data-tr="move"]')) err('園長に「異動する」が出ている（異動先を選べない）');
+    if (!/ほかの園への異動は、本部・管理者が行います。/.test(await topModal(page).locator('.modal-body').textContent())) err('園長の画面に、異動は本部・管理者が行う知らせがない');
     await page.click('.modal [data-tr="stop"]');
     await page.waitForSelector('.modal .tr-prev li', { timeout: 10000 });
     const sp = await page.textContent('.modal .tr-prev');

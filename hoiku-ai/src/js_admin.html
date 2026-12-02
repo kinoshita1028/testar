@@ -506,6 +506,7 @@ function settingsCardsWsB(s, v) {
       <p class="small" style="margin-top:0">「今日の引き継ぎ」は、今日と前の保育日の日誌を出します。土日と祝日（自動でわかります）と、ここに書いた休園日（年末年始・園の行事の休みなど）をとばします。土曜保育・祝日保育のある園は、「クラス・職員」→「園」で園ごとの保育日を決めます。</p>
       <div class="field"><label for="st-closed-in">休園日（1行に1日。うしろにメモを書けます）</label><textarea class="input" id="st-closed-in" rows="4" placeholder="例：2026-12-29 年末休み">${esc(v.closedDates || '')}</textarea></div>
       <div class="btn-row"><button class="btn" id="st-holidays">${icon('plus')}今年の祝日を入れる</button><button class="btn" data-path="/master/facilities">${icon('home')}園ごとの保育日</button></div>
+      <p class="tiny">祝日は、ここに書かなくても休みとして数えます。「今年の祝日を入れる」は、休みの日を一覧で見たいとき用です。祝日も開く園では、祝日の名前を書いた行は休みになりません（法人で休む祝日は「2027-01-01 年始休み」のように書きます）。</p>
       <div class="field" style="margin-top:12px;max-width:340px"><label for="st-memodays">引き継ぎメモを残す日数</label><input class="input" type="number" inputmode="numeric" min="1" max="365" id="st-memodays" value="${esc(v.memoKeepDays || 60)}"></div>
       <button class="btn btn-primary" id="st-closed-save">${icon('check')}休園日を保存</button></div>`,
     bind: () => {
@@ -624,20 +625,21 @@ route('/shares', 'ドライブの共有', async (el) => {
   el.innerHTML = `
     <p class="small muted" style="margin-top:0">アプリがドライブのファイルを共有した人の一覧です（シート「ドライブの共有」）。共有はいつも期限つきで、期限が来ると毎晩の自動処理が外します。</p>
     <div id="sh-scan">${Shares_scanHtml(d.scan)}</div>
-    <div class="sh-chips" role="list">
-      <span class="chip" role="listitem">開けるようになっている共有 ${c.active}件</span>
-      <span class="chip ${c.stoppedUsers > 0 ? 'st-bad' : ''}" role="listitem">止めた職員に残っている共有 ${c.stoppedUsers}件</span>
-      <span class="chip" role="listitem">期限切れを待つ共有 ${c.waiting}件</span>
-      <span class="chip" role="listitem">フォルダの共有（報告だけ）${c.reported}件</span>
-      <span class="chip ${lc && !lc.ok ? 'st-warn' : ''}" role="listitem">${lc ? `最後の点検 ${esc(fmtAt(lc.at).slice(5))}（外した共有 ${lc.revoked}件・失敗 ${lc.failed}件）` : '最後の点検：まだ'}</span>
-    </div>
+    <ul class="stat-line sh-stats">
+      <li>開けるようになっている共有 <b>${c.active}件</b></li>
+      <li class="${c.stoppedUsers > 0 ? 'st-bad' : ''}">止めた職員に残っている共有 <b>${c.stoppedUsers}件</b></li>
+      <li>期限切れを待つ共有 <b>${c.waiting}件</b></li>
+      ${c.kept ? `<li>残す共有（バックアップの管理者など）<b>${c.kept}件</b></li>` : ''}
+      <li>フォルダの共有（報告だけ）<b>${c.reported}件</b></li>
+      <li class="${lc && !lc.ok ? 'st-warn' : ''}">${lc ? `最後の点検 <b>${esc(fmtAt(lc.at).slice(5))}</b>（外した共有 ${lc.revoked}件・失敗 ${lc.failed}件）` : '最後の点検：<b>まだ</b>'}</li>
+    </ul>
     ${c.stoppedUsers > 0 ? `<div class="btn-row" style="margin:-4px 0 12px"><button class="btn btn-danger" id="sh-offall">${icon('x')}止めた職員に残っている共有をすべて外す</button></div>` : ''}
     <div class="filters">
       <label class="sr-only" for="sh-email">人</label><select class="input" id="sh-email"><option value="">すべての人</option>${people.map(p => `<option value="${esc(p.email)}" ${p.email === st.email ? 'selected' : ''}>${esc(p.name ? p.name + '（' + p.email + '）' : p.email)}</option>`).join('')}</select>
       <label class="sr-only" for="sh-fac">園</label><select class="input" id="sh-fac">${facilityOptions(st.facilityId, { blank: 'すべての園' })}<option value="ALL" ${st.facilityId === 'ALL' ? 'selected' : ''}>本部</option></select>
       <label class="sr-only" for="sh-state">状態</label><select class="input" id="sh-state">${SHARE_STATES.map(x => `<option value="${x[0]}" ${x[0] === st.state ? 'selected' : ''}>${esc(x[1])}</option>`).join('')}</select>
     </div>
-    ${st.email && d.items.some(x => x.state === 'active' || x.state === 'revoking') ? `<div class="btn-row" style="margin-bottom:12px"><button class="btn btn-danger" id="sh-person">${icon('x')}この人の共有をすべて外す</button></div>` : ''}
+    ${st.email && d.items.some(x => x.state === 'active' || x.state === 'revoking' || x.state === 'kept') ? `<div class="btn-row" style="margin-bottom:12px"><button class="btn btn-danger" id="sh-person">${icon('x')}この人の共有をすべて外す</button></div>` : ''}
     <div class="tiny" style="margin-bottom:8px">${d.total}件${d.total > d.items.length ? `（新しい ${d.items.length}件を出しています）` : ''}</div>
     <div class="list" id="sh-list">${d.items.map(Shares_rowHtml).join('') || '<div class="empty small">この条件の共有はありません。</div>'}</div>
     <p class="notice small" style="margin-top:16px">${icon('alert')}<span>${esc(d.limitText)}</span></p>`;
@@ -681,7 +683,8 @@ function Shares_people(items) {
   return Object.keys(m).sort().map(k => m[k]);
 }
 function Shares_rowHtml(x) {
-  const live = x.state === 'active' || x.state === 'revoking';
+  // ドライブに共有が残っているもの（残す共有 kept も、管理者は外せる）
+  const live = x.state === 'active' || x.state === 'revoking' || x.state === 'kept';
   const until = String(x.expiresAt || '').slice(0, 10);
   return `<div class="item sh-row ${x.userOff && live ? 'sh-off' : ''}"><div class="body">
       <div class="t">${esc(x.fileName || '（名前のないファイル）')} <span class="chip">${esc(x.kindLabel)}</span></div>

@@ -109,7 +109,8 @@ var RecordSave = (function () {
 
   /** 画面から届いた内容を、保存する形に整える */
   function prepare(p, ctx, existing) {
-    var docType = p.docType;
+    // 書類の種類は、あとから変えない（今ある記録は、その記録の種類のまま。WS-E の prepare と同じ）
+    var docType = existing ? existing.docType : p.docType;
     var facilityId = existing ? existing.facilityId : (p.facilityId || ctx.facilityId);
     Auth.assertFacility(ctx, facilityId);
     var tpl = Templates.resolve(docType, facilityId, p.templateId || (existing && existing.templateId), ctx);

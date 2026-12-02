@@ -9,7 +9,7 @@
  *  1. 主任・園長（自分の園）                 2. 本部・管理者で、記録を扱う範囲の園
  *  3. 設定 staffView が facility             4. 書類の種類が「園全体の書類」（view: facility）
  *  5. 自分で作った記録                       6. 担当クラス（* はすべてのクラス）の記録
- *  7. 前に担当したクラス（pastClasses）の、担当していた日までの記録
+ *  7. 前に担当したクラス（pastClasses）の、担当していた期間（from〜until。from のない前からの分は until まで）の記録
  *  8. 進級：記録のクラスの進級先に自分のクラスがあり、記録の日付が前の年度
  *  9. 別保存で、元の記録が見られるもの
  * 本部の書類（facilityId: ALL）は、本部を範囲に持つ本部・管理者、どの園の主任・園長、保育者はお知らせ（notice）だけ。
@@ -116,8 +116,9 @@ var Access = {
       if (cid) {
         if (anyClass || classIds.indexOf(cid) >= 0) return true;  // 6
         if (date && past.some(function (pc) {                     // 7
-          if (pc.classId === '*') return (!pc.facilityId || pc.facilityId === rec.facilityId) && date <= U.str(pc.until);
-          return pc.classId === cid && date <= U.str(pc.until);
+          if (date > U.str(pc.until) || (pc.from && date < U.str(pc.from))) return false;
+          if (pc.classId === '*') return !pc.facilityId || pc.facilityId === rec.facilityId;
+          return pc.classId === cid;
         })) return true;
         if (date && lastFiscalYear(date) && promotes(cid)) return true;  // 8
       }
@@ -231,13 +232,25 @@ var Access = {
 
   /**
    * 保存の決まり（RecordSave.prepare が呼ぶ）。existing がなければ新しく作るときの決まり（createRefusal）。
-   * existing があるとき（直す・別保存）は、保育者がクラスを変えるときだけ担当クラスの決まりを見る（直せるかは呼ぶ側が canEdit で確かめる）
+   * existing があるとき（直す・別保存）は、保育者がクラスを変えるとき・書類の種類や書式が変わって「担当クラスの書類」になるときに、
+   * 担当クラスの決まりを見る（園全体の書類としてほかのクラスで作り、あとで日誌に変える抜け道をふさぐ）。直せるかは呼ぶ側が canEdit で確かめる
    */
   assertSave: function (ctx, existing, facilityId, docType, classId, template) {
     var err = null;
     if (!existing) err = Access.createRefusal(ctx, facilityId, docType, classId, template);
-    else if (U.str(classId) !== U.str(existing.classId)) err = Access.classRefusal(ctx, docType, classId, template);
+    else if (U.str(classId) !== U.str(existing.classId) || docType !== existing.docType ||
+      (Access.typeView(docType, template) === 'class' && Access.recordView(existing) !== 'class')) {
+      err = Access.classRefusal(ctx, docType, classId, template);
+    }
     if (err) throw err;
+  },
+
+  /** 記録の見られる範囲（class / facility）。独自の書式は、その書式の view */
+  recordView: function (rec) {
+    if (!rec) return 'facility';
+    if (rec.docType !== 'custom' || !rec.templateId) return Access.typeView(rec.docType, null);
+    var t = Db.all('templates').filter(function (x) { return x.id === rec.templateId; })[0] || null;
+    return Access.typeView(rec.docType, t);
   },
 
   /**
@@ -363,7 +376,9 @@ var Access = {
         email: email, name: u.name || email, role: t.role, roleLabel: t.roleLabel, title: t.title, shared: t.shared, status: st,
         facilityName: facName[u.facilityId] || '',
         classNames: t.classIds.indexOf('*') >= 0 ? ['すべてのクラス'] : t.classIds.map(function (id) { return clsName[id] || id; }),
-        pastClasses: t.pastClasses.map(function (pc) { return { className: pc.classId === '*' ? 'すべてのクラス' : (clsName[pc.classId] || pc.classId), until: pc.until }; }),
+        pastClasses: t.pastClasses.filter(function (pc) { return pc && pc.classId && pc.until; }).map(function (pc) {
+          return { className: pc.classId === '*' ? 'すべてのクラス' : (clsName[pc.classId] || pc.classId), from: U.str(pc.from), until: pc.until };
+        }),
         recordScope: t.recordScope.map(function (id) { return facName[id] || id; }),
         hqReadOnly: !!t.hqReadOnly
       },

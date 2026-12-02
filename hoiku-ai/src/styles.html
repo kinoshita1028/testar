@@ -1263,9 +1263,24 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
 .away-me .grow { flex: 1 1 220px; min-width: 0; display: flex; gap: 8px; align-items: flex-start; }
 .away-me .grow .icon { flex: none; width: 22px; height: 22px; }
 .tr-prev { margin-top: 6px; }
+/* 状態・件数は、押せるもの（ボタン・札）に見えないように、ふつうの文字で */
+.st-text { font-weight: 800; }
+.st-text::before { content: "●"; margin-right: 4px; font-size: .8em; }
+.st-text.ok { color: var(--ok); }
+.st-text.st-warn { color: var(--warn); }
+.st-text.st-bad { color: var(--danger); }
+.stat-line { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 0; margin: 12px 0; font-size: 15px; }
+.stat-line li { min-width: 0; }
+.stat-line li.st-bad, .stat-line li.st-bad b { color: var(--danger); }
+.stat-line li.st-warn, .stat-line li.st-warn b { color: var(--warn); }
+/* 職員の一覧：スマホは1人ずつのカード（js_manage が幅で選ぶ）、タブレット・PCは表 */
+.mu-card { cursor: default; align-items: center; }
+.mu-card .body { min-width: 0; }
+.mu-card .t, .mu-card .tiny { overflow-wrap: anywhere; }
+.mu-card-st { margin-top: 4px; }
 /* この人に見える範囲 */
 .ap-head { display: grid; gap: 2px; margin-bottom: 10px; }
-.ap-total { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+.ap-total { margin: 8px 0 10px; }
 .ap-tbl td.nw { white-space: nowrap; }
 .ap-hidden { padding-left: 1.2em; margin: 4px 0 8px; }
 /* 設定：見える範囲のえらび（丸いチェック）・動作の点検の結果 */
@@ -1281,10 +1296,9 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
 .selftest .st-warn .st-mk { color: var(--warn); }
 .selftest .st-bad .st-mk { color: var(--danger); }
 /* ドライブの共有の一覧 */
-.sh-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 14px; }
+.sh-stats { margin: 16px 0 14px; }
 .chip.st-warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
 .chip.st-bad { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
-.sh-chips .chip { white-space: normal; min-height: 32px; }
 .sh-row { cursor: default; flex-wrap: wrap; align-items: flex-start; }
 .sh-row .body { flex: 1 1 240px; }
 .sh-row .t { word-break: break-all; }

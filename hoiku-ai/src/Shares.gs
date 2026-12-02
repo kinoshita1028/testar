@@ -13,7 +13,9 @@
  *    データのスプレッドシートを見る。リンク・組織全体への共有は止めて報告。フォルダとデータのスプレッドシートの人への共有は報告だけ（外さない）
  *
  * 台帳の状態（state）：active（開ける）/ revoking（外す順番待ち）/ revoked（外した）/ expired（期限で外した）/ gone（ファイルがない）/
- *   error（外せなかった）/ reported（報告だけ：フォルダ・データのスプレッドシート）/ kept（残す共有）
+ *   error（外せなかった）/ reported（報告だけ：フォルダ・データのスプレッドシート）/ kept（残す共有。期限を過ぎてもドライブに残している）
+ * kept は「残す共有」に入っているあいだだけ。設定から消したら（Code.gs の設定の保存・毎晩の sweep）、理由のある共有は active に戻し、
+ * ない共有（期限切れ・止めた人など）は外す。止めた人・一覧の札・管理者が外す操作も kept の行を見る（HELD）
  * ほかのファイルの関数は、呼ばれたときに参照します。
  */
 var Shares = {
@@ -26,6 +28,8 @@ var Shares = {
     error: '外せなかった', reported: '報告だけ', kept: '残す共有' },
   /** 外す前の状態（まだ開ける） */
   LIVE: ['active', 'revoking'],
+  /** ドライブに共有が残っている状態（LIVE と、残す共有 kept）。止めた人の共有・管理者が外す操作・記録の削除は、これを見る */
+  HELD: ['active', 'revoking', 'kept'],
   /** 1回のロックで台帳に書きかえる行の数（続いている行はまとめて書く）と、足す行の数（1行ずつ書くので少なめ）。どちらもロックは3秒まで */
   BATCH: 40,
   ADD_BATCH: 20,
@@ -82,6 +86,47 @@ var Shares = {
     return m ? m[1] : '';
   },
 
+  /**
+   * 大きな文字を、スクリプトのプロパティに分けて書く（1つ 8000 バイト・max 個まで。プロパティ1つは 9KB まで）。
+   * 入りきらないときは書かずに false。prefix_N に数、prefix_0… に中身
+   */
+  putBig: function (prefix, text, max) {
+    text = U.str(text);
+    // UTF-8 で 8000 バイトずつに分ける（日本語は1字3バイト。サロゲートペアは分けない）
+    var parts = [], start = 0, bytes = 0;
+    for (var k = 0; k < text.length; k++) {
+      var c = text.charCodeAt(k);
+      var pair = c >= 0xD800 && c <= 0xDBFF && k + 1 < text.length;
+      var b = pair ? 4 : c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+      if (bytes + b > 8000) { parts.push(text.slice(start, k)); start = k; bytes = 0; }
+      bytes += b;
+      if (pair) k++;
+    }
+    parts.push(text.slice(start));
+    if (parts.length > (max || 20)) return false;
+    var old = Number(Props.get(prefix + '_N')) || 0;
+    for (var i = 0; i < parts.length; i++) Props.set(prefix + '_' + i, parts[i]);
+    for (var j = parts.length; j < old; j++) Props.del(prefix + '_' + j);
+    Props.set(prefix + '_N', String(parts.length));
+    return true;
+  },
+  /** putBig で書いた文字（ない・欠けているときは ''） */
+  getBig: function (prefix) {
+    var n = Number(Props.get(prefix + '_N')) || 0;
+    var parts = [];
+    for (var i = 0; i < n; i++) {
+      var v = Props.get(prefix + '_' + i);
+      if (v === null || v === undefined) return '';
+      parts.push(v);
+    }
+    return parts.join('');
+  },
+  delBig: function (prefix) {
+    var n = Number(Props.get(prefix + '_N')) || 0;
+    for (var i = 0; i < n; i++) Props.del(prefix + '_' + i);
+    Props.del(prefix + '_N');
+  },
+
   /** その人がすでにファイルを編集できるか（わからないときは false） */
   hasEditAccess: function (fileId, email) {
     var em = Shares.lower(email);
@@ -96,20 +141,20 @@ var Shares = {
 
   /* ---------- 台帳を読む ---------- */
 
-  /** そのファイル・その人の、まだ開ける台帳の行（なければ null） */
+  /** そのファイル・その人の、ドライブに共有が残っている台帳の行（残す共有 kept もふくむ。なければ null） */
   liveRow: function (fileId, email) {
     var em = Shares.lower(email);
     var rows = Db.whereEquals('shares', 'fileId', fileId).filter(function (r) {
-      return Shares.lower(r.email) === em && Shares.LIVE.indexOf(r.state) >= 0;
+      return Shares.lower(r.email) === em && Shares.HELD.indexOf(r.state) >= 0;
     });
     return rows[0] || null;
   },
 
-  /** その人の、まだ開ける台帳の行 */
+  /** その人の、ドライブに共有が残っている台帳の行（残す共有 kept もふくむ。「残す共有」の人かは unjustified が見る） */
   liveRowsFor: function (email) {
     var em = Shares.lower(email);
     if (!em) return [];
-    return Db.whereEquals('shares', 'email', em).filter(function (r) { return Shares.LIVE.indexOf(r.state) >= 0; });
+    return Db.whereEquals('shares', 'email', em).filter(function (r) { return Shares.HELD.indexOf(r.state) >= 0; });
   },
 
   /* ---------- 共有する ---------- */
@@ -134,7 +179,7 @@ var Shares = {
     if (em === Shares.ownerEmail()) return null;
     // 利用中の職員にだけ共有する（止めた人・退職の日を過ぎた人・登録のない人には、記録を作った人であっても共有しない）
     var who = Db.get('users', em);
-    if (!who || who.deleted || Auth.statusKey(who.status) !== 'active' || (U.str(who.leftAt) && U.str(who.leftAt) <= U.today())) return null;
+    if (!who || who.deleted || Auth.statusKey(who.status) !== 'active' || Auth.leftOver(who)) return null;
     role = role === 'writer' ? 'writer' : 'reader';
     var kind = Shares.KINDS.indexOf(meta.kind) >= 0 ? meta.kind : 'open';
     var days = Number(meta.days) > 0 ? Math.min(365, Number(meta.days)) : Shares.daysFor(kind);
@@ -151,9 +196,11 @@ var Shares = {
     try { var f = DriveApp.getFileById(fileId); name = name || f.getName(); mime = U.str(f.getMimeType()); } catch (e0) { /* 名前がわからなくても共有はする */ }
     // 保管したPDFは、見る人がコピー・ダウンロード・印刷できないように（設定 shareNoCopy）
     if (role === 'reader' && mime === 'application/pdf' && Settings.bool('shareNoCopy')) Shares.noCopy(fileId);
-    var res;
+    var res = null;
     try {
-      res = Shares.createPermission(fileId, em, role, untilMs);
+      // 開き直し：前からある共有は、ドライブの同じ共有の期限をのばす（作りなおすと、期限がのびないドライブがあるため）
+      if (prev && prev.permissionId) res = Shares.extendPermission(fileId, prev, role, untilMs);
+      if (!res) res = Shares.createPermission(fileId, em, role, untilMs);
     } catch (e) {
       console.error('共有できませんでした: ' + fileId + ' ' + (e && e.message || e));
       return null;
@@ -194,25 +241,51 @@ var Shares = {
 
   /**
    * ドライブに共有を作る。期限つき（expirationTime）を先に試し、断られたら期限なしでもう一度 → { permissionId, driveExpiry }。
-   * どちらもだめなら、DriveApp（閲覧・編集を足す）で
+   * どちらもだめなら断る（エラー）。DriveApp の addViewer・addEditor は共有のお知らせのメールを送ってしまうので使わない
+   * （高度なサービス Drive は appsscript.json で有効にしてある）
    */
   createPermission: function (fileId, email, role, untilMs) {
     var opts = { sendNotificationEmail: false, supportsAllDrives: true, fields: 'id' };
-    if (typeof Drive !== 'undefined' && Drive && Drive.Permissions) {
-      try {
-        var p = Drive.Permissions.create({ role: role, type: 'user', emailAddress: email, expirationTime: new Date(untilMs).toISOString() }, fileId, opts);
-        return { permissionId: U.str(p && p.id), driveExpiry: true };
-      } catch (e) {
-        // 期限つき共有を使えないドライブ。期限は台帳に書き、毎晩の自動処理が外す
-        try {
-          var p2 = Drive.Permissions.create({ role: role, type: 'user', emailAddress: email }, fileId, opts);
-          return { permissionId: U.str(p2 && p2.id), driveExpiry: false };
-        } catch (e2) { console.warn('ドライブの共有（高度なサービス）: ' + (e2 && e2.message || e2)); }
-      }
+    if (typeof Drive === 'undefined' || !Drive || !Drive.Permissions) {
+      throw new Error('ドライブの高度なサービス（Drive）が使えません。appsscript.json と authorize を確かめてください');
     }
-    var f = DriveApp.getFileById(fileId);
-    if (role === 'reader') f.addViewer(email); else f.addEditor(email);
-    return { permissionId: Shares.findPermissionId(fileId, email), driveExpiry: false };
+    try {
+      var p = Drive.Permissions.create({ role: role, type: 'user', emailAddress: email, expirationTime: new Date(untilMs).toISOString() }, fileId, opts);
+      return { permissionId: U.str(p && p.id), driveExpiry: true };
+    } catch (e) {
+      // 期限つき共有を使えないドライブ。期限は台帳に書き、毎晩の自動処理が外す
+      var p2 = Drive.Permissions.create({ role: role, type: 'user', emailAddress: email }, fileId, opts);
+      return { permissionId: U.str(p2 && p2.id), driveExpiry: false };
+    }
+  },
+
+  /**
+   * 開き直し：前からある共有（台帳の permissionId）の役割と期限を、ドライブの同じ共有で変える（Drive.Permissions.update）→ { permissionId, driveExpiry } / null。
+   * 期限つきの共有なら期限をのばす。のばせない（期限つきを断られた）ときは、ドライブの期限を外して台帳の期限で外す。
+   * 共有がもうない（ドライブの期限で外れた・手で外した）ときは null（呼ぶ側が createPermission で作りなおす）
+   */
+  extendPermission: function (fileId, prev, role, untilMs) {
+    if (typeof Drive === 'undefined' || !Drive || !Drive.Permissions || !Drive.Permissions.update) return null;
+    var pid = U.str(prev.permissionId);
+    var opts = { supportsAllDrives: true, fields: 'id' };
+    var hadExpiry = prev.driveExpiry === true || String(prev.driveExpiry).toUpperCase() === 'TRUE';
+    try {
+      if (hadExpiry) {
+        try {
+          Drive.Permissions.update({ role: role, expirationTime: new Date(untilMs).toISOString() }, fileId, pid, opts);
+          return { permissionId: pid, driveExpiry: true };
+        } catch (e1) {
+          if (/not found/i.test(U.str(e1 && e1.message))) return null;
+          Drive.Permissions.update({ role: role }, fileId, pid, { supportsAllDrives: true, fields: 'id', removeExpiration: true });
+          return { permissionId: pid, driveExpiry: false };
+        }
+      }
+      Drive.Permissions.update({ role: role }, fileId, pid, opts);
+      return { permissionId: pid, driveExpiry: false };
+    } catch (e) {
+      if (!/not found/i.test(U.str(e && e.message))) console.warn('共有の期限をのばせませんでした（作りなおします）: ' + fileId + ' ' + (e && e.message || e));
+      return null;
+    }
   },
 
   /** 見る人がコピー・ダウンロード・印刷できないようにする（できなくても共有は続ける） */
@@ -340,7 +413,7 @@ var Shares = {
   unjustified: function (rows, user) {
     var keep = Shares.keepList();
     var today = U.today(), now = U.now();
-    var active = !!user && !user.deleted && Auth.statusKey(user.status) === 'active' && !(U.str(user.leftAt) && U.str(user.leftAt) <= today);
+    var active = !!user && !user.deleted && Auth.statusKey(user.status) === 'active' && !Auth.leftOver(user, today);
     var t = active ? Auth.build(user) : null;
     var ids = [];
     rows.forEach(function (r) { if (r.recordId && ids.indexOf(r.recordId) < 0) ids.push(r.recordId); });
@@ -383,7 +456,7 @@ var Shares = {
   /** すべての人の共有を見直す（設定 staffView を変えたとき）。時間内に終わらない分は順番待ちに → { checked, revoked, remaining, failed } */
   revalidateAll: function (reason, opts) {
     opts = opts || {};
-    var live = Db.all('shares').filter(function (r) { return r.state === 'active'; });
+    var live = Db.all('shares').filter(function (r) { return r.state === 'active' || r.state === 'kept'; });
     if (!live.length) return { checked: 0, revoked: 0, remaining: 0, failed: 0 };
     var users = {};
     Db.all('users').forEach(function (u) { users[Shares.lower(u.email)] = u; });
@@ -405,7 +478,7 @@ var Shares = {
     var keep = Shares.keepList();
     var owner = Shares.ownerEmail();
     var rows = Db.whereEquals('shares', 'recordId', recordId).filter(function (r) {
-      return Shares.LIVE.indexOf(r.state) >= 0 && keep.indexOf(Shares.lower(r.email)) < 0;
+      return Shares.HELD.indexOf(r.state) >= 0 && keep.indexOf(Shares.lower(r.email)) < 0;
     });
     var seen = {};
     rows.forEach(function (r) { seen[r.fileId + '|' + Shares.lower(r.email)] = true; });
@@ -458,7 +531,10 @@ var Shares = {
     return { done: r.done, remaining: r.remaining, failed: r.failed, total: rows.length };
   },
 
-  /** 管理者が選んだ共有を外す（shares.revoke { ids } か、その人の共有をすべて { email }）→ { done, remaining, failed } */
+  /**
+   * 管理者が選んだ共有を外す（shares.revoke { ids } か、その人の共有をすべて { email }）→ { done, remaining, failed }。
+   * 管理者が選んだときは、残す共有（kept）も外す
+   */
   revoke: function (p, ctx) {
     Auth.assert(ctx.can.settings, '共有を外せるのは管理者です。');
     var rows;
@@ -468,7 +544,7 @@ var Shares = {
       if (!ids.length) throw new AppError('外す共有を選んでください。');
       var found = Db.rowsById('shares', ids);
       rows = ids.map(function (id) { return found[String(id)] ? found[String(id)].obj : null; })
-        .filter(function (r) { return r && Shares.LIVE.indexOf(r.state) >= 0; });
+        .filter(function (r) { return r && Shares.HELD.indexOf(r.state) >= 0; });
     }
     var r = Shares.revokeRows(rows, { reason: '管理者が外した', by: ctx.email, budgetMs: Shares.STEP_MS });
     Logs.op(ctx, 'ドライブの共有を外した（管理者）', p.email || U.list(p.ids).join(','), '外した ' + r.done + '件・のこり ' + r.remaining + '件');
@@ -492,17 +568,19 @@ var Shares = {
     var now = U.now(), today = U.today();
     var userOff = function (em) {
       var u = users[Shares.lower(em)];
-      return !u || !!u.deleted || Auth.statusKey(u.status) !== 'active' || !!(U.str(u.leftAt) && U.str(u.leftAt) <= today);
+      return !u || !!u.deleted || Auth.statusKey(u.status) !== 'active' || Auth.leftOver(u, today);
     };
-    var counts = { active: 0, stoppedUsers: 0, waiting: 0, reported: 0, errors: 0 };
+    var counts = { active: 0, stoppedUsers: 0, waiting: 0, reported: 0, errors: 0, kept: 0 };
     all.forEach(function (r) {
       var off = r.email && userOff(r.email);
       if (r.state === 'active') {
         counts.active++;
-        if (off) counts.stoppedUsers++;
         if (U.str(r.expiresAt) && U.str(r.expiresAt) <= now) counts.waiting++;
       }
-      if (r.state === 'revoking') { counts.waiting++; if (off) counts.stoppedUsers++; }
+      if (r.state === 'revoking') counts.waiting++;
+      if (r.state === 'kept') counts.kept++;
+      // 止めた職員に、まだドライブの共有が残っている（残す共有 kept もふくむ。止めた人は「残す共有」に入っていても数える）
+      if (off && Shares.HELD.indexOf(r.state) >= 0) counts.stoppedUsers++;
       if (r.state === 'reported') counts.reported++;
       if (r.state === 'error') counts.errors++;
     });
@@ -511,7 +589,7 @@ var Shares = {
       if (em && Shares.lower(r.email) !== em) return false;
       if (p.facilityId && r.facilityId !== p.facilityId) return false;
       if (p.kind && r.kind !== p.kind) return false;
-      if (p.state === 'live') return Shares.LIVE.indexOf(r.state) >= 0;
+      if (p.state === 'live') return Shares.HELD.indexOf(r.state) >= 0;
       if (p.state && r.state !== p.state) return false;
       return true;
     }).sort(function (a, b) {
@@ -543,8 +621,9 @@ var Shares = {
 
   /**
    * 期限の切れた共有と、外す順番待ちの共有を外す（毎晩の自動処理・止まっているときの20秒の片づけ）。
-   * 利用記録の書き出しは、期限が来たらファイルも消す。「残す共有」の人は外さずに kept にする
-   * → { expired, revoked, remaining, failed, kept }
+   * 利用記録の書き出しは、期限が来たらファイルも消す。「残す共有」の人は外さずに kept にする。
+   * 「残す共有」から消された人の kept は、理由があれば active に戻し、なければ外す（Shares.release）
+   * → { expired, revoked, remaining, failed, kept, released }
    */
   sweep: function (budgetMs, opts) {
     opts = opts || {};
@@ -552,21 +631,59 @@ var Shares = {
     var budget = budgetMs === undefined ? Shares.STEP_MS : budgetMs;
     var now = U.now();
     var keep = Shares.keepList();
-    var kept = [], expiredRows = [], auditRows = [], queued = [];
+    var kept = [], expiredRows = [], auditRows = [], queued = [], released = [];
     Db.all('shares').forEach(function (r) {
-      if (Shares.LIVE.indexOf(r.state) < 0) return;
+      if (Shares.HELD.indexOf(r.state) < 0) return;
+      var keepIt = keep.indexOf(Shares.lower(r.email)) >= 0;
+      if (r.state === 'kept') { if (!keepIt) released.push(r); return; }
       var past = !!U.str(r.expiresAt) && U.str(r.expiresAt) <= now;
-      if (keep.indexOf(Shares.lower(r.email)) >= 0) { if (past || r.state === 'revoking') kept.push(r); return; }
+      if (keepIt) { if (past || r.state === 'revoking') kept.push(r); return; }
       if (past) (r.kind === 'audit' ? auditRows : expiredRows).push(r);
       else if (r.state === 'revoking') queued.push(r);
     });
     if (kept.length) Shares.writeLedger(kept.map(function (r) { return { id: r.id, patch: { state: 'kept', revokeReason: '残す共有' } }; }));
     var left = function () { return Math.max(0, budget - (Date.now() - started)); };
     var by = opts.by || Shares.sysCtx().email;
+    var rel = Shares.release(released, { by: by, budgetMs: left() });
     var a = Shares.revokeRows(auditRows, { reason: '期限（利用記録の書き出し）', by: by, budgetMs: left(), state: 'expired', trash: true });
     var b = Shares.revokeRows(expiredRows, { reason: '期限', by: by, budgetMs: left(), state: 'expired' });
     var c = Shares.revokeRows(queued, { by: by, budgetMs: left() });
-    return { expired: a.done + b.done, revoked: c.done, remaining: a.remaining + b.remaining + c.remaining, failed: a.failed + b.failed + c.failed, kept: kept.length };
+    return { expired: a.done + b.done, revoked: c.done + rel.revoked, remaining: a.remaining + b.remaining + c.remaining + rel.remaining,
+      failed: a.failed + b.failed + c.failed + rel.failed, kept: kept.length, released: released.length };
+  },
+
+  /**
+   * 「残す共有」から消された人の kept の行を見直す：理由のある共有（その記録を今も見られる・期限の前）は active に戻し（ふつうの期限と見直しで扱う）、
+   * 理由のない共有（期限切れ・止めた人・見られない記録）は外す。opts：{ by, budgetMs, ctx } → { checked, restored, revoked, remaining, failed }
+   */
+  release: function (rows, opts) {
+    opts = opts || {};
+    var out = { checked: rows.length, restored: 0, revoked: 0, remaining: 0, failed: 0 };
+    if (!rows.length) return out;
+    var users = {};
+    Db.all('users').forEach(function (u) { users[Shares.lower(u.email)] = u; });
+    var byEmail = {}, bad = [];
+    rows.forEach(function (r) { var k = Shares.lower(r.email); (byEmail[k] = byEmail[k] || []).push(r); });
+    Object.keys(byEmail).forEach(function (k) { bad = bad.concat(Shares.unjustified(byEmail[k], users[k] || null)); });
+    var badId = {};
+    bad.forEach(function (r) { badId[r.id] = true; });
+    var back = rows.filter(function (r) { return !badId[r.id] && Shares.keepList().indexOf(Shares.lower(r.email)) < 0; });
+    if (back.length) Shares.writeLedger(back.map(function (r) { return { id: r.id, patch: { state: 'active', revokeReason: '' } }; }));
+    out.restored = back.length;
+    if (bad.length) {
+      var res = Shares.revokeRows(bad, { reason: '「残す共有」から外した', by: opts.by || Shares.sysCtx().email, budgetMs: opts.budgetMs });
+      out.revoked = res.done; out.remaining = res.remaining; out.failed = res.failed;
+      Logs.op(opts.ctx || Shares.sysCtx(), 'ドライブの共有を外した（「残す共有」から外した）', Object.keys(byEmail).join(','),
+        '外した ' + res.done + '件・のこり ' + res.remaining + '件・開けるままにした ' + back.length + '件');
+    }
+    return out;
+  },
+
+  /** 設定「残す共有」を保存したあと（Code.gs）：もう入っていない人の kept をすぐ見直す（20秒まで。のこりは毎晩の自動処理）→ release の結果 */
+  releaseKept: function (opts) {
+    var keep = Shares.keepList();
+    var rows = Db.all('shares').filter(function (r) { return r.state === 'kept' && keep.indexOf(Shares.lower(r.email)) < 0; });
+    return Shares.release(rows, opts || {});
   },
 
   /**
@@ -574,7 +691,8 @@ var Shares = {
    * → { checked, revoked, remaining, failed }
    */
   rotate: function (budgetMs, max) {
-    var live = Db.all('shares').filter(function (r) { return r.state === 'active'; });
+    var keep = Shares.keepList();
+    var live = Db.all('shares').filter(function (r) { return r.state === 'active' || (r.state === 'kept' && keep.indexOf(Shares.lower(r.email)) < 0); });
     if (!live.length) { Props.del('SHARE_ROTATE'); return { checked: 0, revoked: 0, remaining: 0, failed: 0 }; }
     var from = Number(Props.get('SHARE_ROTATE')) || 0;
     if (from >= live.length) from = 0;
@@ -798,23 +916,38 @@ var Shares = {
       reported: Number(s.reported) || 0, revoked: Number(s.revoked) || 0 };
   },
 
+  /** 外す予定の1件の印（ファイル・共有のID・相手・すること。調べた結果と、外すときにくらべる。12字） */
+  itemKey: function (x) {
+    return U.sha256Hex([x.fileId, x.permissionId, Shares.lower(x.email), x.action].join('|')).slice(0, 12);
+  },
+  /** 管理者ごとの「調べた結果の外す予定」の置き場（スクリプトのプロパティ） */
+  scanSetKey: function (email) {
+    return 'SHARE_SCAN_SET_' + U.sha256Hex(Shares.lower(email)).slice(0, 10);
+  },
+
   /**
    * 今までの共有を調べる（shares.scan。管理者）。spec 1.4：はじめは「調べるだけ」（dryRun。何も変えない）で「外す予定」「残す」を出し、
-   * 管理者が「この内容で共有を外す」（confirm）を押すと、同じ決まりで分けなおして外す（調べてから 24 時間以内）。
+   * 管理者が「この内容で共有を外す」（confirm）を押すと、その人が調べた結果の「外す予定」にあったものだけを外す（調べてから 24 時間以内。
+   * 調べたあとに増えた共有は外さず、次に調べたときに出す）。続き（cursor）と外す予定は、管理者ごとに覚える（2人が同時に調べても混ざらない）。
    * 1回は 20 秒まで歩き、終わらなければ cursor を返すので、画面が { cursor } を付けてもう一度呼ぶ
-   * → { dryRun, done, scanned, toRevoke: [..], toKeep: [..], reported: [..], counts, cursor, result?（confirm のとき） }
+   * → { dryRun, done, scanned, toRevoke: [..], toKeep: [..], reported: [..], counts, cursor, result?（confirm のとき）, skipped?（外す予定になかった数） }
    */
   scan: function (p, ctx) {
     Auth.assert(ctx.can.settings, '今までの共有を調べられるのは管理者です。');
     p = p || {};
     var dry = !p.confirm;
     var saved = U.parseJson(Props.get('SHARE_SCAN'), {}) || {};
+    var setKey = Shares.scanSetKey(ctx.email);
+    var approved = null;
     if (!dry) {
-      var fresh = !!saved.dryAt && Date.now() - Shares.msOf(saved.dryAt) < 24 * 3600 * 1000;
+      var set = U.parseJson(Shares.getBig(setKey), null);
+      var fresh = !!set && !!set.at && set.done && Date.now() - Shares.msOf(set.at) < 24 * 3600 * 1000;
       if (!fresh) throw new AppError('先に「今までの共有を調べる（まだ外しません）」を押して、外す予定を確かめてください。', 'SCAN_FIRST');
+      approved = {};
+      U.str(set.keys).split(',').forEach(function (k) { if (k) approved[k] = true; });
     }
     // 続き（cursor）は、この人が始めた同じ種類の歩きのときだけ
-    var walkKey = 'share-scan:' + (dry ? 'dry' : 'go');
+    var walkKey = 'share-scan:' + (dry ? 'dry' : 'go') + ':' + U.sha256Hex(Shares.lower(ctx.email)).slice(0, 16);
     var cache = CacheService.getScriptCache();
     var st = null, first = !p.cursor;
     var env = Shares.env();
@@ -836,20 +969,39 @@ var Shares = {
     var res = { dryRun: dry, done: done, scanned: scanned, toRevoke: toRevoke.map(view), toKeep: toKeep.map(view), reported: reported.map(view),
       counts: { toRevoke: toRevoke.length, toKeep: toKeep.length, reported: reported.length }, cursor: '' };
     if (!dry) {
+      // 外すのは、調べた結果の「外す予定」にあったものだけ（spec 6.4.8：confirm は toRevoke をそのまま外す）。
       // 報告・残す共有で、もう台帳にあるものは足さない（何回押しても同じ）
+      var skipped = 0;
       res.result = Shares.apply(items.filter(function (x) {
+        if (x.action === 'revoke' || x.action === 'reset') {
+          if (approved[Shares.itemKey(x)]) return true;
+          skipped++;
+          return false;
+        }
         return !((x.action === 'report' || x.action === 'kept') && env.tracked[x.fileId + '|' + x.email]);
       }), ctx);
+      res.skipped = skipped;
     }
     if (!done) {
       res.cursor = Utilities.getUuid();
       cache.put(walkKey, JSON.stringify({ cursor: res.cursor, by: ctx.email, state: st }), 3600);
     } else cache.remove(walkKey);
+    // 外す予定の印を、調べた管理者ごとに覚える（はじめの呼び出しで0から。入りきらない分は外さない＝次に調べたときに出る）
+    if (dry) {
+      var prevSet = first ? null : U.parseJson(Shares.getBig(setKey), null);
+      var keys = (prevSet && prevSet.keys ? U.str(prevSet.keys).split(',').filter(String) : []).concat(toRevoke.map(Shares.itemKey));
+      var body = { at: U.now(), by: ctx.email, done: done, keys: keys.join(',') };
+      while (!Shares.putBig(setKey, JSON.stringify(body), 20) && keys.length) {
+        keys = keys.slice(0, Math.floor(keys.length * 0.8));
+        body.keys = keys.join(',');
+        body.cut = true;
+      }
+    } else if (done) Shares.delBig(setKey);
     // 合計は呼び出しごとに足していく（はじめの呼び出しで0から）
     var sum = function (k, n) { saved[k] = (first ? 0 : Number(saved[k]) || 0) + n; };
     if (dry) {
       sum('dryRevoke', toRevoke.length); sum('dryKeep', toKeep.length); sum('dryReported', reported.length);
-      if (done) { saved.dryAt = U.now(); saved.toRevoke = saved.dryRevoke; saved.toKeep = saved.dryKeep; saved.reported = saved.dryReported; }
+      if (done) { saved.dryAt = U.now(); saved.dryBy = ctx.email; saved.toRevoke = saved.dryRevoke; saved.toKeep = saved.dryKeep; saved.reported = saved.dryReported; }
     } else {
       sum('goRevoked', res.result.revoked + res.result.reset);
       if (done) { saved.confirmedAt = U.now(); saved.revoked = saved.goRevoked; }
@@ -864,12 +1016,12 @@ var Shares = {
 
   /**
    * 毎晩の点検：リンク・組織全体への共有を止め、フォルダとデータのスプレッドシートの人への共有を報告（外さない）。
-   * 歩き終わったら、もう見つからない報告は gone にする。続きは SHARE_WALK（大きすぎるときは次の晩にはじめから）
+   * 歩き終わったら、もう見つからない報告は gone にする。続きは SHARE_WALK（スクリプトのプロパティに分けて書く。200KB をこえるときは次の晩にはじめから）
    * → { scanned, reset, reported, done }
    */
   inspect: function (budgetMs) {
     var env = Shares.env();
-    var st = U.parseJson(Props.get('SHARE_WALK'), null);
+    var st = U.parseJson(Shares.getBig('SHARE_WALK'), null);
     var items = [], scanned = 0;
     if (!st || !st.queue || !st.queue.length) {
       var w = Shares.walkStart();
@@ -883,15 +1035,16 @@ var Shares = {
     st.seen = (st.seen || []).concat(items.filter(function (x) { return x.action === 'report' || x.action === 'kept'; }).map(function (x) { return x.fileId + '|' + x.email; }));
     var res = Shares.apply(act.filter(function (x) { return x.action === 'reset' || !env.tracked[x.fileId + '|' + x.email]; }), null, 0);
     if (done) {
-      Props.del('SHARE_WALK');
+      Shares.delBig('SHARE_WALK');
       var seen = {};
       st.seen.forEach(function (k) { seen[k] = true; });
       var goneRows = Db.all('shares').filter(function (r) { return r.state === 'reported' && !seen[r.fileId + '|' + Shares.lower(r.email)]; });
       Shares.writeLedger(goneRows.map(function (r) { return { id: r.id, patch: { state: 'gone', revokeReason: 'もう共有されていない' } }; }));
       try { CacheService.getScriptCache().remove('db-sharing'); } catch (e) { /* なし */ }
-    } else {
-      var text = JSON.stringify(st);
-      if (text.length < 8000) Props.set('SHARE_WALK', text); else Props.del('SHARE_WALK');
+    } else if (!Shares.putBig('SHARE_WALK', JSON.stringify(st), 25)) {
+      // 大きすぎて覚えられない（とても大きなフォルダ）：次の晩にはじめから。操作記録に残す
+      Shares.delBig('SHARE_WALK');
+      Logs.op(Shares.sysCtx(), '毎晩の点検：フォルダが大きすぎて続きを覚えられませんでした', '共有', '見たファイル ' + scanned + '件');
     }
     return { scanned: scanned, reset: res.reset, reported: act.filter(function (x) { return x.action === 'report'; }).length, done: done };
   },

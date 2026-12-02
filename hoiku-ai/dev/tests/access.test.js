@@ -164,7 +164,9 @@ module.exports = function (t) {
     g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: risu } });
     C().Db.reset();
     const past = plain(C().Db.get('users', USERS.staff).pastClasses);
-    assert.deepStrictEqual(past.map(x => [x.classId, x.until, x.facilityId]), [[usagi, C().U.today(), f1]], '前のクラスが残っていない');
+    assert.deepStrictEqual(past.filter(x => x.until).map(x => [x.classId, x.until, x.facilityId]), [[usagi, C().U.today(), f1]], '前のクラスが残っていない');
+    // いま担当しているクラスには、始めた日の印（見られる範囲には使わない）
+    assert.deepStrictEqual(past.filter(x => !x.until).map(x => [x.classId, x.since]), [[risu, C().U.today()]]);
     // うさぎ組の記録（前の日付）は見える。りす組（R2）も見えるようになる
     assert.deepStrictEqual(sorted(getNames('staff').filter(k => ['R1', 'R2', 'R6'].indexOf(k) >= 0)), ['R1', 'R2', 'R6']);
     // 変えたあとの日付のうさぎ組の日誌（主任が作る）は見えない
@@ -620,8 +622,9 @@ module.exports = function (t) {
         const res = sweepHandlers(USERS[who], payloadsFor(k), [MARK[k], R[k]]);
         runs += res.length;
         res.filter(r => r.leaks.length).forEach(r => {
-          // 今日の引き継ぎの文は、同じ園の人にはクラスに関係なく見せる（spec 1.2・V2）。記録のIDは出さない
-          if (r.action === 'handover.list' && r.leaks.join() === 'response' && myFac === info[k].rec.facilityId) {
+          // 今日の引き継ぎの文は、同じ園の人には、今のボード（今日と前の保育日）の分だけクラスに関係なく見せる（spec 1.2・V2）。記録のIDは出さない
+          const board = [C().U.today(), C().RecordRead.prevOpenDay(info[k].rec.facilityId, C().U.today())];
+          if (r.action === 'handover.list' && r.leaks.join() === 'response' && myFac === info[k].rec.facilityId && board.indexOf(info[k].rec.date) >= 0) {
             const snap = t.snapshotState();
             as(who);
             const out = JSON.stringify(g.api('handover.list', r.payload));
@@ -835,6 +838,169 @@ module.exports = function (t) {
     // 残す共有：小文字・1行に1人。メールアドレスでないものがあれば断る
     assert.strictEqual(g.api('settings.save', { values: { keepShares: 'Backup@Example-Hoiku.jp, it-kanri@example-hoiku.jp\nbackup@example-hoiku.jp' } }).values.keepShares, 'backup@example-hoiku.jp\nit-kanri@example-hoiku.jp');
     throws(() => g.api('settings.save', { values: { keepShares: 'だれか' } }), /メールアドレスでないもの/);
+    t.fresh();
+  });
+
+  /* ===== 1回目の指摘の直し（WS-B fix1） ===== */
+
+  test('今日の引き継ぎ：日付を指定しても、ほかのクラスの文は今のボード（今日と前の保育日）の分だけ。ない日付は断る', () => {
+    t.fresh();
+    as('leader');
+    const old = g.api('records.save', { docType: 'diary', facilityId: f1, classId: risu, content: fullDiary({ date: '2025-06-10', contact: '家庭の事情：りす組 Aちゃん' }) });
+    // 前の日のメモ（りす組・うさぎ組・クラスなし）
+    g.state.now = '2026-11-10T09:00:00+09:00';
+    try {
+      as('leader');
+      g.api('handover.add', { classId: risu, text: 'りす組の前のメモ' });
+      g.api('handover.add', { text: '園全体の前のメモ' });
+      as('staff');
+      g.api('handover.add', { classId: usagi, text: 'うさぎ組の前のメモ' });
+    } finally { g.state.now = null; }
+    const texts = (who, date) => { as(who); return g.api('handover.list', { date }).items.map(x => x.text); };
+    // 保育者（うさぎ組）：見られないクラスの、ボードの外の日の文は出ない
+    const s1 = texts('staff', '2025-06-11');
+    assert(!s1.some(x => /Aちゃん/.test(x)), '見られないクラスの前の日の連絡が出た: ' + JSON.stringify(s1));
+    const s2 = texts('staff', '2026-11-10');
+    assert.deepStrictEqual(s2.slice().sort(), ['うさぎ組の前のメモ', '園全体の前のメモ'].sort());
+    // R2（りす組・ひみつのしるし）の日を指定しても出ない
+    as('admin');
+    const r2 = g.api('records.get', { id: R.R2 });
+    as('staff');
+    assert(JSON.stringify(g.api('handover.list', { date: r2.date })).indexOf('ひみつのしるしQ7') < 0, 'R2 の連絡が出た');
+    // 主任・すべてのクラスの人・staffView=facility は見られる（記録のIDつき）
+    as('leader');
+    const l1 = g.api('handover.list', { date: '2025-06-11' }).items.find(x => /Aちゃん/.test(x.text));
+    assert(l1 && l1.recordId === old.id, JSON.stringify(l1));
+    assert(texts('staffAll', '2025-06-11').some(x => /Aちゃん/.test(x)));
+    assert(texts('leader', '2026-11-10').indexOf('りす組の前のメモ') >= 0);
+    setting({ staffView: 'facility' });
+    assert(texts('staff', '2025-06-11').some(x => /Aちゃん/.test(x)), 'staffView=facility なのに出ない');
+    setting({ staffView: 'class' });
+    // ない日付・形のちがう日付は断る（そのまま返さない）
+    as('staff');
+    ['2026-13-45', '2026-02-30', '2026/12/07', 'あした', '2026-12-7'].forEach(d => {
+      throws(() => g.api('handover.list', { date: d }), /日付が正しくありません/);
+    });
+    t.fresh();
+  });
+
+  test('引き継ぎメモ：共有の端末（クラスのiPad）は「書いた人」が要る（WRITER_REQUIRED）。入れたら、その名前で残る', () => {
+    t.fresh();
+    as('ipadUsagi');
+    const e = throwsCode(() => g.api('handover.add', { classId: usagi, text: 'お迎えは祖母' }), 'WRITER_REQUIRED');
+    assert(/書いた人/.test(e.message));
+    throwsCode(() => g.api('handover.add', { classId: usagi, text: 'お迎えは祖母', writerName: '   ' }), 'WRITER_REQUIRED');
+    const m = g.api('handover.add', { classId: usagi, text: 'お迎えは祖母', writerName: '先生 一郎' });
+    assert.strictEqual(m.by, '先生 一郎');
+    // ふつうのアカウントは、送られた名前ではなく本人の名前
+    as('staff');
+    assert.strictEqual(g.api('handover.add', { text: 'メモ', writerName: 'ちがう人' }).by, '先生 一郎');
+    t.fresh();
+  });
+
+  test('作る決まりの抜け道：園全体の書類としてほかのクラスで作り、あとから種類・書式を「担当クラスの書類」に変えられない', () => {
+    t.fresh();
+    as('staff');
+    const n = g.api('records.save', { docType: 'notice', facilityId: f1, classId: risu, content: fullContent('notice') });
+    // 種類はあとから変わらない（今ある記録の種類のまま）
+    const sw = g.api('records.save', { id: n.id, docType: 'diary', classId: risu, baseVersion: n.version, content: fullDiary({ date: '2026-10-05' }) });
+    assert.strictEqual(sw.docType, 'notice', 'お知らせが日誌に変わった');
+    C().Db.reset();
+    assert.strictEqual(C().Db.get('records', n.id).docType, 'notice');
+    // 独自の書式：園全体の書式で作ったものを、担当クラスの書式に変える → CLASS_NOT_MINE
+    as('director');
+    const fac = g.api('templates.save', { template: { docType: 'custom', facilityId: f1, name: '園全体のノート', view: 'facility' } });
+    const cls = g.api('templates.save', { template: { docType: 'custom', facilityId: f1, name: 'クラスのノート', view: 'class' } });
+    as('staff');
+    const c1 = g.api('records.save', { docType: 'custom', facilityId: f1, templateId: fac.id, classId: risu, content: fullContent('custom') });
+    throwsCode(() => g.api('records.save', { id: c1.id, docType: 'custom', templateId: cls.id, classId: risu, baseVersion: c1.version, content: fullContent('custom') }), 'CLASS_NOT_MINE');
+    // 自分のクラスなら変えてよい
+    const c2 = g.api('records.save', { docType: 'custom', facilityId: f1, templateId: fac.id, classId: usagi, content: fullContent('custom') });
+    assert(g.api('records.save', { id: c2.id, docType: 'custom', templateId: cls.id, classId: usagi, baseVersion: c2.version, content: fullContent('custom') }).id);
+    t.fresh();
+  });
+
+  test('前に担当したクラス：まちがえて足してすぐ外したクラスでは、前の記録は見えない。担任だった期間（始めた日〜外した日）の記録だけ見える', () => {
+    t.fresh();
+    as('leader');
+    const y2024 = g.api('records.save', { docType: 'diary', facilityId: f1, classId: risu, content: fullDiary({ date: '2024-05-10' }) }).id;
+    as('staff');
+    throwsCode(() => g.api('records.get', { id: y2024 }), 'NOT_FOUND');
+    // まちがえて りす組 を足して保存 → 同じ日に外す：前のクラスとして残らない
+    as('admin');
+    g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: usagi + ',' + risu } });
+    g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: usagi } });
+    as('staff');
+    throwsCode(() => g.api('records.get', { id: y2024 }), 'NOT_FOUND');
+    throwsCode(() => g.api('records.get', { id: R.R2 }), 'NOT_FOUND');
+    C().Db.reset();
+    assert(!plain(C().Db.get('users', USERS.staff).pastClasses).some(x => x.classId === risu), '同じ日に外したクラスが残った');
+    // りす組を足して10日担任 → 外す：その10日の記録だけ見える（前の年の記録・足す前の記録は見えない）
+    const today = C().U.today();
+    as('admin');
+    g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: usagi + ',' + risu } });
+    as('leader');
+    const during = g.api('records.save', { docType: 'diary', facilityId: f1, classId: risu, content: fullDiary({ date: C().U.addDays(today, 5) }) }).id;
+    g.state.now = Date.parse(C().U.addDays(today, 10) + 'T09:00:00+09:00');
+    try {
+      as('admin');
+      g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: usagi } });
+      as('staff');
+      assert.strictEqual(tryCode(() => g.api('records.get', { id: during })), 'OK', '担任だった期間の記録が見えない');
+      throwsCode(() => g.api('records.get', { id: y2024 }), 'NOT_FOUND');
+      throwsCode(() => g.api('records.get', { id: R.R2 }), 'NOT_FOUND');   // 足す前の日付
+      C().Db.reset();
+      const pc = plain(C().Db.get('users', USERS.staff).pastClasses).filter(x => x.classId === risu);
+      assert.deepStrictEqual(pc.map(x => [x.from, x.until]), [[today, C().U.addDays(today, 10)]]);
+      // この人に見える範囲にも、期間が出る
+      as('admin');
+      const pv = g.api('access.preview', { email: USERS.staff });
+      assert(pv.user.pastClasses.some(x => x.className === 'りす組' && x.from === today), JSON.stringify(pv.user.pastClasses));
+    } finally { g.state.now = null; }
+    t.fresh();
+  });
+
+  test('職員の状態は手続き（master.transition）で：園長・本部は職員の保存で止めたり再開したりできない。管理者が送ったときも、手続きと同じ片づけをする', () => {
+    t.fresh();
+    as('director');
+    const e = throwsCode(() => g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: usagi, status: '停止' } }), 'FORBIDDEN');
+    assert(/「利用を止める」/.test(e.message), e.message);
+    C().Db.reset();
+    assert.strictEqual(C().Auth.statusKey(C().Db.get('users', USERS.staff).status), 'active');
+    // 状態を送らない保存・今と同じ状態はできる
+    assert(g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: usagi } }).email);
+    // 管理者が「利用中」に戻すときは、過ぎた契約の終わりの日を消す（毎晩の自動処理でまた止まらないように）
+    as('admin');
+    const past = C().U.addDays(C().U.today(), -3);
+    g.api('master.transition', { email: USERS.staff, kind: 'leave', leftAt: past });
+    C().Db.reset();
+    assert.strictEqual(C().Db.get('users', USERS.staff).leftAt, past);
+    g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: usagi, status: 'active' } });
+    C().Db.reset();
+    const u = C().Db.get('users', USERS.staff);
+    assert.strictEqual(C().Auth.statusKey(u.status), 'active');
+    assert.strictEqual(u.leftAt, '', '過ぎた契約の終わりの日が残った');
+    as('staff');
+    assert(g.api('records.list', {}).items.length > 0);
+    t.fresh();
+  });
+
+  test('休園日：「今年の祝日を入れる」で入れた祝日の行（メモが祝日の名前）は、祝日も開く園では休みにしない。法人の休み（ほかのメモ）は休み', () => {
+    t.fresh();
+    C().Db.update('facilities', f1, { openDays: '月火水木金土祝' });
+    // 2027-01-11（月・成人の日）
+    setting({ closedDates: '2027-01-11 成人の日' });
+    as('staff');
+    assert.strictEqual(g.api('handover.list', { date: '2027-01-12' }).prevDay, '2027-01-11', '祝日も開く園なのに、祝日の行で休みになった');
+    setting({ closedDates: '2027-01-11 園内研修のため休園' });
+    as('staff');
+    assert.strictEqual(g.api('handover.list', { date: '2027-01-12' }).prevDay, '2027-01-09', '法人の休みが休みにならない');
+    // 祝日を開かない園は、どちらでも休み
+    C().Db.update('facilities', f1, { openDays: '' });
+    setting({ closedDates: '2027-01-11 成人の日' });
+    as('staff');
+    assert.strictEqual(g.api('handover.list', { date: '2027-01-12' }).prevDay, '2027-01-08');
+    setting({ closedDates: '' });
     t.fresh();
   });
 };
