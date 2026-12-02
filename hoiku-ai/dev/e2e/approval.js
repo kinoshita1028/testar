@@ -16,6 +16,8 @@
  *  9. 不在のあいだの代理（tablet_away_delegate）：園長が WS-B の「クラス・職員」→「不在のあいだ確認を任せる」で主任に任せて保存
  *     → 主任が代わりに確認すると印は「園長代理」。ホームの「…が園長の確認を代わりにします」
  * 10. ホーム：直された書類（phone_home_edited → 一覧）・管理者の「アプリの外で内容が変わった書類」・クラスと職員の「確認する人がいない書類があります」
+ * 11. 確認の流れを途中で変えた：前の流れの段の確認は数えない（phone_route_changed・phone_route_changed_creator）、
+ *     今の流れの段がもうそろっている確認待ちは「確認済みにする」（tablet_route_ready）
  */
 'use strict';
 module.exports = async function (t) {
@@ -668,6 +670,67 @@ module.exports = async function (t) {
     if (!/確認する人がいない書類があります/.test(cov)) err('クラスと職員の画面に「確認する人がいない書類があります」が出ない: ' + cov);
     if (!(await A.page.locator('.rv-covchip').count())) err('園の一覧に「確認する人がいない書類があります」の札がない');
     await t.shot(A.page, 'pc_master_coverage', { widths: [390, 360] });
+    await A.ctx.close();
+  }
+
+  /* ---------- 11. 確認の流れを途中で変えた：前の流れの段の確認は数えない（phone_route_changed）・段がそろっていれば「確認済みにする」（tablet_route_ready） ---------- */
+  {
+    const A = await t.open('admin', { viewport: { width: 1280, height: 860 } });
+    const route = (v) => api(A.page, 'settings.save', { values: { 'approveRoute.notice': v } });
+    const today = await A.page.evaluate(() => todayIso());
+    const S1 = await t.open('staff', phone);
+    const newNotice = async (subject) => {
+      const n = await api(S1.page, 'records.save', { docType: 'notice', facilityId: st.seed.f1, content: { date: today, audience: '保護者の皆さま', subject, body: '持ち物のお知らせです。', contact: '園まで' } });
+      await api(S1.page, 'records.status', { id: n.id, action: 'submit' });
+      return n.id;
+    };
+    // 園長の流れで主任が途中の確認 → 「どちらか」に変える → 主任の確認は数えない。主任がもう一度確認する
+    // （9. で園長が今日は主任 美香に任せているので、途中の確認は乳児主任 小林 ゆりがする。園長の段は副園長と園長代理の主任 美香）
+    await route('director');
+    const n1 = await newNotice('遠足の持ち物（流れの変更）');
+    const L = await t.open('leader2', phone);
+    const g1 = await api(L.page, 'records.get', { id: n1 });
+    await api(L.page, 'records.status', { id: n1, action: 'approve', version: g1.version });
+    await route('any');
+    await t.nav(S1.page, '/record/' + n1);
+    await S1.page.waitForSelector('.rv-route-changed', { timeout: 8000 }).catch(() => null);
+    const sv = await text(S1.page, '.rv-route-changed');
+    if (!/確認の流れが変わりました/.test(sv) || !/小林 ゆり/.test(sv)) err('作った人に、流れが変わって前の確認を数えないことが出ない: ' + sv);
+    if (/小林 ゆり/.test(await text(S1.page, '.stamp-row'))) err('数えない確認を確認印に出した: ' + (await text(S1.page, '.stamp-row')));
+    await t.shot(S1.page, 'phone_route_changed_creator', { widths: [390, 360] });
+    await t.nav(L.page, '/record/' + n1);
+    await L.page.waitForSelector('.rv-route-changed', { timeout: 8000 }).catch(() => null);
+    const lv = await text(L.page, '.rv-route-changed');
+    if (!/あなたも、今の流れでもう一度確認してください/.test(lv)) err('前に確認した主任に「もう一度確認してください」が出ない: ' + lv);
+    if (!(await L.page.locator('#ac-approve').count())) err('前に確認した主任に「確認する」が出ない');
+    await t.shot(L.page, 'phone_route_changed', { widths: [390, 360] });
+    await L.page.click('#ap-ok');
+    await idle(L.page);
+    await L.page.waitForSelector('.chip.approved', { timeout: 8000 }).catch(() => null);
+    const st1 = await text(L.page, '.stamp-row');
+    if ((st1.match(/小林 ゆり/g) || []).length !== 1) err('もう一度確認したあとの確認印が1つでない: ' + st1);
+    await L.ctx.close();
+    // 両方の流れで副園長が園長の段を確認 → 「園長」に変える → 段はそろっている。副園長が開くと「確認済みにする」（確認印は足さない）
+    await route('both');
+    const n2 = await newNotice('参観日のお知らせ（流れの変更）');
+    const D2 = await t.open('director2', tablet);
+    const g2 = await api(D2.page, 'records.get', { id: n2 });
+    await api(D2.page, 'records.status', { id: n2, action: 'approve', version: g2.version });
+    await route('director');
+    await t.nav(D2.page, '/record/' + n2);
+    await D2.page.waitForSelector('.rv-route-ready', { timeout: 8000 }).catch(() => null);
+    if (!/確認の段はそろっています/.test(await text(D2.page, '.rv-route-ready'))) err('段がそろっている確認待ちのお知らせが出ない');
+    const okText = await text(D2.page, '#ap-ok');
+    if (!/確認済みにする/.test(okText)) err('「確認済みにする」のボタンにならない: ' + okText);
+    await t.shot(D2.page, 'tablet_route_ready', { widths: [390, 360] });
+    await D2.page.click('#ap-ok');
+    await idle(D2.page);
+    await D2.page.waitForSelector('.chip.approved', { timeout: 8000 }).catch(() => null);
+    const st2 = await text(D2.page, '.stamp-row');
+    if ((st2.match(/副園長 中村 和子/g) || []).length !== 1 || /主任/.test(st2)) err('確認済みにしたあとの確認印がちがう（副園長の1つだけのはず）: ' + st2);
+    await D2.ctx.close();
+    await route('director');
+    await S1.ctx.close();
     await A.ctx.close();
   }
 };

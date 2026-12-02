@@ -1222,4 +1222,47 @@ module.exports = function (t) {
     const c3b = save('leader', { id: c3.id, docType: 'diary', baseVersion: c3.version, content: Object.assign({}, c3.content, { date: '' }) });
     assert.strictEqual(g.api('records.get', { id: c3b.id }).copyNoDate, true);
   });
+  test('共有の端末で書いた記録をあとで主任が直した：記入者はそのまま、印刷・書き出しは「記入：山田 花子・直し：主任 美香」（主任の文を記入者の文に見せない）', () => {
+    fresh();
+    const r = save('ipadUsagi', { docType: 'diary', facilityId: f1, classId: usagi, writerName: '山田 花子', content: Object.assign({}, FIX.byType.diary, { date: '2026-09-12' }) });
+    assert.deepStrictEqual(r.writerFix, [], '直す前から「直し」がある');
+    const led = save('leader', { id: r.id, docType: 'diary', baseVersion: r.version, content: Object.assign({}, r.content, { children: '主任が書き直した子どもの姿' }) });
+    assert.strictEqual(led.writerName, '山田 花子', '主任が直したら記入者が消えた');
+    assert.deepStrictEqual(led.writerFix, ['主任 美香']);
+    const pr = printPage(r.id, 'sheet', 'leader');
+    assert(/記入：山田 花子・直し：主任 美香/.test(pr.text), '印刷に「直し」が出ない：' + pr.text.slice(0, 300));
+    assert(/記入：山田 花子・直し：主任 美香/.test(exportText(r.id, 'docx')), 'Word に「直し」が出ない');
+    assert(/山田 花子（うさぎ組 iPad）・直し：主任 美香/.test(csvText('diary')), '一覧の作成者の列に「直し」が出ない');
+    // iPad でまた別の人が書いても、主任が直したことは残る（記入者は新しい人）。変更の記録には、だれがどこを直したかが残る
+    const again = save('ipadUsagi', { id: r.id, docType: 'diary', baseVersion: led.version, writerName: '佐藤 次郎', content: Object.assign({}, led.content, { activities: '佐藤が書き足した' }) });
+    assert.strictEqual(again.writerName, '佐藤 次郎');
+    assert.deepStrictEqual(again.writerFix, ['主任 美香'], 'iPad で書き足したら「直し」が消えた');
+    as('leader');
+    const names = g.api('history.list', { entity: 'records', id: r.id }).map(x => x.name);
+    assert(names.some(n => /主任 美香/.test(n)) && names.some(n => /（佐藤 次郎）/.test(n)), JSON.stringify(names));
+    // 共有の端末で書いていない記録は「直し」を出さない（作った人の名前だけ）
+    const plain0 = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, content: Object.assign({}, FIX.byType.diary, { date: '2026-09-13' }) });
+    const plain1 = save('leader', { id: plain0.id, docType: 'diary', baseVersion: plain0.version, content: Object.assign({}, plain0.content, { children: '主任が直した' }) });
+    assert.deepStrictEqual(plain1.writerFix, []);
+    assert(!/直し：/.test(printPage(plain0.id, 'sheet', 'leader').text), '共有の端末でない記録に「直し」が出た');
+  });
+
+  test('別保存を元の記録に反映するときも、大きさの上限を書く前に確かめる（どの項目かを言って断り、元の記録は変えない）', () => {
+    fresh();
+    const d = '2026-09-14';
+    const o = save('staffAll', { docType: 'diary', facilityId: f1, classId: panda, content: Object.assign({}, FIX.byType.diary, { date: d }) });
+    const cp = save('leader', { docType: 'diary', facilityId: f1, classId: panda, content: Object.assign({}, FIX.byType.diary, { date: d, children: '主任の別保存' }) });
+    assert.strictEqual(cp.conflictOf, o.id, '準備：同じ日の書類の別保存にならない');
+    // 前の版で作った大きな別保存（今の上限の前に保存されたもの）：シートの上では約4万6千字
+    const X = C();
+    X.Db.update('bodies', cp.id, { content: Object.assign({}, cp.content, { children: 'あ'.repeat(46000) }) });
+    X.Db.reset();
+    as('leader');
+    const e = throwsCode(() => g.api('records.applyCopy', { id: cp.id, originalVersion: o.version }), 'TOO_LONG');
+    assert(e.detail && e.detail.key === 'children' && e.detail.field, 'どの項目かが分からない: ' + JSON.stringify(e.detail));
+    as('staffAll');
+    const after = g.api('records.get', { id: o.id });
+    assert.strictEqual(after.version, o.version, '断ったのに元の記録の版が上がった');
+    assert.strictEqual(after.content.children, o.content.children, '断ったのに元の記録を書きかえた');
+  });
 };

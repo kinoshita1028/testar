@@ -82,7 +82,7 @@ const TplEditor = {
     if (t.docType !== 'custom') return '';
     const opts = [['', '法人の決まり（設定の「確認の流れ」の「その他の書類」）'], ['any', '主任か園長のどちらか1人が確認したら完了'], ['director', '園長が確認したら完了（主任は途中で確認できます）'], ['both', '主任と園長の両方が確認したら完了']];
     return `<div class="field" style="margin-top:8px"><label for="te-route">この書式の書類の確認の流れ</label><select class="input" id="te-route">${opts.map(o => `<option value="${o[0]}" ${String(t.route || '') === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
-      <div class="tiny">保健日誌・延長保育日誌など、書式ごとに変えられます。作った人は、自分の書類を確認できません。</div></div>`;
+      <div class="tiny">保健日誌・延長保育日誌など、書式ごとに変えられます。作った人は、自分の書類を確認できません。変えると、確認待ちの書類は新しい流れで数え直します（前の流れの段で受けた確認は数えません）。</div></div>`;
   },
   /* ----- WS-B：独自の書式の見られる範囲（spec 1.2・2.4。担当クラスの書類にすると、作るときにクラスを選ぶ） ----- */
   viewHtml(t) {

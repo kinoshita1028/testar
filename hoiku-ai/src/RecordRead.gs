@@ -23,7 +23,9 @@ var RecordRead = (function () {
       createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt, submittedAt: r.submittedAt || '',
       updatedAt: r.updatedAt, deleted: !!r.deleted, hasDoc: !!r.docUrl, hasPdf: !!r.pdfUrl,
       facets: publicFacets(r.facets), version: Number(r.version) || 1, conflictOf: r.conflictOf || '',
-      writerName: r.writerName || ''   // WS-E：共有の端末で書いた人（記入者。印刷の「記入：」）。名前だけ（メールアドレスは送らない）
+      writerName: r.writerName || '',   // WS-E：共有の端末で書いた人（記入者。印刷の「記入：」）。名前だけ（メールアドレスは送らない）
+      // 共有の端末で書いた記録を、あとで直した共有でないアカウントの名前（印刷の「直し：」。RecordLife.fixersAfter）
+      writerFix: r.writerName && r.facets && Array.isArray(r.facets.fx) ? r.facets.fx.slice(0, 3) : []
     };
   }
 

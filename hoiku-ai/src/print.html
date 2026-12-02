@@ -455,7 +455,9 @@ function renderSheet() {
   } else {
     const fac = D.facility || {};
     const writer = R.writerName || R.createdByName;
-    const meta = [fac.name, D.className, writer ? '記入：' + writer : ''].filter(Boolean).join('　');
+    // 共有の端末で書いた記録を、あとで主任などが直した：「記入：山田 花子・直し：主任 美香」
+    const fix = R.writerName && Array.isArray(R.writerFix) && R.writerFix.length ? '・直し：' + R.writerFix.join('・') : '';
+    const meta = [fac.name, D.className, writer ? '記入：' + writer + fix : ''].filter(Boolean).join('　');
     h = `<div class="doc-head"><div><h1>${esc(D.docLabel)}</h1><div class="doc-meta">${esc(R.title)}<br>${esc(meta)}</div></div>${stampsHtml()}</div>
       <table class="ft"><tbody>${fields.map(f => {
         if (f.type === 'table') return `<tr><th>${esc(f.label)}</th><td style="padding:1mm">${innerTable(f, c[f.key]) || ''}</td></tr>`;

@@ -598,6 +598,16 @@ module.exports = function (t) {
     const e2 = g.api('records.save', { id: s2.id, docType: 'diary', baseVersion: s2.version, content: Object.assign({}, s2.content, { weather: '雪' }) });
     assert.strictEqual(get(s2.id).approveBlock, 'edited');
     throwsCode(() => g.api('records.status', { id: s2.id, action: 'approve', version: e2.version }), 'EDITED_BY_APPROVER');
+    // 確認できない書類は、直した園長の確認待ちの一覧・ホームの件数にも出さない（A の3回目の見直し：前は出ていた）
+    as('director');
+    assert(!g.api('records.review', {}).items.some(x => x.id === s2.id), 'strict で直した園長の確認待ちの一覧に出る');
+    const cntDir = g.api('home.counts', {}).review;
+    as('director2');
+    assert(g.api('records.review', {}).items.some(x => x.id === s2.id), '直していない副園長の一覧に出ない');
+    assert.strictEqual(g.api('home.counts', {}).review, cntDir + 1, '直した園長の件数に入っている（副園長より1件少なくない）');
+    // 記録の行の印（facets.ed）は画面に送らない
+    as('director');
+    assert(!g.api('records.review', {}).items.concat(g.api('records.list', {}).items || []).some(x => x.facets && x.facets.ed), 'facets.ed を画面に送った');
     assert.strictEqual(approve('leader', s2.id).status, 'approved');
   });
 
@@ -1949,6 +1959,8 @@ module.exports = function (t) {
     as('staff');
     g.api('records.status', { id: d6.id, action: 'submit' });
     assert.strictEqual(approve('leader', d6.id).stamps.items[0].edited, true, '差し戻して出し直した書類の「修正して確認」が消えた');
+    as('staff');
+    assert.strictEqual(get(d6.id).editedByApprover, true, '差し戻して出し直した書類を主任が直して確認したのに、作った人に知らせない');
     setting({ approverEdit: 'strict' });
     // 確認が終わったら数え直す：開き直して作った人が直す → 主任の印は edited なし
     as('staff');
@@ -2224,34 +2236,87 @@ module.exports = function (t) {
 
   /* ===================== 統合のときの見直し（A の3回目の指摘の残り・spec 7.6 の「開き直しと第一報のメール」） ===================== */
 
-  test('確認の流れを途中で変えても止まらない：段がもう埋まっている確認待ちは、段の候補が確認すると確認済みになる（一覧・件数にも出る）', () => {
+  /* 確認の流れを途中で変えたとき（設定の「確認の流れ」・「おすすめに戻す」・書式の流れ）：確認は、記録した段と同じ段にだけ数える。
+     前の流れの段で受けた確認で、今の流れの段を埋めない（A の3回目の見直しの major。リードの決め：今の流れでくらべる） */
+
+  test('確認の流れを途中で変えた（園長 → どちらか）：主任の途中の確認は「どちらか」の段を埋めない。確認待ちのままで、主任も園長も今の段を確認できる', () => {
     t.fresh();
-    // 1) 園長の流れで主任が途中の確認 → 流れを「どちらか」に変える → 園長が確認すると確認済み（前は「まだ登録されていません」で止まった）
     setting({ 'approveRoute.diary': 'director' });
     const a = submitNew('staff', 'diary');
-    approve('leader', a.id);
-    assert.strictEqual(get(a.id).status, 'submitted');
+    const pre = approve('leader', a.id);
+    assert.strictEqual(pre.status, 'submitted');
     setting({ 'approveRoute.diary': 'any' });
+    // 前の流れの段（主任の途中の確認）は、今の「どちらか」の段に数えない：段は「まだ」、確認印にも出ない
+    as('staff');
+    const mine = get(a.id);
+    assert.strictEqual(mine.status, 'submitted');
+    assert.deepStrictEqual(mine.route.steps.map(x => x.step + ':' + x.state), ['any:waiting'], JSON.stringify(mine.route.steps));
+    assert.deepStrictEqual(mine.route.stale.map(x => x.label), ['主任 美香'], '作った人に、数えない確認が見えない');
+    assert.strictEqual(mine.route.ready, false);
+    assert.deepStrictEqual(mine.stamps.items, [], '数えない確認を確認印に出した');
+    assert(mine.candidates.indexOf('園長 花子') >= 0 && mine.candidates.indexOf('主任 美香') >= 0, JSON.stringify(mine.candidates));
+    assert.strictEqual(JSON.stringify(mine.route).indexOf('@'), -1, '画面にメールアドレス');
+    // 前に確認した主任：「もう確認しました」にしない。今の段をもう一度確認できる（自分の確認が数えられていないことが分かる）
+    as('leader');
+    const lv = get(a.id);
+    assert.strictEqual(lv.canApprove, true, '前に確認した主任が、今の段を確認できない');
+    assert.strictEqual(lv.approveBlock, '');
+    assert.strictEqual(lv.route.mineStale, true);
+    assert.strictEqual(lv.approveFinish, false);
+    // 園長も：確認待ちの一覧・件数に出て、一覧の段の文で流れが変わったことが分かる
     as('director');
-    assert.strictEqual(get(a.id).canApprove, true, '流れを変えたあと、園長が確認できない');
-    assert(g.api('records.review', {}).items.some(x => x.id === a.id), '流れを変えたあと、園長の確認待ちの一覧に出ない');
+    assert.strictEqual(get(a.id).canApprove, true);
+    const item = g.api('records.review', {}).items.find(x => x.id === a.id);
+    assert(item && /流れが変わり、前の確認は数えません/.test(item.stepLabel) && /主任か園長の確認待ち/.test(item.stepLabel), JSON.stringify(item && item.stepLabel));
     assert(g.api('home.counts', {}).review >= 1);
+    // 園長が確認 → 確認済み。確認印・確認した人・封印・確認した版は、今の段を埋めた園長だけ
+    const ops0 = opsCount('確認の流れが変わったため、前の段の確認を数えずに確認済みにした');
     const done = approve('director', a.id);
-    assert.strictEqual(done.status, 'approved', '流れを変えたあとの確認で確認済みにならない');
+    assert.strictEqual(done.status, 'approved');
     assert.strictEqual(done.stamps.final, true);
-    assert.deepStrictEqual(done.stamps.items.map(x => x.label).sort(), ['主任 美香', '園長 花子'].sort());
-    // 2) 両方の流れで主任が確認 → 「どちらか」に変える → すでに確認した主任が開いても仕上げられる（already で止めない）。確認は足さない
+    assert.deepStrictEqual(done.stamps.items.map(x => x.label), ['園長 花子'], '数えない確認を確認印に入れた');
+    assert.strictEqual(done.approvedBy, '園長 花子');
+    assert.strictEqual(opsCount('確認の流れが変わったため、前の段の確認を数えずに確認済みにした') - ops0, 1);
+    const X = C();
+    X.Db.reset();
+    const raw = X.Db.get('records', a.id).approvals.filter(x => x.type === 'approve');
+    assert.strictEqual(JSON.stringify(raw.map(x => [x.name, x.slot, !!x.stale])), JSON.stringify([['主任 美香', 'leader', true], ['園長 花子', 'any', false]]), JSON.stringify(raw));
+    const row = X.Approval.snapshotRows(a.id)[0];
+    assert.strictEqual(JSON.stringify(row.approvers.map(x => x.label)), JSON.stringify(['園長 花子']), '確認した版に数えない確認');
+    // あとで流れを戻しても、確認済みの封印・確認印は変わらない（封印は流れに左右されない）
+    setting({ 'approveRoute.diary': 'director' });
+    as('staff');
+    const after = get(a.id);
+    assert.strictEqual(after.integrity, 'ok');
+    assert.strictEqual(after.stamps.final, true);
+    assert.deepStrictEqual(after.stamps.items.map(x => x.label), ['園長 花子']);
+    // 一覧の確認印（確認した人）も同じ
+    const listed = g.api('records.list', { status: 'approved' }).items.find(x => x.id === a.id);
+    assert(listed && listed.stamps && listed.stamps.by === '園長 花子', JSON.stringify(listed && listed.stamps));
+    setting({ 'approveRoute.diary': 'any' });
+  });
+
+  test('確認の流れを途中で変えた（両方 → どちらか）：主任の段の確認は「どちらか」の段を埋めない。前に確認した主任がもう一度確認すると、今の段の確認として1つだけ残る', () => {
+    t.fresh();
     setting({ 'approveRoute.diary': 'both' });
     const b = submitNew('staff', 'diary');
     approve('leader', b.id);
     setting({ 'approveRoute.diary': 'any' });
-    as('leader');
-    assert.strictEqual(get(b.id).canApprove, true, '前に確認した主任が仕上げられない');
+    // 前の不具合：主任の確認で今の段が埋まり、確認待ちのまま、だれも確認できなかった
+    as('director2');
+    assert.strictEqual(get(b.id).canApprove, true, '副園長が確認できない');
+    as('leader2');
+    assert.strictEqual(get(b.id).canApprove, true, 'もう一人の主任が確認できない');
+    // 前に確認した主任：already（もう確認しました）ではなく、今の段の確認になる
     const fin = approve('leader', b.id);
     assert.strictEqual(fin.status, 'approved');
     assert.strictEqual(fin.already, undefined, '確認待ちのまま already を返した');
-    assert.deepStrictEqual(fin.stamps.items.map(x => x.label), ['主任 美香'], '確認を2回足した');
-    // 候補でない人（ほかの園の保育者・作った人）は仕上げられない
+    assert.deepStrictEqual(fin.stamps.items.map(x => x.label), ['主任 美香']);
+    const X = C();
+    X.Db.reset();
+    const raw = X.Db.get('records', b.id).approvals.filter(x => x.type === 'approve');
+    assert.strictEqual(JSON.stringify(raw.map(x => [x.slot, !!x.stale])), JSON.stringify([['leader', true], ['any', false]]), JSON.stringify(raw));
+    // 候補でない人（作った人）は確認できない
     setting({ 'approveRoute.diary': 'both' });
     const c = submitNew('staff', 'diary');
     approve('leader', c.id);
@@ -2260,6 +2325,104 @@ module.exports = function (t) {
     assert.strictEqual(get(c.id).canApprove, false);
     throwsCode(() => g.api('records.status', { id: c.id, action: 'approve', version: get(c.id).version }), 'SELF_APPROVE');
     setting({ 'approveRoute.diary': 'any' });
+  });
+
+  test('確認の流れを途中で変えた（両方 → 園長）：今の流れの段がもうそろっている確認待ちは、段の候補が「確認済みにする」で仕上げる（確認印は足さない・なくてもよい段は足せる）', () => {
+    t.fresh();
+    const X = C();
+    const prep = () => {
+      setting({ 'approveRoute.diary': 'both' });
+      const s = submitNew('staff', 'diary');
+      approve('director', s.id);
+      setting({ 'approveRoute.diary': 'director' });
+      return s;
+    };
+    // 1) 前に確認した園長：確認を足さずに確認済みにする
+    const a = prep();
+    as('staff');
+    const sv = get(a.id);
+    assert.strictEqual(sv.status, 'submitted');
+    assert.strictEqual(sv.route.ready, true, '作った人に、段がそろっていることが見えない');
+    assert.deepStrictEqual(sv.route.stale, []);
+    as('director');
+    const dv = get(a.id);
+    assert.strictEqual(dv.canApprove, true);
+    assert.strictEqual(dv.approveFinish, true);
+    const n0 = X.Db.get('records', a.id).approvals.length;
+    const d1 = approve('director', a.id);
+    assert.strictEqual(d1.status, 'approved');
+    assert.deepStrictEqual(d1.stamps.items.map(x => x.label), ['園長 花子']);
+    X.Db.reset();
+    assert.strictEqual(X.Db.get('records', a.id).approvals.length, n0, '確認を足した');
+    assert.strictEqual(d1.integrity, 'ok');
+    // 2) まだ確認していない副園長：確認を足さずに確認済みにする（園長の段はもう埋まっている）
+    const b = prep();
+    as('director2');
+    assert(g.api('records.review', {}).items.some(x => x.id === b.id && /確認の段はそろっています/.test(x.stepLabel)), '確認待ちの一覧に出ない');
+    assert.strictEqual(get(b.id).approveFinish, true);
+    const d2 = approve('director2', b.id);
+    assert.strictEqual(d2.status, 'approved');
+    assert.deepStrictEqual(d2.stamps.items.map(x => x.label), ['園長 花子'], '仕上げた人の確認印を足した');
+    // 3) 主任：まだ埋まっていない「主任（途中の確認）」の段を埋めて確認済みにする（主任の確認として残る）
+    const c = prep();
+    as('leader');
+    assert.strictEqual(get(c.id).approveFinish, false);
+    const d3 = approve('leader', c.id);
+    assert.strictEqual(d3.status, 'approved');
+    assert.deepStrictEqual(d3.stamps.items.map(x => x.label).sort(), ['主任 美香', '園長 花子'].sort());
+    // 作った人は仕上げられない
+    const e = prep();
+    as('staff');
+    throwsCode(() => g.api('records.status', { id: e.id, action: 'approve', version: get(e.id).version }), 'SELF_APPROVE');
+    setting({ 'approveRoute.diary': 'any' });
+  });
+
+  test('「確認」の段は、埋められる人の組でくらべる：園長が作った書類の「確認」を本部が埋めたあと、主任が確認する決まりに変えたら、本部の確認は数えない', () => {
+    t.fresh();
+    const X = C();
+    // 園長が作った書類・両方の流れ・「園長が作った書類を確認する人」は本部 → 主任の段（主任）＋確認の段（本部。岡田 誠を f1 の代理に）
+    X.Db.update('users', USERS.hqF1, { approveScope: f1 });
+    X.Db.reset();
+    setting({ 'approveRoute.minutes': 'both', directorDocCheck: 'hq' });
+    const m = submitNew('director', 'minutes');
+    assert.deepStrictEqual(m.route.steps.map(x => x.step + ':' + x.state), ['director:waived', 'leader:waiting', 'check:waiting'], JSON.stringify(m.route.steps));
+    assert(m.route.steps[2].names.indexOf('岡田 誠') >= 0, JSON.stringify(m.route.steps));
+    const h = approve('hqF1', m.id);
+    assert.strictEqual(h.status, 'submitted');
+    assert.strictEqual(h.route.steps.find(x => x.step === 'check').state, 'done');
+    // 主任が確認する決まりに戻す：今の「確認」の段は主任の組。本部の確認は数えない
+    setting({ directorDocCheck: 'leader' });
+    as('director');
+    const v = get(m.id);
+    assert.deepStrictEqual(v.route.steps.map(x => x.step + ':' + x.state), ['director:waived', 'leader:waiting', 'check:waiting'], JSON.stringify(v.route.steps));
+    assert.strictEqual(v.route.stale.length, 1, JSON.stringify(v.route.stale));
+    approve('leader', m.id);
+    const done = approve('leader2', m.id);
+    assert.strictEqual(done.status, 'approved');
+    assert(!done.stamps.items.some(x => x.proxy === 'hq'), '数えない本部の確認を確認印に入れた：' + JSON.stringify(done.stamps.items));
+    assert.strictEqual(done.stamps.items.length, 2);
+    setting({ 'approveRoute.minutes': 'any' });
+  });
+
+  test('書式ごとの確認の流れを途中で変えた（独自の書式：両方 → どちらか）ときも、前の段の確認では埋めない', () => {
+    t.fresh();
+    as('director');
+    const tpl = g.api('templates.save', { template: { docType: 'custom', facilityId: f1, name: '保健日誌（流れのテスト）', route: 'both' } });
+    assert.strictEqual(tpl.route, 'both');
+    const s = submitNew('staff', 'custom', {}, { templateId: tpl.id });
+    assert.strictEqual(s.route.key, 'both', JSON.stringify(s.route));
+    approve('leader', s.id);
+    as('director');
+    const t2 = g.api('templates.save', { template: { id: tpl.id, docType: 'custom', facilityId: f1, name: '保健日誌（流れのテスト）', route: 'any', fields: tpl.fields } });
+    assert.strictEqual(t2.route, 'any');
+    const v = get(s.id);
+    assert.strictEqual(v.route.key, 'any');
+    assert.strictEqual(v.status, 'submitted');
+    assert.deepStrictEqual(v.route.steps.map(x => x.step + ':' + x.state), ['any:waiting'], JSON.stringify(v.route.steps));
+    assert.strictEqual(v.canApprove, true);
+    const done = approve('director', s.id);
+    assert.strictEqual(done.status, 'approved');
+    assert.deepStrictEqual(done.stamps.items.map(x => x.label), ['園長 花子']);
   });
 
   test('確認した版の行の書式が大きすぎて残さなかったときも、行の封印は合う（確認した版を開いても「書きかえられています」にならない）', () => {

@@ -9,6 +9,7 @@
  *  ・不在のあいだ確認を任せる（職員の away）。不在の人は確認せず、任された人がその人の段を確認できる
  *  ・確認できる人がいなくても提出はできる（noApprover）。設定のチェックリストにも出す（coverage）
  * 確認は「開いた版」にだけ有効（version・cycle・stage が今の記録と同じ確認だけを数える）。
+ * 確認は、その確認で埋めた段（slot）と同じ段にだけ数える。確認の途中で流れを変えても、前の流れの段の確認で今の段を埋めない（progress）。
  * どの関数も、ほかのファイルの中身は呼ばれたときに参照します。
  */
 var Approval = {
@@ -204,8 +205,10 @@ var Approval = {
   },
 
   /**
-   * この記録の確認の段 → { route, creatorRole, slots:[{ step, label, pool, required, waived, why, accepts }], noApprover }
+   * この記録の確認の段 → { route, creatorRole, slots:[{ step, id, label, pool, required, waived, why, accepts }], noApprover }
    *  pool：その段を埋められる人（作った人は入らない）
+   *  id：段の名前（確認の記録の slot）。「確認」の段は、埋められる人の組で分ける（check:L 主任から・check:H 代理の本部から）。
+   *      確認は、記録した段と同じ id の段にだけ数える（Approval.progress。流れを途中で変えたときに、前の段の確認で今の段を埋めない）
    *  waived：「作成」など、埋めなくてよい段（印刷・画面の表示用。保存はしない）
    */
   plan: function (rec) {
@@ -220,18 +223,19 @@ var Approval = {
     var hqFirst = U.str(Settings.get('directorDocCheck')).trim() === 'hq';
     // 「確認」の段と、園長のいない園の園長の段：leader（標準）なら主任 → 代理の本部、hq なら本部 → 主任。どちらもいなければ確認できる人なし
     var chain = hqFirst ? (H.length ? H : L) : (L.length ? L : H);
+    var chainKind = chain === L && L.length ? 'L' : 'H';
     var slots = [];
-    var slot = function (step, label, pool, required, accepts) {
-      slots.push({ step: step, label: label, pool: pool, required: required, waived: false, why: '', accepts: accepts || [step] });
+    var slot = function (step, label, pool, required, accepts, kind) {
+      slots.push({ step: step, id: step === 'check' ? 'check:' + (kind || chainKind) : step, label: label, pool: pool, required: required, waived: false, why: '', accepts: accepts || [step] });
     };
     var waived = function (step, label, why) {
-      slots.push({ step: step, label: label, pool: [], required: false, waived: true, why: why, accepts: [] });
+      slots.push({ step: step, id: step, label: label, pool: [], required: false, waived: true, why: why, accepts: [] });
     };
     var byDirector = creatorRole === 'director', byLeader = creatorRole === 'leader';
     if (route === 'any') {
       if (byDirector) { waived('director', '園長', 'creator'); slot('check', '確認（園長作成のため）', chain, true); }
       else if (L.length || D.length) slot('any', '主任か園長', D.concat(L), true, ['leader', 'director']);
-      else slot('check', '確認（代理）', H, true);
+      else slot('check', '確認（代理）', H, true, null, 'H');
     } else if (route === 'director') {
       if (byDirector) { waived('director', '園長', 'creator'); slot('check', '確認（園長作成のため）', chain, true); }
       else if (D.length) {
@@ -256,51 +260,87 @@ var Approval = {
     return { route: route, creatorRole: creatorRole, slots: slots, noApprover: noApprover };
   },
 
-  /** 今の版・提出の回・段階の確認（これだけが数える） */
+  /**
+   * 今の版・提出の回・段階の確認（この中で、今の段に合うものだけが数える：Approval.progress）。
+   * 数えない印（stale：確認の流れが変わり、今の段に合わなかった確認。確認済みにしたときにつける）のついた確認は入れない
+   */
   current: function (rec) {
     var v = Number(rec.version) || 1, cy = Number(rec.cycle) || 0, st = Approval.stageOf(rec);
     return (rec.approvals || []).filter(function (a) {
-      return a && a.type === 'approve' && Number(a.version) === v && (Number(a.cycle) || 0) === cy && U.str(a.stage) === st;
+      return a && a.type === 'approve' && !a.stale && Number(a.version) === v && (Number(a.cycle) || 0) === cy && U.str(a.stage) === st;
     });
   },
 
-  /** 段ごとに、埋まっているか（slot.entry）を入れる。plan.complete・plan.entries も入れて plan を返す */
+  /**
+   * 確認（a）が、段（s）の確認として数えるか：確認したときの段の id（a.slot）が今の段の id と同じとき。
+   * slot のない前の形の確認は、段の名前（a.step）をその段が受けつけるとき（今までと同じ）
+   */
+  fits_: function (a, s) {
+    var id = U.str(a && a.slot);
+    if (id) return id === s.id;
+    return s.accepts.indexOf(U.str(a && a.step)) >= 0;
+  },
+
+  /**
+   * 段ごとに、埋まっているか（slot.entry）を、今の確認の流れ（plan）でくらべて入れる。
+   * 数えるのは、今の段と同じ段で記録した、作った人・記入者でない人の確認だけ（1人は1つの段だけ）。
+   * 確認の流れを途中で変えた（「おすすめに戻す」も）・職員が変わって段が変わったときの、前の段の確認は数えない（plan.stale）。
+   * → plan（complete：必ず要る段がそろった・entries：数える確認・stale：数えない確認・waiting：確認待ちの状態）
+   */
   progress: function (rec, plan) {
-    var entries = Approval.current(rec);
-    var used = {};
+    var all = Approval.current(rec);
+    var creator = U.str(rec.createdBy).trim().toLowerCase();
+    var writer = Approval.squash_(rec.writerName);
+    var used = [], who = {};
     plan.slots.forEach(function (s) {
       s.entry = null;
       if (s.waived) return;
-      for (var i = 0; i < entries.length; i++) {
-        if (!used[i] && s.accepts.indexOf(entries[i].step) >= 0) { used[i] = true; s.entry = entries[i]; break; }
+      for (var i = 0; i < all.length; i++) {
+        var a = all[i], e = U.str(a.email).trim().toLowerCase();
+        if (used.indexOf(a) >= 0 || who[e] || e === creator || (writer && Approval.squash_(a.name) === writer)) continue;
+        if (!Approval.fits_(a, s)) continue;
+        used.push(a); who[e] = true; s.entry = a;
+        break;
       }
     });
     plan.complete = plan.slots.every(function (s) { return s.waived || !s.required || s.entry; });
-    plan.entries = entries;
-    // 確認待ち（確認の段がもう埋まっていれば、流れを途中で変えたため止まっている：Approval.pick の finish）
+    plan.entries = all.filter(function (a) { return used.indexOf(a) >= 0; });
+    plan.stale = all.filter(function (a) { return used.indexOf(a) < 0; });
+    // 確認待ちで段がもうそろっている：流れが途中で変わって止まっている（Approval.pick の finish で、段の候補が確認済みにする）
     plan.waiting = STATUS_WAITING.indexOf(rec.status) >= 0;
     return plan;
   },
 
+  /** 数えない確認（流れが変わる前の段の確認）を画面に出す形（名前だけ）→ [{ label, at }] */
+  staleOf: function (plan) {
+    return ((plan && plan.stale) || []).map(function (a) { return { label: Approval.stampLabel(a), at: U.str(a.at) }; });
+  },
+
   /**
-   * この人が今の版で埋められる段 → { slot, person } / { already: true }（この版でもう確認した）/ {}（埋められる段がない）
+   * この人が今の版で埋められる段 → { slot, person, add } / { already: true }（この版の今の段をもう確認した）/ {}（埋められる段がない）
    * 必ず要る段を先に、同じなら 確認 → 園長 → どちらか → 主任 の順。ただし、この人がその段を埋めると、残りの必ず要る段を
    * ほかの人で埋められなくなるときは、次の段にする（例：主任が園長に任せていて、園長が2人いる「両方」の流れ。
    * 先に確認した園長は主任の段（主任代理）を埋め、園長の段は副園長が埋める）。
-   * 同じ人が自分の役割と任された人の両方で入っているときは、自分の役割で（「どちらか」の段で、主任の確認を園長代理にしない）
+   * 同じ人が自分の役割と任された人の両方で入っているときは、自分の役割で（「どちらか」の段で、主任の確認を園長代理にしない）。
+   * 数えない確認（plan.stale：流れが変わる前の段の確認）は「もう確認した」に入れない（今の段をもう一度確認できる）
    */
   pick: function (plan, email) {
     email = U.str(email).toLowerCase();
     var done = {};
     (plan.entries || []).forEach(function (e) { done[U.str(e.email).toLowerCase()] = true; });
-    // 段はもう埋まっているのに確認待ちのまま（確認の流れを途中で変えた・「おすすめに戻す」など）：段の候補なら、だれでも
-    // 確認済みに仕上げられる（前に確認した人も。だれも仕上げられないと、だれの確認待ちにも出ずに止まるため）
+    var mineIn = function (s) { return s.pool.filter(function (x) { return x.email === email; }); };
+    var best = function (list) { return list.filter(function (x) { return !x.proxy; })[0] || list[0]; };
+    // 必ず要る段は今の流れの確認でそろっているのに、確認待ちのまま（確認の流れを途中で変えた・「おすすめに戻す」・職員が変わった）：
+    // 段の候補なら、だれでも確認済みに仕上げられる（だれも仕上げられないと、だれの確認待ちにも出ずに止まるため）。
+    // まだ埋まっていない「なくてもよい段」をこの人が埋められるときは、その段の確認として足す（add）。ほかは確認を足さない
     if (plan.complete && plan.waiting) {
-      var mineAny = [];
-      plan.slots.forEach(function (s) { if (!s.waived) s.pool.forEach(function (x) { if (x.email === email) mineAny.push({ s: s, x: x }); }); });
-      if (!mineAny.length) return {};
-      var m = mineAny.filter(function (o) { return !o.x.proxy; })[0] || mineAny[0];
-      return { slot: m.s, person: m.x, finish: true, mine: !!done[email] };
+      if (!done[email]) {
+        var opt = plan.slots.filter(function (s) { return !s.waived && !s.entry && mineIn(s).length; })[0];
+        if (opt) return { slot: opt, person: best(mineIn(opt)), finish: true, add: true };
+      }
+      var any = plan.slots.filter(function (s) { return !s.waived && mineIn(s).length; })[0];
+      if (!any) return {};
+      return { slot: any, person: best(mineIn(any)), finish: true, add: false, mine: !!done[email] };
     }
     if (done[email]) return { already: true };
     var open = plan.slots.filter(function (s) {
@@ -315,8 +355,7 @@ var Approval = {
     var s = open.filter(function (c) {
       return Approval.fillable_(need.filter(function (x) { return x !== c; }), email, done);
     })[0] || open[0];
-    var mine = s.pool.filter(function (x) { return x.email === email; });
-    return { slot: s, person: mine.filter(function (x) { return !x.proxy; })[0] || mine[0] };
+    return { slot: s, person: best(mineIn(s)), add: true };
   },
 
   /**
@@ -359,19 +398,24 @@ var Approval = {
     return plan.slots.map(function (s) {
       return {
         step: s.step, label: s.label, state: s.waived ? 'waived' : s.entry ? 'done' : 'waiting', required: s.required,
-        names: s.entry ? [Approval.stampLabel(s.entry)] : s.waived ? [] : s.pool.map(function (x) { return x.name; }),
+        // 候補の名前は1回ずつ（自分の役割と任された人の両方で入っている人を2回出さない）
+        names: s.entry ? [Approval.stampLabel(s.entry)] : s.waived ? [] : s.pool.map(function (x) { return x.name; }).filter(function (n, i, a) { return a.indexOf(n) === i; }),
         at: s.entry ? s.entry.at : '', waivedText: s.waived && s.why === 'creator' ? '作成' : ''
       };
     });
   },
 
-  /** この記録を確認できる人の名前（まだ埋まっていない、必ず要る段の候補） */
+  /**
+   * この記録を確認できる人の名前（まだ埋まっていない、必ず要る段の候補）。
+   * 段はそろっているのに確認待ちのまま（流れが途中で変わった）なら、確認済みにできる段の候補のだれでも
+   */
   candidates: function (rec, plan) {
     if (!rec) return [];
     plan = plan || Approval.progress(rec, Approval.plan(rec));
+    var ready = plan.complete && plan.waiting;
     var out = [];
     plan.slots.forEach(function (s) {
-      if (s.waived || s.entry || !s.required) return;
+      if (s.waived || (!ready && (s.entry || !s.required))) return;
       s.pool.forEach(function (x) { if (out.indexOf(x.name) < 0) out.push(x.name); });
     });
     return out;
@@ -451,12 +495,17 @@ var Approval = {
     });
   },
 
-  /** 確認待ちの一覧に出す「主任の確認は済み・園長の確認待ち」 */
+  /**
+   * 確認待ちの一覧に出す「主任の確認は済み・園長の確認待ち」。確認の流れが途中で変わったときは、そのことも
+   * （「流れが変わり、前の確認は数えません・主任か園長の確認待ち」「確認の段はそろっています（確認済みにしてください）」）
+   */
   stepLabel: function (rec) {
     var plan = Approval.progress(rec, Approval.plan(rec));
+    if (plan.complete && plan.waiting) return '確認の段はそろっています（確認済みにしてください）';
     var done = plan.slots.filter(function (s) { return s.entry; }).map(Approval.shortLabel);
     var wait = plan.slots.filter(function (s) { return !s.waived && !s.entry && s.required; }).map(Approval.shortLabel);
     var parts = [];
+    if (plan.stale.length) parts.push('流れが変わり、前の確認は数えません');
     if (done.length) parts.push(done.join('・') + 'の確認は済み');
     if (wait.length) parts.push(wait.join('・') + 'の確認待ち');
     return parts.join('・');
@@ -778,8 +827,9 @@ var Approval = {
    */
   stageEntries: function (rec, stage, version, cycle) {
     var list = (rec.approvals || []).filter(function (a) { return a && a.type === 'approve'; });
+    // 数えない印（stale）の確認は入れない（確認済みにしたときに、今の段に合わなかった確認につけた印。封印・確認印に入れない）
     var v6 = list.filter(function (a) {
-      return a.version !== undefined && Number(a.version) === Number(version) && (Number(a.cycle) || 0) === (Number(cycle) || 0) && U.str(a.stage) === U.str(stage);
+      return a.version !== undefined && !a.stale && Number(a.version) === Number(version) && (Number(a.cycle) || 0) === (Number(cycle) || 0) && U.str(a.stage) === U.str(stage);
     });
     if (v6.length) return v6;
     return Approval.legacyEntries(rec);
@@ -1105,6 +1155,8 @@ var Approval = {
     if (changed) list = [];
     else if (legacy) list = (rec.approvals || []).filter(function (a) { return a && a.type === 'approve'; });
     else if (approvedNow) list = Approval.stageEntries(rec, stage, v, Number(rec.cycle) || 0);
+    // 確認待ち：今の確認の流れで数える確認だけ（流れが変わる前の段の確認は、印に出さない）
+    else if (STATUS_WAITING.indexOf(rec.status) >= 0) list = Approval.progress(rec, Approval.plan(rec)).entries;
     else list = Approval.current(rec);
     var items = list.map(Approval.publicEntry);
     var out = {

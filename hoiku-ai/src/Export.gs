@@ -587,11 +587,18 @@ var Exporter = (function () {
   }
   function writerLine(rec) {
     var w = writerOf(rec);
-    return w ? '記入：' + w : '';
+    var fx = fixersOf(rec);
+    return w ? '記入：' + w + (fx ? '・直し：' + fx : '') : '';
+  }
+  /** 共有の端末で書いた記録を、あとで直した人（主任など）の名前「主任 美香」（RecordLife.fixersAfter の facets.fx） */
+  function fixersOf(rec) {
+    var fx = rec && U.str(rec.writerName).trim() && rec.facets && Array.isArray(rec.facets.fx) ? rec.facets.fx : [];
+    return fx.filter(Boolean).slice(0, 3).join('・');
   }
   function writerCell(rec) {
     var w = U.str(rec.writerName).trim();
-    return w ? w + (rec.createdByName && rec.createdByName !== w ? '（' + rec.createdByName + '）' : '') : U.str(rec.createdByName);
+    var fx = fixersOf(rec);
+    return w ? w + (rec.createdByName && rec.createdByName !== w ? '（' + rec.createdByName + '）' : '') + (fx ? '・直し：' + fx : '') : U.str(rec.createdByName);
   }
 
   /** 表計算ソフトで式として動かないように */

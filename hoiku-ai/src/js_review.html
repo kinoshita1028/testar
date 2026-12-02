@@ -147,6 +147,7 @@ const Review = {
     if (r.planLocked) h += Review.planNotice(r);
     if (r.editedByApprover) h += `<div class="notice" style="margin-top:10px">${icon('stamp')}<div><b>確認する人が内容を直して確認しました。</b><br><span class="small">直したところは「ほかの操作」→「変更の記録・元に戻す」で見られます。</span></div></div>`;
     if (waiting && r.noApprover) h += `<div class="notice warn" style="margin-top:10px">${icon('alert')}<div>この書類を確認できる人がまだ登録されていません。管理者に知らせました。</div></div>`;
+    h += Review.routeNotice(r, waiting, who);
     if (waiting && !r.canApprove) {
       if (r.approveBlock === 'own') h += `<p class="small muted rv-why">自分で作った書類は、自分では確認できません。${who ? '確認する人：' + who : ''}</p>`;
       else if (r.approveBlock === 'shared') h += `<p class="small muted rv-why">共有アカウントでは確認できません。</p>`;
@@ -167,6 +168,32 @@ const Review = {
     const hl = Review._hl;
     if (hl && hl.id === r.id) h += `<div class="notice warn" id="rv-hl-note" style="margin-top:10px" role="status">${icon('alert')}<div><b>確認しているあいだに${hl.byName ? ' ' + esc(hl.byName) + 'さんが内容を直しました' : '内容が直されました'}${hl.at ? '（' + esc(Review.mdhm(hl.at)) + '）' : ''}。</b><br><span class="small">${hl.keys.length ? '色のついた項目が変わりました。' : ''}新しい内容を確かめてから確認してください。</span>
       <div class="btn-row" style="margin-top:6px"><button class="btn btn-sm" id="rv-hl-close">わかりました</button></div></div></div>`;
+    return h;
+  },
+
+  /**
+   * 確認の流れが途中で変わったとき（設定の「確認の流れ」・書式の流れ・「おすすめに戻す」）：
+   *  前の流れの段で受けた確認は、今の段に合わないので数えない（stale）。今の流れの段がそろうまで確認待ちのまま。
+   *  今の流れの段はもうそろっている（ready）：段の候補のだれかが「確認済みにする」を押すと確認済みになる
+   */
+  routeNotice(r, waiting, who) {
+    const rt = r.route || {};
+    if (!waiting || r.deleted) return '';
+    let h = '';
+    const stale = rt.stale || [];
+    if (stale.length) {
+      const names = stale.map(a => a.label + (a.at ? ' ' + Review.md(a.at) : '')).join('・');
+      const next = rt.mineStale && r.canApprove ? 'あなたも、今の流れでもう一度確認してください。'
+        : rt.ready ? '' : who ? '今の流れで確認する人：' + who : '';
+      // who は Review.names でエスケープ済み（next・how は決まった文と who だけ）
+      h += `<div class="notice warn rv-route-changed" style="margin-top:10px" role="status">${icon('alert')}<div><b>確認の流れが変わりました。</b><br><span class="small">前の流れで受けた確認（${esc(names)}）は、今の流れの段に合わないため数えていません。${next}</span></div></div>`;
+    }
+    if (rt.ready) {
+      const how = r.approveFinish ? '下の「確認済みにする」を押すと、確認済みになります（確認印は今のまま）。'
+        : r.canApprove ? '下の「この内容で確認しました」を押すと、確認済みになります。'
+        : '確認する人' + (who ? '（' + who + '）' : '') + 'が開いて「確認済みにする」を押すと、確認済みになります。';
+      h += `<div class="notice rv-route-ready" style="margin-top:10px" role="status">${icon('stamp')}<div><b>確認の段はそろっています。</b><br><span class="small">確認の流れが途中で変わったため、まだ確認済みになっていません。${how}</span></div></div>`;
+    }
     return h;
   },
 
@@ -239,16 +266,17 @@ const Review = {
   panel(r) {
     const pend = r.pending || [];
     const kept = Review._comment && Review._comment.id === r.id ? Review._comment.text : '';
-    return `<h2 id="rv-panel-h" tabindex="-1">${icon('stamp')}確認する</h2>
-      <p class="small muted rv-panel-lead">上の内容（版${esc(r.version)}）を読んでから押してください。</p>
+    const fin = !!r.approveFinish;
+    return `<h2 id="rv-panel-h" tabindex="-1">${icon('stamp')}${fin ? '確認済みにする' : '確認する'}</h2>
+      <p class="small muted rv-panel-lead">${fin ? '確認の段はそろっています（確認の流れが途中で変わりました）。押すと、上の内容（版' + esc(r.version) + '）が確認済みになります。' : '上の内容（版' + esc(r.version) + '）を読んでから押してください。'}</p>
       <div class="rv-panel">
       ${pend.length ? `<div class="notice warn" style="margin-bottom:10px">${icon('alert')}<div><b>確認中のまま提出された項目</b>：${pend.map(p => esc(String(p.label || '').replace(/^AIからの確認：/, '')) + '（' + esc(p.text) + '）').join('、')}
         <label class="check rv-ack"><input type="checkbox" id="ap-ack">確認中の項目があることを確かめました</label>
         <p class="field-err" id="ap-err" role="alert" hidden>確認中の項目があることを確かめて、チェックを入れてください。</p></div></div>` : ''}
       <div class="field"><label for="ap-comment">コメント（差し戻すときは理由を）</label><textarea class="input" id="ap-comment" rows="2" placeholder="例：よく書けています／健康面の記録を足してください">${esc(kept)}</textarea>
         <p class="field-err" id="ap-cerr" role="alert" hidden>差し戻す理由を書いてください。</p></div>
-      <div class="btn-row"><button class="btn btn-primary" id="ap-ok">${icon('stamp')}この内容で確認しました</button><button class="btn btn-danger" id="ap-ret">${icon('undo')}差し戻す</button></div>
-      <p class="tiny" style="margin:6px 0 0">確認印は、いま開いている内容（版${esc(r.version)}）に押されます。</p></div>`;
+      <div class="btn-row"><button class="btn btn-primary" id="ap-ok">${icon('stamp')}${fin ? '確認済みにする' : 'この内容で確認しました'}</button><button class="btn btn-danger" id="ap-ret">${icon('undo')}差し戻す</button></div>
+      <p class="tiny" style="margin:6px 0 0">${fin ? '確認印は、もう押されている確認のままです（新しく足しません）。' : '確認印は、いま開いている内容（版' + esc(r.version) + '）に押されます。'}</p></div>`;
   },
 
   /** 確認・差し戻しのあと：次の書類へ（のこり n件）／ぜんぶ見終わりました */
@@ -438,7 +466,7 @@ const Review = {
     }
     if (r && r.locked && r.canReopen) h += `<button class="btn" id="ac-reopen">${icon('edit')}直す（確認をやり直す）</button>`;
     // 確認する人：確認する人の欄（内容のあと）へ移る
-    if (r && r.canApprove && !r.deleted) h += `<button class="btn btn-primary" id="ac-approve">${icon('stamp')}確認する</button>`;
+    if (r && r.canApprove && !r.deleted) h += `<button class="btn btn-primary" id="ac-approve">${icon('stamp')}${r.approveFinish ? '確認済みにする' : '確認する'}</button>`;
     h += `<span class="spacer"></span><button class="btn" id="ac-print">${icon('print')}印刷</button><button class="btn btn-icon" id="ac-more" aria-label="ほかの操作">${icon('more')}</button>`;
     box.innerHTML = h;
     const on = (id, fn) => { const b = $('#' + id, box); if (b) b.onclick = fn; };
@@ -804,6 +832,11 @@ const Review = {
   },
   /** 「確認しました。あとは 園長（園長 花子）の確認です。」 */
   approvedText(res) {
+    // 同じ確認を2回送った（通信のやり直しなど）：何も変えていない
+    if (res.already && res.status !== 'approved') {
+      const w = (res.candidates || []).filter(Boolean).map(n => n + 'さん').join('・');
+      return 'この版は、もう確認してあります。' + (w ? 'ほかの確認を待っています：' + w : '');
+    }
     if (res.status === 'approved') return res.stage === 'plan' && Review.twoStage() ? '計画を確認しました。振り返りは、あとで作成した人が書きます。' : '確認しました。この書類は「確認済み」になりました。';
     const left = ((res.route && res.route.steps) || []).filter(s => s.state === 'waiting' && s.required)
       .map(s => s.label + ((s.names || []).length ? '（' + s.names.slice(0, 3).join('・') + '）' : ''));

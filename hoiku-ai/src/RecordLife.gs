@@ -42,6 +42,8 @@ var RecordLife = (function () {
             var ed = edNext || ((rec.facets && rec.facets.ed) || []);
             var f = Object.assign({}, patch.facets || rec.facets || {});
             if (ed.length) f.ed = ed; else delete f.ed;
+            // 共有の端末で書いた記録を直した人の名前（fx。印刷の「記入：山田 花子・直し：主任 美香」）は、集計用の値を作り直しても残す
+            if (f.fx === undefined && rec.facets && Array.isArray(rec.facets.fx) && rec.facets.fx.length) f.fx = rec.facets.fx;
             patch = Object.assign({}, patch, { facets: f });
             edNext = null;
           }
@@ -293,6 +295,8 @@ var RecordLife = (function () {
     meta.openChecks = counts.openChecks;
     meta.pendingCount = counts.pendingCount;
     meta.facets = withPreview(meta.facets !== undefined ? meta.facets : rec.facets, probe, o.tpl, o.content);
+    var fixers = fixersAfter(rec, meta, ctx, o.changed);
+    if (fixers) meta.facets.fx = fixers;
     var out = { version: next, staleApprovals: Approval.current(rec).length };
     var waiting = STATUS_WAITING.indexOf(rec.status) >= 0;
     if (waiting && !rd.ok) {
@@ -314,6 +318,20 @@ var RecordLife = (function () {
     tx.saveBody(bodyPatch);
     tx.saveRecord(meta);
     return out;
+  }
+
+  /**
+   * 共有の端末（クラスのiPad）で書いた記録（記入者 writerName あり）の内容を、共有でないアカウント（主任・担任など）が直した：
+   * その人の名前を「直し」に足す（記録の行の facets.fx。名前だけ・新しい3人まで）。記入者はそのまま残すので、印刷・書き出しは
+   * 「記入：山田 花子・直し：主任 美香」になる（主任が書いた文を、記入者が書いたように見せない）。だれがどこを直したかは変更の記録
+   * → 新しい一覧 / null（変えない）
+   */
+  function fixersAfter(rec, meta, ctx, changed) {
+    var writer = U.str(meta.writerName !== undefined ? meta.writerName : rec.writerName).trim();
+    if (!writer || !ctx || ctx.shared || !ctx.name) return null;
+    if (!(changed || []).some(function (k) { return /^c\./.test(k); })) return null;
+    var list = ((rec.facets && Array.isArray(rec.facets.fx)) ? rec.facets.fx : []).filter(function (n) { return n && n !== ctx.name; });
+    return list.concat([U.str(ctx.name)]).slice(-3);
   }
 
   /* ---------- 封印を確かめる・保存の途中で止まった記録を直す（spec 1.1-8） ---------- */
@@ -474,7 +492,9 @@ var RecordLife = (function () {
     var edited = jsonList(body && body.cycleEditors).indexOf(ctx.email) >= 0;
     out.canApprove = !!pick.slot && !(strict && edited);
     out.approveBlock = !waiting || r.deleted || out.canApprove ? '' : ctx.shared ? 'shared' : own ? 'own' : pick.already ? 'done' : pick.slot ? 'edited' : 'not-eligible';
-    out.approveEdited = !!pick.slot && edited;
+    out.approveEdited = !!pick.slot && edited && pick.add !== false;
+    // 確認の段はそろっているのに確認待ち（流れが途中で変わった）：この人は確認を足さずに「確認済みにする」
+    out.approveFinish = !!(out.canApprove && pick.finish && !pick.add);
     // 直した人は確認できない設定（approverEdit=strict）か。確認する人の画面で「保存して確認」の前に知らせる
     out.editStrict = strict;
     var deleteRule = deleteRuleOf(ctx, r);
@@ -485,7 +505,11 @@ var RecordLife = (function () {
     out.pending = rd.pending;
     out.checks = publicChecks(body);
     out.missing = rd.items.filter(function (i) { return i.kind === 'required'; }).map(function (i) { return i.label; });
-    out.route = { key: plan.route, label: Approval.ROUTE_LABELS[plan.route] || '', steps: Approval.steps(r, plan) };
+    // stale：確認の流れが変わり、今の段に合わないため数えない確認（名前だけ）。ready：今の流れの段はそろっているのに確認待ち
+    // mineStale：数えない確認の中に、開いた人の確認がある（「もう一度確認してください」と出す）
+    out.route = { key: plan.route, label: Approval.ROUTE_LABELS[plan.route] || '', steps: Approval.steps(r, plan),
+      stale: waiting ? Approval.staleOf(plan) : [], ready: !!(plan.complete && waiting),
+      mineStale: waiting && plan.stale.some(function (a) { return lower(a.email) === ctx.email; }) };
     out.noApprover = plan.noApprover;
     out.candidates = Approval.candidates(r, plan);
     var modes = reopenModes(ctx, r, body);
@@ -508,7 +532,7 @@ var RecordLife = (function () {
     // 確認・差し戻し・開き直しの流れ（名前だけ）
     out.timeline = (r.approvals || []).filter(Boolean).map(function (a) {
       return { type: a.type, label: Approval.stampLabel(a), name: U.str(a.name), at: U.str(a.at), comment: U.str(a.comment), reason: U.str(a.reason),
-        version: a.version === undefined ? null : Number(a.version), stage: U.str(a.stage), step: U.str(a.step), edited: !!a.edited };
+        version: a.version === undefined ? null : Number(a.version), stage: U.str(a.stage), step: U.str(a.step), edited: !!a.edited, stale: !!a.stale };
     });
     // 確認した版の行（確認したときの書式・タイトル・日付）。行の封印（rowSeal）が合わなければ使わない。
     // 今の版がその確認した版なら、アプリの外で変わった書類として出す（records.version と同じ。確認印は出さない）
@@ -813,6 +837,9 @@ var RecordLife = (function () {
         };
         // 確認済みは反映しない。計画の確認が生きていれば、振り返りの部分だけ（書式は計画を確認したときのまま）
         Object.assign(meta, contentGate(orig, tx.body(), tx.content(), content, meta, tpl));
+        // WS-E：大きさの上限（約4万5千字）を、保存・変更の記録から戻すときと同じく、書く前に確かめる（どの項目かを言う。
+        // 別保存の書式が元の記録とちがうとき・前の版で作った大きな別保存も。統合のときの見直し）
+        RecordSave.sizeCheck(content, tpl, Object.assign({}, orig, meta));
         // WS-E：書類の枠を決め直す（ほかの元の記録がある枠なら SLOT_TAKEN、元の記録とちがう日の同じ日の書類の別保存は
         // COPY_MOVED で、何も書かない。spec 5.6）
         meta.slotKey = RecordSave.applySlot(copy, orig, Object.assign({}, orig, meta), content, ctx);
@@ -992,9 +1019,9 @@ var RecordLife = (function () {
       var pick = Approval.pick(plan, ctx.email);
       if (pick.already) return { already: true };
       if (!pick.slot) throw new AppError(APPROVAL_TEXT.NOT_APPROVER + (Approval.candidates(rec, plan).join('・') || 'まだ登録されていません'), 'FORBIDDEN');
-      // 段はもう埋まっているのに確認待ちのまま（確認の流れを途中で変えた）：この人の確認で確認済みに仕上げる
-      // （この版をもう確認していた人は、確認を足さずに仕上げる）
-      var finishOnly = !!(pick.finish && pick.mine);
+      // 必ず要る段は今の流れの確認でそろっているのに確認待ちのまま（確認の流れを途中で変えた）：この人が確認済みに仕上げる。
+      // 確認を足すのは、まだ埋まっていない段（なくてもよい段）をこの人が埋めるときだけ（pick.add）
+      var addEntry = pick.add !== false;
       var body = tx.body();
       // 開いたあとに内容だけ書かれていた（保存の途中で止まった）：確認する人が見た内容とちがうので確認しない
       if (body && Number(body.bodyVersion) && Number(body.bodyVersion) !== (Number(rec.version) || 1)) {
@@ -1008,21 +1035,31 @@ var RecordLife = (function () {
       if (rd.pending.length && !p.ackPending) throw new AppError(ERROR_TEXT.NEEDS_CHECK, 'NEEDS_CHECK', { items: rd.pending });
       var now = U.now();
       var person = pick.person;
-      var entry = Object.assign({ type: 'approve' }, who(ctx), {
+      // 確認の記録。slot：この確認で埋めた段の id（流れがあとで変わったら、同じ id の段にだけ数える：Approval.progress）
+      var entry = addEntry ? Object.assign({ type: 'approve' }, who(ctx), {
         email: ctx.email, at: now, comment: U.str(p.comment), version: Number(rec.version) || 1, cycle: Number(rec.cycle) || 0,
-        stage: Approval.stageOf(rec), step: Approval.stepOf(pick.slot, person), proxy: person.proxy || '',
+        stage: Approval.stageOf(rec), step: Approval.stepOf(pick.slot, person), slot: pick.slot.id, proxy: person.proxy || '',
         delegateOf: person.delegateOf || '', delegateRole: person.delegateRole || '', edited: edited,
         pendingAtApproval: rd.pending.map(function (x) { return x.label; })
-      });
-      var approvals = finishOnly ? (rec.approvals || []).slice() : (rec.approvals || []).concat([entry]);
-      if (finishOnly) entry = Approval.current(rec).filter(mine).slice(-1)[0] || entry;
+      }) : null;
+      if (!entry) edited = false;
+      var approvals = (rec.approvals || []).concat(entry ? [entry] : []);
       var probe = Object.assign({}, rec, { approvals: approvals });
       var done = Approval.progress(probe, Approval.plan(probe));
+      if (done.complete && done.stale.length) {
+        // 確認済みにする：今の段に合わなかった確認（流れが変わる前の段の確認）に「数えない」印をつける。
+        // 封印・確認印・確認した版に入るのは、今の流れの段を埋めた確認だけ（あとで流れが変わっても、封印の中身は変わらない）
+        approvals = approvals.map(function (a) { return done.stale.indexOf(a) >= 0 ? Object.assign({}, a, { stale: true }) : a; });
+        probe.approvals = approvals;
+        Logs.op(ctx, '確認の流れが変わったため、前の段の確認を数えずに確認済みにした', rec.id, U.str(rec.title) + '／' + done.stale.map(Approval.stampLabel).join('・'), rec.facilityId);
+      }
       if (pick.finish) Logs.op(ctx, '確認の流れが変わって止まっていた書類を確認済みにした', rec.id, U.str(rec.title), rec.facilityId);
+      // 封印・履歴に使う「今の段階・版・回」（確認を足さずに仕上げるときも同じ）
+      var at = entry || { stage: Approval.stageOf(rec), version: Number(rec.version) || 1, cycle: Number(rec.cycle) || 0 };
       var patch = { approvals: approvals, updatedAt: now, updatedBy: ctx.email };
       if (done.complete) {
         patch.status = 'approved';
-        patch.approvedVersion = entry.version;
+        patch.approvedVersion = at.version;
         patch.approvedAt = now;
         patch.approvedBy = done.entries.map(Approval.stampLabel).join('・');
         patch.reopened = '';
@@ -1031,19 +1068,21 @@ var RecordLife = (function () {
       // ほかの確認者が確認したときも）→ 作った人が次に開いたときに知らせる
       var tell = done.complete ? editorsToTell(rec, editors) : [];
       if (edited || tell.length) patch.editedUnseen = true;
-      History.addStatus(ctx, rec, (done.complete ? '確認（完了）' : '確認') + (entry.stage === 'plan' ? '（計画）' : entry.stage === 'review' ? '（振り返り）' : ''), rec.status, patch.status || rec.status,
-        { version: entry.version, cycle: entry.cycle, approval: forHistory(entry) });
+      var hist = { version: at.version, cycle: at.cycle };
+      if (entry) hist.approval = forHistory(entry);
+      History.addStatus(ctx, rec, (entry ? (done.complete ? '確認（完了）' : '確認') : '確認済みにした（確認の段はそろっていたため）') + (at.stage === 'plan' ? '（計画）' : at.stage === 'review' ? '（振り返り）' : ''), rec.status, patch.status || rec.status, hist);
       if (done.complete) {
         // 段階の確認が終わった：封印（spec 1.1-6）を記録の内容に、確認した版（1.1-7）を同じロックの中で残す
         // 「今回直した人」は段の確認が終わったら空に（次に直す・提出するときから数え直す）
-        var sealed = sealStage(probe, tx, ctx, entry, done.creatorRole, now, { cycleEditors: [] });
+        var sealed = sealStage(probe, tx, ctx, at, done.creatorRole, now, { cycleEditors: [] });
         patch.approvedCode = Approval.codeOf(sealed);
         patch.sealState = 'ok';
       }
       tx.saveRecord(patch);
       Logs.op(ctx, '記録の確認', rec.id, rec.title + (p.comment ? '／' + p.comment : ''), rec.facilityId);
       var P = Approval.people_();
-      var names = tell.filter(function (e) { return e !== ctx.email; }).map(function (e) { return (P.byEmail[e] || {}).name || e; });
+      // 直した人の名前（確認した人が自分で直したときは「確認する人が直して確認しました」の文にするので、名前には入れない）
+      var names = tell.filter(function (e) { return !(edited && e === ctx.email); }).map(function (e) { return (P.byEmail[e] || {}).name || e; });
       return { rec: clone(rec), complete: done.complete, plan: done, edited: edited, editorNames: names, tell: tell.length > 0 };
     });
     if (res.already) return { already: true };
