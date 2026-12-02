@@ -1,0 +1,1368 @@
+From a4c123b4cddd1f746182b555b03fbeabb8818cfd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 00:55:03 +0000
+Subject: [PATCH 2/2] =?UTF-8?q?=E3=81=BB=E3=81=84=E3=81=8FAI:=20=E6=9B=B8?=
+ =?UTF-8?q?=E9=A1=9E=E3=81=AE=E7=94=BB=E9=9D=A2=E3=81=A8=E5=8D=B0=E5=88=B7?=
+ =?UTF-8?q?=E3=83=BB=E7=94=A8=E7=B4=99=E5=90=88=E3=82=8F=E3=81=9B=EF=BC=88?=
+ =?UTF-8?q?=E3=81=8B=E3=82=93=E3=81=9F=E3=82=93=EF=BC=89=E3=83=BB=E5=AE=9F?=
+ =?UTF-8?q?=E6=A9=9F=E3=81=AE=E7=A2=BA=E3=81=8B=E3=82=81=E3=81=AE=E8=A1=A8?=
+ =?UTF-8?q?=EF=BC=88WS-E=202=E5=9B=9E=E7=9B=AE=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 書類の画面：週案の期間「11月30日（月）〜12月5日（土）」と、月曜日にそろえる知らせ（保存の前と後）。1つの項目が2万字をこえたら知らせ、長すぎて保存できないときはその項目に印。前の版の「その他の書類」の件名は赤い枠にせず、書くとさがしやすいと伝える
+- 共有の端末：保存のボタンの上に「記入者（だれが書きましたか）」。選ばないと保存しない（サーバーの WRITER_REQUIRED からも出す）。開き直すたびに選び直し、この端末で前に選んだ名前を選ぶ欄に出す
+- 同じクラス・同じ日の書類があったときの知らせ（だれが作ったか・見くらべる。見られない人には短く）
+- 印刷のメニュー：保護者向けは「園の控えを印刷（確認印つき）」、確認のあとに直した書類は「確認した版を印刷（版N）」（WS-A の ?version=N・mode=archive を開く）。ブラウザのメニューからではなく画面の「印刷する」を押す、と案内
+- 保存の入口の代わり：js_review・js_input・js_savepath がなくても、見出し・保存・印刷のボタンと保存（records.save）が js_editor だけで動く。部品は try で探し、提出の前の確かめも try の中で呼ぶ
+- 印刷：位置合わせのテストに縦と横の10cmの線（1mmごとの目もり、「ここが10cmになっていれば倍率100%」）とまん中の十字。用紙の枠に合わせての印刷とテストの枠に translate と scale（書式の print.scale）。ツールバーで倍率の補正（%）を変えて書式に保存
+- 書式の登録の「用紙合わせ（かんたん）」：試し刷り（ブラウザごとの設定）→ 10cmの線を測る（9.9〜10.1cm でなければ刷り直し）→ 用紙とのずれ。templates.boxes で倍率の補正（0.95〜1.05）と位置の調整を保存
+- その他の書類の件名がないときのタイトルは、法人標準の書式なら「12/2 その他の書類」
+- README：5章に用紙合わせ、6章に「=」などで始まる文字を書き戻すときの決まり（Db.keepRaw。わざとの変更）、10章の目印の行の場所、11-E（画面と印刷）、11-F（実機の確かめの表・アカウントを分けて確かめる・アプリの持ち主のアカウント・v6 で変わること）
+- テスト：用紙合わせの保存と位置合わせのテスト（サーバー）。e2e の doctypes：9種類を作る → 開き直す → 印刷（書いた値がすべて出る・390px）、週案の月曜日、長い項目、件名、印刷のメニュー、同じ日の別保存、記入者、10cmの線が 100mm、用紙合わせと倍率、部品が欠けたときの下書き保存
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CfhZNXkwMPU3muLTi8p2p7
+---
+ hoiku-ai/README.md                  |  81 ++++++-
+ hoiku-ai/dev/e2e/doctypes.js        | 344 ++++++++++++++++++++++++++--
+ hoiku-ai/dev/tests/doctypes.test.js |  35 ++-
+ hoiku-ai/src/RecordSave.gs          |   5 +-
+ hoiku-ai/src/Templates.gs           |   2 +
+ hoiku-ai/src/js_editor.html         | 282 +++++++++++++++++++++--
+ hoiku-ai/src/js_manage.html         | 104 +++++++++
+ hoiku-ai/src/print.html             |  73 +++++-
+ hoiku-ai/src/styles.html            |  19 ++
+ 9 files changed, 888 insertions(+), 57 deletions(-)
+
+diff --git a/hoiku-ai/README.md b/hoiku-ai/README.md
+index 51b38fe..64fef7d 100644
+--- a/hoiku-ai/README.md
++++ b/hoiku-ai/README.md
+@@ -280,7 +280,8 @@ v6 で困ったことが起きて、前の版（v5）に戻すときの手順で
+ - 園独自の欄は自由に足せます（1行・文章・日付・選択肢・表など）。表は「月〜土」のように行を決めることもできます。
+ - **用紙の写真から読み取る**：何も書いていない用紙を撮影 → AI が欄の名前と位置（mm）を読み取り → 標準項目に対応づけ。
+ - **印刷の枠**：枠をドラッグで動かし、右下の角で大きさを変えます。用紙の写真を背景にすると合わせやすくなります。表のセルごとに枠を作ることもできます（例：週案簿の「月曜の活動」の欄）。
+-- **位置合わせのテスト印刷**：白い紙に枠と方眼を印刷して、実際の用紙と重ねて光にすかし、ずれを「位置の調整（mm）」で直します。
++- **位置合わせのテスト印刷**：白い紙に枠と方眼を印刷して、実際の用紙と重ねて光にすかし、ずれを「位置の調整（mm）」で直します。テスト印刷には、縦と横の**10cmの線**（「ここが10cmになっていれば倍率100%」）と、まん中の十字が入ります。
++- **用紙合わせ（かんたん）**：「印刷の枠」の「用紙合わせ（かんたん）」で、3つの手順で合わせます。①試し刷り（Chrome・Edge は「詳細設定」で「倍率：カスタム100・余白：なし・ヘッダーとフッター：オフ」、Safari は「拡大縮小 100%」）→ ②10cmの線を定規で測る（9.9〜10.1cm でなければ「倍率が100%になっていません。設定を直して、もう一度試し刷りしてください」。その中なら、プリンターのくせを「倍率の補正」として保存）→ ③実際の用紙と重ねて、右・下に何mmずれていたか。保存した倍率の補正と位置の調整は「用紙の枠に合わせて」の印刷に使われます。プリンターや用紙を変えたときは、もう一度合わせます。
+ - 印刷画面で測った枠の大きさ・位置の調整は「書式に保存」でき、次から同じ設定で印刷されます。
+ 
+ ### 印刷の3つの方法
+@@ -290,7 +291,8 @@ v6 で困ったことが起きて、前の版（v5）に戻すときの手順で
+ | 用紙の枠に合わせて | 今の週案簿・日誌の用紙に**直接印刷**（文字だけ）、または白い紙に枠と項目名つきで |
+ | 枠ごとに切り取って貼る | 綴じてある週案簿など、直接印刷できない用紙に。枠の大きさ（mm）で印刷し、点線で切って貼ります |
+ 
+-印刷するときは、ブラウザの印刷設定で**倍率 100%（実際のサイズ）**・**余白なし**にしてください。「PDF に保存」もできます。
++印刷するときは、ブラウザのメニューからではなく、印刷画面の**「印刷する」**を押し、印刷の設定で**倍率 100%（実際のサイズ）**・**余白なし**にしてください。「PDF に保存」もできます。
++**試行の前に**、試行する園の本物の日誌・週案の用紙で「用紙合わせ（かんたん）」をして、1枚印刷して確かめておきます（「11-F」の表）。
+ **園だより**だけは、旗かざり・クレヨンの町で飾った形で印刷されます。
+ 
+ ### 印刷・保存（PDF・Word・まとめて・一覧）
+@@ -357,6 +359,7 @@ v6 で困ったことが起きて、前の版（v5）に戻すときの手順で
+ | 意見 | v6。「こまったこと・ほしいこと」で届いた職員の声 |
+ 
+ - 1行目の見出しは変えないでください（列の並び替え・追加は大丈夫です）。アプリの版が上がって列が増えたときは、足りない見出しが自動で追加されます。
++- 「=」「+」「@」で始まる文字と、「-」で始まる数字でない文字（「-あいう」など）は、シートで数式として動かないように、先頭に「'」を付けて書きます（画面・書き出しでは「'」のない元の文字のままです）。v6 では、行を書きかえるときに**書きかえない列を書き戻すときも同じ決まり**にしました（`Db.keepRaw`）。前の版では、たとえば「=1+2」と書いた項目のある行で別の列を直すと、その項目が数式になって「3」に変わることがありました。これを防ぐための、わざとの変更です。
+ - **v6への更新・元に戻すのあいだは、行の並び替え（並べ替え）をしないでください**。更新は行の順番で少しずつ進めます（並びが変わったときは、終わったあとにもう一度「v6への更新を始める」を押すと、残りが埋まります）。
+ 
+ ### スクリプト プロパティ（Apps Script の「プロジェクトの設定」）
+@@ -564,7 +567,7 @@ Apps Script はファイルを並び順に読み込みます（貼り付け直
+ 
+ 画面の部品（`js_*.html`）も同じで、ほかのファイルの部品は使うときに探します。書類の画面は4つのファイルに分かれていて、骨組みの `js_editor.html` は `Editor.hooks`（`head`・`actions`・`gate` … js_review、`input` … js_input、`send` … js_savepath、`init` … 描いたあとの各ファイルの準備）を通して、ほかのファイルを呼びます。設定の画面（`SettingsCards`）と職員の画面（`UserFormFields`）は、流れごとの関数が返すカード・項目を並べて組み立てます。
+ 
+-各部品の最後の行には、目印とファイルの版が1行で入っています（例：`(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_core = '6.0.0';`）。新しい部品を作ったら、`Util.gs` の `APP_PARTS`・`index.html` の読み込み（`js_core` のあと、起動の呼び出しの前）・この一覧に足します。版を上げるときは、`Config.gs` の `APP_VERSION` とすべての部品・`.gs` の最後の行をそろえます（`node dev/tools/bump-version.js 6.0.1`。ちがうと、開いたときに管理者へ「同じ版にそろえて」と知らせます）。
++各部品の `</script>` の直前の行（その部品の中身の最後の行）には、目印とファイルの版が1行で入っています（例：`(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_core = '6.0.0';`）。新しい部品を作ったら、`Util.gs` の `APP_PARTS`・`index.html` の読み込み（`js_core` のあと、起動の呼び出しの前）・この一覧に足します。版を上げるときは、`Config.gs` の `APP_VERSION` とすべての部品・`.gs` の最後の行をそろえます（`node dev/tools/bump-version.js 6.0.1`。ちがうと、開いたときに管理者へ「同じ版にそろえて」と知らせます）。
+ 
+ ---
+ 
+@@ -589,7 +592,7 @@ F0 からの申し送り：`Ai.chat(messages, { feature, send })` は送った
+ （WS-D が書きます：書類をつくる入口・書きかけを端末に残す・引き継ぎ・時計と新しい版の知らせ・更新中の知らせ・こまったこと・ほしいこと）
+ 
+ ### 11-E. 書類の種類・印刷（WS-E）
+-（画面・用紙合わせ（かんたん）・実機の確かめの表は、WS-E の2回目で書きます）
++書類9種類（日誌・週案・月案・保護者への連絡・園だより・行事・ヒヤリハット・会議・その他）の保存の決まり、何度保存しても記録が増えたり消えたりしないしくみ、印刷と用紙合わせです。実際の端末で確かめることは「11-F」です。
+ 
+ **保存のときに変わること（使う人向け）**
+ - 同じクラスの同じ日の日誌（週案は同じ週、月案は同じ月）は、元の記録が1つです。ほかの人がもう作っていたら、あとから保存した内容は消さずに「別保存」になります。別保存は提出できません（「見くらべる」から元の記録に反映します）。元の記録を見られない人には、だれが作ったかなどは知らせません。
+@@ -609,8 +612,74 @@ F0 からの申し送り：`Ai.chat(messages, { feature, send })` は送った
+ - 共有の端末で記入者がないときは `WRITER_REQUIRED`（`Config.gs` の WS-E のブロック）。
+ - 動作の点検 `RecordSave.selfCheck`：記録のシートの列・TextFinder で書類の枠を探せるか・大きさの上限。
+ 
+-F0 からの申し送り（済んだもの）：週案の「実際・変更」の列の印刷、`TOO_LONG` の文（`sizeCheck`）、件名がないときのタイトル。まだのもの：`print.scale` を印刷で使う・前からある「その他の書類」の件名の出し方（画面。2回目）。
++**書類の画面で変わること（使う人向け）**
++- 週案の「週のはじめの日」の下に、期間「11月30日（月）〜12月5日（土）」が出ます。月曜日でない日を選ぶと「保存すると、週のはじめを月曜日（11/30）にそろえます。」と先に知らせ、保存すると「保存しました。週のはじめを月曜日（11/30）にそろえました。」と出ます。
++- 1つの項目が2万字をこえると、その項目の下に「書類全体で約4万5千字までしか保存できません。分けて書くか、短くしてください。」と出ます。長すぎて保存できなかったときは、いちばん長い項目に印を付けます（書いた内容は画面に残ります）。
++- クラスの共有iPad など共有の端末では、下のボタンの上に「記入者（だれが書きましたか）」が出ます。選ばないと保存しません（書いた内容は画面に残ります）。その端末で前に選んだ名前が選ぶ欄に出て、はじめは「名前を書く」から入れます。前の人の名前が残らないように、書類を開き直すたびに選び直します。
++- 前の版で作った「その他の書類」で件名がないものは、赤い枠ではなく「件名を書いておくと、一覧で見つけやすくなります。」と知らせます（そのあいだのタイトルは「11/20 その他の書類」など）。
++- 同じクラスの同じ日の書類がもうあったときは「この日のうさぎ組の保育日誌は、○○さんがもう作っていました。あなたの内容は「別保存」にしました。見くらべて反映できます。」と出ます。元の記録を見られない人には、だれが作ったかは出ません。
++- 印刷のメニュー：保護者への連絡・園だよりには「園の控えを印刷（確認印つき）」（保護者に配る紙には確認印や確認コードは出ません）、確認のあとに直した書類には「確認した版を印刷（版3）」が出ます（「ほかの操作」にも）。印刷画面では、ブラウザのメニューからではなく、画面の「印刷する」を押します。
++- 書式の登録の「印刷の枠」に「用紙合わせ（かんたん）」（「5. 園の書式に合わせる」）。印刷画面の「用紙の枠に合わせて」「位置合わせのテスト」でも「倍率の補正（%）」を変えて、書式に保存できます。
++
++**作る人向け（画面と印刷）**
++- `js_editor.html`（骨組み）は、ほかのファイルがなくても見出し（足りない項目だけ）・下のボタン（保存・印刷・ほかの操作）・保存（`SavePath` がなければ `run('records.save')`）が動きます。ほかのファイルの部品は `editorPart(() => Review)` のように探します（途中で止まった部品は名前だけが残り、`typeof` でも止まるため）。`hooks.gate` は `try` の中で呼ぶので、部品のエラーも `showError` で伝わります。
++- 記入者：`user().shared`（WS-B が boot に入れる）か、サーバーが `WRITER_REQUIRED` を返したときに `#mk-writer` を出し、`writerName` を送ります。選んだ名前は、その端末の `localStorage`（`hoiku.writers.<メール>`、12件まで。なくなっても困らないものだけ）。
++- 保存の返事：`adjusted.message` を「保存しました。」に続けて出す。`conflict.reason === 'sameDay'` は `Conflict.sameDay`（`originalId` がない短い知らせのときは、見くらべるボタンを出さない）。`TOO_LONG` は `detail.key` の項目に印。
++- 印刷のメニューの URL は `Editor.printUrl(mode, version)`。確認した版は `records.get` の `previous`（WS-A）、園の控えは書類の種類の `audience === 'parents'`。開く先（`?version=N`・`mode=archive`）は WS-A の印刷画面です。
++- 印刷画面（`print.html`）：「用紙の枠に合わせて」の枠は `.fit-layer` に入れて `translate(右へmm, 下へmm) scale(倍率)` をかけます（`scaleForm`）。位置合わせのテストも、枠と四すみの十字に同じものをかけ、10cmの線とまん中の十字（`rulerHtml`）には倍率をかけません。倍率は書式の `print.scale`（0.95〜1.05。`templates.boxes` に `scale` を送って保存）。
++- 用紙合わせ（かんたん）は `js_manage.html` の `PaperFit`。倍率の補正 = 10 ÷ 測った長さ（9.9〜10.1cm のときだけ。いつも測った長さから決め、前の補正にかけ合わせない）。③のずれは「試し刷りが用紙から右・下にずれた mm」なので、位置の調整から引きます。
++- 画面の確認は `node dev/e2e.js <出力フォルダ> --only doctypes`（9種類を作る → 開き直す → 印刷・390px、記入者、長い項目、件名、同じ日の別保存、10cmの線が 100mm、用紙合わせの保存と倍率、部品が欠けたときの下書き保存）。
++
++F0 からの申し送りは済みました（週案の「実際・変更」の列の印刷、`TOO_LONG` の文、件名がないときのタイトルと画面、`print.scale` を印刷で使う、保存の入口の代わり）。印刷画面のツールバーの「ブラウザのメニューからではなく、この画面の『印刷する』を押してください」は、WS-A の印刷画面の変更（ツールバーの下）に入っているので、WS-E では足していません（印刷のメニューの文には入れました）。
+ 
+ ### 11-F. 実際の端末・本物のアカウントでの確かめ（WS-E がまとめます）
+-（WS-E が書きます：マイク・カメラ・iOS の印刷・用紙・メール・ドライブの期限つき共有・2つのブラウザで同時に保存 などの確かめの表と結果を書く欄。spec 5.8）
++自動の確かめ（`npm test`・e2e）では分からないことです。**試行の前に**、練習用のコピー（「3-8」）か本番で確かめ、「確かめた人・日付」と結果を書きこみます（この表を印刷して使ってもかまいません）。うまくいかなかったときは、その欄に様子を書いて管理者に知らせます。
++
++#### 園で使う前の確かめ（実機）
++確かめる端末：**①** iPhone の Safari（タブで開く）／**②** iPhone（「ホーム画面に追加」から開く）／**③** Android の Chrome／**④** Google サイトに埋め込んだページ／**⑤** Windows の PC（Chrome）／**⑥** クラスの共有iPad（使う園だけ）。表の □ に、できたら ✓、できなかったら ✗ を書きます（— は確かめなくてよいところ）。
++
++| やること | こうなればよい | ① | ② | ③ | ④ | ⑤ | ⑥ | 確かめた人・日付 |
++|---|---|---|---|---|---|---|---|---|
++| 話して入力（項目のマイク） | マイクの許可を聞かれ、話した言葉が項目に入る。もう一度押すと止まる | □ | □ | □ | □ | □ | □ | |
++| 録音（入力パネルの「録音」） | 録音が終わると文字になる（「音声をAIで文字にする」がオンのとき）。録音のあいだに画面が暗くならない | □ | □ | □ | □ | □ | □ | |
++| 録音ファイル | 選んだ録音ファイルが文字になる。大きすぎるときは理由が出る | □ | — | □ | — | □ | — | |
++| 写真（カメラ） | カメラで撮った用紙・メモの写真を読みこめる。写真の向きがまっすぐ | □ | □ | □ | □ | — | □ | |
++| A4印刷100% | 「書類として（A4）」が1枚に入り、はしが切れない。位置合わせのテストの10cmの線が10cm | □ | — | □ | □ | □ | □ | |
++| 用紙への印刷（用紙合わせのあと） | 試行する園の本物の日誌・週案の用紙に「用紙の枠に合わせて」で印刷し、文字が枠に入る（ずれは1mmまで） | — | — | — | — | □ | — | |
++| iPhone でPDFを開く | 「PDFをダウンロード」「保管したPDFを開く」でPDFが開き、文字がくずれない | □ | □ | — | — | — | □ | |
++| メールが届く | 提出で確認する人に、差し戻しで作った人に届く。ヒヤリハットの「受診が必要なけが」を保存すると、園長・主任に第一報が届く。本文に書類の文章は入らない（項目の名前とリンクだけ） | □ | — | □ | — | □ | — | |
++| 書きかけを残す → デプロイを更新 → 書きかけが出るか | 保存しないで閉じ、管理者がデプロイを更新したあとに開くと、書きかけが出る（出ない端末では、書きかけが残らないと職員に伝える） | □ | □ | □ | □ | □ | □ | |
++| 2つのブラウザで同時に保存（練習用のコピーで） | 同じ記録を2つの画面で直して保存すると、あとの人の内容は「別保存」になり、どちらも消えない | — | — | — | — | □ | — | |
++| ドライブの期限つき共有 | 「動作の点検」の「期限つき共有」の結果を書く（このドライブで使えないときは、毎晩の点検で外す） | — | — | — | — | □ | — | |
++| ファイルの読み取り（文字だけ読む） | 長いPDF・写真でも、読める分だけ読みこむ（読めないときは理由が出る） | — | — | — | — | □ | — | |
++
++#### 本番の前に：アカウントを分けて確かめる
++本物のアカウントでログインし直して確かめます（管理者の「この人に見える範囲を見る」でも確かめられます）。
++
++| アカウント | こうなればよい | 確かめた人・日付 |
++|---|---|---|
++| 保育者（うさぎ組） | うさぎ組の書類と、園全体の書類だけが見える。りす組の日誌のリンクを開くと「この記録は見つからないか、見る権限がありません。」。りす組の日誌は作れない | |
++| 園長 | すべてのクラスの書類が見える。自分の書類は自分で確認できない。園長が作った保護者への連絡は、主任が確認する | |
++| 主任 | すべてのクラスの書類が見える。自分の書類は自分で確認できない | |
++| 本部（担当1園） | その園と本部の書類だけが見える。本部が園の書類を直せる設定（`hqEdit`）がオフなら、園の書類は直せない | |
++| 停止した職員 | 開くと「利用が止められています」。前に開いたPDFのリンクは、ドライブの「アクセス権が必要です」になる | |
++| 共有iPad | 保存のときに「記入者（だれが書きましたか）」を聞かれる。確認のボタンは出ない | |
++
++#### アプリの持ち主のアカウント
++- アプリ（データのスプレッドシート・Apps Script・ドライブのフォルダ）の持ち主は、**法人の管理用のアカウント**にします。職員一人ひとりのアカウントにはしません。
++- 持ち主の担当の人がやめる・かわるときは、その前に：①データのスプレッドシートとフォルダの持ち主を新しいアカウントに移す → ②新しい持ち主のアカウントでデプロイし直す → ③毎晩の自動処理を入れ直す（「アプリの設定」）。
++- 持ち主のアカウントを消すと、Webアプリと毎晩の自動処理が止まります。
++
++#### 練習用のコピー・更新の手順・元に戻す手順
++- 練習用のコピー（ステージング）：「3-8. 練習用のコピー（ステージング）」
++- 更新の手順：「3-7. 新しい版（v6）への更新」
++- 元に戻す手順：「3-9. 元に戻す（v5 に戻すとき）」
++
++#### v6 で変わること（職員へのお知らせ）
++- 管理者は、確認する園に指名されていなければ、書類を確認しません。
++- 書類を作った人は、その書類を確認できません。
++- ヒヤリハット・保護者への連絡・園だよりは、はじめは園長が確認し、確認済みを直すのは確認する人だけです。
++- 保育者に見えるのは、はじめは担当クラスの書類（と、前に担当したクラスの、担当していたあいだの書類）です。
++- 本部は園の書類を読めますが、はじめは直せません。
++- 主任・保育者は、利用記録を確かめる人（監査）にはなれません。
+ 
+diff --git a/hoiku-ai/dev/e2e/doctypes.js b/hoiku-ai/dev/e2e/doctypes.js
+index fefe837..812faad 100644
+--- a/hoiku-ai/dev/e2e/doctypes.js
++++ b/hoiku-ai/dev/e2e/doctypes.js
+@@ -1,20 +1,338 @@
+ /**
+  * 書類の種類ごとの作成・印刷の確認 — 担当：WS-E（spec 6.5 Document types）
+- * pdfMediaBox(page.pdf() の結果) → { pages, boxes, a4, singleA4 }。印刷はすべて A4 1枚かを確かめます。
++ *
++ *  1. 書類9種類：/make/<種類> で作る → 項目をうめる（dev/fixtures/doc-types.js の値）→ 下書き保存 → 開き直す（値が残る）
++ *     → 印刷画面（書類として）に書いた値がすべて出る・390px で横にはみ出さない。入力の画面と印刷のスクリーンショット
++ *     週案はわざと水曜日を入れ、「11月30日（月）〜12月5日（土）」と「週のはじめを月曜日（11/30）にそろえました」を確かめる
++ *  2. 長すぎる項目（2万字）の知らせ・前の版の「その他の書類」の件名（赤い枠にしない）・印刷のメニュー・同じ日の書類（別保存の知らせ）
++ *  3. 共有の端末：記入者を選ばないと保存しない → 選ぶと保存でき、印刷に「記入：…」
++ *  4. 用紙合わせ：位置合わせのテストの10cmの線が 100mm（= 100×96/25.4 px）、用紙合わせ（かんたん）で倍率を保存、用紙の枠の印刷に倍率がかかる
++ *  5. js_review・js_input が欠けていても「下書き保存」ができる
++ * pdfMediaBox(page.pdf() の結果) → { pages, boxes, a4, singleA4 }。印刷は A4 かを確かめます。
+  */
+ 'use strict';
++const FIX = require('../fixtures/doc-types');
++
++const TYPES = ['diary', 'weekly', 'monthly', 'notice', 'newsletter', 'event', 'incident', 'minutes', 'custom'];
++const MM = 96 / 25.4; // 1mm の CSS px
++
+ module.exports = async function (t) {
++  const err = (m) => t.errors.push('[doctypes] ' + m);
+   const st = await t.server.state();
+-  const { ctx, page } = await t.open('leader', { viewport: { width: 1100, height: 900 } });
+-  const pr = await ctx.newPage();
+-  pr.on('pageerror', e => t.errors.push('[doctypes] ' + e.message));
+-  await pr.goto(`${t.BASE}/exec?page=print&id=${st.seed.R.R1}&mode=sheet`);
+-  await pr.waitForTimeout(600);
+-  await pr.emulateMedia({ media: 'print' });
+-  const pdf = await pr.pdf({ preferCSSPageSize: true });
+-  const box = t.pdfMediaBox(pdf);
+-  if (!box.a4 || box.pages < 1) t.errors.push('[doctypes] 日誌の印刷が A4 になっていない: ' + JSON.stringify(box));
+-  await pr.emulateMedia({ media: 'screen' });
+-  await t.shot(pr, 'print_diary_sheet_smoke');
+-  await ctx.close();
++  const phone = t.devices['iPhone 13'];
++
++  /** 項目をうめる：表は画面の内容に入れて描き直し、ほかの項目は1つずつ入力する（日付・日時・月・選ぶ項目も） */
++  async function fill(page, vals) {
++    const tables = {};
++    Object.keys(vals).forEach(k => { if (Array.isArray(vals[k])) tables[k] = vals[k]; });
++    if (Object.keys(tables).length) {
++      await page.evaluate((tb) => { E.content = Object.assign(Editor.read(), tb); Editor.renderFields(); S.dirty = true; }, tables);
++    }
++    for (const k of Object.keys(vals)) {
++      if (Array.isArray(vals[k])) continue;
++      const el = page.locator(`#mk-fields [data-key="${k}"]`);
++      if (!(await el.count())) continue;
++      const tag = await el.evaluate(x => x.tagName);
++      if (tag === 'SELECT') await el.selectOption({ label: String(vals[k]) });
++      else await el.fill(String(vals[k]));
++    }
++  }
++  /** 画面の入力をまとめた文字（開き直したあとに、書いた値が残っているかを coverage で確かめる） */
++  const editorText = (page) => page.evaluate(() => {
++    const c = Editor.read();
++    return Object.keys(c).map(k => Array.isArray(c[k]) ? c[k].map(r => Object.keys(r || {}).map(x => r[x]).join('\n')).join('\n') : String(c[k] === undefined ? '' : c[k])).join('\n');
++  });
++  const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
++
++  /* ---------- 0. 日誌の印刷が A4（前からの確かめ） ---------- */
++  {
++    const { ctx } = await t.open('leader', { viewport: { width: 1100, height: 900 } });
++    const pr = await ctx.newPage();
++    pr.on('pageerror', e => err(e.message));
++    await pr.goto(`${t.BASE}/exec?page=print&id=${st.seed.R.R1}&mode=sheet`);
++    await pr.waitForTimeout(600);
++    await pr.emulateMedia({ media: 'print' });
++    const box = t.pdfMediaBox(await pr.pdf({ preferCSSPageSize: true }));
++    if (!box.a4 || box.pages < 1) err('日誌の印刷が A4 になっていない: ' + JSON.stringify(box));
++    await pr.emulateMedia({ media: 'screen' });
++    await t.shot(pr, 'print_diary_sheet_smoke');
++    await ctx.close();
++  }
++
++  /* ---------- 1. 書類9種類（主任・スマホ） ---------- */
++  const made = {};
++  {
++    const { ctx, page } = await t.open('leader', phone);
++    const today = await page.evaluate(() => todayIso());
++    for (const type of TYPES) {
++      const vals = JSON.parse(JSON.stringify(FIX.byType[type]));
++      if (type === 'diary') vals.date = today; // お試しデータのりす組の日誌（2日前）と同じ日にしない
++      await t.nav(page, '/make/' + type);
++      await page.waitForSelector('#mk-fields .fbox');
++      const title = await page.locator('#page-title').innerText().catch(() => '');
++      if (!/をつくる/.test(title)) err(`${type}: 「〜をつくる」の画面にならない（${title}）`);
++      if (type === 'weekly') {
++        // 水曜日を入れても、期間は月曜日から。保存で月曜日にそろえると先に知らせる
++        await fill(page, Object.assign({}, vals, { weekStart: '2026-12-02' }));
++        await page.waitForTimeout(150);
++        const note = await page.locator('[data-week-range]').innerText();
++        if (!/11月30日（月）〜12月5日（土）/.test(note) || !/月曜日（11\/30）にそろえます/.test(note)) err('週案の期間の表示がちがう: ' + note);
++      } else {
++        await fill(page, vals);
++      }
++      await t.shot(page, `phone_doc_${type}_editor`);
++      await page.click('#ac-save');
++      await t.waitIdle(page);
++      const toast = await page.locator('#toast').innerText().catch(() => '');
++      const id = await page.evaluate(() => (E.rec && !E.rec.conflict ? E.rec.id : ''));
++      if (!id) { err(`${type}: 下書き保存ができない（${toast}）`); continue; }
++      if (!/保存しました/.test(toast)) err(`${type}: 「保存しました」が出ない: ${toast}`);
++      if (type === 'weekly') {
++        if (!/週のはじめを月曜日（11\/30）にそろえました/.test(toast)) err('週案：月曜日にそろえた知らせがない: ' + toast);
++        const ws = await page.inputValue('[data-key="weekStart"]');
++        if (ws !== '2026-11-30') err('週案：週のはじめが月曜日になっていない: ' + ws);
++        const note = await page.locator('[data-week-range]').innerText();
++        if (!/11月30日（月）〜12月5日（土）/.test(note) || /そろえます/.test(note)) err('週案：保存のあとの期間の表示がちがう: ' + note);
++      }
++      made[type] = id;
++      // 開き直しても、書いた値が残っている
++      await page.reload();
++      await page.waitForSelector('#mk-fields .fbox');
++      await t.waitIdle(page);
++      const reId = await page.evaluate(() => E.rec && E.rec.id);
++      if (reId !== id) err(`${type}: 開き直すと別の画面になった（${reId}）`);
++      const fields = await page.evaluate(() => E.template.fields);
++      const missEd = FIX.coverage(await editorText(page), type, vals, fields);
++      if (missEd.length) err(`${type}: 開き直すと値が消えている: ${missEd.slice(0, 4).join(' / ')}`);
++      if (await overflow(page) > 1) err(`${type}: 入力の画面が横にはみ出している`);
++
++      // 印刷（書類として）：書いた値がすべて出る・390px で横にはみ出さない
++      const pr = await ctx.newPage();
++      pr.on('pageerror', e => err(`${type} 印刷: ${e.message}`));
++      await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(id)}&mode=sheet`);
++      await pr.waitForSelector('#pages .sheet');
++      await pr.waitForTimeout(300);
++      const text = await pr.locator('#pages').innerText();
++      const omit = (FIX.OMIT.letter[type]) || [];
++      const missPr = FIX.coverage(text, type, vals, fields, { omit });
++      if (missPr.length) err(`${type}: 印刷に出ていない値: ${missPr.slice(0, 4).join(' / ')}`);
++      if (type === 'weekly' && !/11月30日（月）〜12月5日（土）/.test(text)) err('週案の印刷の期間がちがう');
++      const ov = await overflow(pr);
++      if (ov > 1) err(`${type}: 印刷画面が 390px で横にはみ出している（${ov}px）`);
++      await t.shot(pr, `print_doc_${type}_sheet`);
++      if (type === 'incident') {
++        // 切り取って貼る：日時・場所・種類・けがの程度も一覧にある（はじめはチェックなし）
++        await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(id)}&mode=paste`);
++        await pr.waitForSelector('#paste-list [data-ps]');
++        const typed = await pr.evaluate(() => ['occurredAt', 'place', 'category', 'level'].map(k => { const x = document.querySelector(`[data-ps="${k}"]`); return x ? (x.checked ? 'on' : 'off') : 'none'; }));
++        if (typed.join() !== 'off,off,off,off') err('ヒヤリハットの切り貼りの一覧（日時・場所・種類・けがの程度）: ' + typed.join());
++        if (await overflow(pr) > 1) err('ヒヤリハットの切り貼りの画面が横にはみ出している');
++        await t.shot(pr, 'print_doc_incident_paste');
++      }
++      if (type === 'diary') {
++        // 用紙の枠に合わせて：枠は、位置の調整と倍率の補正をかける入れ物の中
++        await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(id)}&mode=form`);
++        await pr.waitForSelector('#pages .page');
++        const layer = await pr.evaluate(() => { const l = document.querySelector('#pages .fit-layer'); return l ? { n: l.querySelectorAll('.fbox').length, tf: l.style.transform } : null; });
++        if (!layer || !layer.n || !/scale\(1\)/.test(layer.tf)) err('用紙の枠の印刷に倍率の入れ物がない: ' + JSON.stringify(layer));
++      }
++      await pr.close();
++    }
++
++    /* ---------- 2a. 長すぎる項目の知らせ（2万字から） ---------- */
++    await t.nav(page, '/record/' + made.diary);
++    await page.waitForSelector('[data-key="children"]');
++    await page.fill('[data-key="children"]', 'あ'.repeat(20001));
++    await page.waitForSelector('[data-fbox="children"] .flong');
++    const longMsg = await page.locator('[data-fbox="children"] .flong').innerText();
++    if (!/20,001字/.test(longMsg) || !/約4万5千字/.test(longMsg)) err('長い項目の知らせの文がちがう: ' + longMsg);
++    await page.locator('[data-fbox="children"] .flong').scrollIntoViewIfNeeded();
++    await t.shot(page, 'phone_long_field_warning');
++    await page.fill('[data-key="children"]', '短くしました。');
++    if (await page.locator('[data-fbox="children"] .flong').count()) err('短くしても長い項目の知らせが消えない');
++    await page.evaluate(() => { S.dirty = false; });
++
++    /* ---------- 2b. 前の版の「その他の書類」：件名がなくても赤い枠にしない ---------- */
++    const old = await page.evaluate(async () => (await call('records.save', { docType: 'custom', facilityId: user().facilityId, content: { date: '2026-11-20', body: '前の版で作った書類（件名なし）' } })).id);
++    await t.nav(page, '/record/' + old);
++    await page.waitForSelector('[data-fbox="subject"]');
++    const subj = await page.evaluate(() => { const b = document.querySelector('[data-fbox="subject"]'); return { missing: b.classList.contains('missing'), note: (b.querySelector('.fnote.soft') || {}).textContent || '', ph: b.querySelector('input').placeholder }; });
++    if (subj.missing || !/件名を書いておくと、一覧で見つけやすくなります/.test(subj.note) || !/11\/20/.test(subj.note) || !/一覧のタイトル/.test(subj.ph)) err('前の版の書類の件名の出し方: ' + JSON.stringify(subj));
++    await page.locator('[data-fbox="subject"]').scrollIntoViewIfNeeded();
++    await t.shot(page, 'phone_custom_subject_gentle');
++
++    /* ---------- 2c. 印刷のメニュー：保護者向けは「園の控え」、確認した版があれば「確認した版を印刷（版N）」 ---------- */
++    await t.nav(page, '/record/' + made.notice);
++    await page.waitForSelector('#ac-print');
++    // 確認した版（WS-A の records.get の previous）があるときのメニュー
++    await page.evaluate(() => { E.rec.previous = { version: 2, at: '2026-12-01 15:10', by: '園長 花子', stage: '' }; });
++    await page.click('#ac-print');
++    await page.waitForSelector('.modal [data-mode="archive"]');
++    const menu = await page.locator('.modal').innerText();
++    if (!/園の控えを印刷（確認印つき）/.test(menu) || !/確認した版を印刷（版2）/.test(menu) || !/ブラウザのメニューからではなく/.test(menu)) err('印刷のメニューが足りない: ' + menu.slice(0, 200));
++    const urls = await page.evaluate(() => [Editor.printUrl('archive'), Editor.printUrl('sheet', 2)]);
++    if (!/[?&]page=print&id=[^&]+&mode=archive$/.test(urls[0]) || !/&mode=sheet&version=2$/.test(urls[1])) err('印刷の URL がちがう: ' + urls.join(' '));
++    await t.shot(page, 'phone_print_menu_parents');
++    await page.keyboard.press('Escape');
++    await ctx.close();
++  }
++
++  /* ---------- 2d. 同じクラス・同じ日の日誌：2つ目は別保存（だれが作ったかと、見くらべる） ---------- */
++  {
++    const { ctx, page } = await t.open('staffAll', phone);
++    const d = await page.evaluate(() => addDays(todayIso(), -2)); // お試しデータの R1（うさぎ組・2日前）と同じ日
++    await page.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id }; });
++    await t.nav(page, '/make/diary');
++    await page.waitForSelector('[data-key="date"]');
++    const cls = await page.evaluate(() => className(E.classId));
++    if (cls !== 'うさぎ組') err('クラスを指定して日誌を作れない: ' + cls);
++    await fill(page, Object.assign({}, FIX.byType.diary, { date: d, individual: [] }));
++    await page.click('#ac-save');
++    await t.waitIdle(page);
++    await page.waitForSelector('.modal .conflict-msg', { timeout: 5000 }).catch(() => {});
++    const msg = await page.locator('.modal').innerText().catch(() => '');
++    if (!/この日のうさぎ組の.*は、先生 一郎さんがもう作っていました/.test(msg) || !/別保存」にしました。見くらべて反映できます/.test(msg)) err('同じ日の書類の知らせがちがう: ' + msg.slice(0, 160));
++    await t.shot(page, 'phone_sameday_copy');
++    await page.keyboard.press('Escape');
++    await ctx.close();
++  }
++
++  /* ---------- 3. 共有の端末（うさぎ組の iPad）：記入者 ---------- */
++  {
++    const { ctx, page } = await t.open('ipadUsagi', phone);
++    await t.nav(page, '/make/diary');
++    await page.waitForSelector('[data-key="date"]');
++    const today = await page.evaluate(() => todayIso());
++    await fill(page, Object.assign({}, FIX.byType.diary, { date: today, individual: [] }));
++    await page.click('#ac-save');
++    await t.waitIdle(page);
++    // 記入者を選んでいない → 保存しない。記入者の欄を出して知らせる（画面が共有と知らないときはサーバーの WRITER_REQUIRED から）
++    await page.waitForSelector('#mk-writer-sel', { timeout: 5000 }).catch(() => {});
++    const asked = await page.evaluate(() => ({ box: !!document.querySelector('[data-fbox="__writer"].missing'), saved: !!(E.rec && E.rec.id), toast: document.getElementById('toast').textContent }));
++    if (!asked.box || asked.saved || !/記入者/.test(asked.toast)) err('共有の端末で記入者を聞かない: ' + JSON.stringify(asked));
++    await t.shot(page, 'phone_shared_writer_required');
++    await page.selectOption('#mk-writer-sel', '__other__');
++    await page.fill('#mk-writer-name', '山田 花子');
++    await page.click('#ac-save');
++    await t.waitIdle(page);
++    const w = await page.evaluate(() => ({ id: E.rec && E.rec.id, writer: E.rec && E.rec.writerName, sel: (document.querySelector('#mk-writer-sel') || {}).value }));
++    if (!w.id || w.writer !== '山田 花子') err('記入者を選んでも保存できない: ' + JSON.stringify(w));
++    // 同じ画面で続けて保存するときは、選んだ人のまま
++    if (w.sel !== '山田 花子') err('保存のあとに記入者の選びが消えた: ' + JSON.stringify(w));
++    await page.locator('[data-fbox="__writer"]').scrollIntoViewIfNeeded();
++    await t.shot(page, 'phone_shared_writer_saved');
++    const pr = await ctx.newPage();
++    await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(w.id)}&mode=sheet`);
++    await pr.waitForSelector('#pages .sheet');
++    if (!/記入：山田 花子/.test(await pr.locator('#pages').innerText())) err('共有の端末の印刷に「記入：…」がない');
++    await pr.close();
++    // 開き直すと、記入者は選び直し（前の人の名前が残らない）。この端末で前に選んだ名前は、選ぶ欄に出る
++    await page.evaluate(() => go('/', { force: true }));
++    await page.waitForTimeout(300);
++    await t.nav(page, '/record/' + w.id);
++    await page.waitForSelector('#mk-fields .fbox');
++    await page.click('#ac-save');
++    await t.waitIdle(page);
++    await page.waitForSelector('#mk-writer-sel', { timeout: 5000 }).catch(() => {});
++    const again = await page.evaluate(() => ({ sel: (document.querySelector('#mk-writer-sel') || {}).value, opts: [...document.querySelectorAll('#mk-writer-sel option')].map(o => o.textContent) }));
++    if (again.sel !== '' || again.opts.indexOf('山田 花子') < 0) err('開き直したときの記入者の欄: ' + JSON.stringify(again));
++    await ctx.close();
++  }
++
++  /* ---------- 4. 用紙合わせ（かんたん）と、位置合わせのテストの10cmの線 ---------- */
++  {
++    const { ctx, page } = await t.open('leader', { viewport: { width: 1100, height: 900 } });
++    const tpl = await page.evaluate(async () => {
++      const base = S.boot.builtins.find(b => b.docType === 'diary');
++      return call('templates.save', { template: { docType: 'diary', facilityId: user().facilityId, name: 'りす組の日誌（用紙）', fields: base.fields,
++        print: { paper: 'A4', orientation: 'portrait', boxes: [{ field: 'children', x: 20, y: 60, w: 120, h: 40 }, { field: 'activities', x: 20, y: 110, w: 120, h: 30 }] } } });
++    });
++    const pr = await ctx.newPage();
++    pr.on('pageerror', e => err('位置合わせのテスト: ' + e.message));
++    await pr.goto(`${t.BASE}/exec?page=print&template=${encodeURIComponent(tpl.id)}&mode=test`);
++    await pr.waitForSelector('[data-ruler="h"]');
++    const bars = await pr.evaluate(() => {
++      const h = document.querySelector('[data-ruler="h"]').getBoundingClientRect(), v = document.querySelector('[data-ruler="v"]').getBoundingClientRect();
++      return { h: h.width, v: v.height, cap: document.querySelector('.ruler-cap').textContent, center: !!document.querySelector('.cross.center') };
++    });
++    const want = 100 * MM;
++    if (Math.abs(bars.h - want) > 0.5 || Math.abs(bars.v - want) > 0.5) err(`10cmの線が 100mm（${want.toFixed(2)}px）ではない: ${JSON.stringify(bars)}`);
++    if (bars.cap !== 'ここが10cmになっていれば倍率100%' || !bars.center) err('10cmの線のことば・まん中の十字: ' + JSON.stringify(bars));
++    await t.shot(pr, 'print_calibration_test_page');
++    await pr.emulateMedia({ media: 'print' });
++    const box = t.pdfMediaBox(await pr.pdf({ preferCSSPageSize: true }));
++    if (!box.singleA4) err('位置合わせのテストが A4 1枚にならない: ' + JSON.stringify(box));
++    await pr.close();
++
++    // 書式の画面の「用紙合わせ（かんたん）」：10.3cm → 倍率が100%でない。9.96cm → 倍率の補正。ずれ 右へ1mm・上へ0.5mm → 位置の調整
++    await t.nav(page, '/template/' + tpl.id);
++    await page.click('[data-tab="print"]');
++    await page.click('#pp-fit');
++    await page.waitForSelector('.modal .calib-steps');
++    await page.fill('#pf-cm', '10.3');
++    await page.click('#pf-check');
++    const bad = await page.locator('#pf-cm-res').innerText();
++    if (!/倍率が100%になっていません。設定を直して、もう一度試し刷りしてください/.test(bad)) err('10cmでないときの知らせ: ' + bad);
++    await page.click('#pf-save');
++    await page.waitForTimeout(300);
++    if (!(await page.locator('.modal .calib-steps').count())) err('倍率が100%でないのに保存してしまった');
++    await page.fill('#pf-cm', '9.96');
++    await page.click('#pf-check');
++    const good = await page.locator('#pf-cm-res').innerText();
++    if (!/100\.4%/.test(good)) err('倍率の補正の知らせ: ' + good);
++    await page.fill('#pf-dx', '1');
++    await page.fill('#pf-dy', '-0.5');
++    await t.shot(page, 'pc_paper_fit');
++    await page.click('#pf-save');
++    await t.waitIdle(page);
++    const saved = await page.evaluate(async (id) => (await call('templates.get', { id })).print, tpl.id);
++    if (saved.scale !== 1.004 || saved.offsetX !== -1 || saved.offsetY !== 0.5) err('用紙合わせの保存: ' + JSON.stringify({ scale: saved.scale, ox: saved.offsetX, oy: saved.offsetY }));
++
++    // この書式で作った日誌を「用紙の枠に合わせて」印刷すると、倍率と位置の調整がかかる
++    const rid = await page.evaluate(async (tid) => {
++      const r = await call('records.save', { docType: 'diary', facilityId: user().facilityId, classId: user().classIds[0], templateId: tid, content: { date: addDays(todayIso(), -10), activities: '用紙合わせの確かめ', children: '枠に入るか' } });
++      return r.id;
++    }, tpl.id);
++    const pf = await ctx.newPage();
++    pf.on('pageerror', e => err('用紙の枠の印刷: ' + e.message));
++    await pf.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(rid)}&mode=form`);
++    await pf.waitForSelector('#pages .fit-layer .fbox');
++    const m = await pf.evaluate(() => { const l = document.querySelector('#pages .fit-layer'); return { tf: getComputedStyle(l).transform, input: (document.getElementById('o-scale') || {}).value }; });
++    const mt = /matrix\(([^)]+)\)/.exec(m.tf);
++    const v = mt ? mt[1].split(',').map(Number) : [];
++    if (!mt || Math.abs(v[0] - 1.004) > 1e-6 || Math.abs(v[3] - 1.004) > 1e-6 || Math.abs(v[4] + MM) > 0.05 || Math.abs(v[5] - 0.5 * MM) > 0.05) err('用紙の枠の印刷に倍率・位置の調整がかからない: ' + JSON.stringify(m));
++    if (m.input !== '100.4') err('印刷画面の倍率の補正の表示: ' + m.input);
++    await t.shot(pf, 'print_form_scaled');
++    await pf.close();
++    await ctx.close();
++  }
++
++  /* ---------- 5. 部品（js_review・js_input）が欠けていても「下書き保存」はできる ---------- */
++  {
++    const c = await t.browser.newContext(Object.assign({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }, phone));
++    await c.addCookies([{ name: 'as', value: encodeURIComponent(t.U.staffAll), url: t.BASE }]);
++    await c.route(/\/exec(\?.*)?$/, async r => {
++      const res = await r.fetch();
++      const body = (await res.text())
++        // 貼り付けのまちがいで、ほかのファイルと同じ名前ができた（読み込めない）js_review と js_input
++        .replace('/* ===== 書類の確認：見出し', 'const S = 1;\n/* ===== 書類の確認：見出し')
++        .replace('/* ===== 入力：ファイル', 'const S = 2;\n/* ===== 入力：ファイル');
++      await r.fulfill({ response: res, body });
++    });
++    const pg = await c.newPage();
++    await pg.goto(`${t.BASE}/exec`);
++    await pg.waitForTimeout(1200);
++    const miss = await pg.evaluate(() => App.missingParts());
++    if (miss.indexOf('js_review') < 0 || miss.indexOf('js_input') < 0) err('部品をこわせていない: ' + miss.join(','));
++    await pg.keyboard.press('Escape');
++    await pg.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'ぱんだ組') || {}).id }; go('/make/diary', { force: true }); });
++    await pg.waitForSelector('#ac-save', { timeout: 8000 });
++    await pg.fill('[data-key="activities"]', '部品が欠けていても保存できるかの確かめ');
++    await pg.click('#ac-save');
++    await pg.waitForFunction(() => document.getElementById('overlay').hidden, null, { timeout: 20000 });
++    await pg.waitForTimeout(300);
++    const r = await pg.evaluate(() => ({ id: E.rec && E.rec.id, toast: document.getElementById('toast').textContent }));
++    if (!r.id || !/保存しました/.test(r.toast)) err('部品が欠けると下書き保存ができない: ' + JSON.stringify(r));
++    await c.close();
++  }
+ };
+diff --git a/hoiku-ai/dev/tests/doctypes.test.js b/hoiku-ai/dev/tests/doctypes.test.js
+index dfd1b1e..afc3075 100644
+--- a/hoiku-ai/dev/tests/doctypes.test.js
++++ b/hoiku-ai/dev/tests/doctypes.test.js
+@@ -29,9 +29,9 @@ module.exports = function (t) {
+     return String(html || '').replace(/<\/?(span|b|br)\b[^>]*>/g, m => (/^<br/.test(m) ? '\n' : ''))
+       .replace(/<[^>]+>/g, '\n').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+   }
+-  function printPage(id, mode, who) {
++  function printPage(id, mode, who, extra) {
+     if (who) as(who);
+-    const html = g.call('doGet', { parameter: { page: 'print', id, mode } }).getContent();
++    const html = g.call('doGet', { parameter: Object.assign({ page: 'print', id, mode }, extra || {}) }).getContent();
+     const dm = /<script>window\.DATA = ([\s\S]*?);<\/script>/.exec(html);
+     assert(dm, '印刷画面のデータがない：' + html.slice(0, 200));
+     const rest = html.slice(dm.index + dm[0].length);
+@@ -46,7 +46,7 @@ module.exports = function (t) {
+     };
+     const DATA = JSON.parse(dm[1]);
+     vm.runInNewContext(sm[1], { window: { DATA, print() {} }, document, console, alert() {} });
+-    return { text: plain(el('pages').innerHTML), pasteHtml: el('paste-list').innerHTML, data: DATA };
++    return { text: plain(el('pages').innerHTML), html: el('pages').innerHTML, pasteHtml: el('paste-list').innerHTML, data: DATA };
+   }
+   function exportText(id, format) {
+     const r = g.api('export.record', { id, format });
+@@ -196,7 +196,7 @@ module.exports = function (t) {
+     C().Db.reset(); C().Auth.reset();
+   });
+ 
+-  test('その他の書類：件名がタイトル。件名のない書式は「12/2 避難訓練の記録」。CSV の見出しに書式ごとの項目と「書式」。ドライブは「その他の書類／書式の名前」', () => {
++  test('その他の書類：件名がタイトル。件名のない書式は「12/2 避難訓練の記録」（法人標準の書式は「12/2 その他の書類」）。CSV の見出しに書式ごとの項目と「書式」。ドライブは「その他の書類／書式の名前」', () => {
+     fresh();
+     const tpl = makeCustomTemplate();
+     const a = save('leader', { docType: 'custom', facilityId: f1, templateId: tpl.id, content: FIX.customContent });
+@@ -206,6 +206,9 @@ module.exports = function (t) {
+     // 法人標準の書式（件名あり）の記録も同じ一覧に
+     const c = save('leader', { docType: 'custom', facilityId: f1, templateId: corpTemplate('custom').id, content: FIX.byType.custom });
+     assert.strictEqual(c.title, '園の連絡');
++    // 件名のない、法人標準の書式の記録（前の版から）は「12/2 その他の書類」（「（法人標準）」はタイトルに出さない）
++    const d = save('leader', { docType: 'custom', facilityId: f1, templateId: corpTemplate('custom').id, content: { date: '2026-12-02', body: '件名なし' } });
++    assert.strictEqual(d.title, '12/2 その他の書類');
+     const csv = csvText('custom');
+     const head = csv.slice(1).split('\r\n')[0].split(',');
+     ['訓練の種類', '避難にかかった時間', '書式', '件名', '内容'].forEach(h => assert(head.indexOf(h) >= 0, h + ' が見出しにない：' + head.join(',')));
+@@ -511,6 +514,30 @@ module.exports = function (t) {
+     assert(/探せました/.test(items.find(i => i.key === 'recordSave.textFinder').detail));
+   });
+ 
++  test('用紙合わせ（かんたん）：印刷の枠の保存で倍率の補正（0.95〜1.05）と位置の調整を保存し、位置合わせのテストに10cmの線・まん中の十字・倍率', () => {
++    fresh();
++    as('leader');
++    const tpl = g.api('templates.save', { template: { docType: 'diary', facilityId: f1, name: '用紙合わせの日誌', fields: C().DOC_TYPES.diary.fields,
++      print: { paper: 'A4', boxes: [{ field: 'children', x: 20, y: 40, w: 120, h: 50 }] } } });
++    const saved = g.api('templates.boxes', { id: tpl.id, version: tpl.version, scale: 1.004, offsetX: -1.5, offsetY: 2 });
++    assert.strictEqual(saved.id, tpl.id, '別保存になった');
++    assert.deepStrictEqual([saved.print.scale, saved.print.offsetX, saved.print.offsetY, saved.print.boxes.length], [1.004, -1.5, 2, 1]);
++    assert.strictEqual(g.api('templates.boxes', { id: tpl.id, version: saved.version, scale: 1.2 }).print.scale, 1.05, '1.05 より大きい');
++    const again = g.api('templates.get', { id: tpl.id });
++    assert.strictEqual(again.print.scale, 1.05);
++    assert.strictEqual(again.print.offsetX, -1.5, '倍率だけの保存で位置の調整が消えた');
++    const last = g.api('templates.boxes', { id: tpl.id, version: again.version, scale: 0.996 });
++    // 位置合わせのテスト（印刷画面 mode=test）：10cmの線（100mm）と目もり・ことば、まん中の十字。枠には位置の調整と倍率の補正をかける
++    const pg = printPage(undefined, 'test', 'leader', { template: tpl.id });
++    assert.strictEqual(pg.data.template.print.scale, last.print.scale);
++    const html = pg.html;
++    assert(/ここが10cmになっていれば倍率100%/.test(html), '10cmの線のことばがない');
++    assert((html.match(/class="ruler-bar"[^>]*width="100mm"/g) || []).length === 1 && /data-ruler="v"[^>]*height="100mm"/.test(html), '横と縦の100mmの線がない');
++    assert((html.match(/<line /g) || []).length >= 202, '1mmごとの目もりがない');
++    assert(/class="cross center"/.test(html), 'まん中の十字がない');
++    assert(/class="fit-layer" style="transform:translate\(-1\.5mm, 2mm\) scale\(0\.996\)"/.test(html), '枠に位置の調整と倍率がかからない：' + (/fit-layer[^>]*/.exec(html) || [''])[0]);
++  });
++
+   test('二重の提出：メールは1通（WS-A のあと）', () => {
+     if (/WS-A fills this in/.test(String(C().RecordLife.reopen))) { console.log('    （WS-A を取りこむと動きます：提出のくり返しは already）'); return; }
+     fresh();
+diff --git a/hoiku-ai/src/RecordSave.gs b/hoiku-ai/src/RecordSave.gs
+index 52629c0..3c2f597 100644
+--- a/hoiku-ai/src/RecordSave.gs
++++ b/hoiku-ai/src/RecordSave.gs
+@@ -126,7 +126,10 @@ var RecordSave = (function () {
+       default:
+         var subject = U.str(c.subject).trim() || U.str(c.title).trim();
+         if (subject) return subject;
+-        var name = tpl && !tpl.builtin && U.str(tpl.name).trim() ? U.str(tpl.name).trim() : (DOC_TYPES[docType] || DOC_TYPES.custom).label;
++        var label = (DOC_TYPES[docType] || DOC_TYPES.custom).label;
++        var name = tpl && !tpl.builtin && U.str(tpl.name).trim() ? U.str(tpl.name).trim() : label;
++        // 法人標準の書式（「その他の書類（法人標準）」）は、書類の種類の名前だけ（ドライブの保管先の決まりと同じ。Export.folderPath）
++        if (/^その他の書類\s*([（(][^）)]*[）)])?$/.test(name)) name = label;
+         return U.md(date) + ' ' + name;
+     }
+   }
+diff --git a/hoiku-ai/src/Templates.gs b/hoiku-ai/src/Templates.gs
+index 3bd898b..e3ae7ef 100644
+--- a/hoiku-ai/src/Templates.gs
++++ b/hoiku-ai/src/Templates.gs
+@@ -311,6 +311,8 @@ var Templates = (function () {
+     t.print.boxes = p.boxes || t.print.boxes;
+     if (p.offsetX !== undefined) t.print.offsetX = p.offsetX;
+     if (p.offsetY !== undefined) t.print.offsetY = p.offsetY;
++    // 用紙合わせ（かんたん）の倍率の補正（WS-E。0.95〜1.05 におさめるのは normalizePrint の printScale）
++    if (p.scale !== undefined) t.print.scale = p.scale;
+     return save({ template: t }, ctx);
+   }
+ 
+diff --git a/hoiku-ai/src/js_editor.html b/hoiku-ai/src/js_editor.html
+index 5e60240..fdd7794 100644
+--- a/hoiku-ai/src/js_editor.html
++++ b/hoiku-ai/src/js_editor.html
+@@ -5,6 +5,26 @@
+    保存の送り方は js_savepath（WS-D）。ほかのファイルの部品は、読み込んだときではなく使うときに探します（Editor.hooks） */
+ 
+ const E = {}; // いま開いている書類の状態
++/** 1つの項目がこの字数をこえたら知らせる（保存できるのは書類全体で約4万5千字。spec 5.7） */
++const LONG_FIELD_CHARS = 20000;
++/** 記入者の「ほかの人（名前を書く）」の値 */
++const WRITER_OTHER = '__other__';
++
++/**
++ * ほかのファイルの部品（Review・EditorInput・SavePath・Voice）を、使うときに探す。ないときは null。
++ * 部品のファイルが途中で止まると、名前だけがあって使えないまま残り、typeof でも止まるので、try で確かめる
++ */
++function editorPart(get) { try { const x = get(); return x === undefined ? null : x; } catch (e) { return null; } }
++/** 「11/30」の形 */
++function mdOf(iso) { const d = dUtc(iso); return d ? (d.getUTCMonth() + 1) + '/' + d.getUTCDate() : ''; }
++/** 週案の期間「11月30日（月）〜12月5日（土）」：はじめの日から days 日。曜日はほんとうの曜日（印刷の weekLabel と同じ） */
++function weekRangeLabel(iso, days) {
++  const d = dUtc(iso);
++  if (!d) return iso || '';
++  const e = dUtc(addDays(iso, Math.max(1, days || 6) - 1));
++  const f = x => `${x.getUTCMonth() + 1}月${x.getUTCDate()}日（${DOW[x.getUTCDay()]}）`;
++  return `${f(d)}〜${f(e)}`;
++}
+ 
+ function templatesFor(docType, fid) {
+   return (S.boot.templates || []).filter(t => t.docType === docType && (t.facilityId === fid || t.facilityId === 'ALL'));
+@@ -70,19 +90,42 @@ const Editor = {
+    * ほかのファイルの部品への入口。どれも使うときに探します（読み込みの順や、ファイルの欠けに左右されないように）。
+    * head・actions・gate … js_review（WS-A）／input … js_input（WS-C）／send … js_savepath（WS-D）／init … 描いたあとの各ファイルの準備
+    */
++  /* ほかのファイルが欠けていても（貼り付けの失敗など）、「下書き保存」だけはこのファイルとサーバーで動くように、
++     どの入口も、その部品がないときの代わりを持っています（WS-E） */
+   hooks: {
+-    head: (box) => Review.head(box),
+-    actions: (box) => Review.actions(box),
+-    gate: (submit) => Review.gate(submit),
+-    input: (isNew) => EditorInput.panel(isNew),
+-    send: (payload, message) => SavePath.send(payload, message),
+-    init: (el) => { Review.init(el); EditorInput.init(el); SavePath.init(el); }
++    head: (box) => { const R = editorPart(() => Review); if (R) R.head(box); else Editor.basicHead(box); },
++    actions: (box) => { const R = editorPart(() => Review); if (R) R.actions(box); else Editor.basicActions(box); },
++    gate: (submit) => { const R = editorPart(() => Review); return R ? R.gate(submit) : true; },
++    input: (isNew) => { const I = editorPart(() => EditorInput); return I ? I.panel(isNew) : ''; },
++    send: (payload, message) => { const P = editorPart(() => SavePath); return P ? P.send(payload, message) : run('records.save', payload, message); },
++    init: (el) => {
++      const parts = [editorPart(() => Review), editorPart(() => EditorInput), editorPart(() => SavePath)];
++      parts.forEach(x => { if (x && x.init) { try { x.init(el); } catch (e) { console.warn(e); } } });
++    }
++  },
++  /** js_review がないときの見出し：足りない必須の項目だけ */
++  basicHead(box) {
++    const miss = Editor.missing();
++    box.innerHTML = miss.length && E.rec ? `<div class="notice" style="margin-bottom:12px">${icon('file')}<div>まだ書かれていない必須の項目：<b>${miss.map(esc).join('、')}</b></div></div>` : '';
+   },
++  /** js_review がないときの下のボタン：保存・印刷・ほかの操作 */
++  basicActions(box) {
++    const r = E.rec;
++    box.innerHTML = `${!r || r.canEdit ? `<button class="btn" id="ac-save">${icon('check')}${r ? '保存' : '下書き保存'}</button>` : ''}<span class="spacer"></span><button class="btn" id="ac-print">${icon('print')}印刷</button><button class="btn btn-icon" id="ac-more" aria-label="ほかの操作">${icon('more')}</button>`;
++    const on = (id, fn) => { const b = $('#' + id, box); if (b) b.onclick = fn; };
++    on('ac-save', () => Editor.save(false));
++    on('ac-print', () => Editor.printMenu());
++    on('ac-more', () => Editor.moreMenu());
++  },
++  /** 音声入力・参考資料（js_input）を、あるときだけ使う */
++  inputPart(fn) { const I = editorPart(() => EditorInput); if (I && I[fn]) { try { return I[fn](); } catch (e) { console.warn(e); } } return null; },
+ 
+   render(el) {
+     const isNew = !E.rec;
+     const r = E.rec || {};
+     const editable = isNew || r.canEdit;
++    // 開き直したとき（ルートから描くときは、まだ読み込み中の表示）は、記入者を選び直してもらう（共有の端末で前の人の名前が残らないように）
++    if (!$('.make', el)) { E.writerName = ''; E.writerAsk = false; }
+     const inputPanel = editable ? Editor.hooks.input(isNew) : '';
+ 
+     const panel = !inputPanel ? '' : isNew ? inputPanel
+@@ -95,12 +138,14 @@ const Editor = {
+           ${isNew ? '' : panel}
+           <div id="mk-fields"></div>
+           <div id="mk-extra"></div>
++          <div id="mk-writer"></div>
+           <div class="actionbar" id="mk-actions"></div>
+         </section>
+       </div>`;
+     Editor.renderHead();
+     Editor.renderFields();
+     Editor.renderExtra();
++    Editor.renderWriter();
+     Editor.renderActions();
+     if (editable) Editor.bindPickers();
+     Editor.hooks.init(el);
+@@ -128,7 +173,7 @@ const Editor = {
+       Editor.render($('#view'));
+     };
+     const cls = $('#mk-class');
+-    if (cls) cls.onchange = () => { E.classId = cls.value; S.dirty = true; EditorInput.loadRefs(); };
++    if (cls) cls.onchange = () => { E.classId = cls.value; S.dirty = true; Editor.inputPart('loadRefs'); };
+     const tp = $('#mk-tpl');
+     if (tp) tp.onchange = () => { E.content = Editor.read(); E.template = resolveTemplate(E.docType, E.facilityId, tp.value); E.templateId = E.template.id; S.dirty = true; Editor.renderFields(); };
+   },
+@@ -159,16 +204,21 @@ const Editor = {
+       (tpl.fields.length ? '' : '<div class="empty">この書式には項目がありません。</div>');
+     $$('textarea', box).forEach(autosize);
+     $$('[data-key], [data-table] textarea', box).forEach(x => {
+-      x.addEventListener('input', () => { S.dirty = true; x.classList.remove('filled-ai'); autosize(x); Editor.count(x); });
++      x.addEventListener('input', () => { S.dirty = true; x.classList.remove('filled-ai'); autosize(x); Editor.count(x); Editor.longWarn(x); });
+       x.addEventListener('change', () => { S.dirty = true; });
+     });
+     $$('.fbox [data-key]', box).forEach(x => Editor.count(x));
++    $$('.fbox textarea', box).forEach(x => Editor.longWarn(x));
+     if (!box.dataset.prog) { box.dataset.prog = '1'; box.addEventListener('input', () => Editor.progress()); box.addEventListener('change', () => Editor.progress()); }
+     Editor.progress();
++    const ws = $('[data-key="weekStart"]', box);
++    if (ws && E.docType === 'weekly') { ws.addEventListener('change', () => Editor.weekNote()); ws.addEventListener('input', () => Editor.weekNote()); Editor.weekNote(); }
+     $$('[data-fmic]', box).forEach(b => b.onclick = () => {
++      const V = editorPart(() => Voice);
++      if (!V) { UI.toast('話して入力する部品が読み込まれていません。管理者に知らせてください。', true); return; }
+       const t = $(`[data-key="${b.dataset.fmic}"]`, box);
+-      if (!Voice.cur) b.classList.add('rec');
+-      Voice.toggle(t, () => { S.dirty = true; Editor.count(t); });
++      if (!V.cur) b.classList.add('rec');
++      V.toggle(t, () => { S.dirty = true; Editor.count(t); });
+     });
+     $$('[data-fai]', box).forEach(b => b.onclick = () => Editor.refineMenu(b.dataset.fai));
+     $$('[data-fit]', box).forEach(b => b.onclick = () => Editor.refine(b.dataset.fit, 'fit'));
+@@ -176,16 +226,52 @@ const Editor = {
+     $$('[data-delrow]', box).forEach(b => b.onclick = () => { E.content = Editor.read(); const [k, i] = b.dataset.delrow.split(':'); E.content[k].splice(+i, 1); S.dirty = true; Editor.renderFields(); });
+     const dk = S.boot.docTypes[E.docType].dateKey;
+     const dateInput = $(`[data-key="${dk}"]`, box);
+-    if (dateInput) dateInput.addEventListener('change', debounce(() => EditorInput.loadRefs(), 300));
++    if (dateInput) dateInput.addEventListener('change', debounce(() => Editor.inputPart('loadRefs'), 300));
+     App.observe($('#view'));
+   },
++  /**
++   * 週案の期間（WS-E）：「11月30日（月）〜12月5日（土）」。日ごとの表の行の数だけの日数で、曜日はほんとうの曜日。
++   * 表の行が「月」から始まる書式で、月曜日でない日を選んだときは、保存で月曜日にそろえることを先に知らせる（サーバーの RecordSave と同じ決まり）
++   */
++  weekNote() {
++    const el = $('[data-week-range]');
++    const input = $('[data-key="weekStart"]');
++    if (!el || !input) return;
++    const v = input.value;
++    const rows = Editor.dayRows();
++    if (!dUtc(v)) { el.textContent = ''; return; }
++    const mon = weekStart(v);
++    const snap = rows && rows[0] === '月' && mon !== v;
++    el.innerHTML = `${icon('calendar')}<span>${esc(weekRangeLabel(snap ? mon : v, rows ? rows.length : 6))}</span>` +
++      (snap ? `<span class="tiny">保存すると、週のはじめを月曜日（${esc(mdOf(mon))}）にそろえます。</span>` : '');
++  },
++  /** 日ごとの表（行の名前が決まっている表）の行の名前 */
++  dayRows() {
++    const t = ((E.template || {}).fields || []).find(x => x.type === 'table' && x.rows && x.rows.length);
++    return t ? t.rows : null;
++  },
++  /** 1つの項目が長すぎるとき（2万字から）。書類全体で約4万5千字までしか保存できないので、早めに知らせる（spec 5.7） */
++  longWarn(el) {
++    const box = el && el.closest ? el.closest('.fbox') : null;
++    if (!box) return;
++    const n = Math.max(0, ...$$('textarea, input', box).map(x => String(x.value || '').length));
++    let w = $('.flong', box);
++    if (n >= LONG_FIELD_CHARS) {
++      const msg = `この項目は${n.toLocaleString('ja-JP')}字あります。書類全体で約4万5千字までしか保存できません。分けて書くか、短くしてください。`;
++      if (!w) { box.insertAdjacentHTML('beforeend', '<div class="notice warn flong" role="status"></div>'); w = $('.flong', box); }
++      if (w.textContent !== msg) w.textContent = msg;
++    } else if (w) w.remove();
++  },
+   fieldHtml(f, v, editable, cap) {
+     const id = 'f-' + f.key;
+     const dis = editable ? '' : 'disabled';
+     const ai = E.aiFilled && E.aiFilled[f.key] ? 'filled-ai' : '';
+     v = v === undefined || v === null ? '' : v;
+     let input = '';
+-    const ph = f.hint ? `placeholder="${esc(f.hint)}"` : '';
++    // その他の書類の件名（v6 で必須になった）：一覧のタイトルになることを、入れる前にやさしく伝える
++    const subjectOfCustom = E.docType === 'custom' && f.key === 'subject';
++    const hint = f.hint || (subjectOfCustom ? '例：12月の避難訓練（一覧のタイトルになります）' : '');
++    const ph = hint ? `placeholder="${esc(hint)}"` : '';
+     switch (f.type) {
+       case 'text': input = `<input class="input ${ai}" id="${id}" data-key="${esc(f.key)}" value="${esc(v)}" ${ph} ${dis}>`; break;
+       case 'date': input = `<input class="input ${ai}" type="date" id="${id}" data-key="${esc(f.key)}" value="${esc(String(v).slice(0, 10))}" ${dis}>`; break;
+@@ -200,8 +286,13 @@ const Editor = {
+     const textish = f.type === 'textarea' || f.type === 'text';
+     const tools = editable && textish ? `<div class="ftools"><button class="btn btn-ghost" data-fmic="${esc(f.key)}" aria-label="${esc(f.label)}を話して入力" data-mic>${icon('mic')}</button>${f.type === 'textarea' ? `<button class="btn btn-ghost" data-fai="${esc(f.key)}">${icon('sparkle')}整える</button>` : ''}</div>` : '';
+     const count = f.type === 'textarea' ? `<div class="fcount" data-count="${esc(f.key)}" data-cap="${cap || 0}"></div>` : '';
+-    const missing = f.required && !Editor.hasValue(v) && E.rec ? 'missing' : '';
+-    return `<div class="fbox ${missing}" data-fbox="${esc(f.key)}"><div class="fhead"><label for="${id}">${esc(f.label)}</label>${f.required ? '<span class="chip req">必須</span>' : ''}${f.hint && f.type === 'textarea' ? `<span class="hint small muted">${esc(f.hint)}</span>` : ''}${tools}</div>${input}${count}</div>`;
++    const empty = !Editor.hasValue(v);
++    // 前の版で作った「その他の書類」には件名がない。赤い枠ではなく、書くと見つけやすくなることを伝える
++    const gentle = subjectOfCustom && empty && E.rec;
++    const missing = f.required && empty && E.rec && !gentle ? 'missing' : '';
++    const note = gentle ? `<div class="fnote soft">${icon('bulb')}<span>件名を書いておくと、一覧で見つけやすくなります。いまのタイトルは「${esc(E.rec.title || '')}」です。</span></div>`
++      : (f.key === 'weekStart' && E.docType === 'weekly' ? '<div class="fnote" data-week-range aria-live="polite"></div>' : '');
++    return `<div class="fbox ${missing}" data-fbox="${esc(f.key)}"><div class="fhead"><label for="${id}">${esc(f.label)}</label>${f.required ? '<span class="chip req">必須</span>' : ''}${f.hint && f.type === 'textarea' ? `<span class="hint small muted">${esc(f.hint)}</span>` : ''}${tools}</div>${input}${note}${count}</div>`;
+   },
+   tableHtml(f, rows, editable, ai) {
+     const dis = editable ? '' : 'disabled';
+@@ -342,19 +433,28 @@ const Editor = {
+   },
+ 
+   async save(submit, quiet) {
+-    Voice.stop();
++    const V = editorPart(() => Voice);
++    if (V) V.stop();
+     const content = Editor.read();
+-    if (!(await Editor.hooks.gate(submit))) return null;
++    if (!Editor.writerReady()) return null;
+     try {
+-      const res = await Editor.send({
++      // 提出の前の確かめ（js_review）。部品が欠けていても、ここで止まらずに理由（showError）を伝える
++      if (!(await Editor.hooks.gate(submit))) return null;
++      const payload = {
+         id: E.rec ? E.rec.id : '', docType: E.docType, facilityId: E.facilityId, classId: E.classId, templateId: E.templateId,
+         content, submit: !!submit,
+         // 開いたときの「内容の版」。ほかの人が先に保存していたら、上書きせずに別保存になる
+         baseVersion: E.rec ? E.rec.version : '', untouched: !!(E.rec && !S.dirty)
+-      }, submit ? '提出しています…' : '保存しています…');
++      };
++      // 共有の端末（クラスのiPadなど）は、だれが書いたか（記入者）を一緒に送る
++      if (Editor.isShared() && E.writerName) payload.writerName = E.writerName;
++      const res = await Editor.send(payload, submit ? '提出しています…' : '保存しています…');
+       const wasNew = !E.rec;
+       E.rec = res; E.content = res.content; E.template = res.template; E.aiFilled = {}; E.aiMissing = [];
+       S.dirty = false;
++      Editor.rememberWriter(payload.writerName);
++      // 週案の週のはじめを月曜日にそろえた（サーバーの RecordSave。spec 5.1）
++      const adjusted = res.adjusted && res.adjusted.message ? res.adjusted.message + '。' : '';
+       if (res.conflict) {
+         const path = '/record/' + res.id;
+         S.stack[S.stack.length - 1] = path;
+@@ -373,12 +473,88 @@ const Editor = {
+         try { google.script.history.replace({ path }, {}, path); } catch (e) { /* 履歴なし */ }
+       }
+       setTitle(res.title);
+-      if (!quiet && !submit) UI.toast(res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。');
++      if (!quiet && !submit) UI.toast((res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。') + adjusted);
++      else if (adjusted) UI.toast(adjusted);
+       Editor.render($('#view'));
+       if (submit && !quiet) UI.celebrate({ role: user().role });
+       Shell.refreshCounts();
+       return res;
+-    } catch (e) { showError(e); return null; }
++    } catch (e) { Editor.saveError(e); return null; }
++  },
++  /** 保存できなかったとき。記入者がない・長すぎるときは、その場所を示す */
++  saveError(e) {
++    if (e && e.code === 'WRITER_REQUIRED') {
++      // この端末のアカウントは共有のアカウント（画面がまだ知らなかったとき）。記入者の欄を出して選んでもらう
++      S.sharedAccount = true;
++      Editor.askWriter(e.message);
++      return;
++    }
++    if (e && e.code === 'TOO_LONG') {
++      const key = e.detail && e.detail.key;
++      UI.alert('長すぎて保存できませんでした', `${esc(e.message)}<br><br>書いた内容は、この画面に残っています。分けて書くか、短くしてから、もう一度保存してください。`);
++      const box = key ? $(`[data-fbox="${key}"]`) : null;
++      if (box) { box.classList.add('missing'); box.scrollIntoView({ block: 'center' }); }
++      return;
++    }
++    showError(e);
++  },
++
++  /* ----- 記入者（共有の端末だけ。spec 4.1-11・5.1） ----- */
++  /** 共有のアカウント（クラスのiPadなど）か。サーバーが WRITER_REQUIRED を返したときも、この画面では共有として扱う */
++  isShared() { return !!(user().shared || S.sharedAccount); },
++  writerStoreKey() { return 'hoiku.writers.' + (user().email || ''); },
++  /** この端末で前に選んだ名前（ほかの端末には出ない。消えても困らない、選ぶ手間をへらすためだけのもの） */
++  writerNames() {
++    let list = [];
++    try { list = JSON.parse(store.get(Editor.writerStoreKey()) || '[]'); } catch (e) { list = []; }
++    return Array.isArray(list) ? list.filter(x => typeof x === 'string' && x.trim()).slice(0, 12) : [];
++  },
++  rememberWriter(name) {
++    name = String(name || '').trim();
++    if (!name || !Editor.isShared()) return;
++    const list = [name].concat(Editor.writerNames().filter(x => x !== name)).slice(0, 12);
++    store.set(Editor.writerStoreKey(), JSON.stringify(list));
++  },
++  renderWriter() {
++    const box = $('#mk-writer');
++    if (!box) return;
++    if (!Editor.isShared() || (E.rec && !E.rec.canEdit)) { box.innerHTML = ''; return; }
++    const names = Editor.writerNames();
++    const cur = E.writerName || '';
++    const other = !!cur && names.indexOf(cur) < 0;
++    const before = E.rec && E.rec.writerName ? `この記録を前に書いた人：${esc(E.rec.writerName)}。` : '';
++    box.innerHTML = `<div class="fbox writer-box ${E.writerAsk && !cur ? 'missing' : ''}" data-fbox="__writer">
++      <div class="fhead"><label for="mk-writer-sel">記入者（だれが書きましたか）</label><span class="chip req">必須</span></div>
++      <select class="input" id="mk-writer-sel"><option value="">選んでください</option>${names.map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="${WRITER_OTHER}" ${other ? 'selected' : ''}>${names.length ? 'ほかの人（名前を書く）' : '名前を書く'}</option></select>
++      <input class="input" id="mk-writer-name" value="${other ? esc(cur) : ''}" placeholder="名前（例：山田 花子）" autocomplete="off" aria-label="記入者の名前" ${other ? '' : 'hidden'} style="margin-top:8px">
++      <p class="tiny" style="margin:8px 0 0">みんなで使う端末なので、保存のたびに書いた人を選びます。名前は記録と印刷（記入：…）に残ります。${before}</p>
++    </div>`;
++    const sel = $('#mk-writer-sel'), inp = $('#mk-writer-name');
++    sel.onchange = () => {
++      inp.hidden = sel.value !== WRITER_OTHER;
++      E.writerName = sel.value === WRITER_OTHER ? inp.value.trim() : sel.value;
++      if (!inp.hidden) inp.focus();
++      if (E.writerName) $('[data-fbox="__writer"]').classList.remove('missing');
++    };
++    inp.oninput = () => { E.writerName = inp.value.trim(); if (E.writerName) $('[data-fbox="__writer"]').classList.remove('missing'); };
++  },
++  /** 記入者が選ばれているか（共有の端末でないときは、いつも true） */
++  writerReady() {
++    if (!Editor.isShared() || (E.rec && !E.rec.canEdit)) return true;
++    const sel = $('#mk-writer-sel'), inp = $('#mk-writer-name');
++    if (sel) E.writerName = sel.value === WRITER_OTHER ? (inp ? inp.value.trim() : '') : sel.value;
++    if (E.writerName) return true;
++    Editor.askWriter('記入者（だれが書きましたか）を選んでください。書いた内容は、この画面に残っています。');
++    return false;
++  },
++  askWriter(message) {
++    E.writerAsk = true;
++    Editor.renderWriter();
++    const box = $('[data-fbox="__writer"]');
++    if (box) box.scrollIntoView({ block: 'center' });
++    const sel = $('#mk-writer-sel');
++    if (sel) setTimeout(() => { const inp = $('#mk-writer-name'); (inp && !inp.hidden ? inp : sel).focus(); }, 60);
++    UI.toast(message, true);
+   },
+   /** 保存を送る（中身は js_savepath の SavePath.send。WS-D が saveId・時間切れ・やり直しを足す） */
+   send(payload, message) {
+@@ -392,17 +568,31 @@ const Editor = {
+     return true;
+   },
+ 
++  /** 印刷画面の URL。version は確認した版（stream A の ?version=N）、mode=archive は園の控え */
++  printUrl(mode, version) {
++    return `${S.boot.app.url}?page=print&id=${encodeURIComponent(E.rec.id)}&mode=${encodeURIComponent(mode)}${version ? '&version=' + encodeURIComponent(version) : ''}`;
++  },
++  /** 確認した版（今の版より前に確認された版）。確認のあとに直していて、確認した版が残っているとき（WS-A の records.get の previous） */
++  approvedPrev() {
++    const p = E.rec && E.rec.previous;
++    return p && Number(p.version) > 0 ? p : null;
++  },
+   printMenu() {
+     const boxes = ((E.template.print || {}).boxes || []).length;
+-    const news = (S.boot.docTypes[E.docType] || {}).printStyle === 'newsletter';
++    const dt = S.boot.docTypes[E.docType] || {};
++    const news = dt.printStyle === 'newsletter';
++    const parents = dt.audience === 'parents';
++    const prev = Editor.approvedPrev();
+     const m = UI.modal('印刷・保存', `
+       <h3 class="section-title out-sec">${icon('print')}印刷する</h3>
+       <div class="list">
+-        <button class="item" data-mode="sheet"><span class="ti" style="background:var(--c-teal)">${icon('doc')}</span><div class="body"><div class="t">書類として印刷（A4）</div><div class="m">${news ? '旗かざりとクレヨンの町で飾った、おたよりの形で。' : '見やすく整えて1枚に。提出・保管・掲示に。'}</div></div></button>
++        <button class="item" data-mode="sheet"><span class="ti" style="background:var(--c-teal)">${icon('doc')}</span><div class="body"><div class="t">書類として印刷（A4）</div><div class="m">${news ? '旗かざりとクレヨンの町で飾った、おたよりの形で。' : '見やすく整えて1枚に。提出・保管・掲示に。'}${parents ? '保護者に配る紙には、確認印や確認コードは出ません。' : ''}</div></div></button>
++        ${parents ? `<button class="item" data-mode="archive"><span class="ti" style="background:var(--c-purple)">${icon('stamp')}</span><div class="body"><div class="t">園の控えを印刷（確認印つき）</div><div class="m">園で保管する控えです。確認印と確認コードをつけて印刷します。</div></div></button>` : ''}
++        ${prev ? `<button class="item" data-mode="sheet" data-version="${esc(prev.version)}"><span class="ti" style="background:var(--c-green)">${icon('check')}</span><div class="body"><div class="t">確認した版を印刷（版${esc(prev.version)}）</div><div class="m">確認したときの内容と確認印で印刷します${prev.at ? `（${esc(fmtAt(prev.at))}${prev.by ? '・' + esc(prev.by) : ''}）` : ''}。今の内容は、まだ確認されていません。</div></div></button>` : ''}
+         <button class="item" data-mode="form" ${boxes ? '' : 'disabled style="opacity:.55"'}><span class="ti" style="background:var(--c-blue)">${icon('layout')}</span><div class="body"><div class="t">今の用紙の枠に合わせて印刷</div><div class="m">${boxes ? '週案簿・日誌の用紙に直接印刷します。文字は枠に合わせて自動で小さくなります。' : 'この書式にはまだ印刷の枠がありません。' + (can('manageTemplates') ? '「書式の登録」で設定できます。' : '主任・園長に設定を頼んでください。')}</div></div></button>
+         <button class="item" data-mode="paste"><span class="ti" style="background:var(--c-orange)">${icon('copy')}</span><div class="body"><div class="t">枠ごとに切り取って貼る</div><div class="m">項目ごとに、週案簿の枠の大きさ（mm）で印刷。切って貼り付けます。</div></div></button>
+       </div>
+-      <p class="tiny" style="margin-top:8px">印刷画面が開きます。印刷の設定で倍率を「100%（実際のサイズ）」にしてください。</p>
++      <p class="tiny" style="margin-top:8px">印刷画面が開きます。ブラウザのメニューからではなく、開いた画面の「印刷する」を押してください。印刷の設定で倍率を「100%（実際のサイズ）」にします。</p>
+       <h3 class="section-title out-sec">${icon('download')}ファイルにする・<wbr>保管する</h3>
+       <div class="list">${Out.fileItems()}</div>
+       ${E.rec && (E.rec.hasDoc || E.rec.hasPdf) ? `<div class="saved-links">${E.rec.hasPdf ? `<button type="button" class="btn btn-sm" data-saved="pdf">${icon('external')}保管したPDFを開く</button>` : ''}${E.rec.hasDoc ? `<button type="button" class="btn btn-sm" data-saved="doc">${icon('external')}前に作ったドキュメントを開く</button>` : ''}</div>` : ''}
+@@ -410,8 +600,9 @@ const Editor = {
+     $$('[data-mode]', m.el).forEach(b => b.onclick = async () => {
+       if (b.disabled) return;
+       m.close();
+-      if (!(await Editor.ensureSaved())) return;
+-      UI.openTab(`${S.boot.app.url}?page=print&id=${encodeURIComponent(E.rec.id)}&mode=${b.dataset.mode}`, '印刷画面を開く');
++      // 確認した版は、保存してある版を印刷するので、今の画面を保存しなくてよい
++      if (!b.dataset.version && !(await Editor.ensureSaved())) return;
++      UI.openTab(Editor.printUrl(b.dataset.mode, b.dataset.version), '印刷画面を開く');
+     });
+     $$('[data-fmt]', m.el).forEach(b => b.onclick = async () => {
+       m.close();
+@@ -433,6 +624,8 @@ const Editor = {
+   moreMenu() {
+     const r = E.rec;
+     const items = [['copy', 'copy', '文章をまとめてコピー']];
++    const prev = Editor.approvedPrev();
++    if (prev) items.push(['approved', 'print', `確認した版を印刷（版${prev.version}）`]);
+     if (r) items.push(['history', 'history', '変更の記録・元に戻す']);
+     if (r) items.push(['dup', 'plus', 'この内容をもとに新しく作る']);
+     if (r && r.canDelete) items.push(['del', 'trash', 'この記録を削除する']);
+@@ -441,6 +634,7 @@ const Editor = {
+       m.close();
+       const a = b.dataset.a;
+       if (a === 'copy') UI.copy(Editor.plainText());
++      if (a === 'approved') UI.openTab(Editor.printUrl('sheet', prev.version), '確認した版の印刷画面を開く');
+       if (a === 'history') HistoryView.open('records', r.id, r.title, () => render('/record/' + r.id));
+       if (a === 'dup') {
+         const c = Editor.read();
+@@ -474,6 +668,7 @@ const Conflict = {
+   show(c, opts) {
+     opts = opts || {};
+     const who = c.savedByMe ? 'あなた（別の画面やタブ）' : (c.savedBy || 'ほかの人') + 'さん';
++    if (c.reason === 'sameDay') { Conflict.sameDay(c, opts); return; }
+     if (c.originalDeleted) {
+       // 開いているあいだに、元の記録が削除されていた → 新しい記録として残した
+       UI.modal('開いているあいだに削除されていました', `
+@@ -501,6 +696,43 @@ const Conflict = {
+       if (b.dataset.cf === 'copy' && S.route !== '/record/' + c.copyId) go('/record/' + c.copyId);
+     });
+   },
++  /**
++   * 同じクラスの同じ日（週案は週・月案は月）の書類が、もう作られていた（spec 5.6）。自分の内容は「別保存」になっている。
++   * 元の記録を見られない人には、だれが作ったかなどは出さない（サーバーも送らない）
++   */
++  sameDay(c, opts) {
++    const span = E.docType === 'weekly' ? 'この週' : E.docType === 'monthly' ? 'この月' : 'この日';
++    const cls = c.className || className(E.classId) || '';
++    const what = (cls ? cls + 'の' : '') + (c.docLabel || docLabel(E.docType));
++    const sub = opts.submitted ? '<br><b>提出はまだしていません。</b>見くらべて元の記録に反映してから、元の記録を提出してください。' : '';
++    if (!c.originalId) {
++      UI.modal('同じ書類が、もう作られていました', `
++        <div class="conflict-msg">
++          <p>${span}の${esc(what)}は、ほかの人がもう作っていました。</p>
++          <p>あなたの内容は消さずに<b>「別保存」</b>にしました。${sub}</p>
++          <p class="small muted">元の記録を見る権限がないため、ここでは見くらべられません。主任・園長に伝えてください。</p>
++        </div>
++        <div class="btn-row end" style="margin-top:12px"><button class="btn btn-primary" data-close>${icon('check')}わかりました</button></div>`);
++      return;
++    }
++    const who = c.savedByMe ? 'あなた（別の画面やタブ）' : (c.savedBy || 'ほかの人') + 'さん';
++    const m = UI.modal('同じ書類が、もう作られていました', `
++      <div class="conflict-msg">
++        <p>${span}の${esc(what)}は、${esc(who)}がもう作っていました。</p>
++        <p>あなたの内容は<b>「別保存」</b>にしました。見くらべて反映できます。${sub}</p>
++      </div>
++      <div class="list" style="margin-top:12px">
++        <button class="item" data-cf="cmp"><span class="ti" style="background:var(--c-purple)">${icon('copy')}</span><div class="body"><div class="t">見くらべる</div><div class="m">ちがうところを左右に並べて見られます</div></div></button>
++        <button class="item" data-cf="orig"><span class="ti" style="background:var(--c-teal)">${icon('file')}</span><div class="body"><div class="t">元の記録を開く</div><div class="m">${esc(c.originalTitle || '')}</div></div></button>
++        <button class="item" data-cf="copy"><span class="ti" style="background:var(--c-orange)">${icon('edit')}</span><div class="body"><div class="t">別保存を開く</div><div class="m">いま開いている記録です</div></div></button>
++      </div>`);
++    $$('[data-cf]', m.el).forEach(b => b.onclick = () => {
++      m.close();
++      if (b.dataset.cf === 'cmp') Conflict.compare(c.copyId);
++      if (b.dataset.cf === 'orig') go('/record/' + c.originalId);
++      if (b.dataset.cf === 'copy' && S.route !== '/record/' + c.copyId) go('/record/' + c.copyId);
++    });
++  },
+   /** 表に出すための文字にする */
+   text(f, v) {
+     if (Array.isArray(v)) return v.map(r => (r.row ? r.row + '：' : '') + ((f && f.columns) || []).map(col => r[col.key]).filter(Boolean).join(' ／ ')).filter(x => x.replace(/^.*：$/, '')).join('\n');
+diff --git a/hoiku-ai/src/js_manage.html b/hoiku-ai/src/js_manage.html
+index cec4f57..3f9546f 100644
+--- a/hoiku-ai/src/js_manage.html
++++ b/hoiku-ai/src/js_manage.html
+@@ -197,6 +197,7 @@ const TplEditor = {
+         <button class="btn" id="pp-bg">${icon('camera')}用紙の写真を背景にする</button>
+         ${T.bg ? `<button class="btn btn-ghost" id="pp-bgoff">背景を消す</button>` : ''}
+         <button class="btn" id="pp-test" ${T.tpl.id ? '' : 'disabled title="先に保存してください"'}>${icon('print')}位置合わせのテスト印刷</button>
++        <button class="btn" id="pp-fit">${icon('layout')}用紙合わせ（かんたん）</button>
+       </div>
+       <div class="paper-wrap"><div class="paper" id="pp-paperbox"></div></div>
+       <div id="pp-selpanel" style="margin-top:12px"></div>
+@@ -227,6 +228,7 @@ const TplEditor = {
+       if (S.dirty && !(await TplEditor.save(true))) return;
+       UI.openTab(`${S.boot.app.url}?page=print&template=${encodeURIComponent(T.tpl.id)}&mode=test`, 'テスト印刷を開く');
+     };
++    $('#pp-fit').onclick = () => PaperFit.open();
+     TplEditor.drawPaper();
+   },
+   paperSize() {
+@@ -358,6 +360,108 @@ const TplEditor = {
+   }
+ };
+ 
++/* ---------- 用紙合わせ（かんたん）（WS-E・spec 5.4 H6） ----------
++   1. 白い紙に試し刷り（ブラウザごとの印刷の設定）→ 2. 10cmの線を測る（9.9〜10.1cm なら倍率の補正を決める。それ以外は設定を直して刷り直し）
++   → 3. 実際の用紙と重ねたずれ（mm）。保存は印刷の枠の保存（templates.boxes）と同じで、書式の print.scale・offsetX・offsetY だけを書く */
++const PaperFit = {
++  /** いま使っているブラウザ（印刷の設定の案内を合わせる） */
++  browser() {
++    const ua = navigator.userAgent || '';
++    if (/CriOS|FxiOS|EdgiOS/.test(ua)) return 'safari'; // iPhone・iPad のブラウザは、印刷は Safari と同じ
++    if (/Edg\//.test(ua)) return 'edge';
++    if (/Chrome\//.test(ua)) return 'chrome';
++    if (/Safari\//.test(ua)) return 'safari';
++    return '';
++  },
++  async open() {
++    if (T.tpl.builtin || !T.tpl.id || String(T.tpl.id).indexOf('builtin-') === 0) {
++      UI.alert('用紙合わせ（かんたん）', '標準の書式は変えられません。「書式の登録」で園の書式を作って（または複製して）から、用紙に合わせてください。');
++      return;
++    }
++    if (S.dirty && !(await TplEditor.save(true))) return;
++    const p = T.tpl.print || {};
++    const st = { scale: Number(p.scale) || 1, ox: Number(p.offsetX) || 0, oy: Number(p.offsetY) || 0 };
++    const b = PaperFit.browser();
++    const on = (...k) => k.indexOf(b) >= 0 ? ' class="on"' : '';
++    const m = UI.modal('用紙合わせ（かんたん）', `
++      <p class="small">今使っている日誌・週案などの用紙に、ずれずに印刷できるように合わせます。白い紙と定規を用意してください。プリンターや用紙を変えたときも、もう一度合わせます。</p>
++      <div class="calib-steps">
++        <div class="calib-step"><h3>試し刷り</h3>
++          <p class="small" style="margin:0">「試し刷りを開く」で開いた画面の「印刷する」を押して、白い紙に印刷します。印刷の設定は次のとおりにします。</p>
++          <ul class="small">
++            <li${on('chrome', 'edge')}><b>Chrome・Edge</b>：「詳細設定」で「倍率：カスタム100・余白：なし・ヘッダーとフッター：オフ」</li>
++            <li${on('safari')}><b>Safari</b>（iPhone・iPad・Mac）：「拡大縮小 100%」</li>
++          </ul>
++          ${b ? `<p class="tiny" style="margin:0">いまお使いのブラウザ：<b>${b === 'edge' ? 'Edge' : b === 'chrome' ? 'Chrome' : 'Safari'}</b></p>` : ''}
++          <div class="btn-row" style="margin-top:8px"><button class="btn" id="pf-test">${icon('print')}試し刷りを開く</button></div>
++        </div>
++        <div class="calib-step"><h3>10cmの線は何cmでしたか</h3>
++          <p class="small" style="margin:0 0 6px">試し刷りの「ここが10cmになっていれば倍率100%」の線を、定規で測って入れます。</p>
++          <div class="row"><div class="field" style="flex:0 1 180px;margin:0"><label for="pf-cm">測った長さ（cm）</label><input class="input" type="number" inputmode="decimal" step="0.01" min="5" max="15" id="pf-cm" placeholder="例：9.95"></div>
++            <button class="btn" id="pf-check" style="flex:0 0 auto;margin-bottom:2px">${icon('check')}たしかめる</button></div>
++          <div class="calib-result" id="pf-cm-res" role="status"></div>
++        </div>
++        <div class="calib-step"><h3>実際の用紙と重ねて、右・下に何mmずれていましたか</h3>
++          <p class="small" style="margin:0 0 6px">試し刷りを実際の用紙に重ねて光にすかし、試し刷りの四すみの十字や枠が、用紙の枠から右・下にどれだけずれているかを測ります。左・上にずれていたときは、マイナス（−2 など）で入れます。ずれていなければ 0 のままにします。</p>
++          <div class="row"><div class="field" style="flex:0 1 140px;margin:0"><label for="pf-dx">右へ（mm）</label><input class="input" type="number" inputmode="decimal" step="0.5" id="pf-dx" value="0"></div>
++            <div class="field" style="flex:0 1 140px;margin:0"><label for="pf-dy">下へ（mm）</label><input class="input" type="number" inputmode="decimal" step="0.5" id="pf-dy" value="0"></div></div>
++          <p class="tiny" style="margin:6px 0 0" id="pf-now"></p>
++        </div>
++      </div>
++      <div class="btn-row end" style="margin-top:14px"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="pf-save">${icon('check')}この合わせ方を保存する</button></div>`, { wide: true });
++    const now = () => {
++      const dx = Number($('#pf-dx', m.el).value) || 0, dy = Number($('#pf-dy', m.el).value) || 0;
++      const ox = PaperFit.round(st.ox - dx), oy = PaperFit.round(st.oy - dy);
++      $('#pf-now', m.el).textContent = `保存すると、印刷の位置の調整は「右へ ${ox}mm・下へ ${oy}mm」、倍率の補正は ${(st.scale * 100).toFixed(1)}% になります。`;
++      return { ox, oy };
++    };
++    now();
++    $('#pf-dx', m.el).oninput = now;
++    $('#pf-dy', m.el).oninput = now;
++    $('#pf-test', m.el).onclick = () => UI.openTab(`${S.boot.app.url}?page=print&template=${encodeURIComponent(T.tpl.id)}&mode=test`, '試し刷りを開く');
++    $('#pf-check', m.el).onclick = () => {
++      const r = PaperFit.measure($('#pf-cm', m.el).value);
++      const box = $('#pf-cm-res', m.el);
++      box.innerHTML = `<div class="notice ${r.ok ? 'ok' : 'warn'}" style="margin-top:8px">${icon(r.ok ? 'check' : 'alert')}<div class="small">${esc(r.message)}</div></div>`;
++      if (r.ok) st.scale = r.scale;
++      now();
++    };
++    $('#pf-save', m.el).onclick = async () => {
++      // 測った長さが入っていれば、保存の前にもう一度たしかめる（9.9〜10.1cm でなければ保存しない）
++      const cm = $('#pf-cm', m.el).value;
++      if (String(cm).trim() !== '') {
++        const r = PaperFit.measure(cm);
++        if (!r.ok) { $('#pf-check', m.el).click(); $('#pf-cm', m.el).focus(); return; }
++        st.scale = r.scale;
++      }
++      const pos = now();
++      try {
++        const res = await run('templates.boxes', { id: T.tpl.id, version: T.tpl.version, scale: st.scale, offsetX: pos.ox, offsetY: pos.oy }, '保存しています…');
++        m.close();
++        T.tpl = res;
++        S.dirty = false;
++        await refreshTemplates();
++        if (res.conflict) UI.alert('ほかの人が先に保存していました', `この書式は、開いているあいだにほかの人が保存していました。上書きせずに「${esc(res.name)}」として保存しました。`);
++        else UI.toast('用紙合わせを保存しました。もう一度試し刷りして、10cmの線と枠の位置を確かめてください。');
++        if (res.conflict) go('/template/' + res.id); else TplEditor.render($('#view'));
++      } catch (e) { showError(e); }
++    };
++  },
++  round(v) { return Math.round((Number(v) || 0) * 10) / 10; },
++  /**
++   * 10cmの線を測った長さ（cm）→ { ok, scale, cm, message }。9.9〜10.1cm なら倍率の補正（10 ÷ 測った長さ。0.95〜1.05）を決める。
++   * 試し刷りの10cmの線には倍率の補正をかけないので、いつも 10 ÷ 測った長さ（前の補正にかけ合わせない）
++   */
++  measure(v) {
++    const cm = Number(String(v || '').replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)));
++    if (!String(v || '').trim() || !isFinite(cm) || cm <= 0) return { ok: false, message: '測った長さを数字で入れてください（例：9.95）。' };
++    if (cm < 9.9 || cm > 10.1) return { ok: false, cm, message: '倍率が100%になっていません。設定を直して、もう一度試し刷りしてください。' };
++    const scale = Math.round(Math.min(1.05, Math.max(0.95, 10 / cm)) * 1000) / 1000;
++    const message = scale === 1 ? 'ぴったりです。倍率の補正はいりません（100%）。' : `プリンターが少し${cm < 10 ? '小さく' : '大きく'}印刷しています。倍率の補正を ${(scale * 100).toFixed(1)}% にします。`;
++    return { ok: true, scale, cm, message };
++  }
++};
++
+ /* ---------- クラス・職員・園児・園 ---------- */
+ const MASTER_TABS = [
+   { id: 'classes', label: 'クラス', show: () => can('manageClasses') },
+diff --git a/hoiku-ai/src/print.html b/hoiku-ai/src/print.html
+index 4d3860c..ad7a4ce 100644
+--- a/hoiku-ai/src/print.html
++++ b/hoiku-ai/src/print.html
+@@ -188,6 +188,14 @@ table.inner td.rh { width: 9mm; text-align: center; font-weight: 700; background
+ .grid-line { position: absolute; background: rgba(53,103,181,.25); }
+ .ruler-n { position: absolute; font-size: 5.5pt; color: #3567b5; }
+ .tbox { position: absolute; outline: 0.3mm solid #3567b5; background: rgba(53,103,181,.06); font-size: 7pt; color: #1d3f78; padding: 0.5mm 1mm; overflow: hidden; }
++/* 位置の調整と倍率の補正をかける入れ物（WS-E） */
++.fit-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
++/* 位置合わせのテストの10cmの線（倍率をかけない。WS-E・spec 5.4） */
++.ruler { position: absolute; color: #000; z-index: 2; pointer-events: none; }
++.ruler-bar { display: block; overflow: visible; }
++.ruler-cap { display: inline-block; font-size: 8.5pt; font-weight: 700; white-space: nowrap; margin-bottom: 1mm; padding: 0 1mm; background: #fff; }
++.cross.center { width: 12mm; height: 12mm; z-index: 2; }
++.cross.center::before, .cross.center::after { background: #b8423a; }
+ .cross { position: absolute; width: 8mm; height: 8mm; }
+ .cross::before, .cross::after { content: ""; position: absolute; background: #000; }
+ .cross::before { left: 50%; top: 0; bottom: 0; width: 0.2mm; }
+@@ -221,11 +229,19 @@ const st = {
+   mode: D.mode === 'test' ? 'test' : (['sheet', 'form', 'paste'].indexOf(D.mode) >= 0 ? D.mode : 'sheet'),
+   onForm: true,               // 用紙に直接（枠線・項目名なし）
+   ox: Number(P.offsetX) || 0, oy: Number(P.offsetY) || 0,
++  scale: scaleOf(P.scale),     // 試し刷りで合わせた倍率の補正（0.95〜1.05。WS-E・spec 5.4）
++  ruler: true,                // 位置合わせのテスト：10cmの線
+   fontMax: Number(P.fontMax) || 10.5, fontMin: Number(P.fontMin) || 6,
+   sheetFont: 10.5,
+   pasteSel: {}, pasteSize: {}, pasteLabels: true,
+   grid: true
+ };
++/** 倍率の補正：0.95〜1.05（サーバーの Templates.printScale と同じ）。数でないときは 1 */
++function scaleOf(v) { const n = Number(v); return v === '' || v === null || v === undefined || !isFinite(n) || n <= 0 ? 1 : Math.round(Math.min(1.05, Math.max(0.95, n)) * 1000) / 1000; }
++/** 用紙の枠の入れ物にかける位置の調整と倍率（用紙の左上を原点に、右・下へ動かしてから大きさを合わせる） */
++function layerTransform() { return `translate(${st.ox}mm, ${st.oy}mm) scale(${st.scale})`; }
++/** ツールバーの「倍率の補正」（%。用紙合わせ（かんたん）で保存した値） */
++function scaleInput() { return `<label>倍率の補正 <input type="number" step="0.1" min="95" max="105" id="o-scale" value="${(st.scale * 100).toFixed(1)}">%</label>`; }
+ const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+ const $ = s => document.querySelector(s);
+ const DOW = '日月火水木金土';
+@@ -491,11 +507,50 @@ function renderTest() {
+     for (let x = 10; x < size.w; x += 10) g += `<div class="grid-line" style="left:${x}mm;top:0;width:0.15mm;height:${size.h}mm"></div><span class="ruler-n" style="left:${x + 0.5}mm;top:1mm">${x}</span>`;
+     for (let y = 10; y < size.h; y += 10) g += `<div class="grid-line" style="top:${y}mm;left:0;height:0.15mm;width:${size.w}mm"></div><span class="ruler-n" style="top:${y + 0.3}mm;left:1mm">${y}</span>`;
+   }
+-  const cr = [[5, 5], [size.w - 13, 5], [5, size.h - 13], [size.w - 13, size.h - 13]].map(p => `<div class="cross" style="left:${p[0] + st.ox}mm;top:${p[1] + st.oy}mm"></div>`).join('');
++  // 四すみの十字と枠は、用紙の枠に合わせて印刷するときと同じ位置の調整・倍率の補正をかける（.fit-layer）
++  const cr = [[5, 5], [size.w - 13, 5], [5, size.h - 13], [size.w - 13, size.h - 13]].map(p => `<div class="cross" style="left:${p[0]}mm;top:${p[1]}mm"></div>`).join('');
+   const lab = b => { const f = TPL.fields.find(x => x.key === b.field); if (!f) return b.field; return f.label + (b.row !== null && b.row !== undefined && f.rows ? '：' + f.rows[b.row] : '') + (b.col ? '・' + ((f.columns || []).find(c => c.key === b.col) || {}).label : ''); };
+-  $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${g}${cr}${(P.boxes || []).map(b => `<div class="tbox" style="left:${b.x + st.ox}mm;top:${b.y + st.oy}mm;width:${b.w}mm;height:${b.h}mm">${esc(lab(b))}<br>${b.w}×${b.h}mm</div>`).join('')}</div>`;
++  const boxes = (P.boxes || []).map(b => `<div class="tbox" style="left:${b.x}mm;top:${b.y}mm;width:${b.w}mm;height:${b.h}mm">${esc(lab(b))}<br>${b.w}×${b.h}mm</div>`).join('');
++  $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${g}${st.ruler ? rulerHtml(size) : ''}<div class="fit-layer" style="transform:${layerTransform()}">${cr}${boxes}</div></div>`;
+   $('#warns').innerHTML = '';
+ }
++/**
++ * 10cmの線（WS-E・spec 5.4 H6）：横と縦に100mmの線と1mmごとの目もり、まん中の十字。
++ * 倍率の補正はかけない（プリンターがどれだけ縮めたり広げたりするかを、定規で測るための線）
++ */
++function rulerHtml(size) {
++  const ticks = (vertical) => {
++    let t = '';
++    for (let i = 0; i <= 100; i++) {
++      const len = i % 10 === 0 ? 4 : i % 5 === 0 ? 2.8 : 1.7;
++      const w = i === 0 || i === 100 ? 0.35 : 0.15;
++      t += vertical ? `<line x1="1.2" y1="${i}" x2="${1.2 + len}" y2="${i}" stroke="#000" stroke-width="${w}"/>` : `<line x1="${i}" y1="1.2" x2="${i}" y2="${1.2 + len}" stroke="#000" stroke-width="${w}"/>`;
++      if (i % 10 === 0) t += vertical ? `<text x="7.2" y="${i + 0.9}" font-size="2.6">${i / 10}</text>` : `<text x="${i}" y="8.4" font-size="2.6" text-anchor="middle">${i / 10}</text>`;
++    }
++    return t;
++  };
++  const hx = Math.round((size.w - 100) / 2 * 10) / 10, vy = Math.round((size.h - 100) / 2 * 10) / 10;
++  const cap = 'ここが10cmになっていれば倍率100%';
++  return `<div class="ruler h" style="left:${hx}mm;top:20mm"><div class="ruler-cap">${cap}</div>
++      <svg class="ruler-bar" data-ruler="h" width="100mm" height="9mm" viewBox="0 0 100 9" aria-label="横の10cmの線"><rect x="0" y="0" width="100" height="1.2" fill="#000"/>${ticks(false)}</svg></div>
++    <div class="ruler v" style="left:8mm;top:${vy - 6}mm"><div class="ruler-cap">たても10cm</div><svg class="ruler-bar" data-ruler="v" width="9mm" height="100mm" viewBox="0 0 9 100" aria-label="縦の10cmの線"><rect x="0" y="0" width="1.2" height="100" fill="#000"/>${ticks(true)}</svg></div>
++    <div class="cross center" style="left:${size.w / 2 - 6}mm;top:${size.h / 2 - 6}mm" aria-hidden="true"></div>`;
++}
++/** 用紙の枠に合わせて（WS-E）：枠を入れ物（.fit-layer）に入れて、位置の調整（translate）と倍率の補正（scale）をかける */
++function scaleForm() {
++  const page = document.querySelector('#pages .page');
++  if (!page) return;
++  const boxes = P.boxes || [];
++  const layer = document.createElement('div');
++  layer.className = 'fit-layer';
++  layer.style.transform = layerTransform();
++  page.querySelectorAll('.fbox[data-i]').forEach(el => {
++    const b = boxes[+el.dataset.i];
++    if (b) { el.style.left = b.x + 'mm'; el.style.top = b.y + 'mm'; }
++    layer.appendChild(el);
++  });
++  page.insertBefore(layer, page.firstChild);
++}
+ 
+ /* ---------- ツールバー ---------- */
+ function toolbar() {
+@@ -506,16 +561,16 @@ function toolbar() {
+     opts = `<label>文字の大きさ <select id="o-font"><option value="9.5" ${st.sheetFont === 9.5 ? 'selected' : ''}>小さめ</option><option value="10.5" ${st.sheetFont === 10.5 ? 'selected' : ''}>ふつう</option><option value="12" ${st.sheetFont === 12 ? 'selected' : ''}>大きめ</option></select></label>`;
+   } else if (st.mode === 'form') {
+     opts = hasBoxes ? `<div class="seg" role="group" aria-label="印刷する紙"><button data-on="1" class="${st.onForm ? 'on' : ''}" aria-pressed="${st.onForm}">用紙に直接印刷（文字だけ）</button><button data-on="0" class="${!st.onForm ? 'on' : ''}" aria-pressed="${!st.onForm}">白い紙に印刷（枠と項目名あり）</button></div>
+-      <label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label>
++      <label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label>${scaleInput()}
+       <label>最大の文字 <input type="number" step="0.5" id="o-fmax" value="${st.fontMax}">pt</label>
+       ${D.canSaveBoxes ? '<button class="btn" id="o-save">この位置の調整を書式に保存</button>' : ''}` : '<b style="color:#b8423a">この書式には印刷の枠がありません。「書式の登録」で枠を設定してください。</b>';
+   } else if (st.mode === 'paste') {
+     opts = `<label><input type="checkbox" id="o-cap" ${st.pasteLabels ? 'checked' : ''}>項目名と大きさを枠の外に書く</label><label>最大の文字 <input type="number" step="0.5" id="o-fmax" value="${st.fontMax}">pt</label>
+       ${D.canSaveBoxes ? '<button class="btn" id="o-savesize">この大きさを書式に保存</button>' : ''}<span class="hint">週案簿の枠の大きさを定規で測って入れてください。点線で切って貼ります。</span>`;
+   } else {
+-    opts = `<label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label><label><input type="checkbox" id="o-grid" ${st.grid ? 'checked' : ''}>方眼（10mmごと）</label>
++    opts = `<label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label>${scaleInput()}<label><input type="checkbox" id="o-grid" ${st.grid ? 'checked' : ''}>方眼（10mmごと）</label><label><input type="checkbox" id="o-ruler" ${st.ruler ? 'checked' : ''}>10cmの線</label>
+       ${D.canSaveBoxes ? '<button class="btn" id="o-save">この位置の調整を書式に保存</button>' : ''}
+-      <span class="hint">白い紙に印刷し、実際の用紙と重ねて光にすかしてずれを測り、「位置の調整」に入れます。</span>`;
++      <span class="hint">白い紙に印刷し、まず10cmの線を定規で測ります（10cmでなければ、印刷の設定の倍率を100%に）。次に実際の用紙と重ねて光にすかしてずれを測り、「位置の調整」に入れます。</span>`;
+   }
+   $('#toolbar').innerHTML = `<div class="tb-head"><svg class="tb-moja${toolbar.drawn ? '' : ' hop'}" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><use href="#m-mojapo"/></svg><h1>印刷：${esc(R ? R.title : TPL.name)}</h1><span class="tb-say" aria-hidden="true">きれいに でますように！</span></div>
+     <div class="tb-row"><div class="seg" role="group" aria-label="印刷のしかた">${modes.map(m => `<button data-mode="${m[0]}" class="${st.mode === m[0] ? 'on' : ''}" aria-pressed="${st.mode === m[0]}">${m[1]}</button>`).join('')}</div>
+@@ -534,7 +589,9 @@ function toolbar() {
+   on('o-fmax', 'onchange', e => { st.fontMax = Number(e.target.value) || 10.5; draw(); });
+   on('o-grid', 'onchange', e => { st.grid = e.target.checked; draw(); });
+   on('o-cap', 'onchange', e => { st.pasteLabels = e.target.checked; draw(); });
+-  on('o-save', 'onclick', () => saveTemplate({ offsetX: st.ox, offsetY: st.oy }));
++  on('o-ruler', 'onchange', e => { st.ruler = e.target.checked; draw(); });
++  on('o-scale', 'onchange', e => { st.scale = scaleOf(Number(e.target.value) / 100); draw(); });
++  on('o-save', 'onclick', () => saveTemplate({ offsetX: st.ox, offsetY: st.oy, scale: st.scale }));
+   on('o-savesize', 'onclick', () => {
+     const boxes = (P.boxes || []).slice();
+     let n = 0;
+@@ -555,7 +612,7 @@ function saveTemplate(extra) {
+     const res = JSON.parse(r);
+     btns.forEach(b => { b.disabled = false; b.textContent = res.ok ? '✓ 書式に保存しました' : '保存できませんでした'; });
+     if (res.ok) {
+-      P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes;
++      P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes; P.scale = res.data.print.scale;
+       // ほかの人が先にこの書式を保存していたら、「（別保存）」の書式に保存されている。次からはそちらに保存する
+       if (res.data.conflict) { TPL.id = res.data.id; btns.forEach(b => { b.textContent = '✓ 別保存の書式に保存しました'; }); alert('この書式は、開いているあいだにほかの人が保存していました。上書きせずに「' + res.data.name + '」として保存しました。'); }
+       TPL.version = res.data.version;
+@@ -567,7 +624,7 @@ function saveTemplate(extra) {
+ function draw() {
+   toolbar();
+   if (st.mode === 'sheet') renderSheet();
+-  else if (st.mode === 'form') { if ((P.boxes || []).length) renderForm(); else $('#pages').innerHTML = ''; }
++  else if (st.mode === 'form') { if ((P.boxes || []).length) { renderForm(); scaleForm(); } else $('#pages').innerHTML = ''; }
+   else if (st.mode === 'paste') { renderPasteList(); renderPaste(); }
+   else renderTest();
+ }
+diff --git a/hoiku-ai/src/styles.html b/hoiku-ai/src/styles.html
+index 4f0e2c3..3324a07 100644
+--- a/hoiku-ai/src/styles.html
++++ b/hoiku-ai/src/styles.html
+@@ -1250,6 +1250,25 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
+ /* ==== WS-C ==== */
+ /* ==== WS-D ==== */
+ /* ==== WS-E ==== */
++/* 項目の下の小さな知らせ（週案の期間・件名のすすめ）と、長すぎる項目の知らせ・共有の端末の記入者 */
++.fnote { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 15px; font-weight: 700; line-height: 1.5; color: var(--text); }
++.fnote:empty { display: none; }
++.fnote .icon { width: 20px; height: 20px; }
++.fnote .tiny { flex-basis: 100%; font-weight: 500; color: var(--text-2); }
++.fnote.soft { flex-wrap: nowrap; align-items: flex-start; font-weight: 500; font-size: 14.5px; color: var(--text-2); background: var(--surface-2); border-radius: 12px; padding: 8px 10px; }
++.fnote.soft span { min-width: 0; overflow-wrap: anywhere; }
++.fbox .flong { margin: 10px 0 0; font-size: 14.5px; }
++.writer-box select.input, .writer-box input.input { max-width: 420px; }
++/* 用紙合わせ（かんたん）：3つの手順 */
++.calib-steps { counter-reset: cstep; display: flex; flex-direction: column; gap: 12px; }
++.calib-step { position: relative; padding: 12px 14px 12px 52px; border-radius: 16px; background: var(--surface-2); }
++.calib-step::before { counter-increment: cstep; content: counter(cstep); position: absolute; left: 12px; top: 12px; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; background: var(--wax); color: var(--wax-ink); border: 2px solid var(--ink); }
++.calib-step h3 { margin: 0 0 6px; font-size: 16px; }
++.calib-step ul { margin: 4px 0 8px; padding-left: 1.2em; }
++.calib-step li.on { font-weight: 800; color: var(--text); }
++.calib-step li.on::marker { content: "▶ "; }
++.calib-step .row { align-items: flex-end; }
++.calib-result:empty { display: none; }
+ 
+ /* シートが開いているときのお知らせは、いつも上に（ほかの位置の指定より後に書く） */
+ body:has(.modal) .toast { top: calc(var(--top-h) + 30px); bottom: auto; }
+-- 
+2.43.0
+

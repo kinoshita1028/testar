@@ -1,0 +1,1945 @@
+From b2ec0776919984b0828bcf1c83b809b8fa18d0a9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 00:42:52 +0000
+Subject: [PATCH 2/3] =?UTF-8?q?=E3=81=BB=E3=81=84=E3=81=8FAI:=20=E6=9B=B8?=
+ =?UTF-8?q?=E3=81=84=E3=81=9F=E5=86=85=E5=AE=B9=E3=82=92=E3=81=AA=E3=81=8F?=
+ =?UTF-8?q?=E3=81=95=E3=81=AA=E3=81=84=EF=BC=88=E6=9B=B8=E3=81=8D=E3=81=8B?=
+ =?UTF-8?q?=E3=81=91=E3=83=BB=E4=BF=9D=E5=AD=98=E3=81=AE=E3=82=84=E3=82=8A?=
+ =?UTF-8?q?=E7=9B=B4=E3=81=97=EF=BC=89=E3=80=81=E5=90=8C=E3=81=98=E6=9B=B8?=
+ =?UTF-8?q?=E9=A1=9E=E3=81=AE=E7=9F=A5=E3=82=89=E3=81=9B=E3=80=81=E6=97=A5?=
+ =?UTF-8?q?=E4=BB=98=E3=81=AE=E5=A4=89=E3=82=8F=E3=82=8A=E7=9B=AE=E3=83=BB?=
+ =?UTF-8?q?=E6=96=B0=E3=81=97=E3=81=84=E7=89=88=E3=83=BB=E6=9B=B4=E6=96=B0?=
+ =?UTF-8?q?=E4=B8=AD=E3=81=AE=E7=9F=A5=E3=82=89=E3=81=9B=E3=80=81=E4=BB=8A?=
+ =?UTF-8?q?=E6=97=A5=E3=81=AE=E5=BC=95=E3=81=8D=E7=B6=99=E3=81=8E=EF=BC=88?=
+ =?UTF-8?q?WS-D=20=E3=81=AE2=E5=9B=9E=E7=9B=AE=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 書きかけ：保存していない内容をこの端末に残す（入力が止まって1.5秒・隠したとき・閉じるとき・保存の前）。72時間（共有アカウントは12時間）・1人10件まで。開くと「この端末に、保存していない書きかけがあります（12/01 13:20）」［書きかけを戻す］［すてる］。保存できたら消す。共有アカウントのメニューに「この端末の書きかけを消す」
+- 保存：saveId・prevSaveId・clientKey を送る。45秒で返事がなければ同じ saveId で1回だけやり直し（「保存できたか確かめています…」）、それでもだめなら読み直して確かめる。ほかの人が保存中は1回やり直し。電波がないときは「保存できませんでした（電波が弱いようです）…」［もう一度保存する］。下に「保存しました 13:24」
+- 待つ時間の表（読む30秒・保存と確認45秒・AI150秒・書き出しと手続き330秒）。AI・書き出しは自動でやり直さない。確認・差し戻しの時間切れは読み直して本当の状態を出す
+- ログイン切れは内容を端末に残して［開き直す］。利用が止められたら画面を空にし、シートを閉じ、この人の書きかけを消して止まった画面に
+- 日誌・週案・月案を新しく作るとき、同じクラス・同じ日の書類があれば「うさぎ組の 12/01 の日誌は、…さんがもう作っています」［その日誌を開く］［別に新しく作る］
+- 時計をサーバーに合わせる（日本時間の今日）。開いたまま日付が変わると、ホームを描き直し、前の日のままの日誌に「今日（12/2）の日誌にしますか？」。返事の版がちがえば「新しい版になりました」を1回。知らない操作は OLD_CLIENT（Code.gs の1行）。更新中は進み具合つきの帯を出し、保存はやり直さずに端末に残す
+- 今日の引き継ぎ：ホームの「今日の引き継ぎ n件」と /handover（今日と前の保育日・月曜は「前の保育日（12/4 金）からの引き継ぎ」・日誌を開く・自分のメモを消す）、「引き継ぎを書く」（クラス・大きなマイク・文・残す）。サーバーが NOT_READY のあいだは「まだありません」。「直された書類 n件」の入口
+- テスト：知らない操作と版・更新中の保存（サーバー）。e2e に書きかけ・共有アカウント・同じ日誌・日付の変わり目・保存の時間切れ（50秒）・AI の時間切れ・切れた保存・新しい版・更新中・ログイン切れ・引き継ぎ・利用停止。WS-E の保存の強さ・WS-B の引き継ぎがまだのサーバーでは、その確かめだけを書き出して飛ばす
+- e2e の main の週案は、WS-E と同じ変更（ぱんだ組で作る）
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CfhZNXkwMPU3muLTi8p2p7
+---
+ hoiku-ai/README.md             |  35 ++-
+ hoiku-ai/dev/e2e.js            |   5 +-
+ hoiku-ai/dev/e2e/nav.js        | 537 ++++++++++++++++++++++++++++++++-
+ hoiku-ai/dev/tests/nav.test.js |  40 +++
+ hoiku-ai/src/Code.gs           |   3 +-
+ hoiku-ai/src/js_core.html      | 446 +++++++++++++++++++++++++--
+ hoiku-ai/src/js_home.html      | 110 +++++++
+ hoiku-ai/src/js_savepath.html  | 416 ++++++++++++++++++++++++-
+ hoiku-ai/src/styles.html       |  47 +++
+ 9 files changed, 1592 insertions(+), 47 deletions(-)
+
+diff --git a/hoiku-ai/README.md b/hoiku-ai/README.md
+index 432b76d..159255a 100644
+--- a/hoiku-ai/README.md
++++ b/hoiku-ai/README.md
+@@ -499,13 +499,13 @@ hoiku-ai/
+ │  ├─ index.html           … 画面の入口（部品を読み込む順番・部品と版の確かめ・起動）
+ │  ├─ styles.html          … クレヨンの見た目と3つのテーマ（v6 の共通の部品と、流れごとの場所つき）
+ │  ├─ sprite.html          … なかまたち・シール・はんこの SVG
+-│  ├─ js_core.html         … 画面の土台：共通の道具・通信（call）・画面の切り替え・メニュー
++│  ├─ js_core.html         … 画面の土台：共通の道具・通信（call・待つ時間）・時計・書きかけの入れ物・知らせの帯・画面の切り替え・メニュー
+ │  ├─ js_input.html        … 写真・ファイルを選ぶ・音声入力・書類の入力パネルと AI の下書き
+ │  ├─ js_export.html       … 印刷・保存（PDF・Word・まとめて・一覧）
+-│  ├─ js_home.html         … ホーム・書類をつくる・メニュー・記録をさがす・削除したもの・使い方・1枚ガイド
++│  ├─ js_home.html         … ホーム・書類をつくる・メニュー・今日の引き継ぎ・記録をさがす・削除したもの・使い方・1枚ガイド
+ │  ├─ js_editor.html       … 書類の画面の骨組み：項目・書類ごとの道具・印刷のメニュー・別保存・変更の記録
+ │  ├─ js_review.html       … 書類の見出し（状態・確認印）・確認の操作・提出の前の確かめ・確認待ちの一覧
+-│  ├─ js_savepath.html     … 書類の保存の送り方（Editor.send）
++│  ├─ js_savepath.html     … 書類の保存の送り方（やり直し・読み直し）・書きかけを戻す・同じ書類の知らせ・日付が変わったとき
+ │  ├─ js_consult.html      … AI に相談
+ │  ├─ js_manage.html       … 書式の登録・クラスと職員・園の資料
+ │  ├─ js_admin.html        … 園の状況・利用記録の確認・アプリの設定
+@@ -606,7 +606,34 @@ F0 からの申し送り：`Ai.chat(messages, { feature, send })` は送った
+ - e2e のスクリーンショットは、写すときだけ画面の動き（`.content > *` の pop-in など）を終わらせます（`dev/e2e.js` の `shot()`。Playwright の `animations: 'disabled'`）。
+ - テストは `dev/tests/nav.test.js`（records.find・counts.mine・作れる書類・時計・意見・引き継ぎの形）と `dev/e2e/nav.js`。意見（`feedback.*`）と引き継ぎ（`handover.list`）は WS-B のサーバーを取りこむまで NOT_READY なので、そのあいだはテストがそのことを書き出して先に進みます。
+ 
+-（このあと WS-D が足します：書きかけを端末に残す・同じ書類があるときの案内・引き継ぎの画面・時計と新しい版の知らせ・更新中の知らせ・通信の待ち時間とやり直し）
++**書いた内容をなくさない（書きかけ・保存のやり直し）**
++- 書いている内容は、保存する前でも、この端末（ブラウザ）に「書きかけ」として残ります（入力が止まって1.5秒・画面を隠したとき・閉じるとき・保存を押したとき）。3日間（72時間）、クラスのiPadなどの共有アカウントは12時間で消え、1人10件までです。保存できたら、その書類の書きかけは消えます。
++- 同じ書類をもう一度開くと、上に「この端末に、保存していない書きかけがあります（12/01 13:20）」と［書きかけを戻す］［すてる］が出ます。記録が開いたあとにほかの人に直されていたら、戻して保存すると「別保存」になり、見くらべて反映できます。直せない書類（確認済みなど）では［内容をコピー］で写せます。ほかの人（ちがうアカウント）の書きかけは出ません。
++- 共有アカウントのメニューには「この端末の書きかけを消す」があります。使い終わったら押してください。
++- ブラウザの保存は、使えない・消えることがあります（プライベートモード・Safari の分け方・ホーム画面に追加したアプリは別・デプロイが変わると別）。書きかけは予備なので、いつも「保存」で記録に残してください。端末に残せなかったときは、知らせの文が「この端末にも残せませんでした。画面を閉じずに…」に変わります。
++- 電波が弱くて保存できないとき：「保存できませんでした（電波が弱いようです）。書いた内容はこの端末に残っています。電波のよい場所で、もう一度『保存』を押してください。」と［もう一度保存する］。
++- 返事が45秒来ないとき：同じ保存（saveId）を1回だけ黙ってやり直し、そのあいだ「保存できたか確かめています…」。それでも返事がなければ記録を読み直し、保存できていれば「保存しました 13:24」、できていなければ上の知らせを出します。下のボタンの上には、この画面で保存した時刻「保存しました 13:24」が出たままになります。
++- ログインが切れたとき：いまの内容を端末に残して「ログインが切れました。いまの内容はこの端末に一時保存しました。『開き直す』を押すと続きから書けます。」。［開き直す］で同じ画面を開き直し、［書きかけを戻す］で続きを書けます。
++- 利用が止められたとき（開いたままでも）：次に何かを押した時点で、画面を空にしてシートを閉じ、読みこんだもの・この人の書きかけを消して「利用が止められています」の画面にします。
++
++**同じ書類があるとき・日付が変わったとき・新しい版・更新中**
++- 日誌・週案・月案を新しく作るとき、同じクラス・同じ日（週・月）の書類がもうあれば「うさぎ組の 12/01 の日誌は、先生 二郎さんがもう作っています」と［その日誌を開く］［別に新しく作る］。別に作ると、保存したときに「別保存」になります（WS-E）。
++- 画面の時計はサーバーの時刻に合わせます（端末の時計がずれていても、日本時間の今日）。開いたまま日付が変わると、ホームは新しい日付で描き直し、前の日のままの新しい日誌には「日付が変わりました。今日（12/2）の日誌にしますか？」［今日にする］［このまま］。
++- デプロイして新しい版になると、開いたままの画面の上に1回だけ「新しい版になりました。保存してから『開き直す』を押してください。」。古い画面がなくなった操作を呼んだときも同じ知らせ（サーバーは OLD_CLIENT）。
++- 更新中（v6への更新など）は、画面の上に「アプリを更新しています（数分）。読むことはできます。書いている内容は、この端末に残ります。」と進み具合（30%（120 / 400））。保存はやり直さずに書きかけとして端末に残し、1分ごとに確かめて、終わったら帯が消えます（そのあと「保存」を押せば記録に残ります）。
++
++**今日の引き継ぎ（画面）**
++- ホームの「今日の引き継ぎ 3件」（メニューの「さがす・確認する」にも）から開きます。今日と前の保育日（月曜は「前の保育日（12/4 金）からの引き継ぎ」）の、日誌の「連絡・引き継ぎ」と引き継ぎのメモが「うさぎ組（先生 一郎・14:05）」の形で並びます。見られる日誌は［日誌を開く］、自分のメモは［消す］。
++- ［引き継ぎを書く］：クラス（はじめは自分のクラス。「クラスを決めない（園全体）」も）・大きな［話して入力］（いつもの声の入力）・文 →［残す］で「引き継ぎを残しました。」。共有アカウントは「書いた人」も書けます。引き継ぎがないときは「今日の引き継ぎはまだありません」。
++- 「直された書類 1件」：確認する人が直して確認した自分の書類があるとき、ホームに出ます（数は WS-A の home.counts.edited）。
++
++**作る人向け（2回目）**
++- 待つ時間（`js_core.html` の `CALL_TIMEOUTS` と `callKind`）：読む 30秒・`records.save` 45秒・`records.status`／`records.reopen` 45秒（やり直さず、読み直して本当の状態を出す）・AI 150秒（自動ではやり直さない）・書き出しと手続き（`export.*`・`master.transition` など）330秒・そのほかの書く操作 60秒（spec の表にないもの）。
++- 通信のあとしまつは `Net`：`STOPPED`・`NOT_REGISTERED`・`PENDING` → `Lockout`、`MAINTENANCE` → `Maint`（帯と1分ごとの `boot`）、`OLD_CLIENT` と返事の `v` → `Version`（帯は1回）、`AUTH` → `Session`。画面に出したエラーは `e.shown` にし、`showError` は重ねて出しません。
++- 時計は `Clock`（`S.clockSkew` を `boot.nowMs`・`home.counts.nowMs` で合わせる。`todayIso()`・`nowLocalInput()` は日本時間。日付が変わると `Clock.onDay` の関数を呼ぶ）。書きかけの入れ物は `Draft`（js_core。利用停止とメニューからも消すため）、書類の画面とのつなぎ（いつ残す・戻すカード・`saveId`／`prevSaveId`／`clientKey`・やり直し・読み直し・同じ書類の知らせ・日付の知らせ）は `js_savepath.html` の `SavePath` です。
++- 保存の ID：`saveId` は保存を押すたびに新しく（前の保存の結果が分からないまま同じ内容をもう一度保存するときは同じ ID）、`prevSaveId` はこの画面の前の保存、`clientKey` は新しい書類の画面ごと（書きかけを戻すと、その書きかけの `clientKey` で続ける）。サーバーの扱いは WS-E（`RecordSave.repeated`・`sameSaver`・`create`）。
++- 開き直すときは、アプリのアドレスに毎回ちがう `reopen=…` を付けて、いちばん外（`_top`）で開き直します（`#` だけ同じだと読み込み直さないため。サーバーはこの印を使いません）。
++- e2e（`dev/e2e/nav.js`）：書きかけ（読み込み直し・保存で消える・電波がない・72時間と12時間・ほかの人・メニューから消す）、同じ日誌、日付の変わり目（`/__clock`）、保存の時間切れ（`delayApi('records.save', 50秒)`、本当に45秒待つ）、AI の時間切れ（150秒の代わりに3秒にして、2回目を送らないこと）、切れた保存のやり直し、新しい版・更新中・ログイン切れ・引き継ぎ・利用停止。WS-E の保存の強さ（同じ `saveId`）・WS-B の引き継ぎ（`handover.*`）がまだのサーバーでは、その確かめだけを「〜を取りこんでから」と書き出して飛ばします。
+ 
+ ### 11-E. 書類の種類・印刷（WS-E）
+ （WS-E が書きます：書類の種類ごとの確かめ・同じ日の書類が2つできたとき・今の用紙に合わせた印刷）
+diff --git a/hoiku-ai/dev/e2e.js b/hoiku-ai/dev/e2e.js
+index 595d057..73dea1d 100644
+--- a/hoiku-ai/dev/e2e.js
++++ b/hoiku-ai/dev/e2e.js
+@@ -282,9 +282,10 @@ async function mainFlow(browser) {
+     await waitIdle(page);
+     await page.waitForSelector('.stamp');
+     await shot(page, 'tablet_approved');
+-    await page.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id }; });
++    // うさぎ組の今週の週案はお試しデータ（R6）にあるので、ぱんだ組で作る（同じ週の2つ目は「別保存」になる。WS-E）
++    await page.evaluate(() => { S.query = { classId: (S.boot.classes.find(c => c.name === 'ぱんだ組') || {}).id }; });
+     await nav(page, '/make/weekly');
+-    await page.selectOption('#mk-class', { label: 'うさぎ組（2歳児）' });
++    await page.selectOption('#mk-class', { label: 'ぱんだ組（3歳児）' });
+     await page.waitForTimeout(800);
+     await page.fill('#mk-input', '来週は発表会の練習が中心。先週は友だちとの関わりが増えたので、ごっこ遊びを広げたい');
+     await page.click('#mk-draft');
+diff --git a/hoiku-ai/dev/e2e/nav.js b/hoiku-ai/dev/e2e/nav.js
+index fd6a3f0..16edb99 100644
+--- a/hoiku-ai/dev/e2e/nav.js
++++ b/hoiku-ai/dev/e2e/nav.js
+@@ -1,6 +1,11 @@
+ /**
+- * 画面の流れ（ホーム・書類をつくる・メニュー・使い方・1枚ガイド・こまったこと）の確認 — 担当：WS-D（spec 6.5 Navigation / Feedback）
+- * delayApi(page, 'records.save', 50000) で、その操作の返事を遅らせられます（元に戻す関数が返る）。
++ * 画面の流れの確認 — 担当：WS-D（spec 6.5 Navigation / Drafts / Timeouts / Duplicates, clock, version banner, maintenance banner / Feedback / Lockout）
++ *  1〜6 ホーム・書類をつくる・メニュー・使い方・1枚ガイド・こまったこと
++ *  7〜8 書きかけ（読み込み直し・保存で消える・電波がない・72時間と共有アカウントの12時間・ほかの人・メニューから消す）
++ *  9 同じ日誌（records.find）  10 開いたまま日付が変わる（/__clock）  11 時間切れ（delayApi('records.save', 50秒)・AI はやり直さない）
++ *  12 切れた保存のやり直し  13 新しい版・更新中・ログイン切れ  14 今日の引き継ぎ  15 利用が止められた
++ * WS-E の保存の強さ（saveId）・WS-B の引き継ぎ（handover.*）がまだのサーバーでは、その確かめだけを書き出して飛ばします。
++ * 保存の時間切れは本当に45秒待つので、このファイルは数分かかります。
+  */
+ 'use strict';
+ module.exports = async function (t) {
+@@ -13,6 +18,8 @@ module.exports = async function (t) {
+   /** 書類をつくるのカード（よく作る書類ではなく、まとまりの中のもの） */
+   const card = (page, key) => page.locator(`.mk-sec[data-group] [data-make="${key}"]`).first();
+   const toastText = async (page) => { await page.waitForSelector('#toast:not([hidden])', { timeout: 4000 }); return page.locator('#toast').innerText(); };
++  /** わざと通信を切った区間で、ブラウザが出す知らせ（Failed to load resource: net::ERR_…）は失敗に数えない（from：区間のはじめの errors の数） */
++  const dropNetErrors = (from) => { for (let i = errors.length - 1; i >= from; i--) if (/Failed to load resource: net::ERR_(INTERNET_DISCONNECTED|CONNECTION_RESET|FAILED)/.test(errors[i])) errors.splice(i, 1); };
+   const call = (page, action, payload) => page.evaluate(([a, p]) => call(a, p).then(r => ({ ok: true, r }), e => ({ ok: false, code: e.code, msg: e.message })), [action, payload || {}]);
+ 
+   /* ---------- 1. 準備：主任が園の独自の書式（保健日誌）を作る ---------- */
+@@ -279,14 +286,538 @@ module.exports = async function (t) {
+         if ((await a.page.locator('#view').innerText()).indexOf('日誌の出欠を毎日同じように書くのが手間です') < 0) err('/feedback に送った声が出ない');
+       }
+       await a.ctx.close();
+-      return finish();
+     }
++    if (!ready) await ctx.close();
++  }
++
++  /* ---------- 準備：WS-E の保存の強さ（自分の前の保存 prevSaveId だけなら、古い版でも別保存にしない）がサーバーにあるか ----------
++     同じ内容のやり直しは、前の版のサーバーでも「変わっていない」になるので別保存はできない。
++     返事が届かなかったあとに書き足して保存するときは WS-E の prevSaveId が要るので、取りこむ前はその確かめだけを飛ばす */
++  const idem = await (async () => {
++    await t.server.reset();
++    const { ctx, page } = await t.open('staff', pc);
++    const fid = await page.evaluate(() => user().facilityId);
++    const c = s => ({ date: '2026-01-05', kind: '職員会議', agenda: '保存の強さ', summary: s });
++    const a = await call(page, 'records.save', { docType: 'minutes', facilityId: fid, content: c('1') });
++    const v = a.r.version;
++    const b1 = await call(page, 'records.save', { id: a.r.id, docType: 'minutes', facilityId: fid, baseVersion: v, saveId: 'sv-probe-000001', content: c('2') });
++    const b2 = await call(page, 'records.save', { id: a.r.id, docType: 'minutes', facilityId: fid, baseVersion: v, saveId: 'sv-probe-000002', prevSaveId: 'sv-probe-000001', content: c('3') });
++    await ctx.close();
++    const ok = b1.ok && b2.ok && b2.r.id === a.r.id && !b2.r.conflict;
++    if (!ok) console.log('    （WS-E の保存の強さ（prevSaveId）はまだ：返事が切れたあとに書き足した保存が別保存にならないことは、取りこんでから確かめる）');
++    return ok;
++  })();
++
++  /* ---------- 7. 書きかけ（spec 4.4・N2）：読み込み直しても戻せる・保存したら消える・電波がないとき・ほかの人には出さない ---------- */
++  {
++    await t.server.reset();
++    const { ctx, page } = await t.open('staff', phone);
++    await nav(page, '/make/incident');
++    await page.waitForSelector('#mk-fields');
++    await page.fill('[data-key="situation"]', 'すべり台の階段で足をすべらせそうになった（書きかけ）');
++    await page.waitForTimeout(2000); // 入力が止まって1.5秒で、この端末に残る
++    let keys = await draftKeys(page);
++    if (keys.length !== 1 || keys[0].indexOf('hoiku-draft:' + t.U.staff + ':new:incident:') !== 0) err('書きかけが端末に残らない: ' + JSON.stringify(keys));
++    // 読み込み直す（タブが閉じた・電池が切れた）→ 同じ書類を開くと「書きかけを戻す」
++    await page.reload();
++    await page.waitForSelector('#mk-fields');
++    await waitIdle(page);
++    const card = await page.locator('#sp-draft').innerText().catch(() => '');
++    if (!/この端末に、保存していない書きかけがあります（\d{2}\/\d{2} \d{2}:\d{2}）/.test(card) || !/書きかけを戻す/.test(card) || !/すてる/.test(card)) err('書きかけを戻すカード: ' + card);
++    const top = await page.evaluate(() => { const c = document.getElementById('sp-draft'), m = document.querySelector('#view > .make'); return !!c && !!m && !!(c.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING); });
++    if (!top) err('書きかけのカードが書類の画面の上にない');
++    await shot(page, 'phone_draft_restore', { widths: [390, 360] });
++    await page.click('#sp-draft [data-dr="restore"]');
++    await page.waitForTimeout(300);
++    if (!/書きかけ/.test(await page.inputValue('[data-key="situation"]'))) err('書きかけが戻らない');
++    if (await page.locator('#sp-draft').count()) err('戻したのにカードが残っている');
++    // 保存したら、端末の書きかけは消え、下に「保存しました 13:24」が残る
++    await page.click('#ac-save');
++    await waitIdle(page);
++    keys = await draftKeys(page);
++    if (keys.length) err('保存したのに書きかけが残っている: ' + JSON.stringify(keys));
++    const st = await page.locator('#mk-actions #sp-state').innerText().catch(() => '');
++    if (!/^保存しました \d{2}:\d{2}$/.test(st)) err('「保存しました 13:24」が出ない: ' + st);
++    await page.waitForTimeout(2800); // お知らせ（toast）が消えてから
++    await shot(page, 'phone_saved_state');
++    const recId = await page.evaluate(() => E.rec.id);
++
++    // 電波がない：保存できない → 端末に残り「もう一度保存する」
++    await page.fill('[data-key="response"]', 'すぐに体を支え、けががないことを確かめた');
++    const offline = r => r.abort('internetdisconnected');
++    const e0 = errors.length;
++    await page.route('**/__run', offline);
++    await page.click('#ac-save');
++    await page.waitForSelector('.modal .save-fail', { timeout: 20000 });
++    const fail = await page.locator('.modal .save-fail').innerText();
++    if (fail.replace(/\s/g, '') !== '保存できませんでした（電波が弱いようです）。書いた内容はこの端末に残っています。電波のよい場所で、もう一度『保存』を押してください。') err('電波がないときの知らせ: ' + fail);
++    keys = await draftKeys(page);
++    if (keys.indexOf('hoiku-draft:' + t.U.staff + ':' + recId) < 0) err('保存できなかった内容が端末に残っていない: ' + JSON.stringify(keys));
++    await shot(page, 'phone_save_network', { widths: [390, 360] });
++    await page.unroute('**/__run', offline);
++    dropNetErrors(e0);
++    await page.click('.modal button:has-text("もう一度保存する")');
++    await waitIdle(page);
++    const saved = await call(page, 'records.get', { id: recId });
++    if (!saved.ok || !/けががないことを確かめた/.test((saved.r.content || {}).response || '')) err('「もう一度保存する」で保存されない');
++    if ((await draftKeys(page)).length) err('保存できたのに書きかけが残っている');
++
++    // 72時間までは残る：13時間前の書きかけも、保育者には出る（共有アカウントは12時間。下の 8.）
++    await plantDraft(page, t.U.staff, 'new:incident:ck-old-000001', { docType: 'incident', content: { situation: '13時間前の書きかけ' } }, 13);
++    await nav(page, '/make/incident');
++    await page.waitForSelector('#mk-fields');
++    await page.waitForTimeout(300);
++    if (!(await page.locator('#sp-draft').count())) err('13時間前の書きかけが、保育者に出ない（72時間まで残る）');
++    await page.click('#sp-draft [data-dr="drop"]');
++    if ((await draftKeys(page)).length) err('「すてる」で書きかけが消えない');
++
++    // ほかの人の書きかけは出さない（同じ端末で、ちがうアカウントに切りかえる）
++    await page.fill('[data-key="situation"]', '先生 一郎の書きかけ');
++    await page.waitForTimeout(2000);
++    const mineKeys = await draftKeys(page);
++    await page.goto(`${t.BASE}/exec?as=${encodeURIComponent(t.U.staffAll)}`);
++    await page.waitForSelector('#view .tile');
++    await nav(page, '/make/incident');
++    await page.waitForSelector('#mk-fields');
++    await page.waitForTimeout(300);
++    if (await page.locator('#sp-draft').count()) err('ほかの人（先生 一郎）の書きかけが出た');
++    const after = await draftKeys(page);
++    if (!mineKeys.length || mineKeys.some(k => after.indexOf(k) < 0)) err('ほかの人が開いたら、先生 一郎の書きかけが消えた');
++    await ctx.close();
++  }
++
++  /* ---------- 8. 共有アカウント（クラスのiPad）：書きかけは12時間・「この端末の書きかけを消す」 ---------- */
++  {
++    const { ctx, page } = await t.open('ipadUsagi', phone);
++    if (!(await page.evaluate(() => !!user().shared))) {
++      console.log('    （boot の user.shared は WS-B が足す：取りこむまでは、画面の中で共有アカウントにして確かめる）');
++      await page.evaluate(() => { S.boot.user.shared = true; Shell.renderSide(); });
++    }
++    const ttl = await page.evaluate(() => Draft.ttl());
++    if (ttl !== 12 * 3600 * 1000) err('共有アカウントの書きかけの期限が12時間でない: ' + ttl);
++    await plantDraft(page, t.U.ipadUsagi, 'new:incident:ck-old-000002', { docType: 'incident', content: { situation: '13時間前' } }, 13);
++    await nav(page, '/make/incident');
++    await page.waitForSelector('#mk-fields');
++    await page.waitForTimeout(300);
++    if (await page.locator('#sp-draft').count()) err('共有アカウントで、12時間より前の書きかけが出た');
++    if ((await draftKeys(page)).length) err('共有アカウントの期限切れの書きかけが消えていない');
++    await page.fill('[data-key="situation"]', 'iPad で書いた書きかけ');
++    await page.waitForTimeout(2000);
++    if ((await draftKeys(page)).length !== 1) err('共有アカウントで書きかけが残らない');
++    await page.evaluate(() => { S.dirty = false; });
++    await nav(page, '/menu');
++    const menu = await page.locator('#view').innerText();
++    if (menu.indexOf('この端末の書きかけを消す') < 0) err('共有アカウントのメニューに「この端末の書きかけを消す」がない');
++    await shot(page, 'phone_menu_shared');
++    await page.click('[data-nav="drafts"]');
++    await page.waitForSelector('.modal');
++    await page.locator('.modal button:has-text("消す")').last().click();
++    if (!/この端末の書きかけを消しました/.test(await toastText(page))) err('書きかけを消したお知らせがない');
++    if ((await draftKeys(page)).length) err('「この端末の書きかけを消す」で消えない');
++    await ctx.close();
++    const s = await t.open('staff', phone);
++    await nav(s.page, '/menu');
++    if ((await s.page.locator('#view').innerText()).indexOf('この端末の書きかけを消す') >= 0) err('ひとりのアカウントのメニューに「この端末の書きかけを消す」');
++    await s.ctx.close();
++  }
++
++  /* ---------- 9. 同じ日誌がもうあるとき（N3：records.find） ---------- */
++  {
++    await t.server.reset();
++    const A = await t.open('staffAll', pc);
++    const info = await A.page.evaluate(() => ({ fid: user().facilityId, usagi: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id, today: todayIso() }));
++    const made = await call(A.page, 'records.save', { docType: 'diary', facilityId: info.fid, classId: info.usagi, content: { date: info.today, activities: '先に作った日誌' } });
++    if (!made.ok) err('先に作る日誌が作れない: ' + made.msg);
++    await A.ctx.close();
++    const { ctx, page } = await t.open('staff', phone);
++    await nav(page, '/make/diary');
++    await page.waitForSelector('.modal .find-msg', { timeout: 10000 });
++    const md = info.today.slice(5, 7) + '/' + info.today.slice(8, 10);
++    const msg = await page.locator('.modal .find-msg').innerText();
++    if (msg.replace(/\s/g, '') !== ('うさぎ組の ' + md + ' の日誌は、高橋 みどりさんがもう作っています').replace(/\s/g, '')) err('同じ日誌の知らせ: ' + msg);
++    const btns = await page.$$eval('.modal [data-find]', bs => bs.map(b => b.innerText.trim()));
++    if (btns.join('/') !== '別に新しく作る/その日誌を開く') err('同じ日誌のボタン: ' + btns.join('/'));
++    await shot(page, 'phone_find_duplicate', { widths: [390, 360] });
++    await page.click('.modal [data-find="new"]');
++    await page.waitForSelector('.modal', { state: 'detached' });
++    if ((await page.evaluate(() => S.route)) !== '/make/diary') err('「別に新しく作る」で画面が変わった');
++    await page.waitForTimeout(400);
++    if (await page.locator('.modal .find-msg').count()) err('「別に新しく作る」のあとに、また聞かれた');
++    await nav(page, '/make/diary');
++    await page.waitForSelector('.modal .find-msg', { timeout: 10000 });
++    await page.click('.modal [data-find="open"]');
++    await page.waitForSelector('[data-key="activities"]');
++    await waitIdle(page);
++    if ((await page.evaluate(() => S.route)) !== '/record/' + (made.r || {}).id) err('「その日誌を開く」で、その日誌が開かない');
++    await ctx.close();
++  }
++
++  /* ---------- 10. 開いたまま日付が変わる（N4。サーバーの時計 /__clock で） ---------- */
++  {
++    await t.server.reset();
++    const real = await t.server.clock();
++    const jst = ms => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
++    const day1 = jst(real.nowMs);
++    const d2 = new Date(day1 + 'T00:00:00Z'); d2.setUTCDate(d2.getUTCDate() + 1);
++    const day2 = d2.toISOString().slice(0, 10);
++    try {
++      await t.server.clock({ set: day1 + 'T23:58:00+09:00' });
++      const { ctx, page } = await t.open('staff', phone);
++      await nav(page, '/make/diary');
++      await page.waitForSelector('[data-key="date"]');
++      await waitIdle(page);
++      if ((await page.inputValue('[data-key="date"]')) !== day1) err('日付が変わる前の日誌の日付: ' + (await page.inputValue('[data-key="date"]')));
++      await page.fill('[data-key="activities"]', '夜おそくに書きはじめた日誌');
++      await t.server.clock({ set: day2 + 'T00:05:00+09:00' });
++      await page.evaluate(() => Shell.refreshCounts()); // サーバーの時刻を知る（ホームの件数の nowMs）
++      await page.waitForSelector('.modal .day-msg', { timeout: 8000 });
++      const want = '日付が変わりました。今日（' + Number(day2.slice(5, 7)) + '/' + Number(day2.slice(8, 10)) + '）の日誌にしますか？';
++      const got = await page.locator('.modal .day-msg').innerText();
++      if (got.replace(/\s/g, '') !== want) err('日付が変わったときの知らせ: ' + got);
++      const b = await page.$$eval('.modal [data-i]', bs => bs.map(x => x.innerText.trim()));
++      if (b.join('/') !== 'このまま/今日にする') err('日付が変わったときのボタン: ' + b.join('/'));
++      await shot(page, 'phone_day_change', { widths: [390, 360] });
++      await page.locator('.modal button:has-text("今日にする")').click();
++      await page.waitForTimeout(300);
++      if ((await page.inputValue('[data-key="date"]')) !== day2) err('「今日にする」で日付が変わらない: ' + (await page.inputValue('[data-key="date"]')));
++      if (!/夜おそく/.test(await page.inputValue('[data-key="activities"]'))) err('「今日にする」で書いた内容が消えた');
++      await page.evaluate(() => { S.dirty = false; });
++      await nav(page, '/');
++      await page.waitForSelector('.hello-meta');
++      const meta = await page.locator('.hello-meta').innerText();
++      if (meta.indexOf(Number(day2.slice(5, 7)) + '月' + Number(day2.slice(8, 10)) + '日') < 0) err('ホームの日付が新しい日にならない: ' + meta);
++      await nav(page, '/make/diary');
++      await page.waitForSelector('[data-key="date"]');
++      if ((await page.inputValue('[data-key="date"]')) !== day2) err('新しく開いた日誌が新しい日にならない');
++      await page.evaluate(() => { S.dirty = false; });
++      await ctx.close();
++    } finally { await t.server.clock({ reset: 1 }); }
++  }
++
++  /* ---------- 11. 時間切れ（spec 5.6・N5） ---------- */
++  {
++    await t.server.reset();
++    const { ctx, page } = await t.open('staff', phone);
++    // 待つ時間の表：読む30秒・保存45秒・確認45秒・AI150秒・書き出しと手続き330秒
++    const tbl = await page.evaluate(() => ({ t: Object.assign({}, CALL_TIMEOUTS), k: ['records.get', 'records.list', 'records.save', 'records.status', 'records.reopen', 'ai.draft', 'consult.send', 'export.bulk', 'master.transition', 'templates.save'].map(callKind) }));
++    if (tbl.t.read !== 30000 || tbl.t.save !== 45000 || tbl.t.status !== 45000 || tbl.t.ai !== 150000 || tbl.t.long !== 330000) err('待つ時間の表: ' + JSON.stringify(tbl.t));
++    if (tbl.k.join(',') !== 'read,read,save,status,status,ai,ai,long,long,write') err('操作の種類: ' + tbl.k.join(','));
++    // 保存の返事が50秒来ない → 45秒で「保存できたか確かめています…」（同じ saveId で1回やり直す）→ 読み直して「保存できた」
++    const fid = await page.evaluate(() => user().facilityId);
++    const made = await call(page, 'records.save', { docType: 'minutes', facilityId: fid, content: { date: '2026-01-06', kind: '職員会議', agenda: '時間切れ', summary: 'はじめ' } });
++    const id = made.r.id;
++    await nav(page, '/record/' + id);
++    await page.waitForSelector('[data-key="decisions"]');
++    await page.fill('[data-key="decisions"]', '50秒待ってから保存できた');
++    const countOf = async () => { const r = await call(page, 'records.list', { docType: 'minutes' }); return r.ok ? r.r.items.filter(x => x.id === id || x.conflictOf === id).length : -1; };
++    const before = await countOf();
++    let saves = 0;
++    const undo = await t.delayApi(page, 'records.save', 50000);
++    const counter = r => { try { const b = r.request().postDataJSON(); if (b && b.args && b.args[0] === 'records.save') saves++; } catch (e) { /* なし */ } return r.fallback(); };
++    await page.route('**/__run', counter);
++    const t0 = Date.now();
++    await page.click('#ac-save');
++    await page.waitForFunction(() => /保存できたか確かめています/.test(document.getElementById('overlay-msg').textContent) && !document.getElementById('overlay').hidden, null, { timeout: 60000 });
++    const at = Math.round((Date.now() - t0) / 1000);
++    if (at < 40 || at > 55) err('「保存できたか確かめています…」が45秒ごろに出ない: ' + at + '秒');
++    await shot(page, 'phone_save_checking');
++    await page.waitForFunction(() => document.getElementById('overlay').hidden, null, { timeout: 70000 });
++    if (await page.locator('.modal .save-fail').count()) err('時間切れのあと、保存できていたのに「保存できませんでした」が出た');
++    const st = await page.locator('#mk-actions #sp-state').innerText().catch(() => '');
++    if (!/^保存しました \d{2}:\d{2}$/.test(st)) err('時間切れのあと「保存しました」が出ない: ' + st);
++    if (!/50秒待って/.test(await page.inputValue('[data-key="decisions"]'))) err('時間切れのあとの内容');
++    if (saves !== 2) err('保存を送った回数（1回目と、同じ saveId のやり直し1回）: ' + saves);
++    // 遅れて届く2回目（同じ saveId）を待ってから：記録は1つのまま（別保存ができない）
++    await page.waitForTimeout(Math.max(0, 100000 - (Date.now() - t0)));
++    await page.unroute('**/__run', counter);
++    await undo();
++    const after = await countOf();
++    if (after !== before) err('時間切れのやり直しで記録がふえた: ' + before + ' → ' + after);
++    if ((await draftKeys(page)).length) err('保存できたのに書きかけが残っている（時間切れのあと）');
++
++    // AI は自動でやり直さない（150秒の代わりに3秒にして確かめる：待つ時間の表は上で確かめた）
++    await nav(page, '/make/incident');
++    await page.waitForSelector('#mk-input');
++    await page.evaluate(() => { CALL_TIMEOUTS.ai = 3000; });
++    let ai = 0;
++    const undoAi = await t.delayApi(page, 'ai.draft', 6000);
++    const aiCount = r => { try { const b = r.request().postDataJSON(); if (b && b.args && b.args[0] === 'ai.draft') ai++; } catch (e) { /* なし */ } return r.fallback(); };
++    await page.route('**/__run', aiCount);
++    await page.fill('#mk-input', '園庭で転びそうになった子がいた。けがはなし');
++    await page.click('#mk-draft');
++    await page.waitForSelector('.modal .tmo-msg', { timeout: 10000 });
++    const tm = await page.locator('.modal .tmo-msg').innerText();
++    if (tm.replace(/\s/g, '') !== '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。') err('AIの時間切れの知らせ: ' + tm);
++    await shot(page, 'phone_ai_timeout');
++    await page.waitForTimeout(6000);
++    if (ai !== 1) err('AIの下書きが自動でやり直された: ' + ai + '回');
++    await page.unroute('**/__run', aiCount);
++    await undoAi();
++    await page.evaluate(() => { CALL_TIMEOUTS.ai = 150000; S.dirty = false; });
++    await ctx.close();
++  }
++
++  /* ---------- 12. 返事が切れた保存（サーバーには届いた）：同じ内容のやり直しも、書き足しての保存も、別保存にならない ---------- */
++  {
++    await t.server.reset();
++    const { ctx, page } = await t.open('staff', phone);
++    const fid = await page.evaluate(() => user().facilityId);
++    const made = await call(page, 'records.save', { docType: 'minutes', facilityId: fid, content: { date: '2026-01-07', kind: '職員会議', agenda: '切れた保存', summary: 'はじめ' } });
++    const id = made.r.id;
++    const cutSaves = async (n) => {
++      // サーバーが保存したあとで、返事だけを n 回（1回目・やり直し・読み直し）切る
++      let cut = 0;
++      const cutter = async r => {
++        let b = null; try { b = r.request().postDataJSON(); } catch (e) { b = null; }
++        if (cut < n && b && b.args && (b.args[0] === 'records.save' || b.args[0] === 'records.get')) { cut++; await r.fetch().catch(() => null); return r.abort('connectionreset'); }
++        return r.fallback();
++      };
++      const e0 = errors.length;
++      await page.route('**/__run', cutter);
++      await page.click('#ac-save');
++      await page.waitForSelector('.modal .save-fail', { timeout: 20000 });
++      await page.unroute('**/__run', cutter);
++      dropNetErrors(e0);
++    };
++    const state = () => page.evaluate(() => ({ id: E.rec && E.rec.id, copy: (E.rec && E.rec.conflictOf) || '', conflict: !!document.querySelector('.modal .conflict-msg') }));
++    await nav(page, '/record/' + id);
++    await page.waitForSelector('[data-key="decisions"]');
++    // a. 同じ内容で「もう一度保存する」（同じ saveId）
++    await page.fill('[data-key="decisions"]', 'サーバーには届いたが、返事が切れた');
++    await cutSaves(3);
++    await page.click('.modal button:has-text("もう一度保存する")');
++    await waitIdle(page);
++    await page.waitForTimeout(500);
++    let st = await state();
++    if (st.conflict || st.id !== id || st.copy) err('返事が切れた保存を同じ内容でやり直したら、別保存になった: ' + JSON.stringify(st));
++    // b. 返事が切れたあとに書き足して保存（新しい saveId と、前の保存 prevSaveId）
++    await page.fill('[data-key="decisions"]', '返事が切れたあとに書き足した（1）');
++    await cutSaves(3);
++    await page.click('.modal button:has-text("とじる")');
++    await page.fill('[data-key="decisions"]', '返事が切れたあとに書き足した（2）');
++    await page.click('#ac-save');
++    await waitIdle(page);
++    await page.waitForTimeout(500);
++    st = await state();
++    if (idem && (st.conflict || st.id !== id || st.copy)) err('返事が切れたあとに書き足して保存したら、別保存になった: ' + JSON.stringify(st));
++    const saved = await call(page, 'records.get', { id });
++    if (idem && !/（2）/.test((saved.r.content || {}).decisions || '')) err('書き足した内容が元の記録に入らない');
++    await page.evaluate(() => { S.dirty = false; });
++    await ctx.close();
++  }
++
++  /* ---------- 13. 新しい版・更新中・ログイン切れ ---------- */
++  {
++    await t.server.reset();
++    const { ctx, page } = await t.open('staff', phone);
++    // 返事の版（v）が開いたときとちがう → 「新しい版になりました」を1回だけ
++    const bump = async r => {
++      const res = await r.fetch();
++      const j = await res.json();
++      try { const inner = JSON.parse(j.result); inner.v = '9.9.9'; j.result = JSON.stringify(inner); } catch (e) { /* そのまま */ }
++      return r.fulfill({ response: res, json: j });
++    };
++    await page.route('**/__run', bump);
++    await page.evaluate(() => Shell.refreshCounts());
++    await page.evaluate(() => Shell.refreshCounts());
++    await page.waitForSelector('#bn-ver');
++    await page.waitForTimeout(300);
++    const n = await page.locator('#app-banners .app-banner').count();
++    const vt = await page.locator('#bn-ver').innerText();
++    if (n !== 1 || vt.indexOf('新しい版になりました。保存してから『開き直す』を押してください。') < 0 || vt.indexOf('開き直す') < 0) err('新しい版の知らせ: ' + n + '件 ' + vt);
++    await shot(page, 'phone_new_version', { widths: [390, 360] });
++    await page.unroute('**/__run', bump);
++    // 古い画面が知らない操作を呼んだ → OLD_CLIENT（知らせは同じ帯のまま、ふえない）
++    const old = await call(page, 'records.oldAction', {});
++    if (old.code !== 'OLD_CLIENT') err('知らない操作が OLD_CLIENT にならない: ' + JSON.stringify(old));
++    if ((await page.locator('#app-banners .app-banner').count()) !== 1) err('新しい版の知らせが2回出た');
++    await ctx.close();
++  }
++  {
++    // 更新中（MAINTENANCE）：帯と進み具合。保存はやり直さず、書きかけは端末に残る。終われば帯が消えて保存できる
++    await t.server.reset();
++    await t.server.set({ props: { MAINTENANCE: JSON.stringify({ since: '', by: '', step: 'records', label: 'v6への更新', job: 'migrate', done: 120, total: 400 }) } });
++    const { ctx, page } = await t.open('staff', phone);
++    try {
++      await page.waitForSelector('#bn-maint');
++      const mt = await page.locator('#bn-maint').innerText();
++      if (mt.replace(/\s/g, '').indexOf('アプリを更新しています（数分）。読むことはできます。書いている内容は、この端末に残ります。') < 0 || mt.indexOf('30%（120 / 400）') < 0) err('更新中の帯: ' + mt);
++      await shot(page, 'phone_maintenance_banner', { widths: [390, 360] });
++      await nav(page, '/make/incident');
++      await page.waitForSelector('#mk-fields');
++      await page.fill('[data-key="situation"]', '更新中に書いた内容');
++      let saves = 0;
++      const counter = r => { try { const b = r.request().postDataJSON(); if (b && b.args && b.args[0] === 'records.save') saves++; } catch (e) { /* なし */ } return r.fallback(); };
++      await page.route('**/__run', counter);
++      await page.click('#ac-save');
++      await page.waitForSelector('.modal .save-fail', { timeout: 15000 });
++      const mm = await page.locator('.modal .save-fail').innerText();
++      if (mm.indexOf('アプリを更新しています（数分）') < 0 || mm.indexOf('この端末に残ります') < 0) err('更新中に保存したときの知らせ: ' + mm);
++      if (saves !== 1) err('更新中の保存をやり直した: ' + saves + '回');
++      if ((await draftKeys(page)).length !== 1) err('更新中に保存しようとした内容が端末に残っていない');
++      await shot(page, 'phone_maintenance_save');
++      await page.unroute('**/__run', counter);
++      await page.click('.modal button:has-text("わかりました")');
++      await t.server.set({ props: { MAINTENANCE: null } });
++      await page.evaluate(() => Maint.poll());
++      await page.waitForSelector('#bn-maint', { state: 'detached', timeout: 5000 });
++      await page.click('#ac-save');
++      await waitIdle(page);
++      if (!(await page.evaluate(() => !!(E.rec && E.rec.id)))) err('更新が終わっても保存できない');
++      if ((await draftKeys(page)).length) err('更新のあとに保存したのに書きかけが残っている');
++    } finally { await t.server.set({ props: { MAINTENANCE: null } }); }
++    await ctx.close();
++  }
++  {
++    // ログインが切れた：いまの内容を端末に残し、「開き直す」で同じ画面から続きを書ける
++    await t.server.reset();
++    const { ctx, page } = await t.open('staff', phone);
++    await nav(page, '/make/incident');
++    await page.waitForSelector('#mk-fields');
++    await page.fill('[data-key="situation"]', 'ログインが切れる前に書いた');
++    const expire = r => {
++      let b = null; try { b = r.request().postDataJSON(); } catch (e) { b = null; }
++      if (b && b.args && b.args[0] === 'records.save') return r.fulfill({ json: { error: 'Authorization is required to perform that action.' } });
++      return r.fallback();
++    };
++    await page.route('**/__run', expire);
++    await page.click('#ac-save');
++    await page.waitForSelector('.modal .auth-msg', { timeout: 10000 });
++    const am = await page.locator('.modal .auth-msg').innerText();
++    if (am.replace(/\s/g, '') !== 'ログインが切れました。いまの内容はこの端末に一時保存しました。『開き直す』を押すと続きから書けます。') err('ログインが切れたときの知らせ: ' + am);
++    if ((await draftKeys(page)).length !== 1) err('ログインが切れたとき、内容が端末に残っていない');
++    if (!(await page.locator('#bn-auth').count())) err('ログインが切れた帯がない');
++    await shot(page, 'phone_login_expired');
++    await page.unroute('**/__run', expire);
++    await Promise.all([page.waitForNavigation({ timeout: 15000 }), page.locator('.modal button:has-text("開き直す")').click()]);
++    await page.waitForSelector('#mk-fields', { timeout: 15000 });
++    await waitIdle(page);
++    if ((await page.evaluate(() => S.route)) !== '/make/incident') err('開き直したら、同じ画面に戻らない: ' + (await page.evaluate(() => S.route)));
++    await page.waitForSelector('#sp-draft [data-dr="restore"]', { timeout: 5000 });
++    await page.click('#sp-draft [data-dr="restore"]');
++    await page.waitForTimeout(300);
++    if ((await page.inputValue('[data-key="situation"]')) !== 'ログインが切れる前に書いた') err('開き直したあと、書いた内容が戻らない');
++    await page.evaluate(() => { S.dirty = false; });
++    await ctx.close();
++  }
++
++  /* ---------- 14. 今日の引き継ぎ（V2 の画面。サーバーは WS-B） ---------- */
++  {
++    await t.server.reset();
++    const { ctx, page } = await t.open('staff', phone);
++    const ready = (await call(page, 'handover.list', {})).code !== 'NOT_READY';
++    const homeCard = page.locator('.today-item[data-path="/handover"]');
++    if (!(await homeCard.count())) err('ホームに「今日の引き継ぎ」がない');
++    await homeCard.click();
++    await page.waitForSelector('#hv-list .item, #hv-list .empty:not(:has(.spinner))', { timeout: 10000 });
++    if ((await title(page)) !== '今日の引き継ぎ') err('「今日の引き継ぎ」が開かない: ' + (await title(page)));
++    if (!ready) {
++      console.log('    （handover.list はまだ NOT_READY：引き継ぎの中身・月曜の「前の保育日」の確かめは WS-B を取りこんでから。いまは「まだありません」と書くシート）');
++      const v = await page.locator('#hv-list').innerText();
++      if (v.indexOf('今日の引き継ぎはまだありません') < 0) err('引き継ぎがないときの文: ' + v);
++      await shot(page, 'phone_handover_empty', { widths: [390, 360] });
++    }
++    await page.click('#hv-write');
++    await page.waitForSelector('.modal #hv-text');
++    const parts = await page.evaluate(() => ({ cls: document.querySelector('.modal #hv-class') && document.querySelector('.modal #hv-class').selectedOptions[0].textContent, mic: !!document.querySelector('.modal #hv-mic'), save: !!document.querySelector('.modal #hv-save') }));
++    if (parts.cls !== 'うさぎ組' || !parts.mic || !parts.save) err('引き継ぎを書くシート: ' + JSON.stringify(parts));
++    const micH = await page.locator('.modal #hv-mic').evaluate(b => b.getBoundingClientRect().height);
++    if (micH < 56) err('引き継ぎの話して入力のボタンが小さい: ' + micH);
++    await page.fill('.modal #hv-text', 'はなちゃん、午後から少し鼻水。お迎えのときに伝えてください');
++    await shot(page, 'phone_handover_write', { widths: [390, 360] });
++    await page.click('.modal #hv-save');
++    const msg = await toastText(page);
++    if (!ready) {
++      if (!/準備中/.test(msg)) err('引き継ぎが NOT_READY のときの知らせ: ' + msg);
++      if ((await page.inputValue('.modal #hv-text')) === '') err('残せなかったのに、書いた文が消えた');
++      await page.click('.modal [data-close]');
++    } else {
++      if (msg.indexOf('引き継ぎを残しました。') < 0) err('引き継ぎを残したお知らせ: ' + msg);
++      await page.waitForSelector('#hv-list .hv-item');
++      const list = await page.locator('#hv-list').innerText();
++      if (!/うさぎ組（先生 一郎・\d{2}:\d{2}）/.test(list) || list.indexOf('お迎えのときに伝えてください') < 0) err('残した引き継ぎが出ない: ' + list.slice(0, 200));
++      await shot(page, 'phone_handover', { widths: [390, 360] });
++      await nav(page, '/');
++      await page.waitForTimeout(800);
++      const hc = await page.locator('.today-item[data-path="/handover"]').innerText();
++      if (!/今日の引き継ぎ \d+件/.test(hc)) err('ホームの「今日の引き継ぎ n件」: ' + hc);
++      // 月曜日：前の保育日（金曜など）の日誌の「連絡・引き継ぎ」が出る
++      const real = await t.server.clock();
++      const jd = new Date(real.nowMs + 9 * 3600 * 1000); jd.setUTCHours(0, 0, 0, 0);
++      jd.setUTCDate(jd.getUTCDate() + (((8 - jd.getUTCDay()) % 7) || 7));
++      const monday = jd.toISOString().slice(0, 10);
++      try {
++        await t.server.clock({ set: monday + 'T09:00:00+09:00' });
++        const h = await call(page, 'handover.list', {});
++        const prev = h.ok ? h.r.prevDay : '';
++        const info = await page.evaluate(() => ({ fid: user().facilityId, usagi: (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id }));
++        await call(page, 'records.save', { docType: 'diary', facilityId: info.fid, classId: info.usagi, content: { date: prev, activities: '前の保育日', contact: '前の保育日の引き継ぎ：かばんの名札を確かめる' } });
++        await page.reload();
++        await page.waitForSelector('#view .tile');
++        await nav(page, '/handover');
++        await page.waitForSelector('#hv-list .hv-item', { timeout: 10000 });
++        const pd = new Date(prev + 'T00:00:00Z');
++        const want = '前の保育日（' + (pd.getUTCMonth() + 1) + '/' + pd.getUTCDate() + ' ' + '日月火水木金土'[pd.getUTCDay()] + '）からの引き継ぎ';
++        const v = await page.locator('#hv-list').innerText();
++        if (v.indexOf(want) < 0 || v.indexOf('かばんの名札を確かめる') < 0) err('月曜の引き継ぎ（' + want + '）: ' + v.slice(0, 200));
++        if (!(await page.locator('#hv-write').count())) err('月曜の引き継ぎに「引き継ぎを書く」がない');
++        await shot(page, 'phone_handover_monday', { widths: [390, 360] });
++      } finally { await t.server.clock({ reset: 1 }); }
++    }
++    await ctx.close();
++  }
++
++  /* ---------- 15. 利用が止められた（開いたまま）：画面を空にし、シートを閉じ、書きかけを消して、止まった画面に ---------- */
++  {
++    await t.server.reset();
++    const { ctx, page } = await t.open('staff', phone);
++    await nav(page, '/make/incident');
++    await page.waitForSelector('#mk-fields');
++    await page.fill('[data-key="situation"]', '止められる前の書きかけ');
++    await page.waitForTimeout(2000);
++    await plantDraft(page, 'someone-else@example-hoiku.jp', 'new:diary:ck-other-000001', { docType: 'diary', content: { activities: 'ほかの人' } }, 1);
++    if ((await draftKeys(page)).length !== 2) err('止める前の書きかけの準備');
++    await page.click('#view-foot [data-feedback]');
++    await page.waitForSelector('#fb-text');
++    const A = await t.open('admin', pc);
++    const tr = await call(A.page, 'master.transition', { email: t.U.staff, kind: 'stop', note: 'e2e' });
++    if (!tr.ok) {
++      const users = ((await call(A.page, 'master.load', {})).r || {}).users || [];
++      const u = users.find(x => x.email === t.U.staff);
++      const r2 = await call(A.page, 'master.user', { item: Object.assign({}, u, { status: 'stopped' }) });
++      if (!r2.ok) err('職員を止められない: ' + (tr.msg || '') + ' / ' + r2.msg);
++    }
++    await A.ctx.close();
++    await page.evaluate(() => { Shell.refreshCounts(); });
++    await page.waitForSelector('text=利用が止められています', { timeout: 10000 });
++    const st = await page.evaluate(() => ({
++      view: !!document.getElementById('view'), modals: document.querySelectorAll('.modal').length, nav: !!document.querySelector('.bottomnav'),
++      keys: Object.keys(localStorage).filter(k => k.indexOf('hoiku-draft:') === 0), cache: Object.keys(S.cache || {}).length, rec: typeof E !== 'undefined' && !!E.rec
++    }));
++    if (st.view || st.modals || st.nav) err('止められたのに画面・シートが残っている: ' + JSON.stringify(st));
++    if (st.keys.some(k => k.indexOf('hoiku-draft:' + t.U.staff + ':') === 0)) err('止められた人の書きかけが端末に残っている');
++    if (!st.keys.some(k => k.indexOf('hoiku-draft:someone-else@') === 0)) err('ほかの人の書きかけまで消えた');
++    if (st.cache) err('止められたのに読みこんだものが残っている');
++    const after = await page.evaluate(() => call('home.counts').then(() => 'ok', e => e.code));
++    if (after !== 'STOPPED') err('止められたあとも呼べる: ' + after);
++    await shot(page, 'phone_stopped_lockout', { widths: [390, 360] });
+     await ctx.close();
+   }
+   return finish();
+ 
++  /** この端末の書きかけのキー（hoiku-draft:*） */
++  async function draftKeys(page) { return page.evaluate(() => Object.keys(localStorage).filter(k => k.indexOf('hoiku-draft:') === 0).sort()); }
++  /** 書きかけを直接置く（hoursAgo 時間前に書いたことにする） */
++  async function plantDraft(page, email, id, data, hoursAgo) {
++    await page.evaluate(([email, id, data, h]) => {
++      const d = Object.assign({ v: 1, facilityId: user().facilityId, classId: '', templateId: '', input: '', baseVersion: '', clientKey: id.split(':')[2] || '', prevSaveId: '' }, data, { at: Clock.now() - h * 3600 * 1000 });
++      localStorage.setItem('hoiku-draft:' + email + ':' + id, JSON.stringify(d));
++    }, [email, id, data, hoursAgo]);
++  }
++
+   /** 返事を遅らせる道具（delayApi）が効くこと */
+   async function finish() {
++    await t.server.reset(); // 上の 15. で止めた保育者を元に戻す
+     const { ctx, page } = await t.open('staff', phone);
+     const undo = await t.delayApi(page, 'records.list', 1200);
+     const ms = await page.evaluate(async () => { const s = Date.now(); await call('records.list', {}); return Date.now() - s; });
+diff --git a/hoiku-ai/dev/tests/nav.test.js b/hoiku-ai/dev/tests/nav.test.js
+index 4103e4d..937aea2 100644
+--- a/hoiku-ai/dev/tests/nav.test.js
++++ b/hoiku-ai/dev/tests/nav.test.js
+@@ -232,6 +232,46 @@ module.exports = function (t) {
+     } finally { g.state.now = null; }
+   });
+ 
++  /* ---------- 新しい版・古い画面（spec 5.7・N4） ---------- */
++
++  test('新しい版：どの返事にもサーバーの版（v）。知らない操作（古い画面がなくなった操作を呼んだ）は OLD_CLIENT で「新しい版になりました」', () => {
++    fresh();
++    g.as(USERS.staff);
++    const ver = C().APP_VERSION;
++    const ok = JSON.parse(C().api('home.counts', {}));
++    assert.strictEqual(ok.ok, true);
++    assert.strictEqual(ok.v, ver, 'うまくいった返事に版がない');
++    const old = JSON.parse(C().api('records.oldAction', { id: 'x' }));
++    assert.strictEqual(old.ok, false);
++    assert.strictEqual(old.code, 'OLD_CLIENT');
++    assert.strictEqual(old.error, '新しい版になりました。保存してから『開き直す』を押してください。');
++    assert.strictEqual(old.v, ver, 'エラーの返事に版がない');
++    assert.deepStrictEqual(old.detail, { action: 'records.oldAction' });
++    // 画面が時間切れのあとに読み直す操作・同じ書類を探す操作は、更新中も使える（読むだけ）
++    ['records.get', 'records.find', 'home.counts', 'boot', 'handover.list'].forEach(a => assert(C().MAINTENANCE_OPEN.indexOf(a) >= 0, a + ' が更新中に使えない'));
++  });
++
++  test('更新中：保存は MAINTENANCE（進み具合 {done, total} つき）で断られ、何も書かれない。開いたときの boot にも進み具合', () => {
++    fresh();
++    g.as(USERS.staff);
++    // 更新中の印は、サーバーがキャッシュに少し覚えることがある（WS-B）。テストではキャッシュも消してから
++    const dropCache = () => { Object.keys(g.state.cache.script || {}).filter(k => /^maintenance/.test(k)).forEach(k => { delete g.state.cache.script[k]; }); };
++    g.state.props.MAINTENANCE = JSON.stringify({ since: C().U.now(), by: USERS.admin, step: 'records', label: 'v6への更新', job: 'migrate', done: 120, total: 400 });
++    dropCache();
++    try {
++      const before = C().Db.all('records').length;
++      const res = JSON.parse(C().api('records.save', { docType: 'incident', facilityId: f1, classId: usagi, content: { situation: '更新中に書いた' }, saveId: 'sv-maint-0001' }));
++      assert.strictEqual(res.code, 'MAINTENANCE');
++      assert.deepStrictEqual(res.detail, { done: 120, total: 400 });
++      C().Db.reset();
++      assert.strictEqual(C().Db.all('records').length, before, '更新中なのに記録ができた');
++      const b = g.api('boot', {});
++      assert(b.maintenance && b.maintenance.done === 120 && b.maintenance.total === 400, '開いたときに進み具合がない: ' + JSON.stringify(b.maintenance));
++      assert(!('by' in b.maintenance), '更新した人のメールアドレスが画面に出る');
++      assert(typeof b.nowMs === 'number' && b.nowMs > 0, 'boot に nowMs がない');
++    } finally { delete g.state.props.MAINTENANCE; dropCache(); }
++  });
++
+   /* ---------- こまったこと・ほしいこと（feedback.*：サーバーは WS-B。spec V8・N6） ---------- */
+ 
+   test('こまったこと・ほしいこと：送った声は、画面の場所つきで本部・管理者の一覧に出る（WS-B のサーバーを取りこんだら確かめる）', () => {
+diff --git a/hoiku-ai/src/Code.gs b/hoiku-ai/src/Code.gs
+index 54b9128..2f6b350 100644
+--- a/hoiku-ai/src/Code.gs
++++ b/hoiku-ai/src/Code.gs
+@@ -33,7 +33,8 @@ function api(action, payload) {
+     if (action === 'register.request') return ok_(Master.requestAccess(payload));
+     var ctx = Auth.context();
+     var h = Handlers_()[action];
+-    if (!h) throw new AppError('この操作は見つかりませんでした（' + action + '）。アプリを開き直してください。');
++    // 知らない操作：古い画面が、なくなった操作を呼んでいる（新しい版になった）。画面は「新しい版になりました」を出す（spec 5.7・WS-D）
++    if (!h) throw new AppError(ERROR_TEXT.OLD_CLIENT, 'OLD_CLIENT', { action: U.str(action) });
+     return ok_(h(payload, ctx));
+   } catch (e) {
+     var isApp = e instanceof AppError || e.name === 'AppError';
+diff --git a/hoiku-ai/src/js_core.html b/hoiku-ai/src/js_core.html
+index 3959ee3..aa786b6 100644
+--- a/hoiku-ai/src/js_core.html
++++ b/hoiku-ai/src/js_core.html
+@@ -331,8 +331,12 @@ function fmtMd(iso) { const d = dUtc(iso); return d ? `${d.getUTCMonth() + 1}/${
+ function fmtAt(at) { if (!at) return ''; const s = String(at); return s.slice(0, 10).replace(/-/g, '/') + ' ' + s.slice(11, 16); }
+ function addDays(iso, n) { const d = dUtc(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+ function weekStart(iso) { const d = dUtc(iso); const dow = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dow); return d.toISOString().slice(0, 10); }
+-function todayIso() { return S.boot.today || new Date().toISOString().slice(0, 10); }
+-function nowLocalInput() { const d = new Date(); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }
++/** 日本時間の今日（'yyyy-MM-dd'）。サーバーの時計に合わせた時刻（Clock.now）で決める（端末の時計がずれていても、開いたまま日付が変わっても正しい） */
++function todayIso() { return Clock.jst(Clock.now()).slice(0, 10); }
++/** いまの日時（日本時間、datetime-local の形 'yyyy-MM-ddTHH:mm'） */
++function nowLocalInput() { return Clock.jst(Clock.now()).slice(0, 16); }
++/** 時刻（ミリ秒）→ 日本時間の「12/01 13:20」 */
++function fmtMsJst(ms) { const s = Clock.jst(ms); return s.slice(5, 7) + '/' + s.slice(8, 10) + ' ' + s.slice(11, 16); }
+ function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+ function uid() { return Math.random().toString(36).slice(2, 9); }
+ function facName(id) { if (id === 'ALL') return '法人共通'; if (id === '本部') return '本部'; const f = (S.boot.facilities || []).find(x => x.id === id); return f ? f.name : (id || ''); }
+@@ -377,37 +381,91 @@ document.addEventListener('click', e => {
+ /** サーバーからのエラー。code は種類（NOT_FOUND など）、detail は続きの案内に使う情報（サーバーの AppError の detail） */
+ class AppErr extends Error { constructor(m, code, detail) { super(m); this.code = code; this.detail = detail === undefined ? null : detail; } }
+ /**
+- * 操作ごとに待つ時間の上限（ミリ秒）。google.script.run には時間切れがないので、画面の側で区切る。
+- * ここにない操作は、今までどおり返事が来るまで待つ。WS-D fills this in（spec 5.6：読む 30秒・保存 45秒・AI 150秒 など）
++ * 操作ごとに待つ時間の上限（ミリ秒。spec 5.6）。google.script.run には時間切れがないので、画面の側で区切る。
++ * Apps Script は画面があきらめたあとも動き続けるので、自動でやり直すのは「同じ保存」だと分かる records.save だけ（saveId。js_savepath の SavePath.send）。
++ *   read   … 読むだけの操作 30秒
++ *   save   … records.save 45秒（同じ saveId で1回だけ黙ってやり直し、だめなら読み直して確かめる：js_savepath）
++ *   status … records.status・records.reopen 45秒（やり直さない。読み直して、ほんとうの状態を出す）
++ *   ai     … AIを呼ぶ操作 150秒（自動ではやり直さない）
++ *   long   … 書き出し（export.* など）・異動などの手続き（master.transition）・ドライブの点検 330秒（自動ではやり直さない）
++ *   write  … そのほかの書く操作 60秒（spec の表にないもの。やり直さない。サーバーのロック待ちの30秒より長く）
++ */
++const CALL_TIMEOUTS = { read: 30000, save: 45000, status: 45000, ai: 150000, long: 330000, write: 60000 };
++/** 読むだけの操作（サーバーの MAINTENANCE_OPEN と同じ。AIの操作はのぞく） */
++const READ_ACTIONS = ['boot', 'home.counts', 'records.list', 'records.get', 'records.review', 'records.refs', 'records.version', 'records.find',
++  'handover.list', 'consult.list', 'consult.get', 'templates.list', 'templates.get', 'templates.bg', 'materials.list', 'materials.get',
++  'master.load', 'access.preview', 'shares.list', 'jobs.status', 'feedback.list', 'history.list', 'trash.list', 'audit.search', 'audit.detail',
++  'dash.overview', 'dash.incidents', 'dash.trial', 'settings.get'];
++/** AIを呼ぶ操作（ai.* のほか）。資料の保存は「AIで要約して保存」のときにAIを呼ぶので、こちらに */
++const AI_ACTIONS = ['consult.send', 'dash.analyze', 'templates.ai', 'master.ai', 'materials.save', 'settings.test', 'settings.models', 'settings.key'];
++/** 長くかかる操作（export.* のほか） */
++const LONG_ACTIONS = ['master.transition', 'master.bulk', 'records.doc', 'records.pdf', 'audit.export', 'shares.scan', 'shares.step'];
++function callKind(action) {
++  if (action === 'records.save') return 'save';
++  if (action === 'records.status' || action === 'records.reopen') return 'status';
++  if (/^ai\./.test(action) || AI_ACTIONS.indexOf(action) >= 0) return 'ai';
++  if (/^export\./.test(action) || LONG_ACTIONS.indexOf(action) >= 0) return 'long';
++  if (READ_ACTIONS.indexOf(action) >= 0) return 'read';
++  return 'write';
++}
++function callTimeout(action) { return CALL_TIMEOUTS[callKind(action)] || 0; }
++/** 時間切れのときの知らせ（AI・書き出しは spec 4.1・5.6 の文） */
++const TIMEOUT_TEXT = {
++  read: '読みこみに時間がかかっています。電波のよい場所で、もう一度開いてください。',
++  save: '保存できたか確かめています…',
++  status: '時間がかかっています。いまの状態を読み直します。押したことが反映されていないときは、少し待ってから、もう一度押してください。',
++  ai: '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。',
++  long: '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。',
++  write: '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。'
++};
++/** Apps Script の失敗（withFailureHandler）を、種類（code）つきのエラーにする */
++function callFailure(action, e) {
++  const m = String((e && e.message) || e || '');
++  if (/Exceeded maximum execution time|最大実行時間|timed out|Timeout/i.test(m)) {
++    const ai = callKind(action) === 'ai';
++    return new AppErr(ai
++      ? 'AIの処理に時間がかかりすぎて止まりました。入力を短くするか、管理者に「考える深さ」を浅くしてもらってください。'
++      : '処理に時間がかかりすぎて止まりました。まとめて書き出すときは件数を減らして、もう一度お試しください。', 'TIMEOUT', { action, server: true });
++  }
++  // ログインが切れた（Google のログインの期限）：書いている内容を端末に残して「開き直す」（Session.expired）
++  if (/authoriz|権限|ログイン|HTTP 401/i.test(m)) return new AppErr('ログインが切れました。画面を開き直してください。', 'AUTH');
++  if (/NetworkError|Failed to fetch|network|ScriptError|server error|サーバー/i.test(m)) return new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK');
++  return new AppErr('通信でエラーが起きました：' + m, 'NETWORK');
++}
++/**
++ * サーバーの api(action, payload) を呼ぶ。返事の版（v）を見て新しい版の知らせを出し、
++ * 利用停止（STOPPED など）・更新中（MAINTENANCE）・ログイン切れ（AUTH）・古い画面（OLD_CLIENT）は Net.failed で画面全体として扱う
+  */
+-const CALL_TIMEOUTS = {};
+-function callTimeout(action) { return CALL_TIMEOUTS[action] || 0; }
+ function call(action, payload) {
+   return new Promise((resolve, reject) => {
++    if (Lockout.on) { reject(Lockout.error()); return; }
+     if (!window.google || !google.script || !google.script.run) { reject(new AppErr('この画面はGoogleのWebアプリとして開いてください。')); return; }
+-    const limit = callTimeout(action);
++    const kind = callKind(action);
++    const limit = CALL_TIMEOUTS[kind] || 0;
+     // 時間切れのあとに返事が来ても、もう決まった結果は変わらない（Promise は1回しか決まらない）
+-    const timer = limit ? setTimeout(() => reject(new AppErr('時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。', 'TIMEOUT', { action, limit })), limit) : 0;
++    let done = false;
++    const fail = (err) => {
++      if (done) return;
++      done = true; clearTimeout(timer);
++      Net.failed(action, payload, err);
++      reject(err);
++    };
++    const timer = limit ? setTimeout(() => {
++      if (done) return;
++      done = true;
++      Net.timedOut(action, payload, kind);
++      reject(new AppErr(TIMEOUT_TEXT[kind] || TIMEOUT_TEXT.write, 'TIMEOUT', { action, limit, kind }));
++    }, limit) : 0;
+     google.script.run
+       .withSuccessHandler(r => {
+-        clearTimeout(timer);
+         let res;
+-        try { res = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { reject(new AppErr('返事を読み取れませんでした。')); return; }
+-        if (res && res.ok) resolve(res.data); else reject(new AppErr((res && res.error) || 'エラーが起きました。', res && res.code, res && res.detail));
+-      })
+-      .withFailureHandler(e => {
+-        clearTimeout(timer);
+-        const m = String((e && e.message) || e || '');
+-        if (/Exceeded maximum execution time|最大実行時間|timed out|Timeout/i.test(m)) {
+-          const aiish = /^(ai\.|consult\.send|dash\.analyze|templates\.ai|master\.ai|materials\.save|settings\.test)/.test(action);
+-          reject(new AppErr(aiish
+-            ? 'AIの処理に時間がかかりすぎて止まりました。入力を短くするか、管理者に「考える深さ」を浅くしてもらってください。'
+-            : '処理に時間がかかりすぎて止まりました。まとめて書き出すときは件数を減らして、もう一度お試しください。', 'TIMEOUT'));
+-        }
+-        else if (/NetworkError|Failed to fetch|network/i.test(m)) reject(new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK'));
+-        else if (/authoriz|ScriptError|権限/i.test(m)) reject(new AppErr('ログインの確認に失敗しました。画面を開き直してください。', 'AUTH'));
+-        else reject(new AppErr('通信でエラーが起きました：' + m, 'NETWORK'));
++        try { res = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { fail(new AppErr('返事を読み取れませんでした。')); return; }
++        if (res && res.v) Version.seen(res.v);
++        if (done) return;
++        if (res && res.ok) { done = true; clearTimeout(timer); Net.ok(action, kind); resolve(res.data); }
++        else fail(new AppErr((res && res.error) || 'エラーが起きました。', res && res.code, res && res.detail));
+       })
++      .withFailureHandler(e => fail(callFailure(action, e)))
+       .api(action, payload || {});
+   });
+ }
+@@ -418,7 +476,10 @@ async function run(action, payload, message) {
+   finally { UI.loading(false); }
+ }
+ function showError(e) {
+-  console.error(e);
++  // もう画面に出したエラー（利用停止の画面・ログイン切れ・保存できなかったときのシート）は、重ねて出さない
++  if (e && e.shown) return;
++  // サーバー・通信が種類（code）つきで返した、分かっている知らせは warn。思わぬエラー（code なし・画面のプログラムのエラー）だけ error
++  if (e instanceof AppErr && e.code && e.code !== 'ERROR') console.warn(e); else console.error(e);
+   // 部品のファイルが欠けているために動かない操作（「〜 is not defined」）は、英語のエラーではなく理由を伝える
+   const miss = App.missingParts();
+   if (miss.length && (e instanceof ReferenceError || /is not defined|is not a function/.test(String(e && e.message)))) {
+@@ -433,6 +494,15 @@ function showError(e) {
+     UI.alert('AIの設定を確かめてください', esc(e.message), [{ label: '設定を開く', primary: true, fn: () => go('/settings') }, { label: 'とじる' }]);
+     return;
+   }
++  // 時間切れ：自動ではやり直さない（Apps Script はまだ動いているかもしれない）。見落とさないようにシートで
++  if (e && e.code === 'TIMEOUT') {
++    UI.alert('時間がかかっています', `<p class="tmo-msg" style="margin:0">${softBreak(e.message)}</p>`, [{ label: 'わかりました', primary: true }]);
++    return;
++  }
++  if (e && e.code === 'OLD_CLIENT') {
++    UI.alert('新しい版になりました', softBreak(e.message), [{ label: 'とじる' }, { label: '開き直す', primary: true, fn: () => App.reopen() }]);
++    return;
++  }
+   UI.toast((e && e.message) || String(e), true);
+ }
+ 
+@@ -479,6 +549,14 @@ const UI = {
+       try { box.focus({ preventScroll: true }); } catch (e) { box.focus(); }
+     }
+   },
++  /** 待っているあいだの文だけを変える（「保存できたか確かめています…」など。待つ表示の数は変えない） */
++  loadingText(msg) {
++    const ov = $('#overlay'), el = $('#overlay-msg');
++    if (!ov || ov.hidden || !el) return;
++    el.innerHTML = softBreak(msg);
++    ov.classList.toggle('ai', false);
++    ov.setAttribute('aria-label', 'しばらくお待ちください');
++  },
+   /** 提出のお祝い（全画面）。role で、はんこのことばを変える */
+   celebrate(opts) {
+     opts = opts || {};
+@@ -676,6 +754,276 @@ document.addEventListener('click', e => {
+   if (b) { e.preventDefault(); Feedback.open(); }
+ });
+ 
++/* ---------- 時計（spec 5.7・N4）：サーバーの時計に合わせ、開いたまま日付が変わったら知らせる ---------- */
++const Clock = {
++  /** サーバーの時刻（ミリ秒）で、端末の時計とのずれ（S.clockSkew）を合わせる。起動の boot.nowMs と、ホームの件数の nowMs で */
++  set(nowMs) {
++    const n = Number(nowMs);
++    if (n > 0 && isFinite(n)) S.clockSkew = n - Date.now();
++  },
++  /** サーバーに合わせたいまの時刻（ミリ秒）。サーバーの時刻を知らないとき（前の版）は端末の時計 */
++  now() { return Date.now() + (typeof S.clockSkew === 'number' ? S.clockSkew : 0); },
++  /** ミリ秒 → 日本時間の 'yyyy-MM-ddTHH:mm:ss'（日本は夏時間がないので、9時間足すだけ） */
++  jst(ms) { return new Date(Number(ms) + 9 * 3600 * 1000).toISOString().slice(0, 19); },
++  _fns: [],
++  /** 日付が変わったときに呼ぶ（fn(前の日, 今日)） */
++  onDay(fn) { Clock._fns.push(fn); },
++  start() {
++    Clock.set(S.boot.nowMs);
++    S.lastDay = todayIso();
++    if (Clock._t) return;
++    // 見えているあいだは1分ごとに、日付が変わったかを確かめる（計算だけ。サーバーは呼ばない）
++    Clock._t = setInterval(() => { if (!document.hidden) Clock.check(); }, 60000);
++    document.addEventListener('visibilitychange', () => {
++      if (document.hidden) { Clock._hiddenAt = Date.now(); return; }
++      const away = Clock._hiddenAt ? Date.now() - Clock._hiddenAt : 0;
++      Clock._hiddenAt = 0;
++      // 10分より長く隠れていたあと（タブレットを閉じていたなど）は、サーバーの時計・件数とも合わせ直す
++      if (away > 10 * 60000) Shell.refreshCounts(); else Clock.check();
++    });
++  },
++  /** 日付が変わっていたら、知らせる（ホームは描き直す・書類の画面は js_savepath が「今日の日誌にしますか？」） */
++  check() {
++    const t = todayIso();
++    if (!S.lastDay) { S.lastDay = t; return; }
++    if (t === S.lastDay) return;
++    const prev = S.lastDay;
++    S.lastDay = t;
++    Clock._fns.forEach(fn => { try { fn(prev, t); } catch (e) { console.error(e); } });
++  },
++  stop() { clearInterval(Clock._t); Clock._t = 0; }
++};
++Clock.onDay(() => {
++  // ホームを開いたままなら、今日の日誌・件数を新しい日付で描き直す（シートを開いているときはじゃましない）
++  if (S.route === '/' && !$('.modal')) render('/');
++  else Shell.refreshCounts();
++});
++
++/* ---------- 書きかけ（spec 4.4・N2）：保存していない内容を、この端末（ブラウザ）に一時的に残す ----------
++   キーは hoiku-draft:<メール>:<記録ID か new:<種類>:<画面のキー>>。72時間（共有アカウントは12時間）で消え、1人10件まで。
++   ブラウザの保存は、使えない・消える・Apps Script の版で分かれることがあるので、いつも「できればよい」もの（try/catch）。
++   ここだけが唯一の写しにならないように、保存したら消す。書類の画面とのつなぎ（いつ残す・戻すカード）は js_savepath */
++const Draft = {
++  PREFIX: 'hoiku-draft:',
++  MAX: 10,
++  HOURS: 72,
++  SHARED_HOURS: 12,
++  /** 残しておく時間（ミリ秒）。共有アカウント（クラスのiPadなど）は短く */
++  ttl() { return (user().shared ? Draft.SHARED_HOURS : Draft.HOURS) * 3600 * 1000; },
++  ls() { try { return window.localStorage || null; } catch (e) { return null; } },
++  prefix(email) { return Draft.PREFIX + String(email || user().email || '').toLowerCase() + ':'; },
++  /** 残す → 残せたら true */
++  write(id, data) {
++    const ls = Draft.ls();
++    if (!ls || !user().email || !id) return false;
++    let text;
++    try { text = JSON.stringify(Object.assign({}, data, { at: Clock.now() })); } catch (e) { return false; }
++    for (let i = 0; i < 3; i++) {
++      try { ls.setItem(Draft.prefix() + id, text); Draft.trim(id); return true; }
++      catch (e) { if (!Draft.dropOldest(id)) return false; } // いっぱいなら、いちばん古い書きかけを消してもう一度
++    }
++    return false;
++  },
++  read(id) { const d = Draft.list().find(x => x.id === id); return d ? d.data : null; },
++  remove(id) { try { const ls = Draft.ls(); if (ls && id) ls.removeItem(Draft.prefix() + id); } catch (e) { /* 消せない環境 */ } },
++  /** この人の書きかけ（新しい順）。期限を過ぎたものは、ここで消す */
++  list() {
++    const ls = Draft.ls();
++    if (!ls || !user().email) return [];
++    const pre = Draft.prefix(), ttl = Draft.ttl(), now = Clock.now(), out = [];
++    Draft.keys(ls, pre).forEach(k => {
++      let d = null;
++      try { d = JSON.parse(ls.getItem(k)); } catch (e) { d = null; }
++      if (!d || typeof d !== 'object' || !(d.at > 0) || now - d.at > ttl || d.at - now > ttl) { try { ls.removeItem(k); } catch (e) { /* なし */ } return; }
++      out.push({ id: k.slice(pre.length), data: d });
++    });
++    return out.sort((a, b) => b.data.at - a.data.at);
++  },
++  keys(ls, pre) {
++    const out = [];
++    try { for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k && k.indexOf(pre) === 0) out.push(k); } } catch (e) { /* 読めない環境 */ }
++    return out;
++  },
++  /** 1人10件まで（古いものから消す。keep は消さない） */
++  trim(keep) { Draft.list().filter(x => x.id !== keep).slice(Draft.MAX - 1).forEach(x => Draft.remove(x.id)); },
++  dropOldest(keep) {
++    const all = Draft.list().filter(x => x.id !== keep);
++    if (!all.length) return false;
++    Draft.remove(all[all.length - 1].id);
++    return true;
++  },
++  /** この人の書きかけをすべて消す → 消した数（利用停止のとき・「この端末の書きかけを消す」） */
++  clearUser(email) {
++    const ls = Draft.ls();
++    if (!ls) return 0;
++    const ks = Draft.keys(ls, Draft.prefix(email));
++    ks.forEach(k => { try { ls.removeItem(k); } catch (e) { /* なし */ } });
++    return ks.length;
++  },
++  /** 起動のとき：期限を過ぎた書きかけを消す（ほかの人の分は、長いほうの72時間で） */
++  sweep() {
++    Draft.list();
++    const ls = Draft.ls();
++    if (!ls) return;
++    const now = Clock.now(), max = Draft.HOURS * 3600 * 1000;
++    Draft.keys(ls, Draft.PREFIX).forEach(k => {
++      let d = null;
++      try { d = JSON.parse(ls.getItem(k)); } catch (e) { d = null; }
++      if (!d || !(d.at > 0) || now - d.at > max) { try { ls.removeItem(k); } catch (e) { /* なし */ } }
++    });
++  },
++  /** メニューの「この端末の書きかけを消す」（共有アカウント） */
++  async clearDialog() {
++    const n = Draft.list().length;
++    if (!n) { UI.toast('この端末に、保存していない書きかけはありません。'); return; }
++    const ok = await UI.confirm('この端末の書きかけを消しますか？', `この端末に残っている、保存していない書きかけ（${n}件）を消します。消したものは戻せません。保存した記録は消えません。`, '消す', true);
++    if (!ok) return;
++    Draft.clearUser();
++    if (typeof E !== 'undefined') E.draftOffer = null;
++    const card = $('#sp-draft'); if (card) card.remove();
++    UI.toast('この端末の書きかけを消しました。');
++  }
++};
++
++/* ---------- 画面の上の知らせの帯（更新中・新しい版・ログイン切れ） ---------- */
++const Banners = {
++  show(id, html, cls) {
++    const box = $('#app-banners');
++    if (!box) return null;
++    let el = $('#bn-' + id);
++    if (!el) { el = document.createElement('div'); el.id = 'bn-' + id; box.appendChild(el); }
++    el.className = 'app-banner ' + (cls || '');
++    el.setAttribute('role', 'status');
++    el.innerHTML = html;
++    return el;
++  },
++  hide(id) { const el = $('#bn-' + id); if (el) el.remove(); }
++};
++document.addEventListener('click', e => {
++  const b = e.target && e.target.closest ? e.target.closest('[data-reopen]') : null;
++  if (b) { e.preventDefault(); App.reopen(); }
++});
++
++/* ---------- 更新中（spec 1.6）：書く操作は断られる。読むことはでき、書いている内容は端末に残す ---------- */
++const Maint = {
++  info: null,
++  show(m) {
++    Maint.info = m || {};
++    const done = Math.max(0, Number(Maint.info.done) || 0), total = Math.max(0, Number(Maint.info.total) || 0);
++    const pct = total ? Math.min(100, Math.floor(done * 100 / total)) : 0;
++    Banners.show('maint', `${icon('settings')}<div class="grow"><b>アプリを更新しています（数分）。</b>読むことはできます。書いている内容は、この端末に残ります。` +
++      (total ? `<div class="bn-prog"><progress max="${total}" value="${Math.min(done, total)}" aria-label="更新の進み具合"></progress><span class="tiny nw">${pct}%（${done} / ${total}）</span></div>` : '') +
++      '</div>', 'warn');
++    // 1分ごとに、更新が終わったかを確かめる（読むだけの boot は更新中も使える）
++    if (!Maint._t) Maint._t = setInterval(Maint.poll, 60000);
++  },
++  async poll() {
++    try {
++      const b = await call('boot');
++      Clock.set(b && b.nowMs);
++      if (b && b.maintenance) Maint.show(b.maintenance); else Maint.done();
++    } catch (e) { /* 次の1分で */ }
++  },
++  done() {
++    if (!Maint.info) return;
++    Maint.info = null;
++    clearInterval(Maint._t); Maint._t = 0;
++    Banners.hide('maint');
++    UI.toast('アプリの更新が終わりました。いつもどおり保存できます。');
++  }
++};
++
++/* ---------- 新しい版（spec 5.7）：返事の v が、開いたときの版とちがったら、1回だけ知らせる ---------- */
++const Version = {
++  shown: false,
++  seen(v) {
++    const mine = (S.boot.app || {}).version;
++    if (!v || !mine || String(v) === String(mine)) return;
++    Version.banner();
++  },
++  banner() {
++    if (Version.shown) return;
++    Version.shown = true;
++    Banners.show('ver', `${icon('sparkle')}<div class="grow"><b>新しい版になりました。</b>保存してから『開き直す』を押してください。</div><button type="button" class="btn btn-sm btn-primary" data-reopen>${icon('undo')}開き直す</button>`, 'info');
++  }
++};
++
++/* ---------- ログインが切れたとき（spec 4.1）：書いている内容を端末に残して「開き直す」 ---------- */
++const Session = {
++  expired() {
++    if (Session._shown) return;
++    Session._shown = true;
++    // 書類の画面なら、いまの内容を書きかけとして残す（null：残すものがない・true：残せた・false：残せなかった）
++    let kept = null;
++    try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
++    const text = kept === true ? 'ログインが切れました。いまの内容はこの端末に一時保存しました。『開き直す』を押すと続きから書けます。'
++      : kept === false ? 'ログインが切れました。いまの内容を、この端末に残せませんでした。『開き直す』の前に「内容をコピー」で写しておいてください。'
++      : 'ログインが切れました。『開き直す』を押して、もう一度ログインしてください。';
++    const btns = [{ label: '開き直す', primary: true, fn: () => App.reopen() }];
++    if (kept === false && typeof Editor !== 'undefined') btns.unshift({ label: '内容をコピー', fn: () => { UI.copy(Editor.plainText()); } });
++    UI.alert('ログインが切れました', `<p class="auth-msg" style="margin:0">${softBreak(text)}</p>`, btns);
++    Banners.show('auth', `${icon('alert')}<div class="grow"><b>ログインが切れました。</b>『開き直す』を押すと、続きから使えます。</div><button type="button" class="btn btn-sm btn-primary" data-reopen>${icon('undo')}開き直す</button>`, 'danger');
++  }
++};
++
++/* ---------- 利用が止められたとき（spec 4.1「Stopped while open」）：画面を空にして、書きかけも消す ---------- */
++const Lockout = {
++  on: false,
++  error() { const e = new AppErr('このアカウントは現在利用が止められています。管理者にお問い合わせください。', 'STOPPED'); e.shown = true; return e; },
++  lock(err) {
++    if (Lockout.on) return;
++    Lockout.on = true;
++    const email = user().email;
++    const app = S.boot.app || {};
++    S.dirty = false;
++    try { if (typeof Voice !== 'undefined') Voice.stop(); } catch (e) { /* なし */ }
++    $$('.modal, .celebrate').forEach(m => m.remove());
++    const ov = $('#overlay'); if (ov) ov.hidden = true;
++    UI._lc = 0;
++    const t = $('#toast'); if (t) t.hidden = true;
++    const v = $('#view'); if (v) v.innerHTML = '';
++    // 見ていた記録・一時的な読みこみ・書きかけ（この人の hoiku-draft:*）を消す
++    if (typeof E !== 'undefined') Object.keys(E).forEach(k => { delete E[k]; });
++    S.cache = {}; S.pending = null; S.query = {}; S.stack = []; S.params = {};
++    Draft.clearUser(email);
++    Clock.stop();
++    clearInterval(Maint._t); Maint._t = 0;
++    if (Shell._footObs) { Shell._footObs.disconnect(); Shell._footObs = null; }
++    S.boot = { state: 'register', code: 'STOPPED', message: (err && err.message) || Lockout.error().message, email: '', app: { name: app.name || 'ほいくAI', url: app.url || '' } };
++    Register.render();
++  }
++};
++
++/* ---------- 通信のあとしまつ（call から呼ぶ） ---------- */
++const Net = {
++  /** 失敗したとき：画面全体にかかわるものは、ここで扱う（shown にしたものは showError が重ねて出さない） */
++  failed(action, payload, err) {
++    const c = err && err.code;
++    if (c === 'STOPPED' || c === 'NOT_REGISTERED' || c === 'PENDING') { err.shown = true; Lockout.lock(err); return; }
++    if (c === 'MAINTENANCE') { Maint.show(err.detail || {}); return; }
++    if (c === 'OLD_CLIENT') { Version.banner(); return; }
++    if (c === 'AUTH') { err.shown = true; Session.expired(); }
++  },
++  /** 時間切れのとき：確認・差し戻し・開き直しは、やり直さずに読み直して、ほんとうの状態を出す */
++  timedOut(action, payload, kind) {
++    if (kind === 'status' && payload && payload.id) setTimeout(() => Net.reread(payload.id), 0);
++  },
++  /** うまくいったとき：書く操作が通ったら、更新は終わっている */
++  ok(action, kind) {
++    if (Maint.info && (kind === 'save' || kind === 'status' || kind === 'write')) Maint.done();
++  },
++  async reread(id) {
++    if (typeof E === 'undefined' || !E.rec || E.rec.id !== id) return;
++    try {
++      const fresh = await call('records.get', { id });
++      if (typeof E === 'undefined' || !E.rec || E.rec.id !== id || S.route !== '/record/' + id || S.dirty) return;
++      E.rec = fresh; E.content = fresh.content;
++      Editor.render($('#view'));
++      UI.toast('いまの状態を読み直しました。');
++    } catch (e) { /* 読み直せないときは、そのまま（開き直しは画面から） */ }
++  }
++};
++
+ /* ---------- ファイル・写真を選ぶ（pickFile・FileChoice・Img）と音声入力（Voice）は js_input にあります ---------- */
+ 
+ /* ---------- 画面の切り替え ---------- */
+@@ -693,7 +1041,12 @@ function match(path) {
+ async function go(path, opts) {
+   opts = opts || {};
+   if (S.dirty && !opts.force) {
+-    const ok = await UI.confirm('保存していない内容があります', 'このまま移動すると、保存していない内容は消えます。移動しますか？', '移動する', true);
++    // 書類の画面なら、移動する前に書きかけとしてこの端末に残す（残せたときだけ「残ります」と伝える）
++    let kept = null;
++    try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
++    const ok = await UI.confirm('保存していない内容があります', kept === true
++      ? '保存していない内容は、書きかけとしてこの端末に残ります（同じ書類をもう一度開くと戻せます）。移動しますか？'
++      : 'このまま移動すると、保存していない内容は消えます。移動しますか？', '移動する', true);
+     if (!ok) return;
+   }
+   S.dirty = false;
+@@ -716,6 +1069,9 @@ async function render(path) {
+     m = miss.length ? { r: { pattern: path, title: '開けませんでした', view: async (el) => { el.innerHTML = App.partsCard(miss); } }, params: {} } : match('/');
+   }
+   S.route = path; S.params = m.params;
++  S.viewSeq = (S.viewSeq || 0) + 1; // 画面を開いた回数（書類の画面の描き直しと、新しく開いたのを見分ける。js_savepath）
++  // その画面についてのシート（data-view：同じ書類があるとき・日付が変わったとき）は、画面を移ったら閉じる
++  $$('.modal[data-view]').forEach(x => { x.parentNode.removeChild(x); });
+   S.stack = S.stack || [];
+   if (S.stack[S.stack.length - 1] !== path) S.stack.push(path);
+   if (S.stack.length > 40) S.stack.shift();
+@@ -756,7 +1112,7 @@ function setTitle(t) { const h = $('#page-title'); if (h) h.textContent = t; }
+ const NAV_COLOR = {
+   home: 'orange', make: 'yellow', diary: 'green', weekly: 'teal', notice: 'orange', incident: 'red', consult: 'indigo', records: 'sky', review: 'red',
+   materials: 'brown', dashboard: 'teal', audit: 'gray', templates: 'blue', master: 'purple', trash: 'gray', settings: 'gray', help: 'gray',
+-  guideStaff: 'green', guideLeader: 'pink', feedback: 'yellow'
++  guideStaff: 'green', guideLeader: 'pink', feedback: 'yellow', handover: 'teal', drafts: 'gray'
+ };
+ /**
+  * サイドメニューとスマホの「メニュー」（spec 1.5）。path の代わりに action を持つ項目は、押すとその場で開く（こまったこと・ほしいこと）。
+@@ -772,6 +1128,7 @@ const NAV = [
+   ]},
+   { group: 'さがす・確認する', items: [
+     { id: 'records', label: '記録をさがす', icon: 'search', path: '/records' },
++    { id: 'handover', label: '今日の引き継ぎ', icon: 'board', path: '/handover', show: () => typeof Handover !== 'undefined' && Handover.can() },
+     { id: 'review', label: '確認・承認', icon: 'stamp', path: '/review', show: () => can('approve'), badge: () => (S.boot.counts || {}).review },
+     { id: 'materials', label: '園の資料', icon: 'folder', path: '/materials' },
+     { id: 'dashboard', label: '園の状況', icon: 'chart', path: '/dashboard', show: () => can('dashboard') || can('approve') },
+@@ -781,6 +1138,7 @@ const NAV = [
+     { id: 'templates', label: '書式の登録', icon: 'layout', path: '/templates', show: () => can('manageTemplates') },
+     { id: 'master', label: 'クラス・職員', icon: 'users', path: '/master', show: () => can('manageClasses') || can('manageUsers') },
+     { id: 'trash', label: '削除したもの', icon: 'trash', path: '/trash' },
++    { id: 'drafts', label: 'この端末の書きかけを消す', icon: 'trash', action: () => Draft.clearDialog(), show: () => !!user().shared },
+     { id: 'settings', label: 'アプリの設定', icon: 'settings', path: '/settings', show: () => can('settings') }
+   ]},
+   { group: 'こまったとき', items: [
+@@ -825,6 +1183,7 @@ const Shell = {
+             <button class="btn btn-ghost btn-icon" id="btn-theme" aria-label="きせかえ" title="きせかえ">${icon('sun', 't-light')}${icon('board', 't-board')}${icon('moon', 't-night')}</button>
+             <button class="btn btn-ghost btn-icon" id="btn-help" aria-label="使い方">${icon('help')}</button>
+           </header>
++          <div id="app-banners" class="app-banners no-print" aria-live="polite"></div>
+           <main class="content" id="view"></main>
+         </div>
+         <nav class="bottomnav" aria-label="メニュー">
+@@ -865,7 +1224,9 @@ const Shell = {
+     const main = $('#view');
+     if (!main || Shell._footObs) return;
+     const ensure = () => {
+-      let f = $('#view-foot');
++      // 画面の骨組みが外されたら（利用停止の画面など）見張るのをやめる。探すのは #view の中だけ（外したあとに作り直し続けないように）
++      if (!document.contains(main)) { if (Shell._footObs) Shell._footObs.disconnect(); return; }
++      let f = $('#view-foot', main);
+       if (!f) {
+         f = document.createElement('div');
+         f.id = 'view-foot'; f.className = 'view-foot no-print';
+@@ -921,7 +1282,13 @@ const Shell = {
+     $$('.bottomnav button').forEach(b => b.classList.toggle('on', b.dataset.path === tab && (tab !== '/menu' || path === '/menu')));
+   },
+   async refreshCounts() {
+-    try { S.boot.counts = await call('home.counts'); Shell.renderSide(); } catch (e) { /* 表示だけなので無視 */ }
++    try {
++      S.boot.counts = await call('home.counts');
++      // サーバーの時計に合わせ直す（開いたまま日付が変わったかも、ここで確かめる）
++      Clock.set(S.boot.counts && S.boot.counts.nowMs);
++      Shell.renderSide();
++      Clock.check();
++    } catch (e) { /* 表示だけなので無視 */ }
+   }
+ };
+ 
+@@ -932,7 +1299,10 @@ const App = {
+     App.decorate();
+     if (b.state === 'register') return Register.render();
+     if (b.state !== 'ok') return App.message(b);
++    Clock.start();
++    Draft.sweep();
+     Shell.mount();
++    if (b.maintenance) Maint.show(b.maintenance);
+     window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+     if (window.google && google.script && google.script.history) {
+       google.script.history.setChangeHandler(e => { const p = (e.state && e.state.path) || (e.location && e.location.hash) || '/'; S.dirty = false; render(p.charAt(0) === '/' ? p : '/' + p); });
+@@ -941,6 +1311,22 @@ const App = {
+     if (window.google && google.script && google.script.url) google.script.url.getLocation(loc => startAt(loc.hash));
+     else startAt('/');
+   },
++  /**
++   * 開き直す（新しい版・ログイン切れ）：書類の画面なら書きかけを端末に残してから、いまの画面のアドレスで読み込み直す。
++   * Apps Script の画面は iframe の中なので、いちばん外（_top）をアプリのアドレスで開き直す（押したときだけ動かせる）
++   */
++  reopen() {
++    let kept = null;
++    try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
++    if (kept !== false) S.dirty = false; // 端末に残したので「移動しますか？」を出さない
++    const url = (S.boot.app || {}).url || '';
++    const path = S.route && S.route !== '/' ? S.route : '';
++    try {
++      if (!url) throw new Error('no url');
++      // 同じアドレス（# だけ同じ）だと読み込み直さないので、毎回ちがう印（reopen=…）を付ける。サーバーはこの印を使わない
++      window.open(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'reopen=' + Date.now().toString(36) + (path ? '#' + path : ''), '_top');
++    } catch (e) { try { location.reload(); } catch (e2) { /* なし */ } }
++  },
+   /** 読み込めなかった画面の部品（ファイル名） */
+   missingParts() {
+     try { return typeof window.hoikuMissingParts === 'function' ? window.hoikuMissingParts() : []; } catch (e) { return []; }
+@@ -968,7 +1354,7 @@ const App = {
+   partsPages(miss) {
+     const pages = {
+       js_input: '書類をつくる・AIに相談・書式の登録・園の資料（話す・写真・ファイル）', js_export: 'ホーム・印刷・保存',
+-      js_home: 'ホーム・書類をつくる・記録をさがす・使い方・1枚ガイド', js_editor: '書類をつくる・書類の履歴・書式の登録・クラスと職員',
++      js_home: 'ホーム・書類をつくる・今日の引き継ぎ・記録をさがす・使い方・1枚ガイド', js_editor: '書類をつくる・書類の履歴・書式の登録・クラスと職員',
+       js_review: '書類をつくる・ひらく・確認・承認', js_savepath: '書類の保存・提出',
+       js_consult: 'AIに相談', js_manage: '書式の登録・クラスと職員・園の資料', js_admin: '園の状況・利用記録・設定'
+     };
+diff --git a/hoiku-ai/src/js_home.html b/hoiku-ai/src/js_home.html
+index a8932c6..d046efd 100644
+--- a/hoiku-ai/src/js_home.html
++++ b/hoiku-ai/src/js_home.html
+@@ -103,6 +103,13 @@ route('/', 'ホーム', async (el) => {
+   const alerts = [];
+   if (c.review) alerts.push(`<button class="today-item" data-path="/review">${icon('stamp')}<div><b>確認待ち ${c.review}件</b><div class="tiny">提出された書類があります</div></div></button>`);
+   if (c.returned) alerts.push(`<button class="today-item" data-path="/records?status=returned&mine=1">${icon('undo')}<div><b>差し戻し ${c.returned}件</b><div class="tiny">直して再提出してください</div></div></button>`);
++  // 今日の引き継ぎ（spec V2）：件数はサーバー（home.counts.handover）。数がまだ分からない前の版のサーバーでも、入口は出す
++  if (Handover.can() && ['staff', 'leader', 'director'].indexOf(u.role) >= 0) { // 本部・管理者はメニューから（園を選んで見る）
++    const hn = typeof c.handover === 'number' ? c.handover : null;
++    alerts.push(`<button class="today-item" data-path="/handover">${icon('board')}<div><b>今日の引き継ぎ${hn ? ' ' + hn + '件' : ''}</b><div class="tiny">${hn === 0 ? 'まだありません・書く' : '前の保育日と今日の連絡'}</div></div></button>`);
++  }
++  // 直された書類（WS-A の home.counts.edited）：確認する人が直して確認した自分の書類。開くと「直したところ」が出る
++  if (c.edited) alerts.push(`<button class="today-item" data-path="/records?status=approved&mine=1">${icon('stamp')}<div><b>直された書類 ${c.edited}件</b><div class="tiny">確認する人が直して確認しました</div></div></button>`);
+   myClasses.forEach(cl => {
+     const d = (c.todayDiary || {})[cl.id];
+     const st = d ? (S.boot.statuses[d.status] || {}).label : 'まだ';
+@@ -227,6 +234,109 @@ route('/prefs', 'ホームの並びを変える', async (el) => {
+   draw();
+ });
+ 
++/* ---------- 今日の引き継ぎ（spec V2・4.1。サーバーは WS-B の handover.list・add・delete） ---------- */
++const Handover = {
++  /** 見られる人：園で働く人（保育者・主任・園長）と、担当する園がある本部・管理者（園を選んで見る） */
++  can() {
++    const r = user().role;
++    if (!(S.boot.facilities || []).length) return false;
++    return ['staff', 'leader', 'director'].indexOf(r) >= 0 ? !!user().facilityId : ['hq', 'admin'].indexOf(r) >= 0;
++  },
++  /** 書ける人：園の書類を作れる人（本部で見るだけの人・担当範囲のない管理者は書けない） */
++  canWrite() { return ['staff', 'leader', 'director'].indexOf(user().role) >= 0 || !Make.why('incident'); },
++  /** 「12/4 金」 */
++  day(iso) { const d = dUtc(iso); return d ? `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${DOW[d.getUTCDay()]}` : (iso || ''); },
++  /** 「うさぎ組（先生 一郎・14:05）」 */
++  who(it) {
++    const at = String(it.at || '').replace(' ', 'T');
++    const t = /T\d{2}:\d{2}/.test(at) ? at.slice(11, 16) : '';
++    return `${it.className || (it.classId ? className(it.classId) : '') || '園全体'}（${[it.by || '', t].filter(Boolean).join('・')}）`;
++  },
++  item(it) {
++    return `<div class="item hv-item" data-kind="${esc(it.kind || '')}">
++      <span class="ti" style="background:${it.kind === 'memo' ? 'var(--c-yellow)' : 'var(--c-green)'}">${icon(it.kind === 'memo' ? 'edit' : 'book')}</span>
++      <div class="body"><div class="t hv-who">${esc(Handover.who(it))} <span class="chip">${it.kind === 'memo' ? '引き継ぎのメモ' : '日誌から'}</span></div>
++      <div class="hv-text">${nl2br(it.text || '')}</div>
++      ${it.recordId || (it.memoId && it.mine) ? `<div class="btn-row hv-acts">${it.recordId ? `<button type="button" class="btn btn-sm" data-hv-open="${esc(it.recordId)}">${icon('file')}日誌を開く</button>` : ''}${it.memoId && it.mine ? `<button type="button" class="btn btn-sm btn-ghost" data-hv-del="${esc(it.memoId)}">${icon('trash')}消す</button>` : ''}</div>` : ''}</div></div>`;
++  },
++  /** 「引き継ぎを書く」のシート：クラス・大きなマイク・文。「残す」で保存 */
++  write(fid, after) {
++    const classes = classesOf(fid);
++    const mine = (user().classIds || []).find(id => classes.some(c => c.id === id)) || '';
++    const hasVoice = typeof Voice !== 'undefined';
++    const m = UI.modal('引き継ぎを書く', `
++      <div class="field"><label for="hv-class">クラス</label><select class="input" id="hv-class"><option value="">クラスを決めない（園全体）</option>${classes.map(c => `<option value="${esc(c.id)}" ${c.id === mine ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
++      ${user().shared ? '<div class="field"><label for="hv-writer">書いた人</label><input class="input" id="hv-writer" maxlength="40" autocomplete="off" placeholder="例：先生 一郎"></div>' : ''}
++      ${hasVoice ? `<button type="button" class="btn btn-lg btn-block hv-mic" id="hv-mic">${icon('mic')}<span>話して入力</span></button>` : ''}
++      <div class="field"><label for="hv-text">引き継ぐこと</label><textarea class="input" id="hv-text" rows="5" maxlength="1000" placeholder="例：はなちゃん、午後から少し鼻水。お迎えのときに伝えてください"></textarea></div>
++      <p class="tiny" style="margin-top:-4px">この園の職員が、今日と次の保育日に見られます。</p>
++      <div class="btn-row end"><button type="button" class="btn" data-close>やめる</button><button type="button" class="btn btn-primary" id="hv-save">${icon('check')}残す</button></div>`,
++    { onClose: () => { if (typeof Voice !== 'undefined') Voice.stop(); } });
++    const ta = $('#hv-text', m.el), mic = $('#hv-mic', m.el);
++    if (mic) mic.onclick = () => { if (!Voice.cur) mic.classList.add('rec'); Voice.toggle(ta, () => { autosize(ta); }); };
++    $('#hv-save', m.el).onclick = async () => {
++      if (typeof Voice !== 'undefined') Voice.stop(); // 話している途中の分まで文に入れてから
++      if (mic) mic.classList.toggle('rec', false);
++      const text = ta.value.trim();
++      if (!text) { UI.toast('引き継ぐことを書いてください。', true); ta.focus(); return; }
++      const w = $('#hv-writer', m.el);
++      try {
++        await run('handover.add', { facilityId: fid, classId: $('#hv-class', m.el).value, text, writerName: w ? w.value.trim() : '' }, '残しています…');
++        m.close();
++        UI.toast('引き継ぎを残しました。');
++        Shell.refreshCounts();
++        if (after) after();
++      } catch (e) {
++        // 残せなかったときは、書いた文はシートに残したまま
++        if (e && e.code === 'NOT_READY') UI.toast('いまはまだ残せません（準備中です）。あとでもう一度お試しください。', true);
++        else showError(e);
++      }
++    };
++    return m;
++  }
++};
++route('/handover', '今日の引き継ぎ', async (el) => {
++  const facs = S.boot.facilities || [];
++  let fid = (facs.some(f => f.id === S.handoverFac) && S.handoverFac) || user().facilityId || (facs[0] || {}).id || '';
++  el.innerHTML = `<p class="muted small hv-intro">今日と前の保育日の、日誌の「連絡・引き継ぎ」と、ここで書いたメモです。</p>
++    <div class="btn-row hv-top">${facs.length > 1 ? `<select class="input" id="hv-fac" aria-label="園">${facilityOptions(fid)}</select>` : ''}
++    ${Handover.canWrite() ? `<button type="button" class="btn btn-primary" id="hv-write">${icon('edit')}引き継ぎを書く</button>` : ''}</div>
++    <div id="hv-list" class="hv-list"><div class="empty"><div class="spinner"></div></div></div>`;
++  const load = async () => {
++    const box = $('#hv-list', el);
++    if (!box) return;
++    let res;
++    try { res = await call('handover.list', fid ? { facilityId: fid } : {}); }
++    catch (e) {
++      // まだ使えないサーバー（NOT_READY）は、「まだありません」として出す
++      if (e && e.code === 'NOT_READY') res = { date: todayIso(), prevDay: '', items: [], notReady: true };
++      else { box.innerHTML = `<div class="notice danger">${icon('alert')}<div>${esc(e.message)}</div></div>`; return; }
++    }
++    if (!document.contains(box)) return;
++    const today = res.date || todayIso();
++    const prev = res.prevDay || '';
++    const items = res.items || [];
++    const onDay = d => items.filter(it => it.date === d);
++    const others = items.filter(it => it.date !== today && it.date !== prev);
++    const sec = (title, list) => list.length ? `<section class="section hv-sec"><h2 class="section-title">${esc(title)}</h2><div class="list">${list.map(Handover.item).join('')}</div></section>` : '';
++    const prevTitle = prev ? (prev === addDays(today, -1) ? `きのう（${Handover.day(prev)}）からの引き継ぎ` : `前の保育日（${Handover.day(prev)}）からの引き継ぎ`) : '';
++    box.innerHTML = items.length
++      ? sec(`今日（${Handover.day(today)}）`, onDay(today)) + (prev ? sec(prevTitle, onDay(prev)) : '') + sec('そのほか', others)
++      : `<div class="empty hv-empty">${icon('board')}<p>今日の引き継ぎはまだありません</p>${prev ? `<p class="tiny">${esc(prevTitle)}も、まだありません。</p>` : ''}</div>`;
++    $$('[data-hv-open]', box).forEach(b => b.onclick = () => go('/record/' + b.dataset.hvOpen));
++    $$('[data-hv-del]', box).forEach(b => b.onclick = async () => {
++      if (!(await UI.confirm('このメモを消しますか？', '引き継ぎのメモを消します。消したメモは、ほかの人にも見えなくなります。', '消す', true))) return;
++      try { await run('handover.delete', { memoId: b.dataset.hvDel }, '消しています…'); UI.toast('引き継ぎのメモを消しました。'); Shell.refreshCounts(); load(); }
++      catch (e) { showError(e); }
++    });
++  };
++  const fs = $('#hv-fac', el);
++  if (fs) fs.onchange = () => { fid = fs.value; S.handoverFac = fid; load(); };
++  const wb = $('#hv-write', el);
++  if (wb) wb.onclick = () => Handover.write(fid, load);
++  await load();
++});
++
+ /* ---------- 記録をさがす ---------- */
+ /** 一覧の1行。確認した人のはんこ（approverStamps）は js_review にある（欠けていても一覧は出す） */
+ function recordItem(r) {
+diff --git a/hoiku-ai/src/js_savepath.html b/hoiku-ai/src/js_savepath.html
+index a744bb2..0e1b2a0 100644
+--- a/hoiku-ai/src/js_savepath.html
++++ b/hoiku-ai/src/js_savepath.html
+@@ -1,15 +1,417 @@
+ <script>
+ /* ===== 書類の保存の送り方（WS-D のファイル） =====
+-   書類の画面（js_editor）の Editor.save から Editor.hooks.send として、使うときに呼ばれます。
+-   WS-D がここに足すもの：saveId・clientKey・時間切れとやり直し・書きかけの一時保存（Draft）・日付が変わったときの確かめ */
++   書類の画面（js_editor）の Editor.save から Editor.hooks.send として、描いたあとに Editor.hooks.init として、使うときに呼ばれます。
++   - 保存（spec 5.6・N5）：saveId（やり直しを同じ保存と分かるように）・prevSaveId（前の保存）・clientKey（新しい記録の作り直し）。
++     45秒で返事がなければ、同じ saveId で1回だけ黙ってやり直し、それでもだめなら記録を読み直して「保存できたか」を確かめる。
++     ほかの人が保存中（BUSY）は1回だけやり直す。更新中（MAINTENANCE）はやり直さず、書きかけを端末に残す。
++   - 書きかけ（spec 4.4・N2）：保存していない内容を、この端末に残す（入力が止まって1.5秒・画面を隠したとき・閉じるとき）。
++     開いたときに新しい書きかけがあれば「書きかけを戻す」「すてる」。しまっておく道具（Draft）は js_core
++   - 同じ書類があるとき（N3）：日誌・週案・月案を新しく作るとき、同じクラス・同じ日（週・月）の記録がもうあれば知らせる（records.find）
++   - 日付が変わったとき（N4）：開いたままの新しい日誌が前の日のままなら「今日（12/2）の日誌にしますか？」 */
+ 
+ const SavePath = {
+-  /** 保存を送る。うまくいけば保存した記録を返し、だめなら AppErr を投げる（受けた側が showError で伝える） */
+-  send(payload, message) {
+-    return run('records.save', payload, message);
++  /** 同じ書類を探す種類（1クラス・1日（週・月）に元の記録は1つ。サーバーの RecordFind と同じ） */
++  FIND_TYPES: ['diary', 'weekly', 'monthly'],
++  /** 書きかけを残すまで待つ時間（入力が止まってから） */
++  DEBOUNCE: 1500,
++
++  /** 画面からの ID（英数字と - だけ。サーバーは 6〜64字のものだけを使う） */
++  newId(prefix) {
++    let r = '';
++    try {
++      const a = new Uint32Array(3);
++      window.crypto.getRandomValues(a);
++      r = Array.prototype.map.call(a, n => n.toString(36)).join('');
++    } catch (e) { r = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
++    return (prefix || 'x') + '-' + Date.now().toString(36) + '-' + r.slice(0, 16);
++  },
++  /** いま書類を書いている画面か（書きかけを残す・戻す対象） */
++  active() {
++    return typeof E !== 'undefined' && !!E.template && /^\/(make|record)\//.test(S.route || '') && !!$('#mk-fields') && (!E.rec || !!E.rec.canEdit);
++  },
++  /** 書きかけのキー（js_core の Draft のキーの、メールのあと） */
++  draftId() {
++    if (E.rec) return E.rec.id;
++    if (!E.clientKey) E.clientKey = SavePath.newId('ck');
++    return 'new:' + E.docType + ':' + E.clientKey;
++  },
++  /** いまの内容（書きかけとして残すもの） */
++  snapshot() {
++    let content;
++    try { content = Editor.read(); } catch (e) { content = E.content || {}; }
++    const inp = $('#mk-input');
++    return {
++      v: 1, docType: E.docType, facilityId: E.facilityId || '', classId: E.classId || '', templateId: E.templateId || '',
++      content, input: inp ? inp.value : (E.input || ''),
++      // 戻して保存するときに使う「開いたときの版」。そのあとほかの人が直していれば、上書きせずに別保存になる
++      baseVersion: E.rec ? (E.draftBase !== undefined && E.draftBase !== null && E.draftBase !== '' ? E.draftBase : E.rec.version) : '',
++      clientKey: E.rec ? '' : (E.clientKey || ''), prevSaveId: E.lastSaveId || '', title: E.rec ? E.rec.title : ''
++    };
++  },
++  /** 人が書いた（変えた）ところがあるか。開いただけ・はじめから入っている内容だけなら残さない */
++  touched() {
++    const inp = $('#mk-input');
++    return !!(E.draftTouched || S.dirty || (inp && inp.value.trim() && inp.value !== E.spInput0));
++  },
++  /**
++   * いまの内容を書きかけとして端末に残す → true（残せた）・false（残せなかった）・null（書類の画面でない・書いたところがない）。
++   * force：ログイン切れ・移動・保存の前と失敗のとき（同じ内容でも書き直す）
++   */
++  flush(force) {
++    if (!SavePath.active() || !SavePath.touched()) return null;
++    clearTimeout(SavePath._deb);
++    const data = SavePath.snapshot();
++    const sig = JSON.stringify([data.content, data.input]);
++    if (!force && sig === E.spLastSig) return true;
++    const ok = Draft.write(SavePath.draftId(), data);
++    if (ok) E.spLastSig = sig;
++    return ok;
++  },
++
++  /* ---------- 保存を送る（Editor.hooks.send） ---------- */
++  /** 保存を送る。うまくいけば保存した記録を返し、だめなら AppErr を投げる（もう画面に出したものは e.shown） */
++  async send(payload, message) {
++    const submit = !!payload.submit;
++    const draftKey = SavePath.draftId();
++    const p = Object.assign({}, payload);
++    // 戻した書きかけは、書きかけを書いたときの版で送る（そのあとほかの人が直していれば、上書きせずに別保存）
++    if (p.id && E.draftBase !== undefined && E.draftBase !== null && E.draftBase !== '') { p.baseVersion = E.draftBase; p.untouched = false; }
++    // 前の保存の結果が分からないまま（通信が切れた・時間切れ）、同じ内容をもう一度保存するときは、同じ saveId で（サーバーが「もう保存した」と分かる）
++    const sig = JSON.stringify([p.id || '', p.content, submit, p.baseVersion]);
++    const again = E.pendingSave && E.pendingSave.sig === sig;
++    const saveId = again ? E.pendingSave.saveId : SavePath.newId('sv');
++    p.saveId = saveId;
++    if (E.lastSaveId && E.lastSaveId !== saveId) p.prevSaveId = E.lastSaveId;
++    if (!p.id) p.clientKey = E.clientKey || (E.clientKey = SavePath.newId('ck'));
++    E.lastSaveId = saveId;
++    E.pendingSave = { saveId, sig };
++    SavePath.flush(true); // 送る前に、この端末にも残す（返事が来なくても書いた内容は消えない）
++    UI.loading(message || '保存しています…');
++    let res;
++    try {
++      res = await SavePath.attempt(p);
++    } catch (e) {
++      SavePath.failed(e, submit);
++      throw e;
++    } finally { UI.loading(false); }
++    // 保存できた：この書類の書きかけは消す（新しい記録は、これからは記録のIDで残す）
++    E.pendingSave = null;
++    E.draftBase = undefined;
++    E.draftTouched = false;
++    E.spLastSig = '';
++    E.savedAt = Clock.now();
++    E.savedFor = res && res.id;
++    Draft.remove(draftKey);
++    if (res && res.id && res.id !== draftKey) Draft.remove(res.id);
++    return res;
++  },
++  /** 1回送る → だめなら決まりどおりにやり直す・読み直す（spec 5.6） */
++  async attempt(p) {
++    try { return await call('records.save', p); }
++    catch (e) {
++      const c = e && e.code;
++      // ほかの人が保存中（ロックが取れない）：1回だけ黙ってやり直す（同じ saveId なので2回保存されない）
++      if (c === 'BUSY') return await call('records.save', p);
++      if (c !== 'TIMEOUT' && c !== 'NETWORK') throw e;
++      if (c === 'TIMEOUT' && e.detail && e.detail.server) throw e; // サーバーの実行時間の上限で止まった（やり直しても同じ）
++      // 返事が来なかった：同じ saveId で1回だけ黙ってやり直す。そのあいだは「保存できたか確かめています…」
++      UI.loadingText('保存できたか確かめています…');
++      try { return await call('records.save', p); }
++      catch (e2) {
++        if (!e2 || (e2.code !== 'TIMEOUT' && e2.code !== 'NETWORK')) throw e2;
++        // それでも返事がない：記録を読み直して、保存できていたかを確かめる
++        const fresh = await SavePath.reread(p);
++        if (fresh) return fresh;
++        throw e2;
++      }
++    }
++  },
++  /** 読み直して、この保存が記録に入っていたか → 入っていれば記録、分からなければ null */
++  async reread(p) {
++    const me = String(user().email || '').toLowerCase();
++    try {
++      if (p.id) {
++        const fresh = await call('records.get', { id: p.id });
++        const base = Number(p.baseVersion) || 0;
++        // 版が上がっていて、最後に直したのが自分なら、この保存が入った（ほかの人の保存なら確かめられないので、保存し直してもらう）
++        if (fresh && Number(fresh.version) > base && String(fresh.updatedBy || '').toLowerCase() === me) return fresh;
++        return null;
++      }
++      // 新しい日誌・週案・月案：開いたときに同じ書類がなかったのに、いま自分の記録があれば、それがこの保存
++      const dk = ((S.boot.docTypes || {})[p.docType] || {}).dateKey;
++      const date = dk && p.content ? String(p.content[dk] || '') : '';
++      const key = [p.docType, p.classId, date].join('|');
++      if (SavePath.FIND_TYPES.indexOf(p.docType) < 0 || !p.classId || !date || E.slotFree !== key) return null;
++      const f = await call('records.find', { docType: p.docType, classId: p.classId, date });
++      if (f && f.match && f.match.mine) return await call('records.get', { id: f.match.id });
++    } catch (e) {
++      if (e && e.shown) throw e; // 利用停止・ログイン切れは、画面全体で知らせた
++    }
++    return null;
++  },
++  /** 保存できなかったとき：書いた内容は端末に残して、どうすればよいかを伝える（AUTH・STOPPED は js_core の Net が扱う） */
++  failed(e, submit) {
++    if (e && e.shown) return;
++    const c = e && e.code;
++    if (c === 'NETWORK' || (c === 'TIMEOUT' && !(e.detail && e.detail.server))) {
++      const kept = SavePath.flush(true);
++      const text = kept === false
++        ? '保存できませんでした（電波が弱いようです）。この端末にも残せませんでした。画面を閉じずに、電波のよい場所で、もう一度『保存』を押してください。'
++        : '保存できませんでした（電波が弱いようです）。書いた内容はこの端末に残っています。電波のよい場所で、もう一度『保存』を押してください。';
++      UI.alert('保存できませんでした', `<p class="save-fail" style="margin:0">${softBreak(text)}</p>`,
++        [{ label: 'とじる' }, { label: 'もう一度保存する', primary: true, fn: () => Editor.save(!!submit) }]);
++      e.shown = true;
++      return;
++    }
++    if (c === 'MAINTENANCE') {
++      // 更新中は書けない（読むことはできる）。やり直さず、書きかけを端末に残す。終わったら「保存」を押せばよい
++      const kept = SavePath.flush(true);
++      const text = kept === false
++        ? 'アプリを更新しています（数分）。読むことはできます。いまの内容をこの端末に残せなかったので、画面を閉じずに、更新が終わってから『保存』を押してください。'
++        : e.message + '更新が終わったら、もう一度『保存』を押してください。';
++      UI.alert('アプリを更新しています', `<p class="save-fail" style="margin:0">${softBreak(text)}</p>`, [{ label: 'わかりました', primary: true }]);
++      e.shown = true;
++      return;
++    }
++    // そのほか（BUSY が続いた・保存の決まりで断られた など）：書いた内容は端末に残し、知らせは showError で
++    SavePath.flush(true);
++  },
++
++  /* ---------- 書類の画面を描いたあと（Editor.hooks.init） ---------- */
++  init(el) {
++    if (typeof E === 'undefined') return;
++    const fresh = E.spSeq !== S.viewSeq;
++    if (fresh) {
++      // 新しく開いた書類（描き直しではない）：この画面の保存の手がかりを新しくする
++      E.spSeq = S.viewSeq;
++      E.clientKey = SavePath.newId('ck');
++      E.lastSaveId = ''; E.pendingSave = null; E.draftBase = undefined; E.draftTouched = false; E.spLastSig = '';
++      E.savedAt = 0; E.savedFor = ''; E.findAsked = ''; E.slotFree = ''; E.draftOffer = null;
++      const inp = $('#mk-input');
++      E.spInput0 = inp ? inp.value : '';
++    }
++    SavePath.bind();
++    SavePath.saveState();
++    if (fresh) SavePath.offerDraft();
++    else SavePath.drawDraftCard();
++    SavePath.findCheck(); // 同じクラス・同じ日の書類を探す（同じクラス・日付では1回だけ聞く）
++  },
++  /** 入力を見張る（1回だけ。#view は画面を切りかえても同じ要素） */
++  bind() {
++    if (SavePath._bound) return;
++    SavePath._bound = true;
++    const view = $('#view');
++    const onEdit = (ev) => {
++      if (!SavePath.active() || !ev.target || !ev.target.closest || !ev.target.closest('.make')) return;
++      E.draftTouched = true;
++      clearTimeout(SavePath._deb);
++      SavePath._deb = setTimeout(() => SavePath.flush(), SavePath.DEBOUNCE);
++    };
++    if (view) {
++      view.addEventListener('input', onEdit);
++      view.addEventListener('change', ev => {
++        onEdit(ev);
++        // クラス・日付を変えたら、同じ書類があるかを探し直す
++        const t = ev.target;
++        if (!t || typeof E === 'undefined' || E.rec) return;
++        const dk = ((S.boot.docTypes || {})[E.docType] || {}).dateKey;
++        if (t.id === 'mk-class' || (dk && t.dataset && t.dataset.key === dk)) setTimeout(() => SavePath.findCheck(), 0);
++      });
++    }
++    // 画面を隠した・閉じるときは、待たずに残す
++    document.addEventListener('visibilitychange', () => { if (document.hidden) SavePath.flush(); });
++    window.addEventListener('pagehide', () => SavePath.flush());
++    // 声の入力・AIの下書きなど、入力のできごとがない変更も、10秒ごとに残す
++    setInterval(() => { if (!document.hidden) SavePath.flush(); }, 10000);
++    // 開いたまま日付が変わったとき（js_core の時計が知らせる）
++    Clock.onDay((prev, today) => SavePath.dayChanged(prev, today));
+   },
+-  /** 書類の画面を描いたあとの準備 */
+-  init(el) {} // WS-D fills this in（書きかけの読み戻し など）
++  /** 下のボタンの並びに「保存しました 13:24」（この画面で保存したあと、ずっと出しておく） */
++  saveState() {
++    const bar = $('#mk-actions');
++    if (!bar) return;
++    let s = $('#sp-state', bar);
++    if (!E.savedAt || !E.rec || E.savedFor !== E.rec.id) { if (s) s.remove(); return; }
++    if (!s) {
++      s = document.createElement('span');
++      s.id = 'sp-state'; s.className = 'save-state';
++      s.setAttribute('role', 'status');
++      bar.insertBefore(s, $('.spacer', bar) || null);
++    }
++    s.textContent = '保存しました ' + Clock.jst(E.savedAt).slice(11, 16);
++  },
++
++  /* ---------- 書きかけを戻す ---------- */
++  /** 新しい書類の書きかけは、同じ種類（独自の書式は同じ書式・本部の書類は本部）のものを */
++  fits(d) {
++    if (!d || d.docType !== E.docType) return false;
++    if (E.docType === 'custom' && d.templateId && E.templateId && d.templateId !== E.templateId) return false;
++    return (d.facilityId === 'ALL') === (E.facilityId === 'ALL');
++  },
++  /** 内容が同じか（空の項目はないのと同じ） */
++  same(a, b) {
++    const norm = o => {
++      const out = {};
++      Object.keys(o || {}).sort().forEach(k => { const v = o[k]; if (v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length)) out[k] = v; });
++      return JSON.stringify(out);
++    };
++    return norm(a) === norm(b);
++  },
++  offerDraft() {
++    let found = null;
++    if (E.rec) {
++      const d = Draft.read(E.rec.id);
++      if (d) {
++        // サーバーの内容と同じなら、もう保存されている（ほかの端末からなど）：だまって消す
++        if (SavePath.same(d.content, E.rec.content) && !String(d.input || '').trim()) { Draft.remove(E.rec.id); return; }
++        found = { id: E.rec.id, data: d };
++      }
++    } else {
++      found = Draft.list().find(x => x.id.indexOf('new:' + E.docType + ':') === 0 && SavePath.fits(x.data)) || null;
++    }
++    E.draftOffer = found;
++    SavePath.drawDraftCard();
++  },
++  drawDraftCard() {
++    const o = E.draftOffer;
++    const old = $('#sp-draft');
++    if (!o) { if (old) old.remove(); return; }
++    // 書類の画面のいちばん上に（スマホでは入力パネルより前。見落とさないように）
++    const make = $('#view > .make');
++    if (!make) return;
++    let card = old;
++    if (!card) { card = document.createElement('div'); card.id = 'sp-draft'; make.parentNode.insertBefore(card, make); }
++    const d = o.data;
++    const canRestore = SavePath.active();
++    const dk = ((S.boot.docTypes || {})[d.docType] || {}).dateKey;
++    const what = !E.rec ? [d.classId ? className(d.classId) : '', dk && d.content && d.content[dk] ? fmtMd(String(d.content[dk]).slice(0, 10)) : ''].filter(Boolean).join('・') : '';
++    const stale = E.rec && Number(d.baseVersion) && Number(d.baseVersion) < Number(E.rec.version);
++    card.className = 'notice draft-card';
++    card.setAttribute('role', 'status');
++    card.innerHTML = `${icon('edit')}<div class="grow"><b>この端末に、保存していない書きかけがあります（${esc(fmtMsJst(d.at))}）</b>` +
++      (what ? `<div class="small">${esc(what)}</div>` : '') +
++      (stale && canRestore ? '<div class="small">この書きかけのあとに、記録が直されています。戻して保存すると「別保存」になり、見くらべて反映できます。</div>' : '') +
++      (!canRestore ? '<div class="small">この書類はいま直せないので、戻せません。必要なら「内容をコピー」で写してください。</div>' : '') +
++      `<div class="btn-row">${canRestore ? `<button type="button" class="btn btn-sm btn-primary" data-dr="restore">${icon('undo')}書きかけを戻す</button>` : `<button type="button" class="btn btn-sm" data-dr="copy">${icon('copy')}内容をコピー</button>`}<button type="button" class="btn btn-sm" data-dr="drop">${icon('trash')}すてる</button></div></div>`;
++    $$('[data-dr]', card).forEach(b => b.onclick = () => SavePath.draftAction(b.dataset.dr));
++  },
++  draftAction(a) {
++    const o = E.draftOffer;
++    if (!o) return;
++    if (a === 'drop') {
++      Draft.remove(o.id);
++      E.draftOffer = null;
++      SavePath.drawDraftCard();
++      UI.toast('書きかけをすてました。');
++      return;
++    }
++    if (a === 'copy') { UI.copy(SavePath.plain(o.data)); return; }
++    SavePath.restore(o);
++  },
++  restore(o) {
++    const d = o.data;
++    if (!E.rec) {
++      if (d.facilityId && (d.facilityId === 'ALL' || (S.boot.facilities || []).some(f => f.id === d.facilityId))) E.facilityId = d.facilityId;
++      if (typeof d.classId === 'string') E.classId = d.classId;
++      if (d.templateId && d.templateId !== E.templateId && typeof resolveTemplate === 'function') {
++        const t = resolveTemplate(E.docType, E.facilityId, d.templateId);
++        if (t) { E.template = t; E.templateId = t.id; }
++      }
++      // 同じ画面のキーで続ける（前の保存が届いていたら、サーバーは同じ記録への保存にする）
++      if (d.clientKey) E.clientKey = d.clientKey;
++    } else {
++      E.draftBase = d.baseVersion;
++    }
++    if (d.prevSaveId) E.lastSaveId = d.prevSaveId;
++    E.content = Object.assign({}, E.content || {}, d.content || {});
++    E.input = d.input || E.input || '';
++    E.draftOffer = null;
++    E.draftTouched = true;
++    S.dirty = true;
++    Editor.render($('#view'));
++    UI.toast('書きかけを戻しました。「保存」を押すと記録に残ります。');
++  },
++  /** 書きかけを文字にする（戻せないときのコピー用） */
++  plain(d) {
++    const fields = (E.template && E.template.fields) || [];
++    const lines = [];
++    fields.forEach(f => {
++      const v = (d.content || {})[f.key];
++      const t = typeof Conflict !== 'undefined' ? Conflict.text(f, v) : (Array.isArray(v) ? JSON.stringify(v) : String(v === undefined || v === null ? '' : v));
++      if (String(t).trim()) lines.push('【' + f.label + '】\n' + t);
++    });
++    if (String(d.input || '').trim()) lines.push('【話した内容・メモ】\n' + d.input);
++    return lines.join('\n\n');
++  },
++
++  /* ---------- 同じ書類がもうあるとき（N3） ---------- */
++  async findCheck() {
++    if (typeof E === 'undefined' || E.rec || SavePath.FIND_TYPES.indexOf(E.docType) < 0 || !SavePath.active()) return;
++    const dk = ((S.boot.docTypes || {})[E.docType] || {}).dateKey;
++    const inp = dk ? $(`#mk-fields [data-key="${dk}"]`) : null;
++    const date = String((inp && inp.value) || (E.content || {})[dk] || '');
++    const sel = $('#mk-class');
++    const classId = (sel && sel.value) || E.classId || '';
++    if (!classId || !date) return;
++    const key = [E.docType, classId, date].join('|');
++    if (E.findAsked === key) return;
++    E.findAsked = key;
++    const seq = S.viewSeq;
++    let res = null;
++    try { res = await call('records.find', { docType: E.docType, classId, date }); } catch (e) { return; } // 探せないときは、ふつうに作れる
++    if (seq !== S.viewSeq || E.rec || E.findAsked !== key) return;
++    if (!res || !res.match) { E.slotFree = key; return; }
++    SavePath.findModal(res.match, date);
++  },
++  /** 「うさぎ組の 12/01 の日誌は、先生 二郎さんがもう作っています」 */
++  findText(m, date) {
++    const cls = m.className || className(m.classId);
++    const d = dUtc(String(m.date || date).slice(0, 10)) || dUtc(String(date).slice(0, 10));
++    const p2 = n => String(n).padStart(2, '0');
++    const what = !d ? docLabel(m.docType)
++      : m.docType === 'weekly' ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}からの週の週案`
++      : m.docType === 'monthly' ? `${d.getUTCMonth() + 1}月の月案`
++      : `${p2(d.getUTCMonth() + 1)}/${p2(d.getUTCDate())} の日誌`;
++    const who = m.mine ? 'あなた' : (m.byName || 'ほかの人') + 'さん';
++    return `${cls}の ${what}は、${who}がもう作っています`;
++  },
++  findModal(m, date) {
++    const short = { diary: '日誌', weekly: '週案', monthly: '月案' }[m.docType] || docLabel(m.docType);
++    const st = (S.boot.statuses || {})[m.status] ? statusChip(m.status) : '';
++    const mm = UI.modal('同じ' + short + 'があります', `
++      <p class="find-msg" style="margin-top:0"><b>${softBreak(SavePath.findText(m, date))}</b></p>
++      <p class="small muted">${st ? st + ' ' : ''}${esc(m.title || '')}</p>
++      <p class="small">別に新しく作ると、あとで保存したときに「別保存」になります（見くらべて、元の${esc(short)}に反映できます）。</p>
++      <div class="btn-row end"><button type="button" class="btn" data-find="new">別に新しく作る</button><button type="button" class="btn btn-primary" data-find="open">${icon('file')}その${esc(short)}を開く</button></div>`);
++    mm.el.dataset.view = '1'; // ほかの画面へ移ったら閉じる（js_core の render）
++    $('[data-find="new"]', mm.el).onclick = () => mm.close();
++    $('[data-find="open"]', mm.el).onclick = () => {
++      mm.close();
++      SavePath.flush(true); // もう書いていたら、書きかけとして残す（もう一度新しく開くと戻せる）
++      go('/record/' + m.id, { force: true });
++    };
++  },
++
++  /* ---------- 日付が変わったとき（N4） ---------- */
++  dayChanged(prev, today) {
++    if (!SavePath.active() || E.rec || E.docType !== 'diary') return;
++    const inp = $('#mk-fields [data-key="date"]');
++    const v = inp ? inp.value : String((E.content || {}).date || '');
++    if (v !== prev) return;
++    const d = dUtc(today);
++    const m = UI.alert('今日の日誌にしますか？', `<p class="day-msg" style="margin:0">日付が変わりました。今日（${d.getUTCMonth() + 1}/${d.getUTCDate()}）の日誌にしますか？</p>`, [
++      { label: 'このまま' },
++      { label: '今日にする', primary: true, fn: () => {
++        if (!SavePath.active() || E.rec) return;
++        const f = $('#mk-fields [data-key="date"]');
++        E.content = Object.assign({}, E.content || {}, { date: today });
++        if (f) { f.value = today; f.dispatchEvent(new Event('change', { bubbles: true })); }
++        S.dirty = true;
++        UI.toast('今日（' + (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + '）の日誌にしました。');
++      } }
++    ]);
++    m.el.dataset.view = '1'; // ほかの画面へ移ったら閉じる
++  }
+ };
+ /* この行までが js_savepath。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+ (window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_savepath'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_savepath = '6.0.0';
+diff --git a/hoiku-ai/src/styles.html b/hoiku-ai/src/styles.html
+index 92647d9..9476cc8 100644
+--- a/hoiku-ai/src/styles.html
++++ b/hoiku-ai/src/styles.html
+@@ -1387,6 +1387,53 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
+   .gs-topic .ga-bar { height: 2.4mm; border-width: .3mm; }
+   .gs-foot { font-size: 7.6pt; margin-top: 2mm; padding-top: 1.4mm; border-top-width: .3mm; }
+ }
++/* 画面の上の知らせの帯（更新中・新しい版・ログイン切れ）。中身の幅に合わせる */
++/* 上の旗かざり（26px）にかからないように。帯があるときは、下の中身の上の余白を詰める */
++.app-banners { width: 100%; max-width: 1120px; margin: 0 auto; padding: 34px 16px 0; display: flex; flex-direction: column; gap: 10px; }
++.app-banners:empty { display: none; }
++.app-banners:not(:empty) + .content { padding-top: 18px; }
++@media (min-width: 1024px) { .app-banners { padding: 40px 32px 0; } .app-banners:not(:empty) + .content { padding-top: 22px; } }
++.app-banner {
++  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border-radius: 14px; font-size: 15px; line-height: 1.7;
++  background: var(--info-soft); color: var(--text); border: 2px solid var(--info); word-break: keep-all; overflow-wrap: anywhere;
++}
++.app-banner.warn { background: var(--warn-soft); border-color: var(--warn); }
++.app-banner.danger { background: var(--danger-soft); border-color: var(--danger); }
++.app-banner > .icon { flex: none; width: 24px; height: 24px; }
++.app-banner .grow { flex: 1 1 200px; min-width: 0; }
++.app-banner b { font-weight: 900; }
++.app-banner .btn { flex: none; margin-left: auto; }
++.bn-prog { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
++.bn-prog progress { flex: 1 1 auto; min-width: 0; height: 12px; accent-color: var(--warn); }
++/* 「保存しました 13:24」：スマホでは下のボタンの上に小さな札で（ボタンの幅を変えない）。PC ではボタンの横に */
++.actionbar .save-state {
++  position: absolute; right: 12px; top: -40px; z-index: 1; pointer-events: none; display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px;
++  border-radius: 999px; background: var(--ok-soft); color: var(--text); border: 2px solid var(--ok); font-size: 13px; font-weight: 800; white-space: nowrap;
++}
++@media (min-width: 1024px) { .actionbar .save-state { position: static; pointer-events: auto; margin-left: 4px; } }
++/* 書きかけを戻すカード（書類の画面の上） */
++.draft-card { margin-bottom: 14px; }
++.draft-card .grow { flex: 1 1 auto; min-width: 0; }
++.draft-card .btn-row { margin-top: 8px; flex-wrap: wrap; }
++/* 同じ書類があるとき・日付が変わったとき・保存できなかったとき（シートの文） */
++.find-msg, .day-msg, .save-fail, .auth-msg, .tmo-msg { font-size: 16px; line-height: 1.8; word-break: keep-all; overflow-wrap: anywhere; }
++/* 今日の引き継ぎ */
++.hv-intro { margin-top: 0; }
++.hv-top { margin: 6px 0 4px; flex-wrap: wrap; }
++.hv-top select { flex: 1 1 200px; min-width: 0; width: auto; }
++.hv-list { margin-top: 10px; }
++.hv-sec { margin-top: 18px; }
++.hv-sec .section-title { font-size: 19px; }
++.hv-item { cursor: default; }
++.hv-item:hover { transform: none; box-shadow: 0 0 0 2px var(--line-strong), 3px 4px 0 2px var(--shadow-ink); }
++.hv-who { font-weight: 900; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
++.hv-who .chip { font-size: 13px; min-height: 24px; padding: 0 8px; }
++.hv-text { margin-top: 4px; line-height: 1.8; overflow-wrap: anywhere; }
++.hv-acts { margin-top: 8px; flex-wrap: wrap; }
++.hv-empty p { margin: 4px 0; }
++.hv-mic { min-height: 64px; font-size: 18px; margin: 4px 0 14px; gap: 10px; }
++.hv-mic .icon { width: 28px; height: 28px; }
++.hv-mic.rec { background: var(--danger-soft); border-color: var(--danger); }
+ /* ==== WS-E ==== */
+ 
+ /* シートが開いているときのお知らせは、いつも上に（ほかの位置の指定より後に書く） */
+-- 
+2.43.0
+

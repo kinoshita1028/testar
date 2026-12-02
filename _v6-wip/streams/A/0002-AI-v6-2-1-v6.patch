@@ -1,0 +1,2565 @@
+From 51fe40cdcdfa28d5a393f58ddea49b423de44e8b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 23:56:30 +0000
+Subject: [PATCH 2/3] =?UTF-8?q?=E3=81=BB=E3=81=84=E3=81=8FAI:=20v6=20?=
+ =?UTF-8?q?=E3=81=AE=E7=A2=BA=E8=AA=8D=E3=81=AE=E3=81=97=E3=81=8F=E3=81=BF?=
+ =?UTF-8?q?=EF=BC=882=E5=9B=9E=E7=9B=AE=EF=BC=89=E3=80=82=E7=A2=BA?=
+ =?UTF-8?q?=E8=AA=8D=E3=81=AE=E5=B0=81=E5=8D=B0=E3=81=A8=E7=A2=BA=E8=AA=8D?=
+ =?UTF-8?q?=E3=82=B3=E3=83=BC=E3=83=89=E3=83=BB=E7=A2=BA=E8=AA=8D=E3=81=97?=
+ =?UTF-8?q?=E3=81=9F=E7=89=88=E3=83=BB=E8=A8=88=E7=94=BB=E3=81=A8=E6=8C=AF?=
+ =?UTF-8?q?=E3=82=8A=E8=BF=94=E3=82=8A=E3=83=BB=E7=A2=BA=E8=AA=8D=E5=8D=B0?=
+ =?UTF-8?q?=E3=81=AE=E5=87=BA=E3=81=A9=E3=81=93=E3=82=8D=E3=82=921?=
+ =?UTF-8?q?=E3=81=A4=E3=81=AB=E3=83=BBv6=E3=81=B8=E3=81=AE=E6=9B=B4?=
+ =?UTF-8?q?=E6=96=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 計画と振り返り（週案・月案・行事）：計画を確認すると計画の封印（振り返りの項目・列を除いた内容）。振り返りの部分だけ書くと、計画の印はそのまま振り返りの段階の下書きへ。計画の部分は「計画を直す」（理由を書いて開き直す）。振り返りの提出には評価・反省が要り、確認すると完成（印は2段）。振り返りを計画と一緒に書いてあれば、計画の確認のあとそのまま提出できる。計画の確認が生きているあいだは書式のIDを変えない（封印が外れないように）
+- 確認の封印（INTEGRITY_KEY の HMAC）と確認コード「3F9A-21C7」。段階の確認が終わると、同じロックの中で「確認した版」に1行（行の封印 rowSeal・メールアドレスなし）。開く・印刷・書き出しのたびに確かめ、保存の途中で止まった記録はロックの中で前に進め、アプリの外での書きかえは sealState=changed・操作記録（1日1回）・管理者のホームの件数（home.counts.integrity）。変更履歴の並びの封印は作らない（リードの決定）
+- 確認印は Approval.stamps だけ：画面の見出し・一覧（記録の行だけで final と確認コード）・印刷のすべての形・Word/PDF/ドキュメント・CSV/Excel・自動保管とまとめた ZIP の名前（_確認前／_版3_確認済み）。園の中の書類は下に「版3・確認コード」か「まだ確認されていない書類です」、透かし「下書き」「確認前」。保護者向けの連絡・園だよりは確認印と確認コードを出さず、「園の控え（確認印つき）」で出す。ドキュメントは編集用のコピー（説明に書く）
+- 確認した書類は確認したときの書式で（今の書式にない項目は「（今の書式にない項目）」で出す）。records.version・?page=print&version=N・export.record {version} で確認した版を（いまの版は訂正中の帯）。印刷に要確認・確認中の色・戻るで読み直す
+- 画面に渡す記録から approvals（メールアドレスつき）をなくした（静的な確かめ rawApprovals を有効に）。一覧の行に要確認・確認中の数
+- v6への更新：Approval.migrate（自分で確認・管理者だけの確認・確認のあとに直した → 再確認待ち、ほかは封印して final、振り返りが空の計画は計画の確認）・unmigrate・シートの保護（警告だけ）・動作の点検（鍵・封印の既知の値・確認した版の行）
+- テスト：spec 6.4.2 と 6.4.4 の残りを approval.test.js に（封印の既知の値・アプリの外での書きかえ・保存の途中で止まる・タイトルの書きかえ・保護者向け・確認したときの書式・確認した版の印刷・更新）。前からのテストは書き出しの名前と画面に渡すものに合わせた
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CfhZNXkwMPU3muLTi8p2p7
+---
+ hoiku-ai/README.md                  |  13 +-
+ hoiku-ai/dev/gas-mock.js            |  14 +
+ hoiku-ai/dev/test-server.js         |  11 +-
+ hoiku-ai/dev/tests/approval.test.js | 602 +++++++++++++++++++++++++++-
+ hoiku-ai/dev/tests/ops.test.js      |  16 +-
+ hoiku-ai/dev/tools/static-checks.js |   2 +-
+ hoiku-ai/src/Approval.gs            | 534 +++++++++++++++++++++---
+ hoiku-ai/src/Code.gs                |   6 +-
+ hoiku-ai/src/Config.gs              |   6 +-
+ hoiku-ai/src/Export.gs              |  72 +++-
+ hoiku-ai/src/Oversight.gs           |   3 +-
+ hoiku-ai/src/RecordLife.gs          | 398 ++++++++++++++++--
+ hoiku-ai/src/RecordRead.gs          |   6 +-
+ hoiku-ai/src/Setup.gs               |  28 +-
+ hoiku-ai/src/js_review.html         |   5 +-
+ hoiku-ai/src/print.html             | 129 ++++--
+ 16 files changed, 1702 insertions(+), 143 deletions(-)
+
+diff --git a/hoiku-ai/README.md b/hoiku-ai/README.md
+index 6686776..a66bce3 100644
+--- a/hoiku-ai/README.md
++++ b/hoiku-ai/README.md
+@@ -584,13 +584,24 @@ v6 の新しい機能は、5つの流れ（WS-A〜E）に分けて作ってい
+ - **削除**：提出中の書類は、作った人は先に「提出を取り消す」。重なって作った書類は主任・園長が理由を書いて削除できます。確認済み（一度でも確認された）書類は、園長・本部・管理者が理由を書いたときだけ削除できます。
+ - **ヒヤリハットの第一報**：けがの程度が「受診が必要なけが」の最初の保存で、園長・主任にすぐメールが届きます（1回だけ）。ほかの程度でも「園長・主任に知らせる（第一報）」で送れます。
+ - **メール**：本文には書類の名前（クラス・日付・種類）と人の名前とリンクだけを入れ、書いた文章は入れません。送れなくても操作は止まりません（「通知」シートに結果が残ります）。
++- **確認コード**：確認が終わると、その内容と確認した人に「封印」をつけ、印刷・書き出しの下に「版3・確認コード 3F9A-21C7」と出ます。確認したときの内容は「確認した版」のシートに残り、あとで「確認した版を印刷（版3）」で同じものを出せます（直しているあいだは「版3（確認済み）・いまの版は訂正中」の帯）。確認したあとに書式を変えても、確認した書類は確認したときの書式で出ます。今の書式にない項目は「（今の書式にない項目）天気」のように出し、消しません。
++- **まだ確認されていない書類**：印刷に「下書き」「確認前」の透かしと「まだ確認されていない書類です」が出ます。ファイルの名前には「_確認前」、確認済みは「_版3_確認済み」がつきます。
++- **保護者向けの連絡・園だより**：配る紙には確認印も確認コードも出ません。園に残す紙は印刷の「園の控え（確認印つき）」で。ドキュメントで開くと「編集用のコピー」になり（ファイルの説明に書きます）、アプリの記録や確認印は変わりません。
++- **週案・月案・行事の計画と振り返り**：計画を確認したあと、「評価・反省」「実際・変更」（週案の表の列）「当日の変更」など振り返りの部分を書いても、計画の確認印はそのままです（「計画：確認済み」「振り返り：下書き」）。週の終わりに振り返りを書いて提出し、確認されると書類が完成します（印刷は「計画の確認」「振り返りの確認」の2段）。ねらい・内容など計画の部分を直すときは「計画を直す」（理由を書いて開き直す）。
++- **アプリの外での書きかえ**：スプレッドシートで記録の内容・確認した人・確認した版などを書きかえると、その書類の確認印は出なくなり、管理者のホームに「確認したあとに、アプリの外で内容が変わった書類があります」の数が出ます（操作記録にも残ります）。元に戻すと確認印も戻ります。保存の途中で止まった記録は、次に開いたときに自動で直ります。記録・記録の内容・確認した版・変更履歴・AI利用記録・操作記録のシートには「書きかえる前の注意」の保護をかけています。
++- **v6への更新**：前の版で確認済みの書類は、確認がふつう（作った人とは別の主任・園長が、最後の保存のあとに確認）ならそのまま封印します（印は「前の版での確認」）。管理者が自分で作って確認した・管理者だけが確認した・確認のあとに直した書類は「再確認待ち」になります。振り返りが空の週案などは「計画の確認」が済んだ形になります。
+ 
+ **作る人へ**
+ - 状態を変える・内容を書く処理は、すべて `RecordLife.mutate`（ロックの中で記録を読み直す）を通ります。記録・記録の内容の行に書くのは `tx.saveRecord`・`tx.saveBody` と、新しい記録を作る `RecordSave.insertNew` だけです（`npm test` の静的な確かめ recordsWrite）。ドキュメント・PDF の URL も `Records.mutate` で書きます。
+ - 内容を書くと、記録の内容に `bodyVersion`（= 版）・`contentHash`（並べかえた JSON の SHA-256）・`cycleEditors`（今回直した人）を書きます。
+ - 確認の段は `Approval.plan(rec)`（だれがどの段を埋められるか）と `Approval.progress`（今の版・今回の提出・段階の確認だけを数える）。確認できる人がいない園・書類は `Approval.coverage()`（設定のチェックリストの「確認する人がいない園・書類をなくす」）。職員の画面で不在の代理を保存したときは `Approval.logAway(ctx, user, before, after)`、毎晩の処理からは `Approval.expireAway(ctx)` を呼んでください（WS-B）。
+ - 提出の前の確かめは `Approval.readiness(rec, body, tpl)`（要確認の印は `Approval.scanMarkers`、保存のときに `Approval.normalizeContent` でかっこの形をそろえる）。
+-- まだのもの（WS-A の次の段）：確認の封印と確認コード・確認した版のシート・印刷と書き出しの確認印・計画と振り返りの2段階・v6への更新での確認のしるし（`Approval.migrate`）。それまでは、確認した版（approvedVersion）のない確認済みは、今までの確認印のまま final にしています。
++- 封印（spec 1.1-6）：`Approval.seal(rec, { stage, version, cycle, content, parts, planSeal })` = `v1:` + HMAC-SHA-256（鍵はスクリプトのプロパティ `INTEGRITY_KEY`。前の鍵は `INTEGRITY_KEYS`）。並べかえた JSON（`U.canonicalJson`）に、内容（計画の段階は振り返りの項目・列を除く）・確認した版・その段階と版の確認（メールアドレスなし）・訂正の理由・計画の封印を入れます。タイトル・記録の行の日付・要約・URL・更新日時は入れません（ほかの処理がふつうに書きかえるため）。**`classId`・`templateId` は入るので、v6への更新の `RecordSave.backfill` はこの2つを変えないでください**（`Approval.migrate` が先に封印します）。
++- 確かめ（spec 1.1-8）：`Approval.verify(rec, body)` → `''`（守るものがない）/ `ok` / `torn`（内容だけ新しい版：開いたときに `RecordLife` がロックの中で前に進める）/ `changed`（`sealState='changed'`・操作記録は CacheService で1日1回・管理者のホームの件数 `home.counts.integrity`）。開く（records.get）・印刷・書き出しは、すべて `RecordRead.get` → `RecordLife.decorate` を通るので、そこで1回確かめます。一覧は記録の行だけで `Approval.listStamps`（final と確認コード `approvedCode`）。
++- 確認した版（spec 1.1-7）：段階の確認が終わったとき、同じロックの中で「確認した版」に1行（`Approval.snapshot`。行の封印 `rowSeal`）。`records.version {id, version}` は行の封印を確かめて、印刷・書き出しにそのまま渡せる `record` を返します（`?page=print&id=…&version=N`・`export.record {version}`）。変更履歴の並びの封印（hash chain）は作っていません（リードの決定）。
++- 確認印は `Approval.stamps(rec, body)` だけ（画面の見出し・印刷のすべての形・Word/PDF/ドキュメント・自動保管の名前）。`{ final, code, items, cells:{director, leader, creator}, rows（計画と振り返りの2段）, footer, watermark, band, parents }`。画面に渡す記録には `approvals`（メールアドレスつき）を入れません（静的な確かめ rawApprovals）。
++- 計画と振り返り（spec 1.1-11）：`RecordLife.contentGate` が、計画が確認済みのときの書きこみを決めます（振り返りの部分だけ → stage=review の下書き。計画の部分 → REOPEN_REQUIRED（`detail.stage='plan'`））。計画の確認は記録の内容の `planSeal`（`{version, cycle, seal, at, byNames, parts}`）。振り返りの段階では、振り返りの1つめの項目（評価・反省／振り返り）も必須です。計画と一緒に振り返りも書いてあった書類は、計画の確認のあと、直さずにそのまま「提出」できます（`records.status submit` が振り返りの段階にする。画面には `canSubmitReview`）。
++- v6への更新：`Approval.migrate(rec, tx)`（記録1件・前の版の列は書きかえない）・`Approval.unmigrate`（戻すものはない）・`Setup.protectSheets`（警告だけの保護）・`Approval.selfCheck`（鍵・封印の既知の値・確認した版の行）。
+ 
+ ### 11-B. 見られる範囲・ドライブの共有・職員（WS-B）
+ （WS-B が書きます：担当クラスと見られる範囲・前のクラス・本部の書類・異動と退職・ドライブの共有の期限と点検・毎晩の自動処理・試行のようす）
+diff --git a/hoiku-ai/dev/gas-mock.js b/hoiku-ai/dev/gas-mock.js
+index b328929..ce52c8e 100644
+--- a/hoiku-ai/dev/gas-mock.js
++++ b/hoiku-ai/dev/gas-mock.js
+@@ -222,6 +222,19 @@ function createGas(opts) {
+     insertRowsAfter(a, n) { this.maxRows += n; return this; }
+     insertColumnsAfter(a, n) { this.maxCols += n; return this; }
+     setFrozenRows() { return this; }
++    // シートの保護（WS-A：警告だけの保護。spec 2.7-5）
++    protect() {
++      const pr = { desc: '', warningOnly: false };
++      const o = {
++        setDescription(d) { pr.desc = String(d); return o; }, getDescription() { return pr.desc; },
++        setWarningOnly(w) { pr.warningOnly = !!w; return o; }, isWarningOnly() { return pr.warningOnly; },
++        remove() { this_.protections = this_.protections.filter(x => x !== o); }
++      };
++      const this_ = this;
++      this.protections = (this.protections || []).concat([o]);
++      return o;
++    }
++    getProtections(type) { return String(type) === 'SHEET' ? (this.protections || []).slice() : []; }
+     setTabColor() { return this; }
+     setColumnWidth() { return this; }
+     clear() { this.data = []; return this; }
+@@ -282,6 +295,7 @@ function createGas(opts) {
+     getActiveSpreadsheet() { return state.callContext === 'menu' ? (spreadsheets[state.containerId || state.props.DB_ID] || null) : null; },
+     create(name) { return new Spreadsheet(name); },
+     flush() {},
++    ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
+     getUi() {
+       if (state.callContext !== 'menu') throw new Error('Cannot call SpreadsheetApp.getUi() from this context.');
+       return uiApi();
+diff --git a/hoiku-ai/dev/test-server.js b/hoiku-ai/dev/test-server.js
+index 4b68c63..60ba573 100644
+--- a/hoiku-ai/dev/test-server.js
++++ b/hoiku-ai/dev/test-server.js
+@@ -763,9 +763,10 @@ test('書き出し：同じ名前は上書きせず (2) (3)、名前に使えな
+   const a = g.api('export.record', { id: r.id, format: 'drive' });
+   const b = g.api('export.record', { id: r.id, format: 'drive' });
+   const c = g.api('export.record', { id: r.id, format: 'drive' });
+-  assert.strictEqual(a.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月.pdf');
+-  assert.strictEqual(b.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月(2).pdf');
+-  assert.strictEqual(c.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月(3).pdf');
++  // まだ確認されていない書類の名前には「_確認前」（WS-A。spec 3.2）
++  assert.strictEqual(a.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月_確認前.pdf');
++  assert.strictEqual(b.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月_確認前(2).pdf');
++  assert.strictEqual(c.name, '2026-12-02_保護者への連絡_持ち物_お願い_12月_確認前(3).pdf');
+   assert(a.url !== b.url && b.url !== c.url, '上書きされている');
+ });
+ 
+@@ -816,7 +817,7 @@ test('まとめて：この月の日誌を1つのPDF・Word、1件ずつのPDF
+   const zip = g.api('export.bulk', { ids: diaries.slice(0, 3).map(d => d.id), format: 'zip' });
+   const files = g.context.Utilities.unzip(g.context.Utilities.newBlob(Buffer.from(zip.data, 'base64')));
+   assert.strictEqual(files.length, 3);
+-  assert(files.every(f => /^\d{4}-\d{2}-\d{2}_保育日誌_うさぎ組(\(\d\))?\.pdf$/.test(f.getName()) && /^%PDF/.test(f.getDataAsString())), files.map(f => f.getName()).join(','));
++  assert(files.every(f => /^\d{4}-\d{2}-\d{2}_保育日誌_うさぎ組_(確認前|版\d+_確認済み)(\(\d\))?\.pdf$/.test(f.getName()) && /^%PDF/.test(f.getDataAsString())), files.map(f => f.getName()).join(','));
+   const week = g.api('export.bulk', { preset: 'weekDiary', date: diaries[0].date, format: 'pdf' });
+   assert(/^\d{4}-\d{2}-\d{2}〜/.test(week.name), week.name);
+   const inc = g.api('export.bulk', { preset: 'monthIncident', date: '2026-11-28', format: 'pdf' });
+@@ -1729,7 +1730,7 @@ test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中
+     'jobs.status', 'feedback.add', 'feedback.list', 'dash.trial'];
+   p0.forEach(a => assert(names.includes(a), a + ' が登録されていない'));
+   g.as(USERS.admin);
+-  ['records.version', 'handover.list', 'handover.add', 'handover.delete', 'master.transition',
++  ['handover.list', 'handover.add', 'handover.delete', 'master.transition',
+     'access.preview', 'shares.list', 'shares.revoke', 'shares.step', 'shares.scan', 'jobs.install', 'jobs.uninstall', 'jobs.status',
+     'feedback.add', 'feedback.list', 'dash.trial'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
+   assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' }), {});
+diff --git a/hoiku-ai/dev/tests/approval.test.js b/hoiku-ai/dev/tests/approval.test.js
+index 7e30c37..5d418c9 100644
+--- a/hoiku-ai/dev/tests/approval.test.js
++++ b/hoiku-ai/dev/tests/approval.test.js
+@@ -7,7 +7,7 @@
+  * モック：g.state.lockBusy・onLock・lockLog・failAfter・mailQuota・io（dev/gas-mock.js の説明）
+  *
+  * どのテストも t.fresh()（お試しデータの直後）から始め、日付は1件ずつ変える（同じクラス・同じ日の2つ目の日誌にしないため）。
+- * まだのもの（WS-A の次の段）：6.4.2 の封印・確認した版・印刷と書き出し、6.4.4 計画と振り返り
++ * 変更の記録の並び（History の hash chain）は作らない（リードの決定。spec 1.1-7 の最後）
+  */
+ 'use strict';
+ module.exports = function (t) {
+@@ -576,6 +576,421 @@ module.exports = function (t) {
+     assert.deepStrictEqual(bad, [], 'mutate の外で書いた');
+   });
+ 
++  /* ===================== 6.4.2 封印・確認印・訂正（封印・確認した版・印刷と書き出し・v6 への更新） ===================== */
++
++  const crypto = require('crypto');
++  const b64 = s => Buffer.from(String(s || ''), 'base64').toString('utf8');
++  const keyOf = () => JSON.parse(g.state.props.INTEGRITY_KEY).key;
++  const dbRec = (id) => { C().Db.reset(); return C().Db.get('records', id); };
++  const dbBody = (id) => { C().Db.reset(); return C().Db.get('bodies', id); };
++  const fileIdOf = (url) => t.fileIdOf(url);
++  const opsCount = (action) => { C().Db.reset(); return C().Db.all('opLog', C().Db.partName('opLog', C().U.month())).filter(o => o.action === action).length; };
++  /** 印刷画面（doGet page=print）に渡したデータ */
++  const printData = (id, params) => {
++    const html = g.call('doGet', { parameter: Object.assign({ page: 'print', id }, params || {}) }).getContent();
++    const m = /window\.DATA = (\{[\s\S]*?\});<\/script>/.exec(html);
++    if (!m) throw new Error('印刷画面のデータがない: ' + html.slice(-400));
++    return JSON.parse(m[1]);
++  };
++  /** spec 1.1-6 の並べかえた JSON（Util の canonicalJson とは別に、テストの側で作る） */
++  const canon = (x) => {
++    if (x === null || x === undefined) return 'null';
++    if (typeof x === 'string') return JSON.stringify(x.normalize('NFC'));
++    if (typeof x === 'number' || typeof x === 'boolean') return JSON.stringify(x);
++    if (Array.isArray(x)) return '[' + x.map(canon).join(',') + ']';
++    const keys = Object.keys(x).filter(k => x[k] !== undefined).map(k => [k.normalize('NFC'), x[k]]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
++    return '{' + keys.map(p => JSON.stringify(p[0]) + ':' + canon(p[1])).join(',') + '}';
++  };
++  const approveAll = (who, docType, over) => { const s = submitNew('staff', docType, over); approve(who, s.id); return s.id; };
++
++  test('確認の封印：v1:＋64桁・確認コード（4-4）・確認した版の行（rowSeal が合う・内容が同じ・メールアドレスなし）・一覧は記録の行だけで final', () => {
++    t.fresh();
++    const s = submitNew('staff', 'diary');
++    const ap = approve('leader', s.id);
++    assert.strictEqual(ap.stamps.final, true);
++    assert.strictEqual(ap.integrity, 'ok');
++    assert(/^[0-9A-F]{4}-[0-9A-F]{4}$/.test(ap.stamps.code), ap.stamps.code);
++    const b = dbBody(s.id);
++    assert(/^v1:[0-9a-f]{64}$/.test(b.approvedSeal), b.approvedSeal);
++    assert.strictEqual(ap.stamps.code, (b.approvedSeal.slice(3, 7) + '-' + b.approvedSeal.slice(7, 11)).toUpperCase());
++    assert.strictEqual(ap.stamps.footer, '版' + ap.version + '・確認コード ' + ap.stamps.code);
++    assert.strictEqual(ap.stamps.watermark, '');
++    const rows = C().Approval.snapshotRows(s.id);
++    assert.strictEqual(rows.length, 1);
++    assert.strictEqual(C().Approval.verifyRow(rows[0]), 'ok');
++    assert.strictEqual(canon(rows[0].content), canon(b.content));
++    assert.strictEqual(rows[0].seal, b.approvedSeal);
++    assert.strictEqual(rows[0].version, ap.version);
++    assert(!/@example-hoiku\.jp/.test(JSON.stringify(rows[0])), '確認した版の行にメールアドレス');
++    // 一覧：記録の内容を読まずに final とコード
++    as('staff');
++    g.resetIo();
++    const it = g.api('records.list', { limit: 200 }).items.find(x => x.id === s.id);
++    assert.deepStrictEqual(it.stamps, { final: true, code: ap.stamps.code });
++    assert.strictEqual(g.io('記録の内容').reads, 0, '一覧が記録の内容を読んだ');
++    assert.strictEqual(it.approvals, undefined, '一覧に確認の記録（メールアドレスつき）が出た');
++    // 確認した版を開く
++    const v = g.api('records.version', { id: s.id, version: ap.version });
++    assert.strictEqual(v.integrity, 'ok');
++    assert.strictEqual(v.code, ap.stamps.code);
++    assert.strictEqual(canon(v.content), canon(b.content));
++  });
++
++  test('封印は Node の HMAC と同じ（はなちゃん🌸・ＡＢＣ１２３・=SUM(A1)・先頭の \' がシートを通っても変わらない）', () => {
++    t.fresh();
++    const over = { children: 'はなちゃん🌸が笑った', activities: 'ＡＢＣ１２３', support: '=SUM(A1)', health: "'特になし" };
++    const s = submitNew('staff', 'diary', over);
++    approve('leader', s.id);
++    const r = dbRec(s.id), b = dbBody(s.id);
++    Object.keys(over).forEach(k => assert.strictEqual(b.content[k], over[k], k + ' がシートを通って変わった'));
++    const entries = r.approvals.filter(a => a.type === 'approve' && a.version === r.version && a.cycle === r.cycle).map(a => ({
++      step: a.step, role: a.role, roleLabel: a.roleLabel, title: a.title || '', name: a.name, at: a.at, comment: a.comment || '', edited: !!a.edited,
++      proxy: a.proxy || '', delegateOf: a.delegateOf || '', pendingAtApproval: a.pendingAtApproval || []
++    }));
++    assert.strictEqual(entries.length, 1);
++    const payload = { v: 1, id: r.id, docType: 'diary', facilityId: r.facilityId, classId: r.classId, templateId: r.templateId || '', stage: '',
++      content: b.content, approvedVersion: r.version, approvals: entries, reopen: null, planSeal: null };
++    const want = 'v1:' + crypto.createHmac('sha256', keyOf()).update(canon(payload), 'utf8').digest('hex');
++    assert.strictEqual(b.approvedSeal, want);
++    assert.strictEqual(C().Approval.SEAL_VECTOR, C().Approval.selfCheck().find(x => x.key === 'sealVector').ok ? C().Approval.SEAL_VECTOR : 'ちがう');
++  });
++
++  test('アプリの外での書きかえに気づく：内容のセル・確認した人の名前・確認した版の数・確認した版の行（印は出さず、一覧も final でなくなる）', () => {
++    t.fresh();
++    // 1) 内容のセルをシートで書きかえた
++    const a = approveAll('leader', 'diary');
++    C().Db.update('bodies', a, { content: Object.assign({}, dbBody(a).content, { children: 'シートで書きかえた' }) });
++    C().Db.reset();
++    as('staff');
++    const before = g.api('records.list', { limit: 200 }).items.find(x => x.id === a);
++    assert.strictEqual(before.stamps.final, true, '開く前の一覧は、記録の行の値だけで決める');
++    const ops0 = opsCount('確認後にアプリの外で内容が変わっていた');
++    const got = get(a);
++    assert.strictEqual(got.integrity, 'changed-outside');
++    assert.strictEqual(got.stamps.final, false);
++    assert.deepStrictEqual(got.stamps.items, [], '確認印を出した');
++    assert.strictEqual(got.stamps.code, '');
++    get(a);
++    assert.strictEqual(opsCount('確認後にアプリの外で内容が変わっていた') - ops0, 1, '操作記録は1日1回');
++    g.resetIo();
++    assert.strictEqual(g.api('records.list', { limit: 200 }).items.find(x => x.id === a).stamps.final, false, '開いたあとの一覧が final のまま');
++    assert.strictEqual(g.io('記録の内容').reads, 0);
++    const docx = b64(g.api('export.record', { id: a, format: 'docx' }).data);
++    assert(docx.indexOf('確認：') < 0 && docx.indexOf('確認コード') < 0, 'Word に確認印が出た');
++    as('admin');
++    assert.strictEqual(g.api('home.counts', {}).integrity, 1, '管理者のホームのお知らせ');
++    // 2) 確認した人の名前
++    const b = approveAll('leader', 'diary');
++    const rb = dbRec(b);
++    rb.approvals[rb.approvals.length - 1].name = '別の人';
++    C().Db.update('records', b, { approvals: rb.approvals });
++    as('staff');
++    assert.strictEqual(get(b).integrity, 'changed-outside', '確認した人の名前の書きかえ');
++    // 3) 確認した版の数
++    const c = approveAll('leader', 'diary');
++    C().Db.update('records', c, { approvedVersion: dbRec(c).version + 1 });
++    assert.strictEqual(get(c).integrity, 'changed-outside', '確認した版の書きかえ');
++    // 4) 確認した版の行
++    const d = approveAll('leader', 'diary');
++    const row = C().Approval.snapshotRows(d)[0];
++    C().Db.update('approvedVersions', row.id, { content: Object.assign({}, row.content, { weather: '雪' }) }, C().Db.partName('approvedVersions', row.at.slice(0, 4)));
++    C().Db.reset();
++    as('staff');
++    assert.strictEqual(g.api('records.version', { id: d, version: row.version }).integrity, 'changed-outside', '確認した版の行の書きかえ');
++    assert.strictEqual(get(d).integrity, 'ok', '記録そのものは変わっていない');
++    // 元に戻したら、また確認印が出る
++    C().Db.update('bodies', a, { content: rows0Content(a) });
++    as('staff');
++    assert.strictEqual(get(a).stamps.final, true, '元に戻したのに final にならない');
++    as('admin');
++    assert.strictEqual(g.api('home.counts', {}).integrity, 2);
++    function rows0Content(id) { return C().Approval.snapshotRows(id)[0].content; }
++  });
++
++  test('保存の途中で止まった：次に開くと直る（repaired・管理者へのお知らせなし）。同じ saveId は別保存にならない。確認済みなら再確認待ち（保存の途中で止まったため）', () => {
++    t.fresh();
++    const s = make('staff', 'diary');
++    as('staff');
++    const content = Object.assign({}, s.content, { children: '途中で止まった保存' });
++    g.state.failAfter = { table: 'bodies', op: 'update' };
++    const quiet = console.error; console.error = () => {};
++    try {
++      assert.notStrictEqual(tryCode(() => g.api('records.save', { id: s.id, docType: 'diary', baseVersion: s.version, saveId: 'S-torn-1', content })), 'OK');
++    } finally { console.error = quiet; g.state.failAfter = null; }
++    assert.strictEqual(dbRec(s.id).version, s.version, '記録の行は前の版のまま（止まった）');
++    assert.strictEqual(dbBody(s.id).bodyVersion, s.version + 1);
++    const ops0 = opsCount('確認後にアプリの外で内容が変わっていた');
++    const fixed = get(s.id);
++    assert.strictEqual(fixed.integrity, 'repaired');
++    assert.strictEqual(fixed.version, s.version + 1);
++    assert.strictEqual(fixed.content.children, '途中で止まった保存');
++    assert.strictEqual(opsCount('確認後にアプリの外で内容が変わっていた'), ops0, '外での書きかえとして記録した');
++    assert(opsCount('保存の途中で止まった記録を直した') >= 1);
++    assert.strictEqual(get(s.id).integrity, 'ok');
++    const again = g.api('records.save', { id: s.id, docType: 'diary', baseVersion: s.version, saveId: 'S-torn-1', content });
++    assert(!again.conflict, '同じ保存のやり直しが別保存になった');
++    assert.strictEqual(again.version, s.version + 1);
++    as('admin');
++    assert.strictEqual(g.api('home.counts', {}).integrity, 0);
++    // 確認済みの記録で、内容だけ新しい版になっていた → 再確認待ち
++    const ap = approveAll('leader', 'diary');
++    const v = dbRec(ap).version;
++    const c2 = Object.assign({}, dbBody(ap).content, { weather: '雨' });
++    C().Db.update('bodies', ap, { content: c2, bodyVersion: v + 1, contentHash: C().RecordLife.hashOf(c2) });
++    as('staff');
++    const r = get(ap);
++    assert.strictEqual(r.integrity, 'repaired');
++    assert.strictEqual(r.status, 'recheck');
++    assert.strictEqual(r.version, v + 1);
++    assert(g.api('history.list', { entity: 'records', id: ap }).some(x => /保存の途中で止まったため/.test(x.action)), '変更の記録に理由がない');
++  });
++
++  test('タイトル・日付の書きかえでは封印は外れない（クラスの名前・自動のタイトル）。開く・印刷は確認したときのタイトル', () => {
++    t.fresh();
++    const s = submitNew('staff', 'diary');
++    const ap = approve('leader', s.id);
++    C().Db.update('classes', usagi, { name: 'うさぎ2組' });
++    C().Db.update('records', s.id, { title: 'うさぎ2組 の日誌（自動のタイトルをやり直した）', summary: 'ちがう要約', date: '2020-01-01' });
++    C().Db.reset();
++    as('staff');
++    const r = get(s.id);
++    assert.strictEqual(r.integrity, 'ok');
++    assert.strictEqual(r.stamps.final, true);
++    assert.strictEqual(r.title, ap.title, '確認したときのタイトル');
++    assert.strictEqual(printData(s.id).record.title, ap.title);
++    assert.strictEqual(g.api('records.list', { limit: 300, from: '2000-01-01' }).items.find(x => x.id === s.id).stamps.final, true);
++  });
++
++  test('訂正のあと：前に確認した版から変わったところ（sinceApproved）・再確認待ち・次の final の下に「版N を訂正：理由」', () => {
++    t.fresh();
++    const s = submitNew('staff', 'diary');
++    const ap = approve('leader', s.id);
++    as('staff');
++    const re = g.api('records.reopen', { id: s.id, reason: '欠席の人数のまちがい', mode: 'creator' }).record;
++    assert.strictEqual(re.stamps.watermark, '下書き');
++    const ed = g.api('records.save', { id: s.id, docType: 'diary', baseVersion: re.version, content: Object.assign({}, re.content, { attendance: '在籍12名／出席10名／欠席2名（発熱）' }) });
++    assert(ed.sinceApproved.some(x => x.key === 'attendance' && x.label === '出欠' && /出席10名/.test(x.after)), JSON.stringify(ed.sinceApproved));
++    assert.strictEqual(ed.previous.version, ap.version);
++    assert.strictEqual(ed.reopenReason, '欠席の人数のまちがい');
++    const sub = g.api('records.status', { id: s.id, action: 'submit' });
++    assert.strictEqual(sub.status, 'recheck');
++    assert.strictEqual(sub.stamps.watermark, '確認前');
++    const fin = approve('leader', s.id);
++    assert.strictEqual(fin.stamps.final, true);
++    assert(fin.stamps.footer.indexOf('版' + fin.version + '（版' + ap.version + 'を訂正：欠席の人数のまちがい）') === 0, fin.stamps.footer);
++    assert(printData(s.id).record.stamps.footer.indexOf('を訂正：欠席の人数のまちがい') >= 0);
++    assert.strictEqual(C().Approval.snapshotRows(s.id).length, 2);
++  });
++
++  test('保護者向けの連絡：確認済みは手紙の形で確認コード・確認印なし、確認前は透かし。園の控えは確認印と確認コード。ドキュメントは手紙の文から始まり、説明に「編集用のコピー」', () => {
++    t.fresh();
++    const s = submitNew('staff', 'notice');
++    as('staff');
++    const pre = printData(s.id);
++    assert.strictEqual(pre.record.stamps.watermark, '確認前');
++    assert.strictEqual(pre.record.stamps.parents, true);
++    const ap = approve('director', s.id);
++    assert.strictEqual(ap.stamps.final, true);
++    as('staff');
++    const pd = printData(s.id);
++    assert.strictEqual(pd.printStyle, 'letter');
++    assert.strictEqual(pd.record.stamps.watermark, '');
++    assert(!pd.archive, '園の控えではない');
++    const ar = printData(s.id, { mode: 'archive' });
++    assert.strictEqual(ar.archive, true);
++    assert.strictEqual(ar.mode, 'sheet');
++    assert(ar.record.stamps.footer.indexOf('確認コード ' + ap.stamps.code) >= 0);
++    assert.strictEqual(ar.record.stamps.cells.director.length, 1);
++    const docx = b64(g.api('export.record', { id: s.id, format: 'docx' }).data);
++    assert(docx.indexOf('確認コード') < 0 && docx.indexOf('確認：') < 0, '保護者向けの Word に確認印');
++    const gd = g.api('export.record', { id: s.id, format: 'gdoc' });
++    const f = g.drive.peek(fileIdOf(gd.url));
++    const text = g.drive.docText(f.doc);
++    assert.strictEqual(text.split('\n')[0], C().U.dateJa(s.content.date), text.slice(0, 80));
++    assert(/編集用のコピー/.test(f.description || ''), f.description);
++    // 確認前の連絡文の Word・PDF の名前は「_確認前」
++    const s2 = submitNew('staff', 'notice');
++    as('staff');
++    assert(/_確認前\.pdf$/.test(g.api('export.record', { id: s2.id, format: 'pdf' }).name));
++    assert(/_版\d+_確認済み\.pdf$/.test(g.api('export.record', { id: s.id, format: 'pdf' }).name));
++  });
++
++  test('確認したときの書式で出す：書式から天気を消し、子どもの姿の名前を変えても、画面・印刷・Word・CSV に天気と子どもの姿。下書きは（今の書式にない項目）', () => {
++    t.fresh();
++    const s = submitNew('staff', 'diary', { weather: '晴れのち雨' });
++    approve('leader', s.id);
++    const d = make('staff', 'diary', { weather: 'くもり' });
++    // この記録が使っている書式（標準なら、園のいつも使う書式を作る）から天気を消し、子どもの姿の名前を変える（法人共通の書式は管理者）
++    as('admin');
++    const tid = get(s.id).templateId;
++    assert.strictEqual(get(d.id).templateId, tid);
++    const cur = String(tid).indexOf('builtin-') === 0 ? null : g.api('templates.get', { id: tid });
++    const fields = JSON.parse(JSON.stringify(cur ? cur.fields : C().DOC_TYPES.diary.fields)).filter(f => f.key !== 'weather')
++      .map(f => f.key === 'children' ? Object.assign(f, { label: '子どもの様子' }) : f);
++    g.api('templates.save', { template: cur ? Object.assign({}, cur, { fields }) : { docType: 'diary', facilityId: f1, name: '園の日誌', fields, isDefault: true } });
++    as('staff');
++    assert(!get(d.id).template.fields.some(f => f.key === 'weather'), '書式から天気が消えていない');
++    const r = get(s.id);
++    assert.strictEqual(r.templatePinned, true);
++    assert.strictEqual(r.stamps.final, true);
++    const lab = (rec, k) => (rec.template.fields.find(f => f.key === k) || {}).label;
++    assert.strictEqual(lab(r, 'weather'), '天気');
++    assert.strictEqual(lab(r, 'children'), '子どもの姿');
++    const pd = printData(s.id);
++    assert.strictEqual(lab(pd, 'weather') || lab({ template: pd.template }, 'weather'), '天気');
++    assert.strictEqual(pd.record.content.weather, '晴れのち雨');
++    const docx = b64(g.api('export.record', { id: s.id, format: 'docx' }).data);
++    assert(docx.indexOf('天気') >= 0 && docx.indexOf('晴れのち雨') >= 0 && docx.indexOf('子どもの姿') >= 0, 'Word に確認したときの項目がない');
++    const csv = g.api('export.list', { format: 'csv', docType: 'diary' });
++    const csvText = b64(csv.data);
++    assert(csvText.indexOf('天気') >= 0 && csvText.indexOf('晴れのち雨') >= 0 && csvText.indexOf('子どもの姿') >= 0, 'CSV に天気・子どもの姿がない');
++    // 下書き：今の書式にない項目も落とさない
++    const dr = get(d.id);
++    assert.strictEqual(dr.templatePinned, false);
++    assert(dr.orphans.some(f => f.key === 'weather' && f.label === '（今の書式にない項目）天気'), JSON.stringify(dr.orphans));
++    const dp = printData(d.id);
++    assert(dp.template.fields.some(f => f.key === 'weather' && /今の書式にない項目/.test(f.label)), '印刷に今の書式にない項目がない');
++    assert(b64(g.api('export.record', { id: d.id, format: 'docx' }).data).indexOf('（今の書式にない項目）天気') >= 0);
++  });
++
++  test('確認した版を印刷：再確認待ちのあいだも、版N を確認印と確認コードつきで（いまの版は訂正中）。今の版は透かし「確認前」。見られない人は NOT_FOUND', () => {
++    t.fresh();
++    const s = submitNew('staff', 'diary', { weather: '晴れ' });
++    const ap = approve('leader', s.id);
++    as('director');
++    const re = g.api('records.reopen', { id: s.id, reason: '天気のまちがい', mode: 'self' }).record;
++    assert.strictEqual(re.status, 'recheck');
++    g.api('records.save', { id: s.id, docType: 'diary', baseVersion: re.version, content: Object.assign({}, re.content, { weather: '雪' }) });
++    as('staff');
++    const pv = printData(s.id, { version: ap.version });
++    assert.strictEqual(pv.record.stamps.final, true);
++    assert.strictEqual(pv.record.stamps.code, ap.stamps.code);
++    assert(/版\d+（確認済み）・いまの版は訂正中/.test(pv.record.stamps.band), pv.record.stamps.band);
++    assert.strictEqual(pv.record.content.weather, '晴れ');
++    assert.strictEqual(pv.record.stamps.watermark, '');
++    const now = printData(s.id);
++    assert.strictEqual(now.record.stamps.watermark, '確認前');
++    assert.strictEqual(now.record.content.weather, '雪');
++    const vdocx = g.api('export.record', { id: s.id, format: 'docx', version: ap.version });
++    assert(/_確認した版\.docx$/.test(vdocx.name) && b64(vdocx.data).indexOf('確認コード ' + ap.stamps.code) >= 0 && b64(vdocx.data).indexOf('晴れ') >= 0);
++    as('staff2');
++    throwsCode(() => g.api('records.version', { id: s.id, version: ap.version }), 'NOT_FOUND');
++    assert(/見つからないか/.test(g.call('doGet', { parameter: { page: 'print', id: s.id, version: String(ap.version) } }).getContent()));
++  });
++
++  test('画面に渡すものに確認した人のメールアドレス・封印の鍵が入らない（開く・一覧・確認待ち・確認した版・印刷・件数・設定・点検）', () => {
++    t.fresh();
++    const s = submitNew('staff', 'diary');
++    approve('leader', s.id);
++    const s2 = submitNew('staff', 'diary');
++    as('leader');
++    g.api('records.status', { id: s2.id, action: 'return', version: s2.version, comment: '理由' });
++    const key = keyOf();
++    const emails = /(shunin|encho|leader|director|admin|hq)[^"]*@example-hoiku\.jp/;
++    const look = (label, x) => {
++      const text = JSON.stringify(x);
++      assert(text.indexOf(key) < 0, label + ' に封印の鍵');
++      const y = JSON.parse(text);
++      const strip = (o) => { if (o && typeof o === 'object') { delete o.createdBy; delete o.updatedBy; Object.keys(o).forEach(k => strip(o[k])); } };
++      strip(y);
++      if (y && y.template) delete y.template;
++      assert(!emails.test(JSON.stringify(y)), label + ' に確認した人のメールアドレス: ' + (emails.exec(JSON.stringify(y)) || [])[0]);
++    };
++    ['staff', 'leader', 'director', 'admin'].forEach(who => {
++      as(who);
++      look(who + ' get', get(s.id));
++      look(who + ' get（差し戻し）', get(s2.id));
++      look(who + ' list', g.api('records.list', { limit: 200 }));
++      look(who + ' review', g.api('records.review', {}));
++      look(who + ' version', g.api('records.version', { id: s.id }));
++      look(who + ' print', printData(s.id));
++      look(who + ' counts', g.api('home.counts', {}));
++    });
++    as('admin');
++    assert(JSON.stringify(g.api('settings.get', {})).indexOf(key) < 0, '設定に封印の鍵');
++    assert(JSON.stringify(C().SelfTest.run()).indexOf(key) < 0, '点検の結果に封印の鍵');
++    C().Db.reset();
++    const sheets = g.db().getSheets().map(sh => JSON.stringify(sh.data)).join('\n');
++    assert(sheets.indexOf(key) < 0, 'シートに封印の鍵');
++  });
++
++  test('動作の点検（Approval.selfCheck）：鍵・封印の既知の値・確認した版の行。行を書きかえると見つかる', () => {
++    t.fresh();
++    approveAll('leader', 'diary');
++    let res = C().Approval.selfCheck();
++    assert(res.every(x => x.ok), JSON.stringify(res));
++    const row = C().Db.all('approvedVersions', C().Db.partName('approvedVersions', C().U.today().slice(0, 4))).slice(-1)[0];
++    C().Db.update('approvedVersions', row.id, { meta: Object.assign({}, row.meta, { title: '書きかえ' }) }, C().Db.partName('approvedVersions', C().U.today().slice(0, 4)));
++    C().Db.reset();
++    res = C().Approval.selfCheck();
++    const sn = res.find(x => x.key === 'snapshots');
++    assert(!sn.ok && /合わない行 1/.test(sn.detail), JSON.stringify(sn));
++  });
++
++  test('v6への更新（確認のしるし）：前の版の確認済みは封印して final（前の版での確認）。管理者が自分で・管理者だけ・確認のあとに直した → 再確認待ち。振り返りの空の週案は計画の確認。2回動かしても変わらない・シートの保護', () => {
++    const { createGas } = require('../gas-mock');
++    const V5 = require('../fixtures/v5-snapshot.json');
++    const h = createGas({ owner: USERS.admin });
++    h.as(USERS.admin);
++    const quiet = console.log; console.log = () => {};
++    try { h.call('setup'); } finally { console.log = quiet; }
++    t.loadSheets(h, JSON.parse(JSON.stringify(V5.sheets)));
++    ['INTEGRITY_KEY', 'OWNER_EMAIL', 'MIGRATED_V6', 'V6_BANNERS'].forEach(k => { delete h.state.props[k]; });
++    h.context.Setup.dropTriggers();
++    const X = h.context;
++    const run = () => h.withContext({ call: 'menu', user: USERS.admin }, () => X.Setup.migrateV6());
++    assert.strictEqual(run().state, 'done');
++    X.Db.reset();
++    const rec = id => X.Db.get('records', id);
++    const body = id => X.Db.get('bodies', id);
++    // 前の版の確認済み（先生 → 主任）：封印して final
++    const L = rec('R-v5-legacy');
++    assert.strictEqual(L.status, 'approved');
++    assert.strictEqual(L.approvedVersion, 1);
++    assert.strictEqual(L.sealState, 'ok');
++    assert(/^v1:[0-9a-f]{64}$/.test(body('R-v5-legacy').approvedSeal));
++    h.as('sensei@example-hoiku.jp');
++    const lg = h.api('records.get', { id: 'R-v5-legacy' });
++    assert.strictEqual(lg.integrity, 'ok');
++    assert.strictEqual(lg.stamps.final, true);
++    assert(lg.stamps.items.length === 1 && lg.stamps.items[0].legacy === true && /主任 美香/.test(lg.stamps.items[0].label), JSON.stringify(lg.stamps.items));
++    assert.strictEqual(lg.stamps.code, L.approvedCode);
++    assert.strictEqual(h.api('records.get', { id: 'R-v5-incident' }).stamps.final, true);
++    // 自分で確認・管理者だけ・確認のあとに直した → 再確認待ち
++    ['R-v5-admin-self', 'R-v5-admin-only', 'R-v5-edited'].forEach(id => assert.strictEqual(rec(id).status, 'recheck', id));
++    const hist = X.Db.all('history', X.Db.partName('history', X.U.today().slice(0, 4))).filter(x => x.entityId === 'R-v5-admin-self').map(x => x.action);
++    assert(hist.indexOf('確認のやり直しが必要（自分で確認していたため）') >= 0, hist.join(' / '));
++    // 管理者が作って自分で確認した日誌：管理者は確認できない（再確認待ちのまま、ほかの人が確認する）
++    h.as(USERS.admin);
++    const self = h.api('records.get', { id: 'R-v5-admin-self' });
++    assert.strictEqual(self.canApprove, false);
++    assert.strictEqual(self.stamps.final, false);
++    // 振り返りが空の週案：計画の確認（stage=plan・planSeal）
++    const W = rec('R-v5-weekly');
++    assert.strictEqual(W.stage, 'plan');
++    assert(X.Approval.planSealOf(body('R-v5-weekly')), '計画の確認がない');
++    h.as('sensei@example-hoiku.jp');
++    const wk = h.api('records.get', { id: 'R-v5-weekly' });
++    assert.strictEqual(wk.integrity, 'ok');
++    assert.strictEqual(wk.stageStatus.plan, 'approved');
++    assert.strictEqual(wk.stamps.final, false);
++    assert.strictEqual(wk.canEdit, true, '振り返りは書ける');
++    // 確認待ちは提出の回1（前の版の確認はもう数えない）
++    assert.strictEqual(rec('R-v5-submitted').cycle, 1);
++    const snaps = () => { X.Db.reset(); return X.Db.parts('approvedVersions').reduce((n, p) => n + X.Db.all('approvedVersions', X.Db.partName('approvedVersions', p)).length, 0); };
++    assert.strictEqual(snaps(), 3, '確認した版の行（前の版の確認済み・ヒヤリハット・週案の計画）');
++    // シートの保護（警告だけ）
++    const pr = h.db().getSheetByName('記録').getProtections('SHEET');
++    assert(pr.length === 1 && pr[0].isWarningOnly(), '記録のシートの保護');
++    assert(h.db().getSheetByName('確認した版_' + X.U.today().slice(0, 4)).getProtections('SHEET').length === 1);
++    // もう一度動かしても変わらない
++    const dump = () => ['記録', '記録の内容'].map(n => JSON.stringify(h.db().getSheetByName(n).data)).join('\n');
++    const once = dump();
++    assert.strictEqual(run().state, 'done');
++    assert.strictEqual(dump(), once, 'もう一度動かしたら変わった');
++    assert.strictEqual(snaps(), 3, '確認した版の行がふえた');
++  });
++
+   /* ===================== 6.4.3 提出前の確かめ ===================== */
+ 
+   test('要確認の印（いろいろな書き方）：出欠と週案の表のマスで提出が止まる。「要確認事項を話し合った」は止まらない', () => {
+@@ -739,4 +1154,189 @@ module.exports = function (t) {
+       assert.strictEqual(approve('director', s.id).status, 'approved');
+     } finally { g.state.mailFail = null; console.error = quiet; }
+   });
++
++  /* ===================== 6.4.4 計画と振り返り ===================== */
++
++  /** 計画を書いて（振り返りは空）提出し、主任が確認する → 確認したあとの記録（主任が開いた形） */
++  const planApproved = (docType, over) => {
++    as('staff');
++    const dt = C().DOC_TYPES[docType];
++    const date = uniqDate();
++    const content = fullContent(docType, Object.assign({ [dt.dateKey]: docType === 'monthly' ? date.slice(0, 7) : date }, over || {}), { plan: true });
++    const s = g.api('records.save', { docType, facilityId: f1, classId: dt.perClass ? usagi : '', content, submit: true });
++    assert.strictEqual(s.status, 'submitted', docType + ' の計画を提出できない: ' + JSON.stringify(s.submitBlocked || s.readiness));
++    assert.strictEqual(s.stage, 'plan');
++    return approve('leader', s.id);
++  };
++  const saveAs = (who, rec, over) => { as(who); return g.api('records.save', { id: rec.id, docType: rec.docType, baseVersion: rec.version, content: Object.assign({}, rec.content, over) }); };
++
++  test('週案：計画を確認すると計画の確認（planSeal）。振り返りだけ、または「実際・変更」（水）だけを書くと、計画の印はそのまま振り返りの段階（下書き）へ', () => {
++    t.fresh();
++    const p = planApproved('weekly');
++    assert.strictEqual(p.status, 'approved');
++    assert.strictEqual(p.stage, 'plan');
++    assert.strictEqual(p.stamps.final, false, '計画だけの確認は final ではない');
++    assert.deepStrictEqual(p.stamps.rows.map(r => [r.label, r.done]), [['計画の確認', true], ['振り返りの確認', false]]);
++    assert(/振り返り/.test(p.stamps.band) && !p.stamps.watermark, JSON.stringify([p.stamps.band, p.stamps.watermark]));
++    assert.deepStrictEqual(p.stageStatus, { plan: 'approved', review: 'notyet' });
++    assert.strictEqual(p.locked, false);
++    assert.strictEqual(p.planLocked, true);
++    const ps = C().Approval.planSealOf(dbBody(p.id));
++    assert(ps && /^v1:[0-9a-f]{64}$/.test(ps.seal) && ps.version === p.version, JSON.stringify(ps));
++    assert.strictEqual(JSON.stringify(ps.parts.cols), JSON.stringify({ days: ['actual'] }));
++    as('staff');
++    assert.strictEqual(get(p.id).canEdit, true, '振り返りを書けない');
++    // 「実際・変更」の列（水）だけ
++    const days = p.content.days.map(r => r.row === '水' ? Object.assign({}, r, { actual: '雨のため室内でリズム遊び' }) : r);
++    const e1 = saveAs('staff', p, { days });
++    assert.strictEqual(e1.status, 'draft');
++    assert.strictEqual(e1.stage, 'review');
++    assert.strictEqual(e1.stageMoved, true);
++    assert.strictEqual(e1.integrity, 'ok');
++    assert.strictEqual(e1.stamps.rows[0].done, true, '計画の確認印が外れた');
++    assert.deepStrictEqual(e1.stageStatus, { plan: 'approved', review: 'draft' });
++    assert(g.api('history.list', { entity: 'records', id: p.id }).some(h => h.action === '振り返りを書きはじめる'));
++    // 振り返り（評価・反省）だけ：別の週案
++    const q = planApproved('weekly');
++    const e2 = saveAs('staff', q, { reflection: '雨の日の過ごし方を見直したい。' });
++    assert.strictEqual(e2.stage, 'review');
++    assert.strictEqual(e2.stamps.rows[0].done, true);
++    // 振り返りが空のまま提出 → NEEDS_CHECK（評価・反省）
++    as('staff');
++    const nc = throwsCode(() => g.api('records.status', { id: p.id, action: 'submit' }), 'NEEDS_CHECK');
++    assert(nc.detail.items.some(i => i.kind === 'required' && i.key === 'reflection'), JSON.stringify(nc.detail.items));
++    // ねらい（計画の部分）を直す → REOPEN_REQUIRED（計画）
++    const rr = throwsCode(() => saveAs('staff', e1, { aim: 'ねらいを変えた' }), 'REOPEN_REQUIRED');
++    assert.strictEqual(rr.detail.stage, 'plan');
++    assert(/計画を直す/.test(rr.message), rr.message);
++    // 振り返りを書いて提出 → 確認待ち（再確認待ちではない）→ 確認で final・2段の印
++    const e3 = saveAs('staff', e1, { reflection: '室内での遊びも楽しめた。' });
++    const sub = g.api('records.status', { id: p.id, action: 'submit' });
++    assert.strictEqual(sub.status, 'submitted');
++    assert.strictEqual(sub.stage, 'review');
++    const fin = approve('leader', p.id);
++    assert.strictEqual(fin.status, 'approved');
++    assert.strictEqual(fin.stamps.final, true);
++    assert.deepStrictEqual(fin.stamps.rows.map(r => r.done), [true, true]);
++    assert(/^版\d+・確認コード [0-9A-F]{4}-[0-9A-F]{4}$/.test(fin.stamps.footer), fin.stamps.footer);
++    assert.deepStrictEqual(fin.stageStatus, { plan: 'approved', review: 'approved' });
++    assert.strictEqual(fin.version, e3.version);
++    const b = dbBody(p.id);
++    assert(b.approvedSeal !== b.planSeal.seal, '振り返りの封印が計画の封印と同じ');
++    assert.strictEqual(C().Approval.snapshotRows(p.id).map(r => r.stage).sort().join(','), 'plan,review');
++    // final のあとは、振り返りも直せない
++    throwsCode(() => saveAs('staff', fin, { reflection: '直したい' }), 'REOPEN_REQUIRED');
++    // 一覧：final
++    assert.strictEqual(g.api('records.list', { limit: 300, from: '2000-01-01' }).items.find(x => x.id === p.id).stamps.final, true);
++    // 計画の部分をシートで書きかえると気づく
++    const c3 = Object.assign({}, dbBody(q.id).content, { aim: 'シートで変えたねらい' });
++    C().Db.update('bodies', q.id, { content: c3, contentHash: C().RecordLife.hashOf(c3) });
++    as('staff');
++    assert.strictEqual(get(q.id).integrity, 'changed-outside', '計画の部分の書きかえに気づかない');
++  });
++
++  test('月案・行事（当日の変更）も同じ：振り返りの部分だけなら計画の印はそのまま。振り返りを書いて確認すると final。計画の部分は開き直しが要る', () => {
++    t.fresh();
++    [['monthly', { reflection: '' }, { reflection: '月の終わりの評価・反省。' }, 'aim'],
++      ['event', { changes: '雨のため体育館で行った。' }, { review: '子どもたちが楽しめた。' }, 'purpose']].forEach(([docType, first, rest, planKey]) => {
++      const p = planApproved(docType);
++      assert.strictEqual(p.stamps.rows[0].done, true, docType);
++      const e1 = saveAs('staff', p, Object.assign({}, first, docType === 'monthly' ? { reflection: '途中まで書いた反省。' } : {}));
++      assert.strictEqual(e1.stage, 'review', docType);
++      assert.strictEqual(e1.status, 'draft', docType);
++      assert.strictEqual(e1.stamps.rows[0].done, true, docType + ' の計画の印');
++      if (docType === 'event') {
++        // 当日の変更だけでは出せない（振り返りが要る）
++        const nc = throwsCode(() => g.api('records.status', { id: p.id, action: 'submit' }), 'NEEDS_CHECK');
++        assert(nc.detail.items.some(i => i.key === 'review'), JSON.stringify(nc.detail.items));
++      }
++      throwsCode(() => saveAs('staff', e1, { [planKey]: '変えた' }), 'REOPEN_REQUIRED');
++      const e2 = saveAs('staff', e1, rest);
++      assert.strictEqual(g.api('records.status', { id: p.id, action: 'submit' }).status, 'submitted', docType);
++      const fin = approve('leader', p.id);
++      assert.strictEqual(fin.stamps.final, true, docType);
++      assert.deepStrictEqual(fin.stamps.rows.map(r => r.done), [true, true], docType);
++      assert.strictEqual(fin.version, e2.version);
++    });
++  });
++
++  test('振り返りを計画と一緒に書いてあった週案：計画の確認のあと、直さずにそのまま振り返りを提出でき、確認で final。振り返りが空なら NEEDS_CHECK', () => {
++    t.fresh();
++    const p = planApproved('weekly', { reflection: 'まとめて書いた評価・反省。' });
++    assert.strictEqual(p.stage, 'plan');
++    assert.strictEqual(p.stamps.final, false);
++    assert.strictEqual(p.canSubmitReview, true);
++    const sub = g.api('records.status', { id: p.id, action: 'submit' });
++    assert.strictEqual(sub.status, 'submitted');
++    assert.strictEqual(sub.stage, 'review');
++    assert.strictEqual(sub.version, p.version, '提出で版が変わった');
++    assert.strictEqual(sub.stamps.rows[0].done, true, '計画の確認印が外れた');
++    assert(g.api('history.list', { entity: 'records', id: p.id }).some(h => h.action === '提出（振り返り）'));
++    // もう一度送っても同じ（already）
++    assert.strictEqual(g.api('records.status', { id: p.id, action: 'submit' }).already, true);
++    // 計画を確認した主任が、同じ版の振り返りも確認できる（提出の回がちがう）
++    const fin = approve('leader', p.id);
++    assert.strictEqual(fin.status, 'approved');
++    assert.strictEqual(fin.stamps.final, true);
++    assert.deepStrictEqual(fin.stamps.rows.map(r => r.done), [true, true]);
++    assert.strictEqual(fin.canSubmitReview, false);
++    assert.strictEqual(fin.integrity, 'ok');
++    assert.strictEqual(C().Approval.snapshotRows(p.id).map(r => r.stage).sort().join(','), 'plan,review');
++    assert.strictEqual(g.api('records.version', { id: p.id, version: fin.version }).stage, 'review');
++    // final のあとは提出できない
++    as('staff');
++    throwsCode(() => g.api('records.status', { id: p.id, action: 'submit' }), 'INVALID_STATE');
++    // 振り返りが空の計画（確認済み）は、そのままでは出せない
++    const q = planApproved('weekly');
++    assert.strictEqual(q.canSubmitReview, true);
++    const nc = throwsCode(() => g.api('records.status', { id: q.id, action: 'submit' }), 'NEEDS_CHECK');
++    assert(nc.detail.items.some(i => i.kind === 'required' && i.key === 'reflection'), JSON.stringify(nc.detail.items));
++    assert.strictEqual(get(q.id).status, 'approved', '断ったのに状態が変わった');
++    assert.strictEqual(get(q.id).stage, 'plan');
++  });
++
++  test('計画の確認のあとに別の書式を選んで保存しても：書式は計画を確認したときのまま、計画の確認もそのまま。確認すると final', () => {
++    t.fresh();
++    const p = planApproved('weekly');
++    const tid = p.templateId;
++    // 管理者が、新しい週案の書式を作る（画面が別の書式のIDを送ってくると、計画の封印が合わなくなるところだった）
++    as('admin');
++    const fields = JSON.parse(JSON.stringify(C().DOC_TYPES.weekly.fields));
++    const nt = g.api('templates.save', { template: { docType: 'weekly', facilityId: f1, name: '園の新しい週案', fields, isDefault: true } });
++    assert(nt.id && nt.id !== tid);
++    as('staff');
++    const e1 = g.api('records.save', { id: p.id, docType: 'weekly', templateId: nt.id, baseVersion: p.version, content: Object.assign({}, p.content, { reflection: '新しい書式で書いた振り返り。' }) });
++    assert.strictEqual(e1.stage, 'review');
++    assert.strictEqual(e1.integrity, 'ok', '計画の封印が外れた');
++    assert.strictEqual(e1.stamps.rows[0].done, true);
++    assert.strictEqual(String(e1.templateId || ''), String(tid || ''), '計画の確認が生きているのに書式が変わった');
++    assert(!g.api('history.list', { entity: 'records', id: p.id }).some(h => h.action === '更新' && (h.items || []).some(i => i.key === 'templateId')), '変わっていない書式が変更の記録に出た');
++    g.api('records.status', { id: p.id, action: 'submit' });
++    const fin = approve('leader', p.id);
++    assert.strictEqual(fin.stamps.final, true);
++    assert.strictEqual(fin.integrity, 'ok');
++  });
++
++  test('計画を直す：振り返りを書いている週案のねらいは、理由を書いて開き直すと計画の段階（下書き）に戻り、計画の確認が外れる。もう一度出すと再確認待ち', () => {
++    t.fresh();
++    const p = planApproved('weekly');
++    const e1 = saveAs('staff', p, { reflection: '書きはじめ。' });
++    assert.strictEqual(e1.reopenKind, 'plan');
++    assert.deepStrictEqual(e1.reopenModes, ['creator']);
++    throwsCode(() => g.api('records.reopen', { id: p.id, reason: 'ね', mode: 'creator' }), 'REASON_REQUIRED');
++    const re = g.api('records.reopen', { id: p.id, reason: 'ねらいの書きまちがい', mode: 'creator' }).record;
++    assert.strictEqual(re.stage, 'plan');
++    assert.strictEqual(re.status, 'draft');
++    assert.strictEqual(re.planLocked, false);
++    assert.strictEqual(C().Approval.planSealOf(dbBody(p.id)), null);
++    assert(g.api('history.list', { entity: 'records', id: p.id }).some(h => h.action === '計画を開き直す'));
++    const e2 = saveAs('staff', re, { aim: '正しいねらい' });
++    assert.strictEqual(e2.stage, 'plan');
++    const sub = g.api('records.status', { id: p.id, action: 'submit' });
++    assert.strictEqual(sub.status, 'recheck');
++    const again = approve('leader', p.id);
++    assert.strictEqual(again.stamps.rows[0].done, true);
++    assert.strictEqual(again.stamps.final, false);
++    assert.strictEqual(C().Approval.snapshotRows(p.id).map(r => r.stage).join(','), 'plan,plan');
++  });
+ };
+diff --git a/hoiku-ai/dev/tests/ops.test.js b/hoiku-ai/dev/tests/ops.test.js
+index 625cfa2..b0b56a6 100644
+--- a/hoiku-ai/dev/tests/ops.test.js
++++ b/hoiku-ai/dev/tests/ops.test.js
+@@ -197,7 +197,11 @@ module.exports = function (t) {
+     assert.strictEqual(list.total, 10, JSON.stringify(list.items.map(x => x.id)));
+     const self = h.api('records.get', { id: 'R-v5-admin-self' });
+     assert.strictEqual(self.status, 'approved');
+-    assert.strictEqual(self.approvals[0].email, self.createdBy, '管理者が自分で確認した日誌（移行で再確認待ちにするもの）');
++    // 画面に渡す記録には確認の記録（メールアドレスつき）を入れない（WS-A）。シートの行で見る
++    h.context.Db.reset();
++    const selfRow = h.context.Db.get('records', 'R-v5-admin-self');
++    assert.strictEqual(selfRow.approvals[0].email, selfRow.createdBy, '管理者が自分で確認した日誌（移行で再確認待ちにするもの）');
++    assert(!/@example-hoiku\.jp/.test(JSON.stringify(self.stamps)) && self.approvals === undefined, '画面に確認の記録のメールアドレスが出た');
+     const sh = h.db().getSheetByName('記録');
+     const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+     assert(head.indexOf('確認した版') >= 0 && head.indexOf('書類の枠') >= 0, 'v6 の列が足されていない');
+@@ -425,13 +429,15 @@ module.exports = function (t) {
+     const r3 = asMenu(h, () => C.Setup.migrateV6());
+     assert.strictEqual(r3.state, 'done');
+     assert.strictEqual(dump(), once, 'もう一度動かしたら変わった');
+-    assert.deepStrictEqual(JSON.parse(JSON.stringify(r3.changed)), { keys: 0, settings: 0, users: 0, records: 0 });
++    assert.deepStrictEqual(JSON.parse(JSON.stringify(r3.changed)), { keys: 0, settings: 0, users: 0, records: 0, protect: 0 });
+     assert.strictEqual(h.state.props.INTEGRITY_KEY, snapKey, '鍵が作り直された');
+     C.Db.reset();
+     assert.strictEqual(C.Db.get('records', added.id).schemaV, 6);
+ 
+-    // 元に戻す（A の移行が作る「再確認待ち」は、ここでは手で作る）
+-    ['R-v5-admin-self', 'R-v5-admin-only'].forEach(id => C.Db.update('records', id, { status: 'recheck' }));
++    // 元に戻す（確認のしるしの更新 Approval.migrate が作った「再確認待ち」：自分で確認・管理者だけの確認・確認のあとに直した）
++    C.Db.reset();
++    const RECHECK = ['R-v5-admin-self', 'R-v5-admin-only', 'R-v5-edited'];
++    RECHECK.forEach(id => assert.strictEqual(C.Db.get('records', id).status, 'recheck', id));
+     const u = asMenu(h, () => h.call('menuUnmigrateV6'));
+     assert.strictEqual(u.state, 'done');
+     assert(/元に戻すが終わりました/.test(h.state.ui[h.state.ui.length - 1].prompt));
+@@ -447,7 +453,7 @@ module.exports = function (t) {
+     V5.sheets['記録'].slice(1).forEach(row => {
+       head5.forEach((k, i) => {
+         let want = String(row[i]);
+-        if (k === '状態' && (row[0] === 'R-v5-admin-self' || row[0] === 'R-v5-admin-only')) want = 'submitted';
++        if (k === '状態' && RECHECK.indexOf(row[0]) >= 0) want = 'submitted';
+         assert.strictEqual(String(now[row[0]][k]), want, row[0] + ' の「' + k + '」');
+       });
+     });
+diff --git a/hoiku-ai/dev/tools/static-checks.js b/hoiku-ai/dev/tools/static-checks.js
+index 78c57e8..2ef06fa 100644
+--- a/hoiku-ai/dev/tools/static-checks.js
++++ b/hoiku-ai/dev/tools/static-checks.js
+@@ -75,7 +75,7 @@ const GUARDS = {
+   },
+   /** 画面には確認の生のデータ（approvals）を渡さない（WS-A。確認印は stamps で渡す） */
+   rawApprovals: {
+-    enabled: false,   // WS-A を取りこんだら true に
++    enabled: true,    // WS-A：画面・印刷には確認の記録（メールアドレスつき）を送らない。確認印は rec.stamps（Approval.stamps）
+     label: '画面の部品・印刷画面での .approvals',
+     files: /\.html$/,
+     re: /\.approvals\b/g,
+diff --git a/hoiku-ai/src/Approval.gs b/hoiku-ai/src/Approval.gs
+index 5ddb806..b3bde08 100644
+--- a/hoiku-ai/src/Approval.gs
++++ b/hoiku-ai/src/Approval.gs
+@@ -332,7 +332,9 @@ var Approval = {
+   /** はんこの名前「副園長 中村 和子」「主任 主任 美香（園長代理）」「本部・経営 森 健一（代理）」 */
+   stampLabel: function (a) {
+     if (!a) return '';
+-    var who = (a.title || a.roleLabel || '') + ' ' + (a.name || '');
++    var role = U.str(a.title || a.roleLabel), name = U.str(a.name);
++    // 名前に役職が入っている人（「主任 美香」など）は、役職を2回つけない
++    var who = role && name.indexOf(role) === 0 ? name : role + ' ' + name;
+     if (a.proxy === 'delegate') who += '（' + (a.delegateRole || '') + '代理）';
+     else if (a.proxy === 'hq') who += '（代理）';
+     return who.trim();
+@@ -413,11 +415,17 @@ var Approval = {
+     return out;
+   },
+ 
+-  /** 必須なのに空の項目（今の段階の項目だけ。振り返りで書く項目・列は、計画の段階では必須にしない） */
++  /**
++   * 必須なのに空の項目（今の段階の項目だけ。振り返りで書く項目・列は、計画の段階では必須にしない）。
++   * 振り返りの段階では、振り返りで書く項目の1つめ（評価・反省／振り返り）も必須（「当日の変更」などは、なければ空でよい）
++   */
+   missingRequired: function (rec, content, tpl) {
+     var stage = Approval.stageOf(rec);
+-    return ((tpl && tpl.fields) || []).filter(function (f) {
+-      if (!f.required || (stage === 'plan' && f.stage === 'review')) return false;
++    var fields = (tpl && tpl.fields) || [];
++    var main = stage === 'review' ? (fields.filter(function (f) { return f.stage === 'review' && f.type !== 'table'; })[0] || {}).key : '';
++    return fields.filter(function (f) {
++      if (stage === 'plan' && f.stage === 'review') return false;
++      if (!f.required && !(main && f.key === main)) return false;
+       var v = content[f.key];
+       if (f.type === 'table') {
+         var cols = (f.columns || []).filter(function (c) { return !(stage === 'plan' && c.stage === 'review'); });
+@@ -467,47 +475,415 @@ var Approval = {
+     };
+   },
+ 
+-  /* ---------- 確認印・封印（封印・確認した版は WS-A の次の段で入れる） ---------- */
++  /* ---------- 封印（spec 1.1-6）・確認した版（1.1-7）・アプリの外での書きかえ（1.1-8） ---------- */
++
++  /** 封印の鍵（スクリプトのプロパティ INTEGRITY_KEY）。なければ作る。画面・記録・書き出しには決して出さない */
++  key_: function () {
++    var k = Setup.integrityKey();
++    if (!k) { Setup.ensureKeys(); k = Setup.integrityKey(); }
++    if (!k) throw new AppError('確認の封印の鍵を用意できませんでした。管理者に知らせてください。', 'INTEGRITY');
++    return k;
++  },
++
++  /** 確かめに使う鍵：今の鍵と、前に使っていた鍵（INTEGRITY_KEYS：[{ id, key }]） */
++  keys_: function () {
++    var out = [Approval.key_()];
++    var old = U.parseJson(Props.get('INTEGRITY_KEYS'), []);
++    (Array.isArray(old) ? old : []).forEach(function (k) { if (k && k.id && k.key && k.id !== out[0].id) out.push(k); });
++    return out;
++  },
++
++  hmac_: function (obj, key) {
++    return 'v1:' + U.hmacHex(U.canonicalJson(obj), key);
++  },
++
++  /** 確認コード「3F9A-21C7」（封印の HMAC の最初の8文字） */
++  codeOf: function (seal) {
++    var m = /^v1:([0-9a-f]{8})/.exec(U.str(seal));
++    return m ? (m[1].slice(0, 4) + '-' + m[1].slice(4)).toUpperCase() : '';
++  },
++
++  /** 振り返りで書く項目・列 → { fields: [key], cols: { 表のキー: [列のキー] } }（書式から。計画の封印に一緒に残す） */
++  reviewParts: function (tpl) {
++    var out = { fields: [], cols: {} };
++    ((tpl && tpl.fields) || []).forEach(function (f) {
++      if (f.stage === 'review') { out.fields.push(f.key); return; }
++      if (f.type === 'table') {
++        var cs = (f.columns || []).filter(function (c) { return c.stage === 'review'; }).map(function (c) { return c.key; });
++        if (cs.length) out.cols[f.key] = cs;
++      }
++    });
++    return out;
++  },
++
++  /** 計画の段階の内容：振り返りで書く項目と、表の振り返りの列を除いたもの（parts は reviewParts の形） */
++  planContent: function (content, parts) {
++    content = content || {};
++    parts = parts || { fields: [], cols: {} };
++    var out = {};
++    Object.keys(content).forEach(function (k) {
++      if ((parts.fields || []).indexOf(k) >= 0) return;
++      var v = content[k];
++      var rc = (parts.cols || {})[k];
++      if (rc && rc.length && Array.isArray(v)) {
++        v = v.map(function (r) {
++          if (!r || typeof r !== 'object') return r;
++          var o = {};
++          Object.keys(r).forEach(function (c) { if (rc.indexOf(c) < 0) o[c] = r[c]; });
++          return o;
++        });
++      }
++      out[k] = v;
++    });
++    return out;
++  },
++
++  /**
++   * 計画の部分（振り返り以外）が変わったか。parts を渡すと、それ（計画の確認のときに残した振り返りの部分）でくらべる
++   * （あとから書式を変えても、計画の封印と同じ分け方で見るため）
++   */
++  planChanged: function (before, after, tpl, parts) {
++    parts = parts && parts.fields ? parts : Approval.reviewParts(tpl);
++    var drop = function (c) {
++      // 空の値は「ない」と同じに（画面が空の列を送る・送らないのちがいで、計画が変わったことにしない）
++      var o = Approval.planContent(c, parts), out = {};
++      Object.keys(o).forEach(function (k) {
++        var v = o[k];
++        if (Array.isArray(v)) {
++          v = v.map(function (r) {
++            if (!r || typeof r !== 'object') return r;
++            var x = {};
++            Object.keys(r).forEach(function (c2) { if (U.str(r[c2]) !== '') x[c2] = r[c2]; });
++            return x;
++          });
++        }
++        if (v !== '' && v !== null && v !== undefined) out[k] = v;
++      });
++      return U.canonicalJson(out);
++    };
++    return drop(before) !== drop(after);
++  },
++
++  /** 封印に入れる確認の記録（メールアドレスは入れない） */
++  sealEntry_: function (a) {
++    return {
++      step: U.str(a.step), role: U.str(a.role), roleLabel: U.str(a.roleLabel), title: U.str(a.title), name: U.str(a.name),
++      at: U.str(a.at), comment: U.str(a.comment), edited: !!a.edited, proxy: U.str(a.proxy), delegateOf: U.str(a.delegateOf),
++      pendingAtApproval: Array.isArray(a.pendingAtApproval) ? a.pendingAtApproval.map(String) : []
++    };
++  },
++
++  /**
++   * その段階・その版の確認の記録。v6 の記録（version つき）がなければ、v6 への更新で封印した前の版の確認（version なし、
++   * 最後の差し戻しのあとのもの）を使う
++   */
++  stageEntries: function (rec, stage, version, cycle) {
++    var list = (rec.approvals || []).filter(function (a) { return a && a.type === 'approve'; });
++    var v6 = list.filter(function (a) {
++      return a.version !== undefined && Number(a.version) === Number(version) && (Number(a.cycle) || 0) === (Number(cycle) || 0) && U.str(a.stage) === U.str(stage);
++    });
++    if (v6.length) return v6;
++    return Approval.legacyEntries(rec);
++  },
++
++  /** 前の版の確認（version のない確認の記録のうち、最後の差し戻しのあとのもの） */
++  legacyEntries: function (rec) {
++    var all = rec.approvals || [];
++    var from = 0;
++    all.forEach(function (a, i) { if (a && a.type === 'return') from = i + 1; });
++    var out = all.slice(from).filter(function (a) { return a && a.type === 'approve'; });
++    return out.length && out.every(function (a) { return a.version === undefined; }) ? out : [];
++  },
++
++  /** この版につながる訂正（開き直し）の理由 → { reason, fromVersion } / null */
++  reopenOf: function (rec, version) {
++    var r = null;
++    (rec.approvals || []).forEach(function (a) {
++      if (a && a.type === 'reopen' && Number(a.fromVersion) < Number(version)) r = { reason: U.str(a.reason), fromVersion: Number(a.fromVersion) };
++    });
++    return r;
++  },
++
++  /**
++   * 封印のもとになるもの（spec 1.1-6）。o：{ stage, version（確認した版）, cycle, content, parts（計画の段階で除くもの）, planSeal }
++   * タイトル・日付（記録の行）・要約・URL・更新日時は入れない（ほかの処理がふつうに書きかえるため）。日付の項目は内容の中で入る
++   */
++  sealPayload: function (rec, o) {
++    var stage = U.str(o.stage);
++    var content = o.content || {};
++    return {
++      v: 1, id: U.str(rec.id), docType: U.str(rec.docType), facilityId: U.str(rec.facilityId), classId: U.str(rec.classId),
++      templateId: U.str(rec.templateId), stage: stage,
++      content: stage === 'plan' ? Approval.planContent(content, o.parts) : content,
++      approvedVersion: Number(o.version) || 0,
++      approvals: Approval.stageEntries(rec, stage, o.version, o.cycle).map(Approval.sealEntry_),
++      reopen: Approval.reopenOf(rec, o.version),
++      planSeal: stage === 'review' ? (U.str(o.planSeal) || null) : null
++    };
++  },
++
++  /** 確認の封印（'v1:' + HMAC-SHA-256 の16進）。key を省くと今の鍵 */
++  seal: function (rec, o, key) {
++    return Approval.hmac_(Approval.sealPayload(rec, o), (key || Approval.key_()).key);
++  },
++
++  /** 封印が合うか（今の鍵・前の鍵のどれかで） */
++  sealMatches: function (rec, o, seal) {
++    seal = U.str(seal);
++    if (!/^v1:[0-9a-f]{64}$/.test(seal)) return false;
++    var payload = Approval.sealPayload(rec, o);
++    return Approval.keys_().some(function (k) { return Approval.hmac_(payload, k.key) === seal; });
++  },
+ 
+-  /** 確認の封印（v1: + HMAC） */
+-  seal: function (rec, body) {
+-    // WS-A（次の段）で入れる（spec 1.1-6）
+-    return '';
++  /** 記録の内容の「計画の確認」（json） */
++  planSealOf: function (body) {
++    var p = U.parseJson(body && body.planSeal, null);
++    return p && typeof p === 'object' && p.seal ? p : null;
+   },
+ 
+-  /** 封印を確かめる（ok / changed-outside / repaired） */
++  /**
++   * 封印と内容の版を確かめる（records.get・印刷・書き出しのたび。spec 1.1-8）
++   * → { state: ''（守るものがない・v6 への更新の前）| 'ok' | 'torn'（保存の途中で止まった）| 'changed'（アプリの外で変わった）, why }
++   */
+   verify: function (rec, body) {
+-    // WS-A（次の段）で入れる
+-    return 'ok';
++    if (!rec || !body || !(Number(rec.schemaV) >= 6) || rec.deleted) return { state: '' };
++    var v = Number(rec.version) || 1, bv = Number(body.bodyVersion) || 0;
++    if (bv && bv === v + 1) return { state: 'torn' };
++    var twoStage = !!(DOC_TYPES[rec.docType] || {}).stages;
++    var stage = Approval.stageOf(rec);
++    var plan = twoStage && stage === 'review' ? Approval.planSealOf(body) : null;
++    var approved = rec.status === 'approved';
++    if (!approved && !plan) return { state: '' };
++    var changed = function (why) { return { state: 'changed', why: why }; };
++    if (bv && bv !== v) return changed('version');
++    var content = body.content || {};
++    if (U.str(body.contentHash) && U.str(body.contentHash) !== U.sha256Hex(U.canonicalJson(content))) return changed('content');
++    if (approved) {
++      if (Number(rec.approvedVersion) !== v) return changed('approvedVersion');
++      var own = stage === 'plan' ? Approval.planSealOf(body) : null;
++      var o = { stage: twoStage ? stage : '', version: v, cycle: Number(rec.cycle) || 0, content: content,
++        parts: own ? own.parts : null, planSeal: plan ? plan.seal : '' };
++      if (!Approval.sealMatches(rec, o, body.approvedSeal)) return changed('seal');
++    }
++    if (plan && !Approval.sealMatches(rec, { stage: 'plan', version: plan.version, cycle: plan.cycle, content: content, parts: plan.parts }, plan.seal)) return changed('planSeal');
++    return { state: 'ok' };
++  },
++
++  /* ---------- 確認した版のシート（spec 1.1-7・2.3） ---------- */
++
++  /** 行の封印：rowSeal を除いた行のすべて */
++  rowSealOf: function (row, key) {
++    var o = {};
++    Object.keys(row || {}).forEach(function (k) { if (k !== 'rowSeal' && k.charAt(0) !== '_') o[k] = row[k]; });
++    return Approval.hmac_(o, key);
++  },
++
++  /** 確認した版の行が書きかえられていないか */
++  verifyRow: function (row) {
++    if (!row) return 'missing';
++    var want = U.str(row.rowSeal);
++    if (!/^v1:[0-9a-f]{64}$/.test(want)) return 'changed-outside';
++    var ok = Approval.keys_().some(function (k) { return Approval.rowSealOf(row, k.key) === want; });
++    return ok ? 'ok' : 'changed-outside';
++  },
++
++  /** 確認した人（メールアドレスなし）。印刷・画面の印に使う形 */
++  publicEntry: function (a) {
++    var e = Approval.sealEntry_(a);
++    e.delegateRole = U.str(a.delegateRole);
++    if (a.legacy || a.version === undefined) e.legacy = true;
++    e.label = Approval.stampLabel(a);
++    return e;
+   },
+ 
+   /**
+-   * 確認印（画面・一覧・印刷・書き出しの1つの出どころ）。メールアドレスは入れない。
+-   * final：確認済みで、確認した版が今の版（v6 への更新がまだの行は final:false）
++   * 段階の確認が終わったときに「確認した版」へ1行足す（記録のロックの中で。書き換えない）
++   * o：{ stage, version, cycle, seal, content, tpl, at, creatorRole, keyId }
+    */
+-  stamps: function (rec, body) {
+-    if (!rec) return { final: false, note: '', code: '', items: [], creator: null };
+-    var legacy = rec.status === 'approved' && !(Number(rec.schemaV) >= 6);
+-    // 確認した版（approvedVersion）がない確認済みは、v6 の確認のしるしをまだ付けていない行（前の決まりの印を出す）。
+-    // しるしを付ける更新（Approval.migrate）は WS-A の次の段で入れる。それまでは今までどおり final にしておく
+-    var sealed = Number(rec.approvedVersion) || 0;
+-    var final = rec.status === 'approved' && !legacy && (!sealed || sealed === (Number(rec.version) || 1)) && U.str(rec.sealState) !== 'changed';
+-    var old = legacy || (rec.status === 'approved' && !sealed);
+-    var list = old ? (rec.approvals || []).filter(function (a) { return a && a.type === 'approve'; }) : Approval.current(rec);
+-    var items = list.map(function (a) {
+-      return {
+-        role: a.role || '', roleLabel: a.roleLabel || '', title: a.title || '', name: a.name || '', at: a.at || '', comment: a.comment || '',
+-        step: a.step || '', proxy: a.proxy || '', delegateOf: a.delegateOf || '', edited: !!a.edited, label: Approval.stampLabel(a)
+-      };
++  snapshot: function (rec, o) {
++    var key = Approval.key_();
++    var tpl = o.tpl || {};
++    var template = { name: U.str(tpl.name), fields: tpl.fields || [], print: tpl.print || {} };
++    var tplText = JSON.stringify(template);
++    if (tplText.length > Db.CELL_LIMIT) {
++      template = '';
++      console.warn('確認した版：書式が大きすぎるため残しませんでした ' + rec.id);
++    }
++    var reopen = Approval.reopenOf(rec, o.version);
++    var row = {
++      id: U.id('V'), recordId: U.str(rec.id), facilityId: U.str(rec.facilityId), docType: U.str(rec.docType), stage: U.str(o.stage),
++      version: Number(o.version) || 0, cycle: Number(o.cycle) || 0, seal: U.str(o.seal), keyId: key.id, at: o.at || U.now(),
++      approvers: Approval.stageEntries(rec, o.stage, o.version, o.cycle).map(Approval.publicEntry),
++      meta: {
++        title: U.str(rec.title), date: U.str(rec.date), classId: U.str(rec.classId), className: rec.classId ? RecordRead.className(rec.classId) : '',
++        templateId: U.str(rec.templateId), createdByName: U.str(rec.createdByName), writerName: U.str(rec.writerName),
++        creatorRole: U.str(o.creatorRole), reopenReason: reopen ? reopen.reason : '', reopenFrom: reopen ? reopen.fromVersion : 0,
++        submittedAt: U.str(rec.submittedAt)
++      },
++      content: o.content || {}, template: template
++    };
++    // シートから読み戻した形（数は数、JSON はそのまま）で封印する
++    row = JSON.parse(JSON.stringify(row));
++    row.rowSeal = Approval.rowSealOf(row, key.key);
++    Db.insert('approvedVersions', row, Db.partName('approvedVersions', U.str(row.at).slice(0, 4)));
++    return row;
++  },
++
++  /** その記録の確認した版の行（新しい順）。年ごとのシートを見る */
++  snapshotRows: function (recordId) {
++    var out = [];
++    Db.parts('approvedVersions').forEach(function (part) {
++      Db.whereEquals('approvedVersions', 'recordId', recordId, Db.partName('approvedVersions', part)).forEach(function (r) { out.push(r); });
++    });
++    // 新しい順。同じ時刻なら、あとから足した行（同じ版の計画 → 振り返りなど）を先に
++    var idx = out.map(function (r, i) { return { r: r, i: i }; });
++    idx.sort(function (a, b) {
++      var x = U.str(a.r.at), y = U.str(b.r.at);
++      return x < y ? 1 : x > y ? -1 : b.i - a.i;
+     });
++    return idx.map(function (o) { return o.r; });
++  },
++
++  /** 版 N（と段階）の確認した版の行（いちばん新しいもの） */
++  snapshotFor: function (recordId, version, stage) {
++    return Approval.snapshotRows(recordId).filter(function (r) {
++      return Number(r.version) === Number(version) && (stage === undefined || stage === null || U.str(r.stage) === U.str(stage));
++    })[0] || null;
++  },
++
++  /**
++   * 今の書式にない項目（書式から消した・名前を変えた項目の値）→ 書式の項目の形 [{ key, label:'（今の書式にない項目）…', type, orphan:true }]
++   * 印刷・書き出しで落とさずに出すため（spec 1.1-12）
++   */
++  orphanFields: function (tpl, content, docType) {
++    var have = {};
++    ((tpl && tpl.fields) || []).forEach(function (f) { have[f.key] = true; });
++    var std = {};
++    ((DOC_TYPES[docType] || {}).fields || []).forEach(function (f) { std[f.key] = f; });
++    var out = [];
++    Object.keys(content || {}).forEach(function (k) {
++      if (have[k]) return;
++      var v = content[k];
++      if (v === '' || v === null || v === undefined || (Array.isArray(v) && !v.length)) return;
++      var s = std[k];
++      var f = { key: k, label: '（今の書式にない項目）' + (s ? s.label : k), type: s ? s.type : (Array.isArray(v) ? 'table' : 'textarea'), orphan: true };
++      if (f.type === 'table') {
++        var cols = s && s.columns ? s.columns : [];
++        if (!cols.length && Array.isArray(v)) {
++          var seen = {};
++          v.forEach(function (r) { Object.keys(r || {}).forEach(function (c) { if (c !== 'row' && !seen[c]) { seen[c] = true; cols.push({ key: c, label: c }); } }); });
++        }
++        f.columns = cols;
++        if (s && s.rows) f.rows = s.rows;
++      }
++      if (f.type === 'select') f.type = 'text';
++      out.push(f);
++    });
++    return out;
++  },
++
++  /* ---------- 確認印（画面・一覧・印刷・書き出し・自動保管の名前の、1つの出どころ。spec 1.1-12） ---------- */
++
++  /**
++   * 一覧の確認印：記録の行の値だけで決める（記録の内容は読まない）
++   * final：確認済み・確認した版が今の版・アプリの外での書きかえが見つかっていない（計画と振り返りの書類は振り返りまで）
++   */
++  listStamps: function (r) {
++    var final = Approval.isFinal(r);
++    return { final: final, code: final ? U.str(r.approvedCode) : '' };
++  },
++
++  isFinal: function (r, integrity) {
++    if (!r || r.status !== 'approved' || !(Number(r.schemaV) >= 6)) return false;
++    if (Number(r.approvedVersion) !== (Number(r.version) || 1)) return false;
++    if (U.str(r.sealState) === 'changed' || integrity === 'changed') return false;
++    return !(DOC_TYPES[r.docType] || {}).stages || U.str(r.stage) === 'review';
++  },
++
++  /** 印のマス（園長・主任・担任）→ { director: [印], leader: [印], creator: 印 | null } */
++  cellsOf: function (entries, info) {
++    var cell = function (a, extra) {
++      var o = { name: U.str(a.name), at: U.str(a.at), label: a.label || Approval.stampLabel(a), title: U.str(a.title || a.roleLabel),
++        mark: a.proxy ? '代' : '', edited: !!a.edited, comment: U.str(a.comment) };
++      Object.keys(extra || {}).forEach(function (k) { o[k] = extra[k]; });
++      return o;
++    };
++    var out = { director: [], leader: [], creator: null };
++    (entries || []).forEach(function (a) {
++      var step = U.str(a.step) || (a.role === 'director' ? 'director' : a.role === 'leader' ? 'leader' : '');
++      if (step === 'director') out.director.push(cell(a));
++      else if (step === 'leader') out.leader.push(cell(a));
++      else if (step === 'check') out.leader.push(cell(a, { check: info.creatorRole === 'director' ? '確認（園長作成のため）' : '確認' }));
++      else if (a.role === 'admin' || a.role === 'hq') out.director.push(cell(a, { mark: '代' }));
++    });
++    // 作った人の段は「作成」
++    if (info.creatorRole === 'director' && !out.director.length) out.director.push({ name: info.creatorName, at: info.at || '', label: '作成 ' + info.creatorName, mark: '作成', created: true });
++    if (info.creatorRole === 'leader' && !out.leader.length) out.leader.push({ name: info.creatorName, at: info.at || '', label: '作成 ' + info.creatorName, mark: '作成', created: true });
++    if (info.sent && info.creatorName) out.creator = { label: info.classId ? '担任' : '作成', name: info.writerName || info.creatorName, at: info.at || '' };
++    return out;
++  },
++
++  /**
++   * 確認印（1件を開く・印刷・書き出し）。メールアドレスは入れない。
++   * opts：{ integrity: 'changed'（アプリの外で変わっていた）}
++   * → { final, code, version, items, cells, rows（計画と振り返りの書類の2段）, footer, watermark, band, parents, note, reopen, creator }
++   */
++  stamps: function (rec, body, opts) {
++    opts = opts || {};
++    var empty = { final: false, note: '', code: '', items: [], creator: null, cells: { director: [], leader: [], creator: null }, rows: [], footer: '', watermark: '', band: '' };
++    if (!rec) return empty;
++    var dt = DOC_TYPES[rec.docType] || {};
++    var twoStage = !!dt.stages;
++    var v = Number(rec.version) || 1;
++    var legacy = rec.status === 'approved' && !(Number(rec.schemaV) >= 6);
++    var changed = U.str(rec.sealState) === 'changed' || opts.integrity === 'changed';
++    var stage = twoStage ? Approval.stageOf(rec) : '';
++    var final = Approval.isFinal(rec, opts.integrity);
++    var approvedNow = rec.status === 'approved' && !legacy && !changed && Number(rec.approvedVersion) === v;
+     var sent = STATUS_WAITING.indexOf(rec.status) >= 0 || rec.status === 'approved';
+-    return {
+-      final: final,
+-      note: legacy ? '更新中のため確認コードはまだありません' : '',
+-      code: '',
+-      items: items,
+-      creator: sent && rec.createdByName ? { label: rec.classId ? '担任' : '作成', name: rec.writerName || rec.createdByName, at: rec.submittedAt || rec.updatedAt || '' } : null
++    var creatorRole = opts.creatorRole || Approval.roleOf(rec.createdBy);
++    var info = { creatorRole: creatorRole, creatorName: U.str(rec.createdByName), writerName: U.str(rec.writerName), classId: rec.classId, sent: sent, at: U.str(rec.submittedAt) };
++    var list;
++    if (changed) list = [];
++    else if (legacy) list = (rec.approvals || []).filter(function (a) { return a && a.type === 'approve'; });
++    else if (approvedNow) list = Approval.stageEntries(rec, stage, v, Number(rec.cycle) || 0);
++    else list = Approval.current(rec);
++    var items = list.map(Approval.publicEntry);
++    var out = {
++      final: final, legacy: legacy, changed: changed, stage: stage, version: v,
++      note: legacy ? '更新中のため確認コードはまだありません' : changed ? '確認したあとに、アプリの外で内容が変わっています。確認印は出していません。' : '',
++      code: final ? (Approval.codeOf(body && body.approvedSeal) || U.str(rec.approvedCode)) : '',
++      items: items, cells: Approval.cellsOf(items, info), rows: [],
++      creator: sent && rec.createdByName ? { label: rec.classId ? '担任' : '作成', name: rec.writerName || rec.createdByName, at: rec.submittedAt || rec.updatedAt || '' } : null,
++      parents: dt.audience === 'parents', reopen: null, footer: '', watermark: '', band: ''
+     };
++    // 計画と振り返りの書類：印の段を2つ（計画の確認・振り返りの確認）
++    var planOk = false;
++    if (twoStage && !changed && !legacy) {
++      var ps = body ? Approval.planSealOf(body) : null;
++      var planEntries = [];
++      if (stage === 'plan' && approvedNow) { planEntries = items; planOk = true; }
++      else if (stage === 'review' && ps) { planEntries = Approval.stageEntries(rec, 'plan', ps.version, ps.cycle).map(Approval.publicEntry); planOk = true; }
++      var reviewEntries = stage === 'review' ? items : [];
++      out.rows = [
++        { stage: 'plan', label: '計画の確認', done: planOk, cells: Approval.cellsOf(planEntries, info) },
++        { stage: 'review', label: '振り返りの確認', done: final, cells: Approval.cellsOf(reviewEntries, info) }
++      ];
++    }
++    if (final) {
++      var re = Approval.reopenOf(rec, v);
++      out.reopen = re;
++      out.footer = '版' + v + (re ? '（版' + re.fromVersion + 'を訂正：' + re.reason + '）' : '') + (out.code ? '・確認コード ' + out.code : '');
++    } else if (legacy) {
++      // v6 への更新の途中（まだ更新していない確認済みの行）：前の決まりの印を出し、透かしは出さない
++      out.footer = out.note;
++    } else {
++      out.footer = changed ? '確認したあとに内容が変わっています（確認印は出していません）' : 'まだ確認されていない書類です';
++      if (twoStage && planOk) out.band = '振り返り：' + (STATUS_WAITING.indexOf(rec.status) >= 0 ? '確認前' : '下書き（確認前）');
++      // 計画が確認済みの週案などは、計画の印があるので透かしは出さず「振り返り：確認前」の帯にする
++      else out.watermark = rec.status === 'draft' || rec.status === 'returned' ? '下書き' : '確認前';
++    }
++    return out;
+   },
+ 
+   /* ---------- 確認できる人がいない園・書類（設定のチェックリスト・職員の画面の注意） ---------- */
+@@ -607,35 +983,99 @@ var Approval = {
+     return n;
+   },
+ 
+-  /** 確認が終わったときの「確認した版」の行 */
+-  snapshot: function (rec, body, ctx) {
+-    // WS-A（次の段）で入れる（spec 1.1-7）
+-    return null;
+-  },
+-
+   /**
+    * v6 への更新：記録1件分（spec 2.7-4）。Setup.migrateV6 がロックの中で1行ずつ呼ぶ（Setup.rowStep の説明を見てください）。
+    * → 記録の行に書く patch か null。記録の内容は tx.body() / tx.saveBody(patch)。同じ記録に2回呼ばれても同じ結果にする
++   *  確認済み：最後の確認がすべて作った人か、管理者だけ → 再確認待ち（「確認のやり直しが必要（自分で確認していたため）」）
++   *           最後の確認が内容の最後の保存より後 → そのまま封印（確認した版の行も作る。前の版の確認の記録は書きかえない）
++   *           それ以外（確認のあとに直した）→ 再確認待ち
++   *           計画と振り返りの書類で振り返りが空 → 計画の段階（stage=plan）の確認済みとして封印（planSeal）
++   *  確認待ち：提出の回を1に（前の版の確認は版がないので、もう数えない）
++   * 前の版の列（確認・差し戻しなど）は書きかえない（元に戻したときに前の版のまま使えるように）
+    */
+   migrate: function (rec, tx) {
+-    // WS-A（次の段）で入れる（自分で確認・管理者だけの確認 → recheck、確認のあとに直していない → 封印して確認した版、cycle・stage・planSeal）
+-    return null;
++    if (!rec || Number(rec.schemaV) >= 6 || rec.deleted) return null;
++    var patch = {};
++    if (STATUS_WAITING.indexOf(rec.status) >= 0 && !(Number(rec.cycle) > 0)) patch.cycle = 1;
++    if (rec.status !== 'approved') return Object.keys(patch).length ? patch : null;
++    var ctx = tx.ctx;
++    var body = tx.body();
++    var content = (body && body.content) || {};
++    var v = Number(rec.version) || 1;
++    var latest = Approval.legacyEntries(rec);
++    if (!latest.length) latest = (rec.approvals || []).filter(function (a) { return a && a.type === 'approve'; });
++    var creator = U.str(rec.createdBy).toLowerCase();
++    var selfOnly = latest.length > 0 && latest.every(function (a) { return U.str(a.email).toLowerCase() === creator; });
++    var adminOnly = latest.length > 0 && latest.every(function (a) { return a.role === 'admin' || Approval.roleOf(a.email) === 'admin'; });
++    var last = latest[latest.length - 1];
++    var fresh = last && U.str(last.at) >= U.str(rec.contentAt || rec.createdAt);
++    var recheck = function (why) {
++      History.addStatus(ctx, rec, why, 'approved', 'recheck', { version: v, cycle: 1 });
++      return { status: 'recheck', cycle: 1, submittedAt: U.str(rec.submittedAt) || U.now(), reopened: 'recheck' };
++    };
++    if (!latest.length || selfOnly || adminOnly) return recheck('確認のやり直しが必要（自分で確認していたため）');
++    if (!fresh) return recheck('確認のやり直しが必要（確認のあとに内容が直されていたため）');
++    // そのまま封印する（前の版の確認。印には「前の版での確認」として出る）
++    var tpl = Templates.resolve(rec.docType, rec.facilityId, rec.templateId, null);
++    var twoStage = !!(DOC_TYPES[rec.docType] || {}).stages;
++    var parts = Approval.reviewParts(tpl);
++    var reviewEmpty = twoStage && !parts.fields.some(function (k) { return U.str(content[k]).trim(); }) &&
++      !Object.keys(parts.cols).some(function (k) {
++        return (Array.isArray(content[k]) ? content[k] : []).some(function (r) { return parts.cols[k].some(function (c) { return U.str(r && r[c]).trim(); }); });
++      });
++    var stage = twoStage ? (reviewEmpty ? 'plan' : 'review') : '';
++    var o = { stage: stage, version: v, cycle: 0, content: content, parts: parts };
++    var probe = Object.assign({}, rec, { stage: stage, cycle: 0 });
++    var seal = Approval.seal(probe, o);
++    var at = U.str(last.at) || U.now();
++    var bodyPatch = { approvedSeal: seal };
++    if (stage === 'plan') bodyPatch.planSeal = { version: v, cycle: 0, seal: seal, at: at, byNames: latest.map(function (a) { return Approval.stampLabel(a); }).join('・'), parts: parts };
++    tx.saveBody(bodyPatch);
++    Approval.snapshot(probe, { stage: stage, version: v, cycle: 0, seal: seal, content: content, tpl: tpl, at: at, creatorRole: Approval.roleOf(rec.createdBy) });
++    patch.stage = stage;
++    patch.cycle = 0;
++    patch.approvedVersion = v;
++    patch.approvedAt = at;
++    patch.approvedBy = latest.map(function (a) { return Approval.stampLabel(a); }).join('・');
++    patch.approvedCode = Approval.codeOf(seal);
++    patch.sealState = 'ok';
++    return patch;
+   },
+ 
+   /**
+    * v6 の更新を元に戻す：記録1件分（spec 1.6）。「再確認待ち → 確認待ち」は Setup.unmigrateV6 がこの前に行う。
+-   * → 記録の行に書く patch か null
++   * v6 で足した列（封印・確認した版・段階・提出の回など）は、前の版が使わないので残す（もう一度更新するときにそのまま使う）。
++   * 前の版の列（確認・差し戻しの記録・状態）は、更新のときに書きかえていないので、ここで戻すものはない → いつも null
+    */
+   unmigrate: function (rec, tx) {
+-    // WS-A（次の段）で入れる
+     return null;
+   },
+ 
+   /** 動作の点検（SelfTest.run から呼ぶ）→ [{ key, label, ok, warn, detail }] */
+   selfCheck: function () {
+-    // WS-A（次の段）で入れる（封印の既知の値・確認した版の行の封印）
+-    return [];
+-  }
++    var out = [];
++    // 1) 封印の鍵があるか（値は出さない）
++    var key = null;
++    try { key = Setup.integrityKey(); } catch (e) { key = null; }
++    out.push({ key: 'integrityKey', label: '確認の封印の鍵（INTEGRITY_KEY）', ok: !!key, warn: false, detail: key ? '鍵ID ' + key.id : '鍵がありません。メニューの「v6への更新」か初期設定で作られます' });
++    // 2) 封印の計算が既知の値と合うか（日本語・全角・絵文字・= で始まる文字・数）
++    var sample = { id: 'R-selftest', docType: 'diary', facilityId: 'F1', classId: 'K1', templateId: '', approvals: [
++      { type: 'approve', role: 'leader', roleLabel: '主任', title: '', name: '主任 美香', email: 'x@example.invalid', at: '2026-12-01T10:00:00', comment: '', version: 3, cycle: 1, stage: '', step: 'leader' }] };
++    var got = Approval.hmac_(Approval.sealPayload(sample, { stage: '', version: 3, cycle: 1, content: { a: 'はなちゃん🌸', b: 'ＡＢＣ１２３', c: '=SUM(A1)', d: "'x", n: 12 } }), '鍵-key');
++    out.push({ key: 'sealVector', label: '確認の封印の計算', ok: got === Approval.SEAL_VECTOR, warn: false, detail: got === Approval.SEAL_VECTOR ? '既知の値と合いました' : '既知の値と合いません（' + got.slice(0, 15) + '…）' });
++    // 3) 確認した版の行の封印（今年の新しいもの20行まで）
++    try {
++      var rows = Db.all('approvedVersions', Db.partName('approvedVersions', U.today().slice(0, 4))).slice(-20);
++      var bad = key ? rows.filter(function (r) { return Approval.verifyRow(r) !== 'ok'; }) : [];
++      out.push({ key: 'snapshots', label: '確認した版の行', ok: !bad.length, warn: false, detail: rows.length ? rows.length + '行を確かめました' + (bad.length ? '・合わない行 ' + bad.length + '（' + bad.map(function (r) { return r.recordId; }).slice(0, 3).join('、') + '）' : '') : 'まだ行がありません' });
++    } catch (e2) {
++      out.push({ key: 'snapshots', label: '確認した版の行', ok: false, warn: true, detail: '読めませんでした：' + U.str(e2 && e2.message || e2) });
++    }
++    return out;
++  },
++
++  /** 封印の既知の値（selfCheck の sample・鍵 '鍵-key'）。Node の createHmac と同じ値 */
++  SEAL_VECTOR: 'v1:d0d132a279661c1c204019124b5c288b03b50468306e8d6f213f537705b55fab'
+ };
+ 
+ var GS_V_Approval = '6.0.0';
+diff --git a/hoiku-ai/src/Code.gs b/hoiku-ai/src/Code.gs
+index 6a5626e..54fe070 100644
+--- a/hoiku-ai/src/Code.gs
++++ b/hoiku-ai/src/Code.gs
+@@ -452,8 +452,12 @@ var Print = {
+   page: function (p) {
+     var ctx = Auth.context();
+     var data = { mode: p.mode || 'sheet', url: Page.url(), papers: PAPERS };
++    // 園の控え（保護者向けの書類に確認印と確認コードをつける。WS-A）
++    if (p.mode === 'archive') { data.mode = 'sheet'; data.archive = true; }
+     if (p.id) {
+-      var rec = Records.get({ id: p.id }, ctx);
++      // 確認した版を印刷（?version=N：確認した版のシートの内容と確認印。WS-A）。開くたびに封印を確かめる（Records.get）
++      var rec = p.version ? Records.version({ id: p.id, version: p.version }, ctx).record : Records.get({ id: p.id }, ctx);
++      rec.template = Object.assign({}, rec.template, { fields: (rec.template.fields || []).concat(rec.orphans || []) });
+       data.record = rec;
+       data.facility = Db.get('facilities', rec.facilityId) || {};
+       data.className = Records.className(rec.classId);
+diff --git a/hoiku-ai/src/Config.gs b/hoiku-ai/src/Config.gs
+index ae2c679..2bb0bce 100644
+--- a/hoiku-ai/src/Config.gs
++++ b/hoiku-ai/src/Config.gs
+@@ -535,6 +535,8 @@ Object.keys(DOC_TYPES).forEach(function (k) {
+ // ==== WS-A ====
+ /** 一覧の札「確認中 1」：確認中のまま残っている項目の数（一覧・確認待ちは記録の内容を読まないので、記録の行に持つ） */
+ TABLES.records.cols.push(['pendingCount', '確認中の項目', 'num']);
++/** 一覧の「確認コード」：確認した版の封印の最初の8文字（一覧は記録の内容を読まないので、記録の行に持つ。確かめるのは開く・印刷・書き出しのとき） */
++TABLES.records.cols.push(['approvedCode', '確認コード']);
+ /** 確認（承認）のしくみの文（エラーのコードはそのまま。文だけ場面に合わせる） */
+ var APPROVAL_TEXT = {
+   DELETE_SUBMITTED: '提出中の書類です。先に「提出を取り消す」を押してください。',
+@@ -549,7 +551,9 @@ var APPROVAL_TEXT = {
+   REOPEN_MODE: '直し方を選び直してください。',
+   CHECK_GONE: '確かめることが見つかりません。画面を開き直してください。',
+   MARKER_FIX: '「要確認」は、確かめて文を直してから保存してください。',
+-  ALERT_TYPE: '第一報を送れるのは、ヒヤリハット報告です。'
++  ALERT_TYPE: '第一報を送れるのは、ヒヤリハット報告です。',
++  PLAN_LOCKED: '計画は確認済みです。ねらい・内容など計画の部分を直すときは「計画を直す」を押してください。振り返り（評価・反省、実際・変更）はそのまま書けます。',
++  NO_VERSION: 'この版の「確認した版」は見つかりませんでした。'
+ };
+ 
+ // ==== WS-B ====
+diff --git a/hoiku-ai/src/Export.gs b/hoiku-ai/src/Export.gs
+index 876698f..ed956f5 100644
+--- a/hoiku-ai/src/Export.gs
++++ b/hoiku-ai/src/Export.gs
+@@ -189,13 +189,24 @@ var Exporter = (function () {
+     }
+   }
+ 
+-  /** 1件の記録をドキュメントに書く（rec は Records.get の結果） */
+-  function writeRecord(w, rec) {
++  /**
++   * 1件の記録をドキュメントに書く（rec は Records.get か Records.version の結果）。
++   * 確認印は Approval.stamps（rec.stamps）だけを使う（WS-A。spec 1.1-12）：
++   *  園の中の書類：確認済み（final）なら「確認：…」と「版3・確認コード …」、まだなら上に【下書き】【確認前】と「まだ確認されていない書類です」
++   *  保護者向け（連絡・園だより）：確認印・確認コードは書かない（確認前なら上に【確認前】）。編集用のコピー（opts.editCopy）は手紙の文だけ
++   * 書式は rec.template（確認済みは確認したときの書式）。今の書式にない項目（rec.orphans）も落とさずに書く
++   */
++  function writeRecord(w, rec, opts) {
++    opts = opts || {};
+     var tpl = rec.template || { fields: [] };
++    var fields = (tpl.fields || []).concat(rec.orphans || []);
+     var fac = Db.get('facilities', rec.facilityId) || {};
+     var style = (DOC_TYPES[rec.docType] || {}).printStyle;
+     var c = rec.content || {};
++    var S = rec.stamps || {};
+     var H = DocumentApp.ParagraphHeading, A = DocumentApp.HorizontalAlignment;
++    if (S.watermark && !opts.editCopy) soft(w.para('【' + S.watermark + '】この書類はまだ確認されていません'), 10);
++    if (S.band && !opts.editCopy) soft(w.para(S.band), 10);
+     if (style === 'letter') {
+       w.para(valueText({ type: 'date' }, c.date)).setAlignment(A.RIGHT);
+       w.para(U.str(c.audience));
+@@ -205,27 +216,47 @@ var Exporter = (function () {
+       w.lines(c.body);
+       if (c.deadline) w.para('締切・期日：' + c.deadline);
+       if (c.contact) w.para('お問い合わせ：' + c.contact);
+-      tpl.fields.forEach(function (f) {
++      fields.forEach(function (f) {
+         if (['date', 'audience', 'subject', 'body', 'deadline', 'contact', 'kind'].indexOf(f.key) >= 0) return;
+         appendField(w, f, c[f.key]);
+       });
++      if (!S.parents) stampLines(w, S);
+       return;
+     }
+     var title = w.para(rec.title).setHeading(style === 'newsletter' ? H.TITLE : H.HEADING1);
+     if (style === 'newsletter') title.setAlignment(A.CENTER);
+     var meta = [fac.name || '', rec.classId ? Records.className(rec.classId) : '', rec.createdByName ? '作成：' + rec.createdByName : '',
+       (STATUS_DEFS[rec.status] || {}).label || ''].filter(String).join('　');
+-    if (meta) soft(w.para(meta), 10);
+-    var stamps = (rec.approvals || []).filter(function (a) { return a.type === 'approve'; });
+-    if (stamps.length) soft(w.para('確認：' + stamps.map(function (a) { return a.roleLabel + ' ' + a.name + '（' + U.str(a.at).slice(0, 10) + '）'; }).join('、')), 10);
+-    tpl.fields.forEach(function (f) {
++    if (meta && !S.parents) soft(w.para(meta), 10);
++    if (!S.parents && S.final) {
++      var names = (S.items || []).map(function (a) { return (a.label || a.name) + (a.edited ? '（修正して確認）' : '') + '（' + U.str(a.at).slice(0, 10) + '）'; });
++      if (names.length) soft(w.para('確認：' + names.join('、')), 10);
++    }
++    fields.forEach(function (f) {
+       if (style === 'newsletter' && f.key === 'title') return;
+       appendField(w, f, c[f.key]);
+     });
++    if (!S.parents) stampLines(w, S, true);
++  }
++
++  /** 下の「版3・確認コード 3F9A-21C7」／「まだ確認されていない書類です」と、確認した人のコメント */
++  function stampLines(w, S, noStampLine) {
++    if (!noStampLine && S.final) {
++      var names = (S.items || []).map(function (a) { return (a.label || a.name) + '（' + U.str(a.at).slice(0, 10) + '）'; });
++      if (names.length) soft(w.para('確認：' + names.join('、')), 10);
++    }
++    (S.items || []).filter(function (a) { return a.comment; }).forEach(function (a) { soft(w.para((a.label || a.name) + 'より：' + a.comment), 10); });
++    if (S.footer) soft(w.para(S.footer), 9);
++  }
++
++  /** ファイルの名前のうしろ：確認済み「_版3_確認済み」、まだ「_確認前」（spec 3.2・SEC-02） */
++  function stampSuffix(rec) {
++    var S = rec.stamps || {};
++    return S.final ? '_版' + (Number(rec.version) || 1) + '_確認済み' : '_確認前';
+   }
+ 
+   /** 記録（1件または複数）を書いた Googleドキュメントを作る。複数のときは1件ごとに改ページ */
+-  function buildDoc(recs, name) {
++  function buildDoc(recs, name, opts) {
+     var doc = DocumentApp.create(name);
+     var body = doc.getBody();
+     body.setPageWidth(A4.w).setPageHeight(A4.h);
+@@ -233,7 +264,7 @@ var Exporter = (function () {
+     var w = writer(body);
+     recs.forEach(function (rec) {
+       w.pageBreak();
+-      writeRecord(w, rec);
++      writeRecord(w, rec, opts);
+     });
+     doc.saveAndClose();
+     return doc;
+@@ -327,9 +358,14 @@ var Exporter = (function () {
+     var rec = Records.get({ id: p.id }, ctx);
+     assertLive(rec);
+     var folder = folderFor(rec);
+-    var doc = buildDoc([rec], uniqueName(folder, baseName(rec)));
++    var doc = buildDoc([rec], uniqueName(folder, baseName(rec) + '_編集用'), { editCopy: true });
+     var file = DriveApp.getFileById(doc.getId());
+     moveToFolder(file, folder);
++    // 編集用のコピー：アプリの記録（確認印・確認コード）とは別のファイル（WS-A）
++    try {
++      file.setDescription('ほいくAI の記録「' + U.truncate(U.str(rec.title), 60) + '」の編集用のコピーです（' + U.now().slice(0, 16).replace('T', ' ') + ' に作成）。' +
++        'ここで直しても、アプリの記録・確認印は変わりません。正式な書類は、アプリの「印刷」か「PDFで保管」を使ってください。');
++    } catch (e) { console.warn('ドキュメントの説明を書けませんでした: ' + e); }
+     Shares.grant(doc.getId(), ctx.email, 'writer', { kind: 'doc', recordId: rec.id, facilityId: rec.facilityId, reason: 'ドキュメントに書き出し' });
+     Records.mutate(rec.id, ctx, function (r, tx) { tx.saveRecord({ docUrl: doc.getUrl() }); });   // 記録に書くのは mutate だけ（WS-A）
+     Logs.op(ctx, 'ドキュメントに書き出し', rec.id, rec.title, rec.facilityId);
+@@ -344,7 +380,7 @@ var Exporter = (function () {
+   function archive(rec, ctx, auto) {
+     assertLive(rec);
+     var folder = folderFor(rec);
+-    var name = uniqueName(folder, baseName(rec) + '.pdf');
++    var name = uniqueName(folder, baseName(rec) + stampSuffix(rec) + '.pdf');
+     var blob = withTempDoc([rec], name, function (id) { return pdfBlob(id, name); });
+     var file = folder.createFile(blob);
+     var meta = { kind: 'archive', recordId: rec.id, facilityId: rec.facilityId, reason: auto ? 'PDFを自動で保管' : 'PDFで保管' };
+@@ -380,12 +416,20 @@ var Exporter = (function () {
+   /** 1件を PDF・Word・ドキュメント・ドライブ保管で */
+   function record(p, ctx) {
+     var format = p.format;
++    // 確認した版を書き出す（{ version }：確認した版のシートの内容と確認印。WS-A）
++    if (p.version && (format === 'pdf' || format === 'docx')) {
++      var vr = Records.version({ id: p.id, version: p.version }, ctx).record;
++      var vname = baseName(vr) + '_版' + vr.version + '_確認した版' + (format === 'pdf' ? '.pdf' : '.docx');
++      var vblob = withTempDoc([vr], vname, function (id) { return format === 'pdf' ? pdfBlob(id, vname) : docxBlob(id, vname); });
++      Logs.op(ctx, '確認した版を書き出し', vr.id, vr.title + '（版' + vr.version + '）', vr.facilityId);
++      return deliver(vblob, ctx, deliveryOf(p));
++    }
+     if (format === 'gdoc') return toDoc(p, ctx);
+     if (format === 'drive') return toPdf({ id: p.id }, ctx);
+     if (format !== 'pdf' && format !== 'docx') throw new AppError('ファイルの形式が正しくありません。');
+     var rec = Records.get({ id: p.id }, ctx);
+     assertLive(rec);
+-    var name = baseName(rec) + (format === 'pdf' ? '.pdf' : '.docx');
++    var name = baseName(rec) + stampSuffix(rec) + (format === 'pdf' ? '.pdf' : '.docx');
+     var blob = withTempDoc([rec], name, function (id) { return format === 'pdf' ? pdfBlob(id, name) : docxBlob(id, name); });
+     Logs.op(ctx, (format === 'pdf' ? 'PDF' : 'Word') + 'でダウンロード', rec.id, rec.title, rec.facilityId);
+     return deliver(blob, ctx, deliveryOf(p));
+@@ -461,7 +505,7 @@ var Exporter = (function () {
+     if (format === 'zip') {
+       var used = {};
+       var blobs = recs.map(function (rec) {
+-        var name = uniqueIn(used, baseName(rec) + '.pdf');
++        var name = uniqueIn(used, baseName(rec) + stampSuffix(rec) + '.pdf');   // 1件ずつの名前にも「_確認前」「_版3_確認済み」（WS-A）
+         return withTempDoc([rec], name, function (id) { return pdfBlob(id, name); });
+       });
+       blob = Utilities.zip(blobs, base + '.zip');
+@@ -513,7 +557,7 @@ var Exporter = (function () {
+     var rows = items.map(function (r) {
+       var row = [r.date, (DOC_TYPES[r.docType] || {}).label || r.docType, r.title, facNames[r.facilityId] || r.facilityId, Records.className(r.classId),
+         (STATUS_DEFS[r.status] || {}).label || r.status, r.createdByName, U.str(r.submittedAt).replace('T', ' '),
+-        (r.approvals || []).filter(function (a) { return a.type === 'approve'; }).map(function (a) { return a.roleLabel + ' ' + a.name; }).join('、'),
++        r.stamps && r.stamps.final ? U.str(r.approvedBy) : '',   // 確認した人：確認した版が今の版のときだけ（WS-A。Approval.listStamps）
+         U.str(r.updatedAt).replace('T', ' '), r.summary, r.id];
+       if (fields.length) {
+         var c = bodies[r.id] ? bodies[r.id].content || {} : {};
+diff --git a/hoiku-ai/src/Oversight.gs b/hoiku-ai/src/Oversight.gs
+index beb0456..544562b 100644
+--- a/hoiku-ai/src/Oversight.gs
++++ b/hoiku-ai/src/Oversight.gs
+@@ -140,7 +140,8 @@ var Restore = (function () {
+   function trash(p, ctx) {
+     var out = [];
+     Records.list({ deleted: true, limit: 300 }, ctx).items.forEach(function (r) {
+-      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: r.updatedBy, canRestore: r.createdBy === ctx.email || ctx.can.editOthers });
++      // 削除の理由（確認済み・提出中の書類を消したときは必ずある。WS-A）
++      out.push({ entity: 'records', id: r.id, title: r.title, kind: (DOC_TYPES[r.docType] || {}).label, facilityId: r.facilityId, at: r.updatedAt, by: r.updatedBy, canRestore: r.createdBy === ctx.email || ctx.can.editOthers, reason: U.str(r.deleteReason) });
+     });
+     Materials.list({ deleted: true }, ctx).forEach(function (m) {
+       out.push({ entity: 'materials', id: m.id, title: m.title, kind: '資料', facilityId: m.facilityId, at: m.updatedAt, canRestore: m.createdBy === ctx.email || ctx.can.editOthers });
+diff --git a/hoiku-ai/src/RecordLife.gs b/hoiku-ai/src/RecordLife.gs
+index 0704b2a..2f4d780 100644
+--- a/hoiku-ai/src/RecordLife.gs
++++ b/hoiku-ai/src/RecordLife.gs
+@@ -115,12 +115,42 @@ var RecordLife = (function () {
+     return v === 'creator' || v === 'approver' ? v : (REOPEN_BY_PRESET[rec.docType] || 'creator');
+   }
+ 
+-  function reopenRequired(rec) {
+-    return new AppError(ERROR_TEXT.REOPEN_REQUIRED, 'REOPEN_REQUIRED', {
+-      approvedByName: U.str(rec.approvedBy), approvedAt: U.str(rec.approvedAt), reopenBy: reopenByOf(rec)
++  function reopenRequired(rec, plan) {
++    return new AppError(plan ? APPROVAL_TEXT.PLAN_LOCKED : ERROR_TEXT.REOPEN_REQUIRED, 'REOPEN_REQUIRED', {
++      approvedByName: U.str(rec.approvedBy), approvedAt: U.str(rec.approvedAt), reopenBy: reopenByOf(rec), stage: plan ? 'plan' : Approval.stageOf(rec)
+     });
+   }
+ 
++  function twoStage(rec) { return !!(DOC_TYPES[rec.docType] || {}).stages; }
++
++  /** 計画の確認が生きているか（計画が確認済み、または振り返りの段階で計画の封印がある） */
++  function planLive(rec, body) {
++    if (!twoStage(rec)) return false;
++    var stage = Approval.stageOf(rec);
++    if (rec.status === 'approved' && stage === 'plan') return true;
++    return stage === 'review' && !!Approval.planSealOf(body);
++  }
++
++  /**
++   * 内容を書いてよいか（spec 1.1 の表・1.1-11）→ 書いたあとの記録の patch（段階・状態。なければ {}）。だめなら REOPEN_REQUIRED
++   *  確認済み：直せない（計画と振り返りの書類の「計画が確認済み」だけは、振り返りの項目・列を書ける → 振り返りの段階の下書きへ）
++   *  計画の確認が生きているあいだ：ねらい・内容など計画の部分を変えるには「計画を直す」（開き直し）
++   */
++  function contentGate(rec, body, before, after, meta, tpl) {
++    var two = twoStage(rec);
++    var stage = Approval.stageOf(rec);
++    if (rec.status === 'approved' && !(two && stage === 'plan')) throw reopenRequired(rec);
++    var keep = {};
++    if (planLive(rec, body)) {
++      var moved = meta && meta.classId !== undefined && U.str(meta.classId) !== U.str(rec.classId);
++      if (moved || Approval.planChanged(before, after, tpl, (Approval.planSealOf(body) || {}).parts)) throw reopenRequired(rec, true);
++      // 計画の封印には書式のIDが入るので、計画の確認が生きているあいだは変えない（書式が消された・変わったときも）
++      keep.templateId = U.str(rec.templateId);
++    }
++    if (two && rec.status === 'approved' && stage === 'plan') return Object.assign(keep, { status: 'draft', stage: 'review' });
++    return keep;
++  }
++
+   /** 確認・差し戻しは、開いた版にだけ（版がない＝古い画面、版がちがう＝開いたあとに直された） */
+   function checkVersion(p, rec) {
+     if (p.version === undefined || p.version === null || p.version === '') throw new AppError(ERROR_TEXT.STALE_CLIENT, 'STALE_CLIENT');
+@@ -225,6 +255,11 @@ var RecordLife = (function () {
+     }
+     History.add(ctx, 'records', rec.id, rec.facilityId, o.action, o.before, o.after, o.changed);
+     if (out.backToDraft) History.addStatus(ctx, rec, '下書きに戻す（確かめが必要）', rec.status, 'draft', { version: next, cycle: Number(rec.cycle) || 0 });
++    if (meta.stage === 'review' && Approval.stageOf(rec) !== 'review') {
++      // 計画が確認済みの週案などに、振り返り（評価・反省、実際・変更）を書きはじめた：計画の確認印はそのまま
++      History.addStatus(ctx, rec, '振り返りを書きはじめる', rec.status, meta.status || rec.status, { version: next, cycle: Number(rec.cycle) || 0, stage: 'review' });
++      out.stageMoved = true;
++    }
+     var bodyPatch = { content: o.content, bodyVersion: next, contentHash: hashOf(o.content), cycleEditors: editors };
+     if (o.saveId) bodyPatch.bodySaveId = U.str(o.saveId);
+     if (o.checks) bodyPatch.checks = o.checks;
+@@ -233,17 +268,148 @@ var RecordLife = (function () {
+     return out;
+   }
+ 
+-  /** 1件の記録を画面に出す形にする（RecordRead.get が、見られることを確かめてから呼ぶ） */
++  /* ---------- 封印を確かめる・保存の途中で止まった記録を直す（spec 1.1-8） ---------- */
++
++  /** 自動で直したときの「だれが」（変更の記録に出る名前） */
++  function systemCtx(ctx) {
++    return { email: '', name: 'アプリ（自動で直しました）', role: 'admin', roleLabel: '', title: '', facilityId: ctx ? ctx.facilityId : '', facilities: [], classIds: [], can: {} };
++  }
++
++  /**
++   * 保存の途中で止まった記録（記録の内容だけ新しい版）を、ロックの中で前に進める。
++   *  下書き：版と内容の更新日時を内容に合わせる
++   *  確認待ち・再確認待ち：内容を直したときと同じ（状態のまま。確かめが通らなければ下書き）
++   *  確認済み：再確認待ち（新しい提出の回）。変更の記録の理由は「保存の途中で止まったため」
++   * → { rec, body }（直したあと）/ null（ほかの人がもう直していた）
++   */
++  function repairTorn(ctx, id) {
++    return mutate(id, ctx, function (rec, tx) {
++      var body = tx.body();
++      var v = Number(rec.version) || 1, bv = Number(body && body.bodyVersion) || 0;
++      if (bv !== v + 1) return { rec: clone(rec), body: clone(body) };
++      var sys = systemCtx(ctx);
++      var now = U.now();
++      var tpl = tplOf(rec, ctx);
++      var content = (body && body.content) || {};
++      var patch = { version: bv, contentAt: now, updatedAt: now, date: RecordSave.dateOf(rec.docType, content, rec.date),
++        summary: RecordSave.summaryOf(tpl.fields, content), facets: RecordSave.facetsOf(tpl.fields, content) };
++      if (body.bodySaveId) patch.lastSaveId = U.str(body.bodySaveId);
++      var why = '保存の途中で止まったため';
++      var probe = Object.assign({}, rec, patch);
++      var rd = Approval.readiness(probe, body, tpl);
++      if (rec.status === 'approved') {
++        patch.status = 'recheck';
++        patch.cycle = (Number(rec.cycle) || 0) + 1;
++        patch.submittedAt = now;
++        patch.reopened = 'recheck';
++        History.addStatus(sys, rec, '再確認待ちにする（' + why + '）', 'approved', 'recheck', { version: bv, cycle: patch.cycle, reason: why });
++        tx.saveBody({ cycleEditors: [] });
++      } else if (STATUS_WAITING.indexOf(rec.status) >= 0 && !rd.ok) {
++        patch.status = 'draft';
++        History.addStatus(sys, rec, '下書きに戻す（' + why + '）', rec.status, 'draft', { version: bv, cycle: Number(rec.cycle) || 0, reason: why });
++      }
++      var c = Approval.counts(rd);
++      patch.openChecks = c.openChecks;
++      patch.pendingCount = c.pendingCount;
++      tx.saveRecord(patch);
++      Logs.op(ctx, '保存の途中で止まった記録を直した', rec.id, U.str(rec.title) + '（版' + v + ' → 版' + bv + '）', rec.facilityId);
++      return { rec: clone(rec), body: clone(tx.body()) };
++    });
++  }
++
++  /** 封印が合わない（アプリの外で変わった）：sealState を changed に（1回だけ書く）。操作記録は1日1回（CacheService） */
++  function markChanged(ctx, id, why) {
++    return mutate(id, ctx, function (rec, tx) {
++      var res = Approval.verify(rec, tx.body());
++      if (res.state !== 'changed') return false;
++      if (U.str(rec.sealState) !== 'changed') tx.saveRecord({ sealState: 'changed' });
++      var key = 'hoiku-seal:' + rec.id + ':' + U.today();
++      var cache = null;
++      try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
++      var seen = false;
++      try { seen = !!(cache && cache.get(key)); } catch (e2) { seen = false; }
++      if (!seen) {
++        Logs.op(ctx, '確認後にアプリの外で内容が変わっていた', rec.id, U.str(rec.title) + '（' + ({ content: '内容', seal: '封印・確認した人', approvedVersion: '確認した版', version: '内容の版', planSeal: '計画の確認' }[res.why] || res.why) + '）', rec.facilityId);
++        try { if (cache) cache.put(key, '1', 21600); } catch (e3) { /* 重なってもよい */ }
++      }
++      return true;
++    });
++  }
++
++  /** 前は合わなかった封印が、また合うようになった（シートを元に戻した）：sealState を ok に */
++  function markRestored(ctx, id) {
++    return mutate(id, ctx, function (rec, tx) {
++      if (U.str(rec.sealState) !== 'changed' || Approval.verify(rec, tx.body()).state !== 'ok') return false;
++      tx.saveRecord({ sealState: 'ok' });
++      Logs.op(ctx, '確認後に変わっていた内容が、もとに戻っていた', rec.id, U.str(rec.title), rec.facilityId);
++      return true;
++    });
++  }
++
++  /**
++   * 開く・印刷・書き出しのたびに、封印と内容の版を確かめる → { state: 'ok' | 'changed-outside' | 'repaired', rec, body }
++   * 書くのは、直すとき・印を変えるときだけ（更新中は書かない）
++   */
++  function integrity(ctx, r, body) {
++    var res = Approval.verify(r, body);
++    var quiet = !!Setup.maintenance();
++    if (res.state === 'torn') {
++      if (quiet) return { state: 'ok', rec: r, body: body };
++      var fixed = repairTorn(ctx, r.id);
++      return { state: 'repaired', rec: Object.assign(r, fixed.rec), body: fixed.body };
++    }
++    if (res.state === 'changed') {
++      if (!quiet && U.str(r.sealState) !== 'changed') {
++        try { markChanged(ctx, r.id, res.why); } catch (e) { console.error('封印の印を書けませんでした: ' + e); }
++      }
++      r.sealState = 'changed';
++      return { state: 'changed-outside', rec: r, body: body };
++    }
++    if (res.state === 'ok' && U.str(r.sealState) === 'changed' && !quiet) {
++      try { if (markRestored(ctx, r.id)) r.sealState = 'ok'; } catch (e2) { console.error('封印の印を書けませんでした: ' + e2); }
++    }
++    return { state: 'ok', rec: r, body: body };
++  }
++
++  /** 前に確認した版から変わった項目 → [{ key, label, before, after }]（再確認待ち・開き直したあと） */
++  function sinceApproved(r, content, tpl, row) {
++    if (!row || !row.content) return [];
++    var old = row.content || {}, out = [];
++    var labelOf = function (k) {
++      var f = (tpl.fields || []).filter(function (x) { return x.key === k; })[0] ||
++        ((row.template && row.template.fields) || []).filter(function (x) { return x.key === k; })[0];
++      return f ? f.label : k;
++    };
++    var keys = {};
++    Object.keys(old).concat(Object.keys(content || {})).forEach(function (k) { keys[k] = true; });
++    Object.keys(keys).forEach(function (k) {
++      var a = U.norm(old[k]), b = U.norm((content || {})[k]);
++      if (a === b) return;
++      out.push({ key: k, label: labelOf(k), before: U.truncate(a, 300), after: U.truncate(b, 300) });
++    });
++    return out;
++  }
++
++  /** 1件の記録を画面に出す形にする（RecordRead.get が、見られることを確かめてから呼ぶ）。メールアドレスは入れない */
+   function decorate(ctx, r, body) {
++    var ig = integrity(ctx, r, body);
++    r = ig.rec; body = ig.body;
+     var tpl = tplOf(r, ctx);
+     var out = RecordRead.slim(r);
+     out.content = body ? (body.content || {}) : {};
+-    out.template = tpl;
++    out.integrity = ig.state;
+     var mine = lower(r.createdBy) === ctx.email;
+-    var locked = r.status === 'approved';
++    var two = twoStage(r);
++    var stage = Approval.stageOf(r);
++    // 確認済みは内容を固定（計画と振り返りの書類の「計画が確認済み」は、振り返りの項目・列だけ書ける）
++    var locked = r.status === 'approved' && !(two && stage === 'plan');
+     var waiting = STATUS_WAITING.indexOf(r.status) >= 0;
+     out.locked = locked;
++    out.planLocked = !locked && planLive(r, body);
++    out.reviewParts = two ? Approval.reviewParts(tpl) : null;
+     out.canEdit = Access.canEdit(ctx, r) && !r.deleted && !locked;
++    // 計画が確認済みで、振り返りも書いてある：そのまま「振り返りを提出」できる（submit が振り返りの段階にする）
++    out.canSubmitReview = two && r.status === 'approved' && stage === 'plan' && out.canEdit && !!Approval.planSealOf(body);
+     var plan = Approval.progress(r, Approval.plan(r));
+     var pick = waiting && !r.deleted && !mine && !ctx.shared ? Approval.pick(plan, ctx.email) : {};
+     var strict = U.str(Settings.get('approverEdit')).trim() === 'strict';
+@@ -262,11 +428,12 @@ var RecordLife = (function () {
+     out.route = { key: plan.route, label: Approval.ROUTE_LABELS[plan.route] || '', steps: Approval.steps(r, plan) };
+     out.noApprover = plan.noApprover;
+     out.candidates = Approval.candidates(r, plan);
+-    var modes = reopenModes(ctx, r);
++    var modes = reopenModes(ctx, r, body);
+     out.canReopen = modes.length > 0;
+     out.reopenModes = modes;
++    out.reopenKind = reopenable(r, body);
+     out.reopenBy = reopenByOf(r);
+-    out.stage = Approval.stageOf(r);
++    out.stage = stage;
+     out.cycle = Number(r.cycle) || 0;
+     out.approvedVersion = Number(r.approvedVersion) || 0;
+     out.approvedAt = U.str(r.approvedAt);
+@@ -277,7 +444,42 @@ var RecordLife = (function () {
+     out.pendingCount = Number(r.pendingCount) || 0;
+     var lastReturn = (r.approvals || []).filter(function (a) { return a && a.type === 'return'; }).slice(-1)[0];
+     out.lastReturn = lastReturn ? { name: lastReturn.name || '', roleLabel: lastReturn.roleLabel || '', title: lastReturn.title || '', at: lastReturn.at || '', comment: lastReturn.comment || '' } : null;
+-    out.stamps = Approval.stamps(r, body);
++    // 確認・差し戻し・開き直しの流れ（名前だけ）
++    out.timeline = (r.approvals || []).filter(Boolean).map(function (a) {
++      return { type: a.type, label: Approval.stampLabel(a), name: U.str(a.name), at: U.str(a.at), comment: U.str(a.comment), reason: U.str(a.reason),
++        version: a.version === undefined ? null : Number(a.version), stage: U.str(a.stage), step: U.str(a.step), edited: !!a.edited };
++    });
++    out.stamps = Approval.stamps(r, body, { integrity: ig.state === 'changed-outside' ? 'changed' : '', creatorRole: plan.creatorRole });
++    if (two) {
++      var rows = out.stamps.rows || [];
++      out.stageStatus = {
++        plan: rows[0] && rows[0].done ? 'approved' : stage === 'plan' ? r.status : 'approved',
++        review: stage !== 'review' ? 'notyet' : out.stamps.final ? 'approved' : r.status
++      };
++    }
++    // 確認した版（確認したときの書式・内容）：final の書類は確認したときの書式で出す。前に確認した版からの変わったところ
++    out.template = tpl;
++    out.templatePinned = false;
++    var av = Number(r.approvedVersion) || 0;
++    if (av && Number(r.schemaV) >= 6 && ig.state !== 'changed-outside') {
++      var row = null;
++      try { row = Approval.snapshotFor(r.id, av); } catch (e) { row = null; }
++      if (row && out.stamps.final && av === (Number(r.version) || 1)) {
++        if (row.template && row.template.fields) {
++          out.template = Object.assign({}, tpl, { fields: row.template.fields });
++          out.templatePinned = true;
++        }
++        // 一覧のタイトル・日付はあとから変わることがある（クラスの名前・自動のタイトル）。確認した書類は確認したときのものを出す
++        if (row.meta && row.meta.title) out.title = row.meta.title;
++        if (row.meta && row.meta.date) out.date = row.meta.date;
++      }
++      if (row && av !== (Number(r.version) || 1)) {
++        out.previous = { version: av, at: U.str(row.at), by: (row.approvers || []).map(function (a) { return a.label || a.name; }).join('・'), stage: U.str(row.stage) };
++        out.sinceApproved = sinceApproved(r, out.content, tpl, row);
++        out.reopenReason = (Approval.reopenOf(r, Number(r.version) || 1) || {}).reason || '';
++      }
++    }
++    out.orphans = Approval.orphanFields(out.template, out.content, r.docType);
+     // 確認する人が直して確認した：作った人が開いたら印を消す（書くのは印があるときだけ。更新中は書かない）
+     if (mine && U.bool(r.editedUnseen)) {
+       out.editedByApprover = true;
+@@ -336,6 +538,7 @@ var RecordLife = (function () {
+     if (res.conflict) out.conflict = res.conflict;
+     if (submitBlocked) out.submitBlocked = submitBlocked;
+     if (res.staleApprovals) out.staleApprovals = res.staleApprovals;
++    if (res.stageMoved) out.stageMoved = true;
+     if (submitInfo) {
+       if (submitInfo.already) out.already = true;
+       if (submitInfo.noApprover) out.noApprover = true;
+@@ -361,6 +564,11 @@ var RecordLife = (function () {
+     Auth.assert(Access.canEdit(ctx, existing), 'この記録を書き換える権限がありません。');
+     var id = existing.id;
+     if (p.untouched) { if (!existing.deleted) addChecks(existing, tx, ctx, p.checksAdd); return { id: id, unchanged: true }; }
++    // 同じ保存（saveId）がもう書かれている（通信のやり直し・保存の途中で止まって直したあと）→ 書いたことにする
++    var body0 = existing.deleted ? null : tx.body();
++    if (p.saveId && body0 && U.str(body0.bodySaveId) === U.str(p.saveId) && Number(body0.bodyVersion) === (Number(existing.version) || 1)) {
++      return { id: id, unchanged: true, already: true };
++    }
+     var d = RecordSave.prepare(p, ctx, existing);
+     if (existing.deleted) {
+       // 開いているあいだに、ほかの人がこの記録を削除していた → 書いた内容はゴミ箱に入れず、同じ場所に新しい記録として残す
+@@ -375,12 +583,13 @@ var RecordLife = (function () {
+       };
+     }
+     var oldContent = tx.content();
++    if (planLive(existing, body0)) d.meta.templateId = U.str(existing.templateId);   // 計画の封印の書式（contentGate と同じ）
+     var before = RecordSave.flatten(existing, oldContent);
+     var after = RecordSave.flatten(d.meta, d.content);
+     var changed = History.diff(before, after);
+     if (!changed.length) { addChecks(existing, tx, ctx, p.checksAdd); return { id: id, unchanged: true }; }
+-    // 確認済みの内容は直さない（理由を書いて「直す」で開き直してから）
+-    if (existing.status === 'approved') throw reopenRequired(existing);
++    // 確認済みの内容は直さない（理由を書いて「直す」で開き直してから）。計画が確認済みなら、振り返りの部分だけ書ける
++    var gate = contentGate(existing, body0, oldContent, d.content, d.meta, d.tpl);
+     var cur = Number(existing.version) || 1;
+     var base = p.baseVersion;
+     if (base !== undefined && base !== null && base !== '' && Number(base) !== cur) {
+@@ -400,11 +609,11 @@ var RecordLife = (function () {
+       };
+     }
+     var w = writeBody(existing, tx, ctx, {
+-      action: '更新', before: before, after: after, changed: changed, meta: d.meta, content: d.content, tpl: d.tpl,
++      action: '更新', before: before, after: after, changed: changed, meta: Object.assign(d.meta, gate), content: d.content, tpl: d.tpl,
+       saveId: p.saveId, checks: mergeChecks(tx.body(), p.checksAdd, ctx)
+     });
+     Logs.op(ctx, '記録を更新', id, d.meta.title + '（' + changed.length + '項目）', existing.facilityId);
+-    return { id: id, version: w.version, backToDraft: !!w.backToDraft, submitBlocked: w.submitBlocked || null, staleApprovals: w.staleApprovals };
++    return { id: id, version: w.version, backToDraft: !!w.backToDraft, submitBlocked: w.submitBlocked || null, staleApprovals: w.staleApprovals, stageMoved: !!w.stageMoved };
+   }
+ 
+   /**
+@@ -422,7 +631,6 @@ var RecordLife = (function () {
+       mutate(oid, ctx, function (orig, tx) {
+         if (orig.deleted) throw new AppError('元の記録が見つかりません（削除されたかもしれません）。', 'NOT_FOUND');
+         Auth.assert(Access.canEdit(ctx, orig), '元の記録を書き換える権限がありません。');
+-        if (orig.status === 'approved') throw reopenRequired(orig);
+         var cur = Number(orig.version) || 1;
+         if (p.originalVersion !== undefined && p.originalVersion !== '' && p.originalVersion !== null && Number(p.originalVersion) !== cur) {
+           throw new AppError('見くらべているあいだに、元の記録がまた保存されました。もう一度「見くらべる」を開いてください。', 'CONFLICT');
+@@ -432,6 +640,8 @@ var RecordLife = (function () {
+           templateId: copy.templateId, classId: copy.classId, date: RecordSave.dateOf(orig.docType, content, orig.date),
+           summary: RecordSave.summaryOf(tpl.fields, content), facets: RecordSave.facetsOf(tpl.fields, content)
+         };
++        // 確認済みは反映しない。計画の確認が生きていれば、振り返りの部分だけ（書式は計画を確認したときのまま）
++        Object.assign(meta, contentGate(orig, tx.body(), tx.content(), content, meta, tpl));
+         var before = RecordSave.flatten(orig, tx.content());
+         var after = RecordSave.flatten(Object.assign({}, orig, meta), content);
+         var changed = History.diff(before, after);
+@@ -473,21 +683,34 @@ var RecordLife = (function () {
+         if (lower(rec.createdBy) === ctx.email || lower(rec.updatedBy) === ctx.email) return { already: true };
+         throw invalid(rec);
+       }
+-      if (rec.status === 'approved') throw invalid(rec);
++      // 計画が確認済みの週案など（振り返りを計画と一緒に書いてあった）：振り返りの段階として出せる。
++      // （振り返りの部分を直さなくても出せるように。それ以外の確認済みは INVALID_STATE）
++      var planDone = twoStage(rec) && rec.status === 'approved' && Approval.stageOf(rec) === 'plan';
++      if (rec.status === 'approved' && !planDone) throw invalid(rec);
+       if (rec.conflictOf) {
+         var orig = Db.get('records', rec.conflictOf);
+         if (orig && !orig.deleted) throw new AppError(ERROR_TEXT.COPY, 'COPY', { originalId: rec.conflictOf });
+       }
+       var body = tx.body();
++      if (planDone) {
++        if (!Approval.planSealOf(body)) throw invalid(rec);
++        rec.stage = 'review';
++      }
+       var rd = Approval.readiness(rec, body, tplOf(rec, ctx));
+       if (!rd.ok) throw new AppError(ERROR_TEXT.NEEDS_CHECK, 'NEEDS_CHECK', { items: rd.items });
+-      var status = Number(rec.approvedVersion) > 0 ? 'recheck' : 'submitted';
++      // 前に確認された内容を直した（開き直し・v6 への更新）→ 再確認待ち。計画と振り返りの書類は、同じ段階を前に確認したときだけ
++      // （計画の確認のあと、はじめて振り返りを出すのは、ふつうの「確認待ち」）
++      var again = U.str(rec.reopened) !== '' || (!twoStage(rec) && Number(rec.approvedVersion) > 0);
++      var status = again ? 'recheck' : 'submitted';
+       var cycle = (Number(rec.cycle) || 0) + 1;
+       var now = U.now();
+-      History.addStatus(ctx, rec, status === 'recheck' ? '提出（再確認待ち）' : '提出', rec.status, status, { version: Number(rec.version) || 1, cycle: cycle });
++      var stage = Approval.stageOf(rec);
++      History.addStatus(ctx, rec, (status === 'recheck' ? '提出（再確認待ち）' : '提出') + (stage === 'review' ? '（振り返り）' : ''), rec.status, status, { version: Number(rec.version) || 1, cycle: cycle, stage: stage || undefined });
+       tx.saveBody({ cycleEditors: [] });
+       var c = Approval.counts(rd);
+-      tx.saveRecord({ status: status, cycle: cycle, submittedAt: now, updatedAt: now, updatedBy: ctx.email, openChecks: c.openChecks, pendingCount: c.pendingCount });
++      var sp = { status: status, cycle: cycle, submittedAt: now, updatedAt: now, updatedBy: ctx.email, openChecks: c.openChecks, pendingCount: c.pendingCount };
++      if (twoStage(rec) && (planDone || U.str(rec.stage) !== stage)) sp.stage = stage;
++      tx.saveRecord(sp);
+       Logs.op(ctx, '記録の提出', rec.id, rec.title, rec.facilityId);
+       var plan = Approval.progress(rec, Approval.plan(rec));
+       return { rec: clone(rec), plan: plan };
+@@ -517,6 +740,30 @@ var RecordLife = (function () {
+     return {};
+   }
+ 
++  /**
++   * 段階の確認が終わったときの封印と確認した版（approve の mutate の中で）→ 封印
++   *  計画の段階：計画の部分だけの封印を「計画の確認」（planSeal）にも残す（振り返りの封印につなぐ）
++   *  振り返りの段階：計画の封印を入れた封印。ほかの書類は、内容すべての封印
++   */
++  function sealStage(probe, tx, ctx, entry, creatorRole, now) {
++    var body = tx.body();
++    var content = (body && body.content) || {};
++    var tpl = tplOf(probe, ctx);
++    var stage = U.str(entry.stage);
++    var ps = stage === 'review' ? Approval.planSealOf(body) : null;
++    var parts = stage === 'plan' ? Approval.reviewParts(tpl) : null;
++    var o = { stage: stage, version: entry.version, cycle: entry.cycle, content: content, parts: parts, planSeal: ps ? ps.seal : '' };
++    var seal = Approval.seal(probe, o);
++    var bodyPatch = { approvedSeal: seal };
++    if (stage === 'plan') {
++      bodyPatch.planSeal = { version: entry.version, cycle: entry.cycle, seal: seal, at: now, parts: parts,
++        byNames: Approval.stageEntries(probe, 'plan', entry.version, entry.cycle).map(Approval.stampLabel).join('・') };
++    }
++    tx.saveBody(bodyPatch);
++    Approval.snapshot(probe, { stage: stage, version: entry.version, cycle: entry.cycle, seal: seal, content: content, tpl: tpl, at: now, creatorRole: creatorRole });
++    return seal;
++  }
++
+   /**
+    * 確認：開いた版（p.version）にだけ。自分の書類・共有アカウントは確認できない。
+    * 確かめ（要確認など）をもう一度通し、確認中の項目があれば ackPending（確かめました）が要る
+@@ -541,6 +788,10 @@ var RecordLife = (function () {
+       if (pick.already) return { already: true };
+       if (!pick.slot) throw new AppError(APPROVAL_TEXT.NOT_APPROVER + (Approval.candidates(rec, plan).join('・') || 'まだ登録されていません'), 'FORBIDDEN');
+       var body = tx.body();
++      // 開いたあとに内容だけ書かれていた（保存の途中で止まった）：確認する人が見た内容とちがうので確認しない
++      if (body && Number(body.bodyVersion) && Number(body.bodyVersion) !== (Number(rec.version) || 1)) {
++        throw new AppError(ERROR_TEXT.CHANGED, 'CHANGED', { version: Number(body.bodyVersion), byName: userName(rec.contentBy || rec.updatedBy), at: U.str(rec.contentAt || rec.updatedAt) });
++      }
+       var edited = jsonList(body && body.cycleEditors).indexOf(ctx.email) >= 0;
+       if (edited && U.str(Settings.get('approverEdit')).trim() === 'strict') throw new AppError(ERROR_TEXT.EDITED_BY_APPROVER, 'EDITED_BY_APPROVER');
+       var rd = Approval.readiness(rec, body, tplOf(rec, ctx));
+@@ -567,8 +818,14 @@ var RecordLife = (function () {
+       }
+       // 確認する人が直して確認した → 作った人が次に開いたときに知らせる
+       if (edited) patch.editedUnseen = true;
+-      History.addStatus(ctx, rec, done.complete ? '確認（完了）' : '確認', rec.status, patch.status || rec.status,
++      History.addStatus(ctx, rec, (done.complete ? '確認（完了）' : '確認') + (entry.stage === 'plan' ? '（計画）' : entry.stage === 'review' ? '（振り返り）' : ''), rec.status, patch.status || rec.status,
+         { version: entry.version, cycle: entry.cycle, approval: forHistory(entry) });
++      if (done.complete) {
++        // 段階の確認が終わった：封印（spec 1.1-6）を記録の内容に、確認した版（1.1-7）を同じロックの中で残す
++        var sealed = sealStage(probe, tx, ctx, entry, done.creatorRole, now);
++        patch.approvedCode = Approval.codeOf(sealed);
++        patch.sealState = 'ok';
++      }
+       tx.saveRecord(patch);
+       Logs.op(ctx, '記録の確認', rec.id, rec.title + (p.comment ? '／' + p.comment : ''), rec.facilityId);
+       return { rec: clone(rec), complete: done.complete, plan: done, edited: edited };
+@@ -614,13 +871,27 @@ var RecordLife = (function () {
+ 
+   /* ---------- 確認済みを直す（records.reopen） ---------- */
+ 
++  /**
++   * 開き直せる状態か：確認済み、または「計画が確認済み」の週案・月案・行事の振り返りの下書き・差し戻し（計画を直す）
++   * body を省くと、確認した版（approvedVersion）があることで計画の確認を見る（一覧など、記録の内容を読まないところ）
++   */
++  function reopenable(rec, body) {
++    if (!rec || rec.deleted) return '';
++    if (rec.status === 'approved') return Approval.stageOf(rec) === 'plan' && twoStage(rec) ? 'plan' : 'approved';
++    if (twoStage(rec) && Approval.stageOf(rec) === 'review' && (rec.status === 'draft' || rec.status === 'returned')) {
++      var live = body === undefined ? Number(rec.approvedVersion) > 0 : !!Approval.planSealOf(body);
++      if (live) return 'plan';
++    }
++    return '';
++  }
++
+   /**
+    * この人が確認済みの書類を開き直せるか → 選べる直し方 ['creator'] / ['self', 'return'] / []
+    *  creator：作った人・クラスの先生が直す（下書きに戻る）。reopenBy=creator のとき（approver でも、作った人が園長・本部・管理者なら）
+    *  self：確認する人が自分で直す（再確認待ち）。return：作った人に直してもらう（差し戻し）
+    */
+-  function reopenModes(ctx, rec) {
+-    if (!rec || rec.deleted || rec.status !== 'approved' || !Access.canView(ctx, rec)) return [];
++  function reopenModes(ctx, rec, body) {
++    if (!reopenable(rec, body) || !Access.canView(ctx, rec)) return [];
+     var mine = lower(rec.createdBy) === ctx.email;
+     var approverLike = !ctx.shared && !mine && (Approval.inPlan(Approval.plan(rec), ctx.email) ||
+       (ctx.role === 'director' && ctx.facilityId === rec.facilityId) || ctx.role === 'hq' || ctx.role === 'admin');
+@@ -632,14 +903,18 @@ var RecordLife = (function () {
+ 
+   /**
+    * 確認済みの書類を、理由（4文字以上）を書いて開き直す。確認した版（approvedVersion）は残す。
+-   * 保管していたPDF・ドキュメントは「前に保管したファイル」（記録の内容の files）へ移す
++   * 保管していたPDF・ドキュメントは「前に保管したファイル」（記録の内容の files）へ移す。
++   * 計画と振り返りの書類で、計画を直すとき（計画が確認済み・振り返りの下書き）は、計画の段階に戻り、計画の確認（planSeal）を外す
++   * （前の計画の確認は「確認した版」に残っている）
+    */
+   function reopen(p, ctx) {
+     var reason = U.str(p.reason).trim();
+     var res = mutate(p.id, ctx, function (rec, tx) {
+       live(ctx, rec);
+-      if (rec.status !== 'approved') throw invalid(rec);
+-      var modes = reopenModes(ctx, rec);
++      var body = tx.body();
++      var kind = reopenable(rec, body);
++      if (!kind) throw invalid(rec);
++      var modes = reopenModes(ctx, rec, body);
+       if (!modes.length) throw new AppError(reopenByOf(rec) === 'approver' ? APPROVAL_TEXT.REOPEN_BY_APPROVER : 'この書類を直す権限がありません。', 'FORBIDDEN');
+       var mode = U.str(p.mode).trim() || modes[0];
+       if (modes.indexOf(mode) < 0) throw new AppError(APPROVAL_TEXT.REOPEN_MODE, 'FORBIDDEN', { modes: modes });
+@@ -648,29 +923,31 @@ var RecordLife = (function () {
+       var to = mode === 'self' ? 'recheck' : mode === 'return' ? 'returned' : 'draft';
+       var fromVersion = Number(rec.version) || 1;
+       var cycle = Number(rec.cycle) || 0;
+-      var base = Object.assign({}, who(ctx), { email: ctx.email, at: now, version: fromVersion, cycle: cycle, stage: Approval.stageOf(rec) });
++      var stage = kind === 'plan' ? 'plan' : Approval.stageOf(rec);
++      var base = Object.assign({}, who(ctx), { email: ctx.email, at: now, version: fromVersion, cycle: cycle, stage: stage });
+       var entry = Object.assign({ type: 'reopen' }, base, { reason: reason, mode: mode, fromVersion: fromVersion });
+       var approvals = (rec.approvals || []).concat([entry]);
+       if (mode === 'return') approvals.push(Object.assign({ type: 'return' }, base, { comment: reason, step: '' }));
+-      var patch = { status: to, approvals: approvals, reopened: to, updatedAt: now, updatedBy: ctx.email };
++      var patch = { status: to, approvals: approvals, reopened: to, updatedAt: now, updatedBy: ctx.email, sealState: '' };
++      if (kind === 'plan' && twoStage(rec)) patch.stage = 'plan';
+       // 自分で直す：再確認待ち（新しい提出の回として、確認をやり直す）
+       if (mode === 'self') { patch.cycle = cycle + 1; patch.submittedAt = now; }
+-      var body = tx.body();
+       var files = jsonList(body && body.files);
+       var moved = false;
+       [['pdf', rec.pdfUrl], ['doc', rec.docUrl]].forEach(function (x) {
+         if (!x[1]) return;
+-        files.push({ kind: x[0], fileId: fileIdOf(x[1]), url: x[1], version: Number(rec.approvedVersion) || fromVersion, final: x[0] === 'pdf', at: now, by: ctx.name });
++        files.push({ kind: x[0], fileId: fileIdOf(x[1]), url: x[1], version: Number(rec.approvedVersion) || fromVersion, final: x[0] === 'pdf' && rec.status === 'approved', at: now, by: ctx.name });
+         patch[x[0] === 'pdf' ? 'pdfUrl' : 'docUrl'] = '';
+         moved = true;
+       });
+-      History.addStatus(ctx, rec, '確認済みを開き直す', 'approved', to, { version: fromVersion, cycle: patch.cycle || cycle, approval: forHistory(entry) });
++      History.addStatus(ctx, rec, kind === 'plan' ? '計画を開き直す' : '確認済みを開き直す', rec.status, to, { version: fromVersion, cycle: patch.cycle || cycle, stage: stage || undefined, approval: forHistory(entry) });
+       var bodyPatch = {};
+       if (moved) bodyPatch.files = files;
+       if (mode === 'self') bodyPatch.cycleEditors = [];
++      if (kind === 'plan' && Approval.planSealOf(body)) bodyPatch.planSeal = '';
+       if (Object.keys(bodyPatch).length) tx.saveBody(bodyPatch);
+       tx.saveRecord(patch);
+-      Logs.op(ctx, '確認済みの書類を開き直す', rec.id, rec.title + '（' + { creator: '作った人が直す', self: '自分で直す', 'return': '差し戻す' }[mode] + '：' + reason + '）', rec.facilityId);
++      Logs.op(ctx, kind === 'plan' ? '計画を開き直す' : '確認済みの書類を開き直す', rec.id, rec.title + '（' + { creator: '作った人が直す', self: '自分で直す', 'return': '差し戻す' }[mode] + '：' + reason + '）', rec.facilityId);
+       return { rec: clone(rec), mode: mode };
+     });
+     if (res.mode === 'return') Notify.returned(res.rec, ctx, reason);
+@@ -727,7 +1004,7 @@ var RecordLife = (function () {
+     mutate(entry.entityId, ctx, function (r, tx) {
+       Access.assertView(ctx, r);
+       Auth.assert(Access.canEdit(ctx, r), 'この記録を元に戻す権限がありません。');
+-      if (r.status === 'approved') throw reopenRequired(r);
++      if (r.status === 'approved' && !(twoStage(r) && Approval.stageOf(r) === 'plan')) throw reopenRequired(r);
+       var oldContent = tx.content();
+       var content = clone(oldContent);
+       var before = RecordSave.flatten(r, oldContent);
+@@ -753,6 +1030,7 @@ var RecordLife = (function () {
+       var tpl = tplOf(r, ctx);
+       patch.summary = RecordSave.summaryOf(tpl.fields, content);
+       patch.facets = RecordSave.facetsOf(tpl.fields, content);
++      Object.assign(patch, contentGate(r, tx.body(), oldContent, content, patch, tpl));
+       var after = RecordSave.flatten(Object.assign({}, r, patch), content);
+       var changed = History.diff(before, after);
+       if (!changed.length) return;
+@@ -806,8 +1084,13 @@ var RecordLife = (function () {
+   /** ホームの件数のうち、確認のもの（確認待ちの数は一覧と同じ決まり・直された自分の書類の数） */
+   function countsApproval(ctx, rows) {
+     var res = { review: Approval.reviewable(ctx, rows).length, edited: 0 };
++    var admin = !!(ctx.can && ctx.can.settings);
++    if (admin) res.integrity = 0;
+     rows.forEach(function (r) {
+-      if (!r.deleted && U.bool(r.editedUnseen) && lower(r.createdBy) === ctx.email) res.edited++;
++      if (r.deleted) return;
++      if (U.bool(r.editedUnseen) && lower(r.createdBy) === ctx.email) res.edited++;
++      // 管理者のホームのお知らせ「確認したあとに、アプリの外で内容が変わった書類があります（n件）」
++      if (admin && U.str(r.sealState) === 'changed') res.integrity++;
+     });
+     return res;
+   }
+@@ -889,10 +1172,55 @@ var RecordLife = (function () {
+     return { sent: sent, already: sent === 0 };
+   }
+ 
+-  /** 確認した版（その版の内容と確認印）を開く（records.version） */
++  /**
++   * 確認した版（その版の内容と確認印）を開く（records.version）。「確認した版」の行の封印（rowSeal）を確かめる。
++   * 版を省くと、最後に確認した版。→ { version, stage, at, code, integrity, content, template, approvers, meta, band, record（印刷・書き出しにそのまま渡せる形） }
++   */
+   function version(p, ctx) {
+-    // WS-A（次の段）で入れる（確認した版のシート）
+-    return U.notReady();
++    var cur = RecordRead.get({ id: p.id }, ctx);
++    if (cur.deleted) throw new AppError(ERROR_TEXT.NOT_FOUND, 'NOT_FOUND');
++    var v = Number(p.version) || Number(cur.approvedVersion) || 0;
++    var row = v ? Approval.snapshotFor(cur.id, v) : null;
++    if (!row) throw new AppError(APPROVAL_TEXT.NO_VERSION, 'NOT_FOUND');
++    var integ = Approval.verifyRow(row);
++    if (integ !== 'ok') {
++      var key = 'hoiku-snap:' + row.id + ':' + U.today(), cache = null, seen = false;
++      try { cache = CacheService.getScriptCache(); seen = !!cache.get(key); } catch (e) { seen = false; }
++      if (!seen) {
++        Logs.op(ctx, '確認した版の行がアプリの外で変わっていた', cur.id, U.str(cur.title) + '（版' + v + '）', cur.facilityId);
++        try { if (cache) cache.put(key, '1', 21600); } catch (e2) { /* 重なってもよい */ }
++      }
++    }
++    var ok = integ === 'ok';
++    var meta = row.meta || {};
++    var entries = ok ? (row.approvers || []) : [];
++    var info = { creatorRole: meta.creatorRole, creatorName: U.str(meta.createdByName), writerName: U.str(meta.writerName), classId: meta.classId, sent: true, at: U.str(meta.submittedAt) };
++    var code = ok ? Approval.codeOf(row.seal) : '';
++    var nowFinal = cur.stamps && cur.stamps.final && Number(cur.version) === v;
++    var band = nowFinal ? '' : '版' + v + '（確認済み）・いまの版は' + (cur.status === 'approved' ? '版' + cur.version : '訂正中');
++    var fields = row.template && row.template.fields ? row.template.fields : cur.template.fields;
++    var template = Object.assign({}, cur.template, { fields: fields });
++    var reopenText = meta.reopenReason ? '（版' + meta.reopenFrom + 'を訂正：' + meta.reopenReason + '）' : '';
++    var stamps = {
++      final: ok, code: code, version: v, stage: U.str(row.stage), items: entries, cells: Approval.cellsOf(entries, info), rows: [],
++      footer: ok ? '版' + v + reopenText + '・確認コード ' + code : '確認した版の行が書きかえられています（確認印は出していません）',
++      watermark: ok ? '' : '確認前', band: band, parents: (DOC_TYPES[cur.docType] || {}).audience === 'parents', note: ''
++    };
++    if ((DOC_TYPES[cur.docType] || {}).stages) {
++      stamps.rows = [{ stage: U.str(row.stage), label: row.stage === 'plan' ? '計画の確認' : '振り返りの確認', done: ok, cells: stamps.cells }];
++    }
++    var record = {
++      id: cur.id, facilityId: cur.facilityId, classId: meta.classId || cur.classId, docType: cur.docType, templateId: cur.templateId,
++      title: meta.title || cur.title, date: meta.date || cur.date, createdByName: meta.createdByName || cur.createdByName, writerName: meta.writerName || '',
++      status: 'approved', version: v, approvedVersion: v, stage: U.str(row.stage), content: row.content || {}, template: template,
++      orphans: Approval.orphanFields(template, row.content || {}, cur.docType), stamps: stamps, versionView: true, integrity: ok ? 'ok' : 'changed-outside',
++      submittedAt: U.str(meta.submittedAt), currentVersion: Number(cur.version) || 1
++    };
++    Logs.op(ctx, '確認した版を開く', cur.id, U.str(cur.title) + '（版' + v + '）', cur.facilityId);
++    return {
++      id: cur.id, version: v, stage: U.str(row.stage), at: U.str(row.at), code: code, integrity: ok ? 'ok' : 'changed-outside',
++      content: row.content || {}, template: template, approvers: entries, meta: meta, band: band, record: record
++    };
+   }
+ 
+   /** 必須なのに空の項目のラベル（今までの形） */
+diff --git a/hoiku-ai/src/RecordRead.gs b/hoiku-ai/src/RecordRead.gs
+index 0f5e515..1c13a10 100644
+--- a/hoiku-ai/src/RecordRead.gs
++++ b/hoiku-ai/src/RecordRead.gs
+@@ -10,9 +10,11 @@ var RecordRead = (function () {
+   function slim(r) {
+     return {
+       id: r.id, facilityId: r.facilityId, classId: r.classId, docType: r.docType, templateId: r.templateId,
+-      date: r.date, title: r.title, summary: r.summary, status: r.status, approvals: r.approvals || [],
++      // 確認の記録（approvals）はメールアドレスを含むので画面に送らない。確認印は Approval.listStamps（記録の行の値だけ。WS-A）
++      date: r.date, title: r.title, summary: r.summary, status: r.status, stamps: Approval.listStamps(r), approvedBy: U.str(r.approvedBy),
++      stage: U.str(r.stage), openChecks: Number(r.openChecks) || 0, pendingCount: Number(r.pendingCount) || 0,
+       createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt, submittedAt: r.submittedAt || '',
+-      updatedBy: r.updatedBy, updatedAt: r.updatedAt, deleted: !!r.deleted, hasDoc: !!r.docUrl, hasPdf: !!r.pdfUrl,
++      updatedAt: r.updatedAt, deleted: !!r.deleted, hasDoc: !!r.docUrl, hasPdf: !!r.pdfUrl,
+       facets: r.facets || {}, version: Number(r.version) || 1, conflictOf: r.conflictOf || ''
+     };
+   }
+diff --git a/hoiku-ai/src/Setup.gs b/hoiku-ai/src/Setup.gs
+index 9b22531..c227e3f 100644
+--- a/hoiku-ai/src/Setup.gs
++++ b/hoiku-ai/src/Setup.gs
+@@ -382,11 +382,35 @@ var Setup = {
+       Setup.rowStep('records', 'records', '記録（確認のしるし・v6 の列）', [
+         function (rec, tx) { return Approval.migrate(rec, tx); },
+         function (rec, tx) { return RecordSave.backfill(rec, tx); }
+-      ], { bodies: true })
+-      // WS-A：シートの保護（警告だけ。spec 2.7-5）の手順は、ここに足す
++      ], { bodies: true }),
++      // WS-A：シートの保護（警告だけ。spec 2.7-5）。手でシートを書きかえようとした人に、先に注意を出す
++      { key: 'protect', label: 'シートの保護（書きかえる前の注意）', once: function () { return Setup.protectSheets(); } }
+     ];
+   },
+ 
++  /** 保護（警告だけ）をかけるシート：記録・記録の内容・確認した版・変更履歴・AI利用記録・操作記録（年・月ごとのシートも） */
++  PROTECT: ['記録', '記録の内容', '確認した版', '変更履歴', 'AI利用記録', '操作記録'],
++
++  /**
++   * 警告だけの保護をかける（まだかかっていないシートだけ）→ かけた数。
++   * 新しい年・月のシートは、次に「v6への更新」を動かしたとき（何回動かしてもよい）にかかる
++   */
++  protectSheets: function () {
++    var n = 0;
++    var ss = Db.ss();
++    ss.getSheets().forEach(function (sh) {
++      var name = sh.getName();
++      var hit = Setup.PROTECT.some(function (b) { return name === b || name.indexOf(b + '_') === 0; });
++      if (!hit) return;
++      try {
++        if (sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) return;
++        sh.protect().setDescription('ほいくAI：アプリが書くシートです。直すときはアプリから（ここで書きかえると、確認印が外れることがあります）').setWarningOnly(true);
++        n++;
++      } catch (e) { console.warn('シートの保護をかけられませんでした（' + name + '）: ' + e); }
++    });
++    return n;
++  },
++
+   /** v6 の更新を元に戻す手順（spec 1.6）。v6 で足した列は残す（前の版は使わない） */
+   unmigrateSteps: function () {
+     return [
+diff --git a/hoiku-ai/src/js_review.html b/hoiku-ai/src/js_review.html
+index e17fffb..efd7b53 100644
+--- a/hoiku-ai/src/js_review.html
++++ b/hoiku-ai/src/js_review.html
+@@ -6,8 +6,9 @@
+ 
+ /** 確認した人のはんこ（一覧の小さな行に） */
+ function approverStamps(r) {
+-  if (r.status !== 'approved') return '';
+-  return (r.approvals || []).filter(a => a.type === 'approve').slice(-2).map(a => ` <span class="stamp">${esc(a.title || a.roleLabel || '')} ${esc(a.name || '')} <small>${esc(String(a.at || '').slice(5, 10).replace('-', '/'))}</small></span>`).join('');
++  // 一覧の確認印は、記録の行の値だけ（サーバーの Approval.listStamps）。確認した版が今の版のときだけ出す
++  if (r.status !== 'approved' || !r.stamps || !r.stamps.final || !r.approvedBy) return '';
++  return ` <span class="stamp">${esc(r.approvedBy)}${r.stamps.code ? ` <small>${esc(r.stamps.code)}</small>` : ''}</span>`;
+ }
+ 
+ const Review = {
+diff --git a/hoiku-ai/src/print.html b/hoiku-ai/src/print.html
+index 2110d47..dbb51cd 100644
+--- a/hoiku-ai/src/print.html
++++ b/hoiku-ai/src/print.html
+@@ -192,6 +192,24 @@ table.inner td.rh { width: 9mm; text-align: center; font-weight: 700; background
+ .cross::before, .cross::after { content: ""; position: absolute; background: #000; }
+ .cross::before { left: 50%; top: 0; bottom: 0; width: 0.2mm; }
+ .cross::after { top: 50%; left: 0; right: 0; height: 0.2mm; }
++/* ---------- 確認印・透かし・版の帯・確認コード（WS-A。spec 1.1-12・5.4） ---------- */
++.wm { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 5; }
++.wm span { font: 900 64pt/1 "Hiragino Sans", "BIZ UDPGothic", "Noto Sans JP", sans-serif; letter-spacing: .3em; color: rgba(180, 35, 24, .16); transform: rotate(-30deg); white-space: nowrap; border: 1.2mm solid rgba(180, 35, 24, .16); padding: 4mm 10mm; border-radius: 6mm; }
++.doc-band { margin: 0 0 3mm; padding: 1.2mm 3mm; border: 0.4mm solid #b8423a; color: #8e2a22; font-size: 9.5pt; font-weight: 700; border-radius: 1.5mm; }
++.doc-foot { margin-top: 4mm; padding-top: 1.5mm; border-top: 0.25mm solid #999; font-size: 8.5pt; color: #333; display: flex; justify-content: space-between; gap: 4mm; }
++.stamp-rows { display: flex; flex-direction: column; gap: 1.5mm; align-items: flex-end; }
++.stamp-rows .cap { font-size: 7.5pt; color: #444; text-align: right; }
++.stamp-mark.made { border-color: #555; color: #333; }
++.stamp-mark .k { display: block; font-size: 6pt; line-height: 1; }
++.archive-box { margin-top: 6mm; border: 0.4mm solid #444; padding: 2.5mm 3mm; font-size: 9.5pt; break-inside: avoid; }
++.archive-box h3 { margin: 0 0 2mm; font-size: 10.5pt; }
++.mark-check { background: #ffe2b8; outline: 0.3mm solid #c8771c; border-radius: 0.8mm; }
++.mark-pending { background: #dbeafe; outline: 0.3mm dashed #2f5fa8; border-radius: 0.8mm; }
++.marks-banner { margin-top: 12px; background: #fff3d6; color: #6b4a00; border: 2px solid #e5b24a; border-radius: 14px; padding: 8px 14px; font-size: 15px; font-weight: 700; }
++.marks-banner:empty { display: none; }
++@media print {
++  .marks-banner { display: none !important; }
++}
+ @media print {
+   body { background: #fff; }
+   .toolbar { display: none !important; }
+@@ -251,7 +269,12 @@ function innerTable(f, rows) {
+   const fixed = !!(f.rows && f.rows.length);
+   if (!rows.length && !fixed) return '';
+   const data = fixed ? f.rows.map((r, i) => Object.assign({ row: r }, rows[i] || {})) : rows;
+-  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${f.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${f.columns.map(c => `<td>${esc(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
++  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${f.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${f.columns.map(c => `<td>${mk(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
++}
++/** 文章を表示用に（「要確認」「確認中」の印に色をつける。spec 5.4） */
++function mk(s) {
++  return esc(s).replace(/[（(【]\s*要確認[^）)】\n]*[）)】]|※\s*要確認(?:\s*[：:][^\s。、）)】]*)?|要確認\s*[：:][^\n。）)】]*/g, m => `<span class="mark-check">${m}</span>`)
++    .replace(/[（(]\s*確認中[^）)\n]*[）)]/g, m => `<span class="mark-pending">${m}</span>`);
+ }
+ function paperSize(name, orientation) {
+   const s = D.papers[name] || D.papers.A4;
+@@ -274,18 +297,61 @@ function fit(el, max, min) {
+ 
+ /* ---------- 書類として ---------- */
+ function stampsHtml() {
++  // 確認印は、サーバーの Approval.stamps（1つの出どころ）。保護者向けの手紙・園だよりは、園の控えのときだけ
++  const S = (R && R.stamps) || {};
++  if (S.parents && !D.archive) return '';
+   const labels = (P.stamps && P.stamps.length) ? P.stamps : ['園長', '主任', '担任'];
+-  const ap = (R && R.approvals || []).filter(a => a.type === 'approve');
+-  const cell = lab => {
+-    let who = null;
+-    if (/園長/.test(lab)) who = ap.filter(a => a.role === 'director' || a.role === 'admin').slice(-1)[0];
+-    else if (/主任/.test(lab)) who = ap.filter(a => a.role === 'leader').slice(-1)[0];
+-    else if (/担任|記録|作成/.test(lab) && R && (R.status === 'submitted' || R.status === 'approved')) who = { name: R.createdByName, at: R.updatedAt };
+-    if (!who) return '<td></td>';
+-    const n = String(who.name || '').split(/\s|　/)[0];
+-    return `<td><span class="stamp-mark">${esc(n.slice(0, 4))}<br>${esc(String(who.at || '').slice(5, 10).replace('-', '/'))}</span></td>`;
++  const mark = x => {
++    const n = String(x.name || '').split(/\s|　/).filter(Boolean)[0] || '';
++    const k = x.created ? '作成' : x.check ? '確認' : x.mark === '代' ? '代' : x.edited ? '修正' : '';
++    return `<span class="stamp-mark${x.created ? ' made' : ''}">${k ? `<span class="k">${esc(k)}</span>` : ''}${esc(n.slice(0, 4))}<br>${esc(String(x.at || '').slice(5, 10).replace('-', '/'))}</span>`;
+   };
+-  return `<table class="stamps"><tr>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${labels.map(cell).join('')}</tr></table>`;
++  const table = (cells) => {
++    const cell = lab => {
++      let list = [];
++      if (/園長/.test(lab)) list = cells.director || [];
++      else if (/主任/.test(lab)) list = cells.leader || [];
++      else if (/担任|記録|作成/.test(lab) && cells.creator) list = [cells.creator];
++      return `<td>${list.map(mark).join(' ')}</td>`;
++    };
++    return `<table class="stamps"><tr>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${labels.map(cell).join('')}</tr></table>`;
++  };
++  const rows = S.rows || [];
++  if (rows.length) return `<div class="stamp-rows">${rows.map(r => `<div><div class="cap">${esc(r.label)}${r.done ? '' : '（まだ）'}</div>${table(r.cells || {})}</div>`).join('')}</div>`;
++  return table(S.cells || {});
++}
++/** 確認した人のコメント（確認印と同じ出どころ。メールアドレスはない） */
++function commentsHtml() {
++  const S = (R && R.stamps) || {};
++  return (S.items || []).filter(a => a.comment).map(a => `<div style="margin-top:3mm;font-size:9.5pt"><b>${esc(a.label || a.name)}より：</b>${esc(a.comment)}</div>`).join('');
++}
++/** 版の帯（確認した版を印刷・振り返りが確認前）と、下の「版3・確認コード」 */
++function bandHtml() {
++  const S = (R && R.stamps) || {};
++  return S.band ? `<div class="doc-band">${esc(S.band)}</div>` : '';
++}
++function footHtml() {
++  const S = (R && R.stamps) || {};
++  if (S.parents && !D.archive) return '';
++  return S.footer ? `<div class="doc-foot"><span>${esc(S.footer)}</span><span>${esc(D.facility && D.facility.name || '')}</span></div>` : '';
++}
++/** 園の控え（保護者向けの書類に、確認印と確認コードをつける） */
++function archiveHtml() {
++  const S = (R && R.stamps) || {};
++  if (!S.parents || !D.archive) return '';
++  return `<div class="archive-box"><h3>園の控え（確認印つき）</h3>${stampsHtml()}${commentsHtml()}<div style="margin-top:2mm">${esc(S.footer || '')}</div></div>`;
++}
++/** 確認前・下書きの透かし（確認が済んで、確認した版が今の版のときだけ出さない） */
++function watermarkHtml() {
++  const S = (R && R.stamps) || {};
++  return S.watermark ? `<div class="wm" aria-hidden="true"><span>${esc(S.watermark)}</span></div>` : '';
++}
++/** 「要確認」が残っているか（画面だけの知らせ） */
++function marksBanner() {
++  const t = JSON.stringify((R && R.content) || {});
++  const check = /[（(【]\s*要確認|※\s*要確認|要確認\s*[：:]/.test(t);
++  const pend = /[（(]\s*確認中/.test(t);
++  return check ? '要確認が残っています（オレンジの印）。確かめてから印刷してください。' : pend ? '「確認中」の項目があります（青の印）。' : '';
+ }
+ /* 園だよりのタイトル：一文字ずつクレヨンの色を変える（色はどれも白い紙で読める濃さ） */
+ function crayonTitle(s) {
+@@ -307,9 +373,9 @@ function renderSheet() {
+     const used = ['date', 'audience', 'subject', 'body', 'deadline', 'contact', 'kind'];
+     h = `<div class="letter"><div class="date">${esc(dateJa(c.date))}</div><div>${esc(c.audience || '')}</div>
+       <div class="from">${esc(fac.name || '')}${fac.director ? '<br>園長　' + esc(fac.director) : ''}</div>
+-      <div class="subject">${esc(c.subject || R.title)}</div><div class="body">${esc(c.body || '')}</div>
++      <div class="subject">${esc(c.subject || R.title)}</div><div class="body">${mk(c.body || '')}</div>
+       ${c.deadline ? `<div class="box"><b>締切・期日：</b>${esc(c.deadline)}</div>` : ''}
+-      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => `<div class="box"><b>${esc(f.label)}：</b>${f.type === 'table' ? innerTable(f, c[f.key]) : esc(val(f, c[f.key]))}</div>`).join('')}
++      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => `<div class="box"><b>${esc(f.label)}：</b>${f.type === 'table' ? innerTable(f, c[f.key]) : mk(val(f, c[f.key]))}</div>`).join('')}
+       ${c.contact ? `<div style="text-align:right;margin-top:8mm">お問い合わせ：${esc(c.contact)}</div>` : ''}</div>`;
+   } else if (isNews) {
+     const fac = D.facility || {};
+@@ -328,7 +394,7 @@ function renderSheet() {
+       ${c.greeting ? `<div class="nl-sec"><div class="tx">${esc(c.greeting)}</div></div>` : ''}
+       ${sec(lab('schedule'), innerTable(fields.find(f => f.key === 'schedule') || { columns: [{ key: 'date', label: '日にち' }, { key: 'event', label: '行事' }] }, c.schedule))}
+       <div class="nl-cols">${(Array.isArray(c.classes) ? c.classes : []).filter(r => r.text).map(r => sec(r.class, `<div class="tx">${esc(r.text)}</div>`)).join('')}
+-      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => sec(f.label, f.type === 'table' ? innerTable(f, c[f.key]) : `<div class="tx">${esc(val(f, c[f.key]))}</div>`)).join('')}</div>
++      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => sec(f.label, f.type === 'table' ? innerTable(f, c[f.key]) : `<div class="tx">${mk(val(f, c[f.key]))}</div>`)).join('')}</div>
+       ${c.closing ? `<div class="nl-sec" style="margin-top:4mm"><div class="tx">${esc(c.closing)}</div></div>` : ''}
+       <svg class="nl-town" viewBox="0 0 1140 72" aria-hidden="true" focusable="false"><use href="#pr-town"/></svg></div>`;
+   } else {
+@@ -337,12 +403,14 @@ function renderSheet() {
+     h = `<div class="doc-head"><div><h1>${esc(D.docLabel)}</h1><div class="doc-meta">${esc(R.title)}<br>${esc(meta)}</div></div>${stampsHtml()}</div>
+       <table class="ft"><tbody>${fields.map(f => {
+         if (f.type === 'table') return `<tr><th>${esc(f.label)}</th><td style="padding:1mm">${innerTable(f, c[f.key]) || ''}</td></tr>`;
+-        return `<tr><th>${esc(f.label)}</th><td>${esc(fieldText(f, c))}</td></tr>`;
++        return `<tr><th>${esc(f.label)}</th><td>${mk(fieldText(f, c))}</td></tr>`;
+       }).join('')}</tbody></table>
+-      ${(R.approvals || []).filter(a => a.comment).map(a => `<div style="margin-top:3mm;font-size:9.5pt"><b>${esc(a.roleLabel)}（${esc(a.name)}）より：</b>${esc(a.comment)}</div>`).join('')}`;
++      ${commentsHtml()}${footHtml()}`;
+   }
++  if (style === 'letter' || isNews) h += (R.stamps || {}).parents ? archiveHtml() : footHtml();
++  h = bandHtml() + h;
+   const inner = size.w - 24;
+-  $('#pages').innerHTML = `<div class="sheet" style="width:${size.w}mm;padding:${isNews ? '5mm 12mm 11mm' : '11mm 12mm'};font-size:${st.sheetFont}pt"><div style="width:${inner}mm">${h}</div></div>`;
++  $('#pages').innerHTML = `<div class="sheet" style="width:${size.w}mm;padding:${isNews ? '5mm 12mm 11mm' : '11mm 12mm'};font-size:${st.sheetFont}pt"><div style="width:${inner}mm">${h}</div></div>${watermarkHtml()}`;
+   if (isNews) fitTown(inner, size.h - 22, oldBanner);
+   $('#warns').innerHTML = '';
+ }
+@@ -376,11 +444,11 @@ function boxContent(b, c) {
+       const r = rows[b.row] || {};
+       const col = b.col ? [b.col] : f.columns.map(x => x.key);
+       const txt = col.map(k => r[k] || '').filter(Boolean).join('\n');
+-      return { html: esc(txt), label: f.label + '：' + ((f.rows || [])[b.row] || '') + (b.col ? '・' + ((f.columns.find(x => x.key === b.col) || {}).label || '') : ''), table: false };
++      return { html: mk(txt), label: f.label + '：' + ((f.rows || [])[b.row] || '') + (b.col ? '・' + ((f.columns.find(x => x.key === b.col) || {}).label || '') : ''), table: false };
+     }
+     return { html: innerTable(f, c[f.key]), label: f.label, table: true };
+   }
+-  return { html: esc(fieldText(f, c)), label: f.label };
++  return { html: mk(fieldText(f, c)), label: f.label };
+ }
+ function renderForm() {
+   const size = paperSize(P.paper, P.orientation);
+@@ -391,7 +459,7 @@ function renderForm() {
+   $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${boxes.map((b, i) => {
+     const bc = boxContent(b, c);
+     return `<div class="fbox ${showFrame ? 'frame' : ''} ${showLabel ? 'haslbl' : ''}" data-i="${i}" style="left:${b.x + st.ox}mm;top:${b.y + st.oy}mm;width:${b.w}mm;height:${b.h}mm">${showLabel ? `<span class="lbl">${esc(bc.label)}</span>` : ''}<div class="tx">${bc.html}</div></div>`;
+-  }).join('')}</div>`;
++  }).join('')}${showFrame && (R.stamps || {}).footer && !(R.stamps || {}).parents ? `<div style="position:absolute;left:8mm;right:8mm;bottom:4mm;font-size:7.5pt;color:#333">${esc(R.stamps.footer)}</div>` : ''}</div>${watermarkHtml()}`;
+   const warns = [];
+   document.querySelectorAll('.fbox').forEach(el => {
+     const b = boxes[+el.dataset.i];
+@@ -438,9 +506,9 @@ function renderPaste() {
+   });
+   $('#pages').innerHTML = pages.map(pg => `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${pg.map((p, i) => {
+     const f = p.it.f;
+-    const html = f.type === 'table' ? innerTable(f, c[f.key]) : esc(fieldText(f, c));
++    const html = f.type === 'table' ? innerTable(f, c[f.key]) : mk(fieldText(f, c));
+     return `<div class="cut" style="left:${p.x}mm;top:${p.y}mm;width:${p.w}mm;height:${p.h}mm">${st.pasteLabels ? `<span class="cap">✂ ${esc(f.label)}（${p.w}×${p.h}mm）</span>` : ''}<div class="fbox" style="left:0;top:0;width:${p.w}mm;height:${p.h}mm" data-k="${esc(f.key)}"><div class="tx">${html}</div></div></div>`;
+-  }).join('')}</div>`).join('');
++  }).join('')}</div>`).join('') + watermarkHtml();
+   const warns = [];
+   document.querySelectorAll('.cut .fbox').forEach(el => { if (!fit(el.querySelector('.tx'), st.fontMax, st.fontMin)) { el.classList.add('over'); warns.push((TPL.fields.find(f => f.key === el.dataset.k) || {}).label); } });
+   $('#warns').innerHTML = warns.length ? `⚠ 入りきらない項目があります：<b>${warns.map(esc).join('、')}</b>。枠を大きくするか、アプリで文章を短くしてください。` : '';
+@@ -464,6 +532,9 @@ function renderTest() {
+ /* ---------- ツールバー ---------- */
+ function toolbar() {
+   const modes = R ? [['sheet', '書類として（A4）'], ['form', '用紙の枠に合わせて'], ['paste', '枠ごとに切り取って貼る']] : [['test', '位置合わせのテスト']];
++  // 保護者向けの手紙・園だより：園の控え（確認印つき）も選べる（WS-A）
++  if (R && (R.stamps || {}).parents) modes.splice(1, 0, ['archive', '園の控え（確認印つき）']);
++  const cur = D.archive && st.mode === 'sheet' ? 'archive' : st.mode;
+   const hasBoxes = (P.boxes || []).length > 0;
+   let opts = '';
+   if (st.mode === 'sheet') {
+@@ -482,13 +553,19 @@ function toolbar() {
+       <span class="hint">白い紙に印刷し、実際の用紙と重ねて光にすかしてずれを測り、「位置の調整」に入れます。</span>`;
+   }
+   $('#toolbar').innerHTML = `<div class="tb-head"><svg class="tb-moja${toolbar.drawn ? '' : ' hop'}" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><use href="#m-mojapo"/></svg><h1>印刷：${esc(R ? R.title : TPL.name)}</h1><span class="tb-say" aria-hidden="true">きれいに でますように！</span></div>
+-    <div class="tb-row"><div class="seg" role="group" aria-label="印刷のしかた">${modes.map(m => `<button data-mode="${m[0]}" class="${st.mode === m[0] ? 'on' : ''}" aria-pressed="${st.mode === m[0]}">${m[1]}</button>`).join('')}</div>
++    <div class="tb-row"><div class="seg" role="group" aria-label="印刷のしかた">${modes.map(m => `<button data-mode="${m[0]}" class="${cur === m[0] ? 'on' : ''}" aria-pressed="${cur === m[0]}">${m[1]}</button>`).join('')}</div>
+       <button class="btn pri" id="o-print">${ICON_PRINT}印刷する</button><span class="hint">印刷の設定で「倍率：100%（実際のサイズ）」「余白：なし」を選んでください。PDFに保存もできます。</span></div>
+     <div class="tb-row">${opts}</div>
+     ${st.mode === 'paste' ? '<div class="paste-list" id="paste-list"></div>' : ''}
+-    <div class="warns" id="warns" role="status"></div>`;
++    <div class="warns" id="warns" role="status"></div>
++    ${R ? `<div class="marks-banner" role="status">${esc(marksBanner())}</div>` : ''}
++    <p class="hint" style="margin:8px 0 0">ブラウザのメニューからではなく、この画面の『印刷する』を押してください。</p>`;
+   toolbar.drawn = true;
+-  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { st.mode = b.dataset.mode; draw(); });
++  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
++    D.archive = b.dataset.mode === 'archive';
++    st.mode = D.archive ? 'sheet' : b.dataset.mode;
++    draw();
++  });
+   document.querySelectorAll('[data-on]').forEach(b => b.onclick = () => { st.onForm = b.dataset.on === '1'; draw(); });
+   const on = (id, ev, fn) => { const e = document.getElementById(id); if (e) e[ev] = fn; };
+   on('o-print', 'onclick', () => window.print());
+@@ -536,6 +613,8 @@ function draw() {
+   else renderTest();
+ }
+ if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw); else draw();
++// 戻るボタンで前の印刷画面がそのまま出たとき（確認印が古いままにならないように）読み直す
++window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+ </script>
+ </body>
+ </html>
+-- 
+2.43.0
+

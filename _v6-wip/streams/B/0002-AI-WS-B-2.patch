@@ -1,0 +1,3007 @@
+From 0a74cd10f5406aa95a7f641b8f8021d35ecfcbc9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 22:43:28 +0000
+Subject: [PATCH 2/5] =?UTF-8?q?=E3=81=BB=E3=81=84=E3=81=8FAI:=20=E3=83=89?=
+ =?UTF-8?q?=E3=83=A9=E3=82=A4=E3=83=96=E3=81=AE=E5=85=B1=E6=9C=89=E3=82=92?=
+ =?UTF-8?q?=E6=9C=9F=E9=99=90=E3=81=A4=E3=81=8D=E3=81=AE=E9=80=9A=E8=A1=8C?=
+ =?UTF-8?q?=E8=A8=BC=E3=81=AB=E3=80=82=E6=AF=8E=E6=99=A9=E3=81=AE=E8=87=AA?=
+ =?UTF-8?q?=E5=8B=95=E5=87=A6=E7=90=86=E3=83=BB=E7=95=B0=E5=8B=95=E3=81=A8?=
+ =?UTF-8?q?=E5=81=9C=E6=AD=A2=E3=81=A8=E9=80=80=E8=81=B7=E3=83=BB=E8=A9=A6?=
+ =?UTF-8?q?=E8=A1=8C=E3=81=AE=E3=82=88=E3=81=86=E3=81=99=E3=83=BB=E8=81=B7?=
+ =?UTF-8?q?=E5=93=A1=E3=81=8B=E3=82=89=E3=81=AE=E5=A3=B0=EF=BC=88WS-B=202?=
+ =?UTF-8?q?=E5=9B=9E=E7=9B=AE=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- ドライブの共有（Shares.gs）：共有は1人ずつ・お知らせのメールなし・共有のIDと期限をいつも台帳「ドライブの共有」に書く。ドライブの期限つき共有を試し、断られたら期限なしで共有し、台帳の期限で外す。開き直しは同じ行の期限をのばす（編集を閲覧に下げない）。利用中の職員にだけ共有する。リンク・組織全体への共有は断る
+- 外すとき：ドライブはロックの外、台帳は短いロックでまとめて書く。20秒で区切り、のこりは「外す順番待ち」にして shares.step と毎晩の自動処理が続ける。理由のなくなった共有だけを外す（記録を今も見られるか・利用記録を確認できるか・一時ファイルの期限）。設定「残す共有」の人は外さない
+- 見直すとき：利用の停止・異動・退職・役割や担当クラスや担当範囲の変更・利用記録の確認を外したとき・設定 staffView の変更・記録の削除（台帳にない前からの共有も）
+- 編集用のGoogleドキュメント：名前は「編集用_」から、ほかの人に共有できない、ファイルの説明に「ほいくAIの記録（版3・確認前）をもとにした編集用のコピーです。…」（本文には足さない）。設定 shareNoCopy で保管したPDFのコピー・ダウンロードを止める
+- 今までの共有を調べる（shares.scan）：はじめは調べるだけで「外す予定」「残す」「報告」を出し、「この内容で共有を外す」で同じ決まりで外す。フォルダとデータのスプレッドシートの人への共有は報告だけ。リンクの共有は止める
+- 毎晩の自動処理（Jobs.gs）：2時10分ごろ、契約の終わりの日の停止・期限切れ・順番の見直し・一時ファイル（14日）・利用記録の書き出し（30日）・リンクの共有を止める・フォルダの報告・古い引き継ぎメモ。JOB_STATUS と操作記録。Webアプリから始めるとデプロイしたアカウントのトリガー、メニューからは持ち主のアカウントだけ。26時間止まっていると管理者のホームに消せないお知らせと20秒の片づけ
+- 職員の手続き（master.transition）：異動・利用の停止・退職（先の日付なら、その日に止める）・再開（管理者だけ）。押す前の確かめの文と外す共有の数。職員の行は短いロックで、共有は20秒まで。退職しても行は消さず、名前の置き換えに使い続ける
+- 試行のようす（dash.trial）：書きはじめから提出まで・提出から確認まで（中央値）・差し戻し・要確認・AIの使われ方・職員からの声。職員からの声（feedback.add / list / mark）は「意見」に残す
+- 設定の進み具合に、毎晩の自動処理・データの共有・今までの共有・1人1アカウント・更新の準備（v6）・動作の点検。動作の点検でトリガーと共有（期限つきが使えるか）を確かめる
+- 更新中の印（MAINTENANCE）を20秒キャッシュに覚える（更新の手順はすぐ効く）。持ち主の確かめ（guardOwner_）は、開いている人が分からないときも、持ち主のアカウントでスプレッドシートから動かしたとき・はじめての導入は通す（Webアプリの画面からは今までどおり断る）
+- テスト：dev/tests/shares.test.js（30件。spec 6.4.8 のすべてと、手続き・点検・試行のようす・声）
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CfhZNXkwMPU3muLTi8p2p7
+---
+ hoiku-ai/README.md                  |  37 +-
+ hoiku-ai/dev/gas-mock-drive.js      |   3 +-
+ hoiku-ai/dev/server.js              |   2 +
+ hoiku-ai/dev/test-server.js         |   6 +-
+ hoiku-ai/dev/tests/access.test.js   |   6 +-
+ hoiku-ai/dev/tests/nav.test.js      |   5 +-
+ hoiku-ai/dev/tests/ops.test.js      |   6 +-
+ hoiku-ai/dev/tests/shares.test.js   | 801 ++++++++++++++++++++++-
+ hoiku-ai/dev/tools/static-checks.js |  10 +-
+ hoiku-ai/src/Code.gs                |  65 +-
+ hoiku-ai/src/Export.gs              |  21 +-
+ hoiku-ai/src/Jobs.gs                | 289 ++++++++-
+ hoiku-ai/src/Master.gs              | 111 +++-
+ hoiku-ai/src/Oversight.gs           | 167 ++++-
+ hoiku-ai/src/Setup.gs               |  50 +-
+ hoiku-ai/src/Shares.gs              | 954 ++++++++++++++++++++++++++--
+ 16 files changed, 2410 insertions(+), 123 deletions(-)
+
+diff --git a/hoiku-ai/README.md b/hoiku-ai/README.md
+index c1012c4..80801b4 100644
+--- a/hoiku-ai/README.md
++++ b/hoiku-ai/README.md
+@@ -301,7 +301,7 @@ v6 で困ったことが起きて、前の版（v5）に戻すときの手順で
+ |---|---|---|
+ | PDFをダウンロード | その場でPDFを受け取る | メールに付ける・タブレットで見る・コンビニで印刷 |
+ | Word（.docx）をダウンロード | Word で開けるファイル | Word で直して使う、ほかの園・役所に出す |
+-| Googleドキュメントで開く | 編集できる**コピー**を作り、開いた人に編集で共有 | 体裁を整えて配る。アプリの記録は変わりません |
++| Googleドキュメントで開く | 編集できる**コピー**（名前は「編集用_」から）を作り、開いた人に編集で共有（30日・ほかの人には共有できません） | 体裁を整えて配る。アプリの記録は変わりません |
+ | PDFをドライブに保管 | `ほいくAIのファイル/書類/園/年度/書類の種類` のフォルダに保存し、開いた人に閲覧で共有 | 監査・保存用の控え |
+ 
+ 「記録をさがす」では、いくつかの記録をまとめられます。
+@@ -554,7 +554,8 @@ npm run dev
+ - スクリプト プロパティ `MAINTENANCE` があるあいだ、`api()` は `Code.gs` の `MAINTENANCE_OPEN` にない操作を `MAINTENANCE`（`detail: { done, total }`）で断ります。読むだけの操作を `Handlers_()` に足したら、`MAINTENANCE_OPEN` にも足します（`dev/tests/ops.test.js` が、すべての操作を1つずつ確かめます）。
+ - データの形を変える手順は `Setup.v6Steps()` に足します。表を1行ずつ進める手順は `Setup.rowStep(key, 表, ラベル, fn)` で作り、`fn(行, tx)` は「その行に書く patch」を返します（`tx.body()` / `tx.saveBody(patch)` で記録の内容、`tx.banner(key)` で管理者へのお知らせ）。ロックの中で呼ばれ、今の値と同じ patch は書かないので、何回動かしても同じ結果になります。記録は `Approval.migrate`（WS-A）→ `RecordSave.backfill`（最後に `schemaV = 6`）の順、職員は `Access.migrate`（WS-B）。元に戻す手順は `Setup.unmigrateSteps()`（`Approval.unmigrate`）。
+ - `Setup.runMaintenance(steps, { job, label })` が、3秒までのロックで少しずつ進め、`MIGRATED_V6` に進み具合を残し、続きを1分後の1回だけのトリガー（`migrateStep`）で動かします。`Setup.BATCH_ROWS`・`BATCH_MS`・`RUN_MS` はテストで小さくできます。
+-- エディタ・メニュー・トリガーから動かす関数は、Apps Script が「`_`」で終わる名前を一覧に出さないため、`authorize`・`selfTest`・`migrateStep` の名前でも置いています（中身は `authorize_`・`selfTest_`・`migrateStep_`）。Webアプリの画面から呼ばれても断るように、どの入口も `guardOwner_(e)` を通ります：動かしている人が分かるときは持ち主か「管理者」だけ、分からない（空の）ときは、このスクリプトのトリガーから動いたとき（イベントの `triggerUid` が今あるトリガーのもの）だけ通します。
++- エディタ・メニュー・トリガーから動かす関数は、Apps Script が「`_`」で終わる名前を一覧に出さないため、`authorize`・`selfTest`・`migrateStep` の名前でも置いています（中身は `authorize_`・`selfTest_`・`migrateStep_`）。Webアプリの画面から呼ばれても断るように、どの入口も `guardOwner_(e)` を通ります：動かしている人が分かるときは持ち主か「管理者」だけ。分からない（空の）ときは、このスクリプトのトリガーから動いたとき（イベントの `triggerUid` が今あるトリガーのもの）、はじめての導入（`OWNER_EMAIL` がまだない）、動かしているアカウントがアプリの持ち主（`OWNER_EMAIL`）でスプレッドシートから動かしたとき（エディタ・メニュー。Webアプリの中では開いているスプレッドシートがないので通りません）だけ通します。
++- 更新中の印 `MAINTENANCE` は、`api()` のたびにスクリプト プロパティを読まないように、20秒だけキャッシュ（CacheService）に覚えます（`Setup.maintenanceRaw`）。更新の手順は `Setup.setMaintenance` でプロパティとキャッシュを一緒に書きかえるので、すぐ効きます。手でプロパティを書きかえたときは、20秒以内に効きます。
+ - 記録がまだない法人（新しく始める法人）は、初期設定（`setup`）のなかで v6への更新も済みます（`MIGRATED_V6` が「終わった」になる）。新しく作る記録は、はじめから `schemaV = 6` です（`RecordSave.insertNew`）。`schemaV` が 6 でない行だけが「更新中」の行です（確認印は `final:false`）。
+ - 動作の点検に項目を足すときは、各ファイルの `selfCheck()` が `[{ key, label, ok, warn, detail }]` を返します（`ok: false` はだめ、`warn: true` は注意）。
+ 
+@@ -604,6 +605,38 @@ F0 からの申し送り：v6 で管理者は（確認できる園の指名が
+ - 画面へ：`boot.user.access`（`writeFacilities`・`corpTypes`・`hqReadOnly`・`classIds`・`noClass`・`noScope`・`staffView`）、管理者に `boot.banners`（「わかった」は `prefs.banners[key] = at`）。
+ - ほかの流れとの境目：作る決まりは `RecordSave.prepare` から `Access.assertSave` を呼びます（WS-E）。同じ日の別保存（sameDay）で元の記録が見られないときは `Access.trimConflict(ctx, original, payload)` で `{ reason }` だけにします（WS-E）。ホームの「今日の引き継ぎ n件」は、記録の内容を読まずに数えるため `facets.handover` を使います（`RecordSave.facetsOf`）。
+ 
++**ドライブの共有（V4）**
++- アプリがドライブのファイルを人に共有するときは、いつも**1人ずつ・お知らせのメールなし・期限つき**です。期限は、保管したファイルを開くとき **7日**（設定 `shareDays`）、編集用のGoogleドキュメント **30日**（`docShareDays`）、ダウンロード用（一時）**14日**、利用記録の書き出し **30日**（`auditExportDays`）。期限が来ると毎晩の自動処理が外します（ドライブの期限つき共有が使えるドライブでは、ドライブも外します）。期限のあとに記録の「保管したPDFを開く」を押すと、そのとき見られる人には、また共有します。
++- だれに・どのファイルを・いつまで共有したかは、シート「ドライブの共有」に残ります。管理者は「ドライブの共有」の画面で見て、外せます。
++- 職員の**利用を止める・異動・退職**、役割・担当クラス・担当範囲を変える、利用記録の確認を外す、設定「保育者が見られる記録の範囲」を変える、**記録を削除する**ときは、理由のなくなった共有をすぐ外します（20秒まで。のこりは画面が「ドライブの共有を外しています（12件中 8件）」と出しながら外し、毎晩の自動処理も外します）。
++- 「Googleドキュメントで開く」のコピーは、名前が「編集用_」で始まり、編集する人がほかの人に共有できません。ファイルの説明に「ほいくAIの記録（版3・確認前）をもとにした編集用のコピーです。正式な記録はアプリの中にあります。」と書きます（本文には何も足しません。保護者へのおたよりをこのコピーから作るため）。
++- 設定「保管したPDFを、見る人がコピー・ダウンロードできないようにする」（`shareNoCopy`）、「残す共有（メールアドレス）」（`keepShares`。バックアップの管理者など、外さない人）。
++- **今までの共有を調べる**（はじめに1回）：「今までの共有を調べる（まだ外しません）」→「外す予定 37件・残す 2件」→「この内容で共有を外す」（調べてから24時間以内）。アプリのフォルダ「ほいくAIのファイル」の中のすべてと、データのスプレッドシートを見ます。リンク・組織全体への共有は止めます。**フォルダとデータのスプレッドシートの人への共有は報告だけ**で外しません（ドライブで確かめて、いらなければ外してください）。
++- ダウンロードしたファイルや印刷した紙、ドキュメントの『コピーを作成』で作られたファイルは、アプリでは回収できません。
++
++**毎晩の自動処理（V5）**
++- 「アプリの設定」の「毎晩の自動処理を始める」（アプリの持ち主のアカウントのトリガーになります）。スプレッドシートのメニュー「ほいくAI」→「毎晩の自動処理を始める」は、アプリの持ち主（`OWNER_EMAIL`）のアカウントで開いたときだけ使えます（ほかの人だと「アプリの持ち主のアカウントで開いて『毎晩の自動処理を始める』を押してください」）。2回押してもトリガーは1つです。
++- 毎晩2時10分ごろ：契約の終わりの日が来た人の利用を止める → 期限の切れた共有を外す → 共有を順番に見直す → 14日より前の一時ファイルを消す → 期限を過ぎた利用記録の書き出しを消す → リンクの共有を止め、フォルダ・データの共有を報告する → 古い引き継ぎメモを消す。1回のロックは3秒まで。結果は「毎晩の自動処理：動いています（最後 12/01 02:12・持ち主 …）」と操作記録に出ます。
++- 26時間動いていないと、管理者のホームに「毎晩の自動処理が止まっています」（消せないお知らせ）が出て、ホームを開いたあとに20秒だけ片づけます（10分に1回まで）。
++- アプリの持ち主のアカウントを替えるとき：新しい持ち主でデプロイしなおし、「毎晩の自動処理を始める」をもう一度押します。前の持ち主のトリガーは、前の持ち主のアカウントで止めます（アカウントを消すとトリガーも止まります）。
++
++**職員の手続き（V6）**
++- 職員の画面の「異動する」「利用を止める（休職など）」「退職する」「利用を再開する」（再開は管理者だけ）。押す前に「さくら保育園の記録は見られなくなります…」「ドライブで共有しているファイル 4件の共有を外します。」を出します。
++- 退職：今日までの日なら、すぐ利用を止めます。先の日付（パート・派遣の契約の終わり）なら、その日に毎晩の自動処理が止めます。職員の行は消さないので、名前は過去の記録のために、AIに送る前の置き換えに使い続けます。異動した人には、前の園（`pastFacilityIds`）・前のクラス（`pastClasses`）・異動した日（`movedAt`）を残します。
++
++**試行のようす・職員からの声（V8）**
++- 「試行のようす」（本部・管理者は担当する園、園長は自分の園）：期間（はじめは30日）の、書きはじめから提出まで・提出から確認まで（中央値・時間）、差し戻し、確かめた要確認・確認中、AIの使われ方（機能ごと）、職員からの声の数。
++- 「こまったこと・ほしいこと」はシート「意見」に残り、本部（担当する園）・管理者が一覧で見て、「新しい・見た・対応した」とメモを付けられます（`feedback.mark`）。送った文は、そのまま残します。
++
++**作る人向けのメモ（V4〜V8）**
++- `Shares.gs`：`grant`（期限つき→だめなら期限なし・台帳は同じ人の同じファイルで1行・編集を閲覧に下げない）、`revokeRows`（ドライブはロックの外、台帳は `BATCH` 行ずつ短いロック、時間切れの分は `revoking`）、`unjustified`（残してよいかの決まり。記録のファイルは `Access.viewer`）、`revalidate`・`revalidateAll`・`revokeForRecord`・`step`・`sweep`・`rotate`、`scan`（調べるだけ／外す。20秒で区切り、続きは `cursor`）、`inspect`（毎晩の点検）、`list`、`selfCheck`。
++- `Jobs.gs`：トリガーの入口は `jobsNightly`（`guardOwner_(e)` を通る）。`Jobs.install(p, ctx, { menu })`・`uninstall`・`status`（`p.sweep` で止まっているときの片づけ）・`nightly_`・`banner`・`selfCheck`。メニューの入口は `menuJobsInstall`。
++- `Master.transition`（異動・停止・退職・再開）。`Shares.step` は管理者のほか、職員の手続きをした園長・本部が、自分の担当の職員の分だけ使えます（spec 3.3 の「管理者」をこの分だけ広げました）。職員の画面の状態（停止・利用中）を変えたときも、同じ見直しをします（`Master.saveUser`）。
++- スクリプト プロパティ：`JOB_STATUS`・`SHARE_SCAN`（調べた・外した日時と数）・`SHARE_WALK`（毎晩の点検の続き）・`SHARE_ROTATE`（見直しの位置）・`SHARE_EXPIRY_OK`（期限つき共有が使えるか。動作の点検が書く）・`ACCOUNTS_CHECKED`（「1人1アカウント」を確かめた。`settings.save { confirm: 'accounts' }`）。
++- 設定の進み具合（`AppSettings.checklistAll`）：`jobs`・`dbShare`・`shareScan`・`accounts`・`v6`・`selfTest` を足しました。管理者のお知らせ `jobsStale` は `sticky`（消せない）・`sweep`（画面がホームのあとに `jobs.status { sweep: true }` を呼ぶ）。
++- 記録を削除したあとの共有外しは `Code.gs` の `records.delete` で `Records.remove` のあとに呼びます（ロックの外）。
++- 開発用サーバー（`dev/server.js`）の `/__state` でプロパティを変えると、モックのキャッシュも消します（`MAINTENANCE` がすぐ効くように）。
++
+ ### 11-C. AI に送るもの・音声（WS-C）
+ （WS-C が書きます：写真・PDF・録音を AI に送るかを選ぶ・名前の置き換えの範囲・AI利用記録に残るもの）
+ 
+diff --git a/hoiku-ai/dev/gas-mock-drive.js b/hoiku-ai/dev/gas-mock-drive.js
+index 082c51e..5f15f5b 100644
+--- a/hoiku-ai/dev/gas-mock-drive.js
++++ b/hoiku-ai/dev/gas-mock-drive.js
+@@ -624,7 +624,7 @@ function createDriveDocs(state, opts) {
+       kind: 'drive#file', id: f.id, name: f.name, mimeType: f.mime, parents: f.parents.slice(), trashed: f.trashed, description: f.description || '',
+       createdTime: f.created.toISOString(), modifiedTime: (f.updated || f.created).toISOString(), owners: f.owner ? [{ emailAddress: f.owner }] : [],
+       permissions: permissionsOf(f), size: f.blob ? String(f.blob.__bytes.length) : undefined,
+-      webViewLink: fileApi(f).getUrl(), writersCanShare: f.shareableByEditors !== false
++      webViewLink: fileApi(f).getUrl(), writersCanShare: f.shareableByEditors !== false, copyRequiresWriterPermission: !!f.copyRequiresWriterPermission
+     };
+   }
+   function checkExpiry(method, t) {
+@@ -720,6 +720,7 @@ function createDriveDocs(state, opts) {
+         res = res || {};
+         if (res.name !== undefined) f.name = String(res.name);
+         if (res.description !== undefined) f.description = String(res.description);
++        if (res.copyRequiresWriterPermission !== undefined) f.copyRequiresWriterPermission = !!res.copyRequiresWriterPermission;
+         if (res.trashed !== undefined) { log(res.trashed ? 'trash' : 'untrash', id); f.trashed = !!res.trashed; }
+         o = o || {};
+         if (o.addParents) String(o.addParents).split(',').forEach(x => { if (f.parents.indexOf(x) < 0) f.parents.push(x); });
+diff --git a/hoiku-ai/dev/server.js b/hoiku-ai/dev/server.js
+index ffd766e..7a9014c 100644
+--- a/hoiku-ai/dev/server.js
++++ b/hoiku-ai/dev/server.js
+@@ -146,6 +146,8 @@ const server = http.createServer((req, res) => {
+           if (KEY_PROP.test(k)) throw new Error(k + ' はここでは変えられません');
+           if (o.props[k] === null) delete g.state.props[k]; else g.state.props[k] = String(o.props[k]);
+         });
++        // プロパティを変えたら、アプリが覚えている分（更新中の印など。CacheService）も忘れる（すぐ効くように）
++        if (o.props && Object.keys(o.props).length) g.state.cache.script = {};
+         sendJson(res, stateInfo());
+       } catch (e) { sendJson(res, { error: String(e.message || e) }, 400); }
+     });
+diff --git a/hoiku-ai/dev/test-server.js b/hoiku-ai/dev/test-server.js
+index 4280255..ab5463a 100644
+--- a/hoiku-ai/dev/test-server.js
++++ b/hoiku-ai/dev/test-server.js
+@@ -1733,10 +1733,8 @@ test('操作の一覧：v6 の P0 の操作はすべて登録され、まだ中
+     'jobs.status', 'feedback.add', 'feedback.list', 'dash.trial'];
+   p0.forEach(a => assert(names.includes(a), a + ' が登録されていない'));
+   g.as(USERS.admin);
+-  // 引き継ぎ（handover.*）と見える範囲（access.preview）は WS-B が作った
+-  ['records.reopen', 'records.check', 'records.alert', 'records.version', 'master.transition',
+-    'shares.list', 'shares.revoke', 'shares.step', 'shares.scan', 'jobs.install', 'jobs.uninstall', 'jobs.status',
+-    'feedback.add', 'feedback.list', 'dash.trial'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
++  // 引き継ぎ（handover.*）・見える範囲（access.preview）・職員の手続き・ドライブの共有・毎晩の自動処理・試行のようす・職員からの声は WS-B が作った
++  ['records.reopen', 'records.check', 'records.alert', 'records.version'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
+   assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-11-07' }), {});
+ });
+ 
+diff --git a/hoiku-ai/dev/tests/access.test.js b/hoiku-ai/dev/tests/access.test.js
+index b5a743b..8ed39cf 100644
+--- a/hoiku-ai/dev/tests/access.test.js
++++ b/hoiku-ai/dev/tests/access.test.js
+@@ -527,11 +527,13 @@ module.exports = function (t) {
+     assert.strictEqual(ops.filter(o => /利用記録の確認を外す/.test(o.action)).length, 1);
+     // 管理者のホームのお知らせ（boot.banners）。「わかった」（prefs.banners）を押すと出ない
+     h.as(USERS.admin);
+-    const b1 = h.api('boot', {}).banners;
++    // 毎晩の自動処理のお知らせ（jobsStale。消せない）は dev/tests/shares.test.js で確かめる
++    const once = (list) => list.filter(x => x.key !== 'jobsStale');
++    const b1 = once(h.api('boot', {}).banners);
+     assert.deepStrictEqual(b1.map(x => x.key).sort(), ['auditorCleared', 'staffView']);
+     assert(b1.find(x => x.key === 'staffView').text.indexOf('担当クラスの書類と園全体の書類') >= 0);
+     h.api('prefs.save', { prefs: { banners: { staffView: b1.find(x => x.key === 'staffView').at } } });
+-    assert.deepStrictEqual(h.api('boot', {}).banners.map(x => x.key), ['auditorCleared']);
++    assert.deepStrictEqual(once(h.api('boot', {}).banners).map(x => x.key), ['auditorCleared']);
+     h.as(USERS.staff);
+     assert.deepStrictEqual(h.api('boot', {}).banners, []);
+     // IT担当の管理者（画面で「担当する園なし」）を作ってから、もう一度更新しても広がらない
+diff --git a/hoiku-ai/dev/tests/nav.test.js b/hoiku-ai/dev/tests/nav.test.js
+index 627076b..97a0e99 100644
+--- a/hoiku-ai/dev/tests/nav.test.js
++++ b/hoiku-ai/dev/tests/nav.test.js
+@@ -8,12 +8,13 @@
+ module.exports = function (t) {
+   const { test, assert, g, USERS, usagi, throwsCode } = t;
+ 
+-  test('今の入口：records.find は {}、ホームの件数の形はそのまま、意見はまだ使えない（引き継ぎは WS-B が作った）', () => {
++  test('今の入口：records.find は {}、ホームの件数の形はそのまま（引き継ぎ・意見の保存は WS-B が作った）', () => {
+     g.as(USERS.staff);
+     assert.deepStrictEqual(g.api('records.find', { docType: 'diary', classId: usagi, date: '2026-12-01' }), {});
+     const c = g.api('home.counts', {});
+     ['todayDiary', 'review', 'drafts', 'returned', 'mySubmittedThisMonth', 'handover'].forEach(k => assert(k in c, k + ' がない'));
+-    ['feedback.add'].forEach(a => throwsCode(() => g.api(a, {}), 'NOT_READY'));
++    // 意見（feedback.add）：空の文は断る（中身は dev/tests/shares.test.js）
++    throwsCode(() => g.api('feedback.add', {}), 'ERROR');
+   });
+ 
+   test('時計（道具）：g.state.now でサーバーの今日が変わる', () => {
+diff --git a/hoiku-ai/dev/tests/ops.test.js b/hoiku-ai/dev/tests/ops.test.js
+index 3a7c13c..ffe9e80 100644
+--- a/hoiku-ai/dev/tests/ops.test.js
++++ b/hoiku-ai/dev/tests/ops.test.js
+@@ -277,7 +277,10 @@ module.exports = function (t) {
+     g.as(USERS.staff);
+     const before = g.api('records.get', { id: R.R1 });
+     const saveR1 = () => g.api('records.save', { id: R.R1, docType: 'diary', baseVersion: before.version, content: Object.assign({}, before.content, { children: '更新中に書いた' }) });
++    // 更新中の印は 20 秒キャッシュに覚える（Setup.maintenanceRaw。WS-B）。手で書きかえたあとは、キャッシュが切れたことにする
++    const cacheGone = () => C.CacheService.getScriptCache().remove(C.Setup.MAINT_CACHE_KEY);
+     g.state.props.MAINTENANCE = JSON.stringify({ since: '2026-12-01T20:00:00', by: USERS.admin, job: 'migrate', label: 'v6への更新', step: '記録', done: 30, total: 120 });
++    cacheGone();
+     try {
+       const e = throwsCode(saveR1, 'MAINTENANCE');
+       assert.strictEqual(e.message, C.ERROR_TEXT.MAINTENANCE);
+@@ -304,9 +307,10 @@ module.exports = function (t) {
+       });
+       // 手で「1」を入れても更新中として扱う（進み具合は 0 / 0）
+       g.state.props.MAINTENANCE = '1';
++      cacheGone();
+       g.as(USERS.staff);
+       assert.deepStrictEqual(throwsCode(saveR1, 'MAINTENANCE').detail, { done: 0, total: 0 });
+-    } finally { delete g.state.props.MAINTENANCE; }
++    } finally { delete g.state.props.MAINTENANCE; cacheGone(); }
+     // 終われば保存できる
+     g.as(USERS.staff);
+     assert.strictEqual(saveR1().content.children, '更新中に書いた');
+diff --git a/hoiku-ai/dev/tests/shares.test.js b/hoiku-ai/dev/tests/shares.test.js
+index 181594f..8729e2f 100644
+--- a/hoiku-ai/dev/tests/shares.test.js
++++ b/hoiku-ai/dev/tests/shares.test.js
+@@ -1,17 +1,49 @@
+ /**
+- * ドライブの共有のテスト — 担当：WS-B（spec 6.4.8）
++ * ドライブの共有・毎晩の自動処理・職員の手続き・試行のようす・職員からの声のテスト — 担当：WS-B（spec 6.4.8・V4〜V6・V8）
+  *
+- * このファイルは、お試しデータを入れた直後の状態から始まります。
++ * このファイルは、お試しデータを入れた直後の状態から始まります（テストごとに t.fresh() で戻す）。
+  * ドライブのモック（dev/gas-mock-drive.js）：Drive.Permissions.create / list / get / remove / update（同じ人の共有のIDはどのファイルでも同じ）、
+- * g.state.driveRefuseExpiry（期限つき共有を断る）、g.state.driveLog（ロックの中で呼んだか inLock）、g.state.driveCallMs、
++ * g.state.driveRefuseExpiry（期限つき共有を断る）、g.state.driveLog（ロックの中で呼んだか inLock）、g.state.driveCallMs（1回にかかる時間）、
+  * File / Folder の removeViewer・removeEditor・getViewers・getEditors・setSharing・setShareableByEditors・setDescription、
+  * Drive.Files.list（q と fields）、ゴミ箱（setTrashed）と完全に消す（Drive.Files.remove）のちがい。t.peekShares(urlかID) で見られる人の一覧
+  */
+ 'use strict';
+ module.exports = function (t) {
+-  const { test, assert, g, USERS, R, peekShares } = t;
++  const { test, assert, g, USERS, R, f1, f2, momo, risu, usagi, peekShares, throwsCode, fileIdOf } = t;
++  const C = () => g.context;
++  const DAY = 86400000;
++  /** 台帳（ドライブの共有）の行 */
++  const ledger = () => { C().Db.reset(); return C().Db.all('shares'); };
++  const rowsOf = (email, fid) => ledger().filter(r => r.email === email && (!fid || r.fileId === fid));
++  /** 台帳の日時（日本時間）→ ミリ秒 */
++  const msOf = (s) => Date.parse(String(s) + '+09:00');
++  const quiet = (fn) => {
++    const a = console.log, b = console.error, w = console.warn;
++    console.log = console.error = console.warn = () => {};
++    try { return fn(); } finally { console.log = a; console.error = b; console.warn = w; }
++  };
++  /** 毎晩の自動処理を始める（管理者・Webアプリ）。nightly() はトリガーから1回動かす */
++  const installJobs = () => { g.as(USERS.admin); return g.api('jobs.install', {}); };
++  const nightly = () => {
++    const keep = g.state.user;
++    const res = quiet(() => g.runTriggers({ all: true, handler: 'jobsNightly' }));
++    g.as(keep);
++    assert(res.length === 1 && res[0].ok, '毎晩の自動処理が動かない: ' + JSON.stringify(res));
++  };
++  const days = (n) => { g.state.now = g.now() + n * DAY; };
++  const opsText = () => {
++    C().Db.reset();
++    return JSON.stringify(C().Db.parts('opLog').reduce((a, p) => a.concat(C().Db.all('opLog', C().Db.partName('opLog', p))), []));
++  };
++  /** 保育者が R1 のPDFを保管する → { url, fid } */
++  const r1Pdf = () => {
++    g.as(USERS.staff);
++    const dr = g.api('export.record', { id: R.R1, format: 'drive' });
++    return { url: dr.url, fid: fileIdOf(dr.url) };
++  };
+ 
+   test('今の共有（Shares.grant）：保存したPDFを開いた人に閲覧で共有され、共有のIDは人ごとに同じ', () => {
++    t.fresh();
+     g.as(USERS.staff);
+     const dr = g.api('export.record', { id: R.R1, format: 'drive' });
+     g.as(USERS.leader);
+@@ -28,6 +60,7 @@ module.exports = function (t) {
+   });
+ 
+   test('ドライブのモック：期限つき共有・断るドライブ・外す・持ち主は外せない', () => {
++    t.fresh();
+     const D = g.context.Drive, DA = g.context.DriveApp;
+     const f = DA.createFile('共有のテスト.txt', 'x', 'text/plain');
+     const in7 = new Date(g.now() + 7 * 86400000).toISOString();
+@@ -36,7 +69,6 @@ module.exports = function (t) {
+     g.state.driveRefuseExpiry = true;
+     assert.throws(() => D.Permissions.create({ role: 'reader', type: 'user', emailAddress: USERS.leader, expirationTime: in7 }, f.getId()), /Expiration dates cannot be set/);
+     g.state.driveRefuseExpiry = false;
+-    // 期限が来ると自動で外れる（時計を進める）
+     g.state.now = g.now() + 8 * 86400000;
+     assert(!peekShares(f.getId()).some(x => x.email === USERS.staff), '期限が来ても外れていない');
+     g.state.now = null;
+@@ -47,4 +79,763 @@ module.exports = function (t) {
+     D.Permissions.remove(f.getId(), g.drive.permId(USERS.leader));
+     assert.deepStrictEqual(peekShares(f.getId()).map(x => x.role), ['owner']);
+   });
++
++  test('台帳：保管したPDFを開くと、共有のIDと7日後の期限が台帳に残る（ドライブの期限つき共有も・お知らせのメールなし）', () => {
++    t.fresh();
++    const { url, fid } = r1Pdf();
++    const mails = g.state.mails.length;
++    g.as(USERS.leader);
++    const t0 = g.now();
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    const row = rowsOf(USERS.leader, fid)[0];
++    assert(row, '台帳に行がない');
++    assert.strictEqual(row.state, 'active');
++    assert.strictEqual(row.kind, 'open');
++    assert.strictEqual(row.role, 'reader');
++    assert.strictEqual(row.recordId, R.R1);
++    assert.strictEqual(row.facilityId, f1);
++    assert.strictEqual(row.permissionId, g.drive.permId(USERS.leader));
++    assert.strictEqual(row.driveExpiry, true);
++    assert(Math.abs(msOf(row.expiresAt) - (t0 + 7 * DAY)) < 60000, '期限が7日後でない: ' + row.expiresAt);
++    const sh = peekShares(url).find(x => x.email === USERS.leader);
++    assert(sh.expirationTime && Math.abs(Date.parse(sh.expirationTime) - (t0 + 7 * DAY)) < 60000, 'ドライブの期限: ' + sh.expirationTime);
++    assert.strictEqual(g.drive.peek(fid).shares.find(s => s.email === USERS.leader).notified, false, 'お知らせのメールを送った');
++    assert.strictEqual(g.state.mails.length, mails);
++    // 保管した本人（保育者）の行は archive
++    assert.strictEqual(rowsOf(USERS.staff, fid)[0].kind, 'archive');
++    // もう一度開くと、同じ行の期限がのびる（行は増えない）
++    days(2);
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    const again = rowsOf(USERS.leader, fid);
++    assert.strictEqual(again.length, 1);
++    assert(msOf(again[0].expiresAt) > msOf(row.expiresAt) + DAY, '期限がのびていない');
++    g.state.now = null;
++  });
++
++  test('期限つき共有を断るドライブ：期限なしで共有し（driveExpiry:false）、台帳の期限（7日）で毎晩の自動処理が8日目に外す。開き直すと共有しなおす', () => {
++    t.fresh();
++    const { url, fid } = r1Pdf();
++    installJobs();
++    g.state.driveRefuseExpiry = true;
++    g.as(USERS.leader);
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    const row = rowsOf(USERS.leader, fid)[0];
++    assert.strictEqual(row.driveExpiry, false);
++    assert(row.expiresAt, '期限が台帳にない');
++    const sh = peekShares(url).find(x => x.email === USERS.leader);
++    assert(sh && !sh.expirationTime, 'ドライブに期限が付いている');
++    days(6);
++    nightly();
++    assert(peekShares(url).some(x => x.email === USERS.leader), '期限の前に外した');
++    days(2);
++    nightly();
++    assert(!peekShares(url).some(x => x.email === USERS.leader), '8日目に外れていない');
++    const after = rowsOf(USERS.leader, fid)[0];
++    assert.strictEqual(after.state, 'expired');
++    assert.strictEqual(after.revokeReason, '期限');
++    // 期限のあとに開き直すと、見られる人には、そのとき共有しなおす（新しい行）
++    g.as(USERS.leader);
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    assert(peekShares(url).some(x => x.email === USERS.leader), '開き直しても共有されない');
++    assert.strictEqual(JSON.stringify(rowsOf(USERS.leader, fid).map(r => r.state).sort()), '["active","expired"]');
++    g.state.now = null;
++  });
++
++  test('編集用のドキュメント：再共有できない・本文には何も足さない・説明と「編集用_」・期限は30日', () => {
++    t.fresh();
++    g.as(USERS.staff);
++    const t0 = g.now();
++    const d = g.api('records.doc', { id: R.R1 });
++    const fid = fileIdOf(d.url);
++    const f = g.drive.peek(fid);
++    assert.strictEqual(f.shareableByEditors, false, '編集する人がほかの人に共有できる');
++    assert(/^編集用_/.test(f.name), f.name);
++    const rec = g.api('records.get', { id: R.R1 });
++    assert.strictEqual(f.description, 'ほいくAIの記録（版' + rec.version + '・確認済み）をもとにした編集用のコピーです。正式な記録はアプリの中にあります。');
++    const body = g.drive.docText(f.doc);
++    assert(body.indexOf('編集用のコピー') < 0 && body.indexOf('正式な記録') < 0, '本文に文を足した');
++    const row = rowsOf(USERS.staff, fid)[0];
++    assert.strictEqual(row.kind, 'doc');
++    assert.strictEqual(row.role, 'writer');
++    assert(Math.abs(msOf(row.expiresAt) - (t0 + 30 * DAY)) < 60000, row.expiresAt);
++    // 確認前の記録は「確認前」
++    g.as(USERS.leader);
++    const d2 = g.api('records.doc', { id: R.R2 });
++    assert(/・確認前）/.test(g.drive.peek(fileIdOf(d2.url)).description));
++    // 作った本人が「前に作ったドキュメントを開く」を使っても、編集の権限は閲覧に下がらない（台帳も writer のまま）
++    g.as(USERS.staff);
++    g.api('export.open', { id: R.R1, kind: 'doc' });
++    assert.deepStrictEqual(peekShares(d.url).filter(x => x.email === USERS.staff).map(x => x.role), ['writer']);
++    assert.strictEqual(rowsOf(USERS.staff, fid)[0].role, 'writer');
++  });
++
++  test('共有はかならず1人ずつ：リンク・組織全体（anyone・domain）は断る。持ち主には共有しない', () => {
++    t.fresh();
++    const f = C().DriveApp.createFile('共有のテスト.txt', 'x', 'text/plain');
++    throwsCode(() => C().Shares.grant(f.getId(), 'anyone', 'reader', { type: 'anyone' }), 'SHARE_TYPE');
++    throwsCode(() => C().Shares.grant(f.getId(), USERS.staff, 'reader', { type: 'domain' }), 'SHARE_TYPE');
++    throwsCode(() => C().Shares.grant(f.getId(), 'だれか', 'reader', {}), 'SHARE_TYPE');
++    assert.strictEqual(C().Shares.grant(f.getId(), USERS.admin, 'reader', {}), null);
++    // 登録のない人・利用を止めた人には共有しない（自動保管で「作った人」に共有するときも）
++    assert.strictEqual(C().Shares.grant(f.getId(), 'stranger@example-hoiku.jp', 'reader', {}), null);
++    C().Db.update('users', USERS.staff, { status: '停止' });
++    assert.strictEqual(C().Shares.grant(f.getId(), USERS.staff, 'reader', {}), null);
++    assert.deepStrictEqual(peekShares(f.getId()).map(x => x.role), ['owner']);
++    assert.strictEqual(ledger().length, 0);
++  });
++
++  test('設定「コピーできないようにする」（shareNoCopy）：保管したPDFを閲覧で開く人には、コピー・ダウンロードの制限を付ける', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    g.api('settings.save', { values: { shareNoCopy: 'TRUE' } });
++    const { fid } = r1Pdf();
++    g.as(USERS.leader);
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    assert.strictEqual(g.drive.peek(fid).copyRequiresWriterPermission, true);
++    // 編集用のドキュメントには付けない
++    g.as(USERS.staff);
++    const d = g.api('records.doc', { id: R.R1 });
++    assert(!g.drive.peek(fileIdOf(d.url)).copyRequiresWriterPermission);
++  });
++
++  test('利用を止める（master.transition stop）：200件の共有でも20秒（モックの時計）で返り remaining>0、ロックの中でドライブを呼ばない。shares.step で終わる', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    const files = [];
++    for (let i = 0; i < 200; i++) {
++      const f = C().DriveApp.createFile('一時_' + i + '.pdf', 'x', 'application/pdf');
++      C().Shares.grant(f.getId(), USERS.staff, 'reader', { kind: 'temp', reason: 'テスト' });
++      files.push(f.getId());
++    }
++    assert.strictEqual(rowsOf(USERS.staff).filter(r => r.state === 'active').length, 200);
++    // 確かめ（dryRun）：何も変えずに、外す数と文を返す
++    const dry = g.api('master.transition', { email: USERS.staff, kind: 'stop', dryRun: true });
++    assert.strictEqual(dry.shares, 200);
++    assert.strictEqual(dry.preview[0], '利用を止めると、この人に共有していたドライブのファイル（200件）も見られなくなります。');
++    assert.strictEqual(g.api('master.load', {}).users.find(u => u.email === USERS.staff).status, 'active');
++    assert.strictEqual(rowsOf(USERS.staff).filter(r => r.state === 'active').length, 200);
++    // 本番：1回のドライブの呼び出しに 250 ミリ秒かかるとき
++    g.state.driveCallMs = 250;
++    const logFrom = g.state.driveLog.length;
++    const lockFrom = g.state.lockLog.length;
++    const t0 = g.now();
++    const res = g.api('master.transition', { email: USERS.staff, kind: 'stop', note: '休職' });
++    const spent = g.now() - t0;
++    assert(spent <= 20000 + 1000, '20秒で返らない: ' + spent);
++    assert(res.revoked > 0 && res.remaining > 0 && res.revoked + res.remaining === 200, JSON.stringify(res));
++    assert(/^利用を止めました。共有していたファイル \d+件の共有を外しました。のこり \d+件は、このあと外します。$/.test(res.toast), res.toast);
++    const calls = g.state.driveLog.slice(logFrom);
++    assert(calls.length > 0 && calls.every(x => !x.inLock), 'ロックの中でドライブを呼んだ: ' + JSON.stringify(calls.filter(x => x.inLock).slice(0, 3)));
++    const locks = g.state.lockLog.slice(lockFrom).filter(l => !l.busy);
++    assert(locks.length > 0 && locks.every(l => l.heldMs <= 3000), 'ロックを3秒より長く持った: ' + JSON.stringify(locks.map(l => l.heldMs)));
++    // 止めた人は、どの操作も STOPPED
++    g.as(USERS.staff);
++    throwsCode(() => g.api('records.list', {}), 'STOPPED');
++    // のこりは shares.step（画面が「ドライブの共有を外しています（12件中 8件）」を出しながら呼ぶ）
++    g.as(USERS.admin);
++    let left = res.remaining, n = 0;
++    while (left > 0 && n++ < 10) {
++      const st = g.api('shares.step', { email: USERS.staff });
++      assert(st.total === left && st.done > 0, JSON.stringify(st));
++      left = st.remaining;
++    }
++    assert.strictEqual(left, 0);
++    g.state.driveCallMs = 0;
++    assert(files.every(id => !peekShares(id).some(x => x.email === USERS.staff)), '外れていない共有がある');
++    assert(rowsOf(USERS.staff).every(r => r.state === 'revoked'), '台帳に外していない行がある');
++    assert.strictEqual(rowsOf(USERS.staff)[0].revokeReason, '利用の停止');
++    const ops = opsText();
++    assert(ops.indexOf('職員の手続き：利用の停止（休職）') >= 0, '手続きが操作記録にない');
++    assert(ops.indexOf('ドライブの共有を外した（利用の停止）') >= 0, '共有を外したことが操作記録にない');
++  });
++
++  test('異動（move）：前の園の記録のファイルの共有だけを外す。前の園・前のクラス・異動した日を残す', () => {
++    t.fresh();
++    const { url } = r1Pdf();   // 保育者（さくら保育園）が保管した R1 のPDF（archive）
++    g.as(USERS.staff);
++    const tmp = g.api('export.record', { id: R.R1, format: 'pdf', delivery: 'link' });   // 一時ファイル（temp）はそのまま
++    g.as(USERS.admin);
++    const dry = g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: momo, dryRun: true });
++    assert.deepStrictEqual(dry.preview, [
++      'さくら保育園の記録は見られなくなります（担任だった期間の記録は、前のクラスとして残ります）。',
++      'ドライブで共有しているファイル 1件の共有を外します。'
++    ]);
++    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: usagi }), 'ERROR');
++    const res = g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: momo });
++    assert.strictEqual(res.revoked, 1);
++    assert(!peekShares(url).some(x => x.email === USERS.staff), '前の園の記録のファイルの共有が残った');
++    assert(peekShares(tmp.url).some(x => x.email === USERS.staff), '一時ファイルの共有まで外した');
++    C().Db.reset();
++    const u = C().Db.get('users', USERS.staff);
++    assert.strictEqual(u.facilityId, f2);
++    assert.strictEqual(u.classIds, momo);
++    assert.strictEqual(u.pastFacilityIds, f1);
++    assert.strictEqual(u.movedAt, C().U.today());
++    assert(u.pastClasses.some(pc => pc.classId === usagi && pc.facilityId === f1), JSON.stringify(u.pastClasses));
++    // もう前の園の記録は見られない
++    g.as(USERS.staff);
++    throwsCode(() => g.api('records.get', { id: R.R1 }), 'NOT_FOUND');
++  });
++
++  test('担当クラスを変えた：見られなくなった記録（主任が作った来週の週案）の共有を外し、前のクラスとして見られる記録の共有は残す', () => {
++    t.fresh();
++    g.as(USERS.leader);
++    const ws = C().U.weekStart(C().U.addDays(C().U.today(), 7));
++    const w = g.api('records.save', { docType: 'weekly', facilityId: f1, classId: usagi, content: { weekStart: ws, aim: '来週のねらい' } });
++    g.as(USERS.staff);
++    const wPdf = g.api('export.record', { id: w.id, format: 'drive' });
++    const r1 = g.api('export.record', { id: R.R1, format: 'drive' });
++    g.as(USERS.admin);
++    g.api('master.user', { item: { email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, classIds: risu } });
++    assert(!peekShares(wPdf.url).some(x => x.email === USERS.staff), '来週の週案の共有が残った');
++    assert(peekShares(r1.url).some(x => x.email === USERS.staff), '前のクラスとして見られる記録の共有を外した');
++    assert.strictEqual(rowsOf(USERS.staff, fileIdOf(wPdf.url))[0].revokeReason, '職員の情報の変更');
++  });
++
++  test('記録を削除：その記録のファイルの、持ち主以外の共有をすべて外す（台帳を作る前の共有も）', () => {
++    t.fresh();
++    g.as(USERS.staff);
++    const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-11-20' }) });
++    const pdf = g.api('export.record', { id: r.id, format: 'drive' });
++    const doc = g.api('records.doc', { id: r.id });
++    g.as(USERS.leader);
++    g.api('export.open', { id: r.id, kind: 'pdf' });
++    // 台帳を作る前の共有（ドライブで直接）
++    C().Drive.Permissions.create({ role: 'reader', type: 'user', emailAddress: USERS.director }, fileIdOf(pdf.url), { sendNotificationEmail: false });
++    g.as(USERS.staff);
++    g.api('records.delete', { id: r.id });
++    [pdf.url, doc.url].forEach(u => assert.deepStrictEqual(peekShares(u).map(x => x.role), ['owner'], '共有が残った: ' + JSON.stringify(peekShares(u))));
++    const rows = ledger().filter(x => x.recordId === r.id);
++    assert(rows.length === 4 && rows.every(x => x.state === 'revoked' && x.revokeReason === '記録の削除'), JSON.stringify(rows.map(x => [x.email, x.state, x.kind])));
++    assert(rows.some(x => x.email === USERS.director && x.kind === 'legacy'), '台帳にない共有を記録していない');
++  });
++
++  test('外せないとき：ファイルがない（gone）・ドライブのエラー（error）。設定「残す共有」の人は外さない', () => {
++    t.fresh();
++    const { fid } = r1Pdf();
++    g.as(USERS.leader);
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    g.as(USERS.director);
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    g.as(USERS.admin);
++    const leaderRow = rowsOf(USERS.leader, fid)[0];
++    const P = C().Drive.Permissions;
++    const orig = P.remove;
++    P.remove = () => { throw new Error('API call to drive.permissions.delete failed with error: Internal Error'); };
++    let r;
++    try { r = g.api('shares.revoke', { ids: [leaderRow.id] }); } finally { P.remove = orig; }
++    assert.deepStrictEqual(r, { done: 0, remaining: 0, failed: 1 });
++    const er = rowsOf(USERS.leader, fid)[0];
++    assert.strictEqual(er.state, 'error');
++    assert(/Internal Error/.test(er.error));
++    assert.strictEqual(g.api('shares.list', {}).counts.errors, 1);
++    // ファイルがドライブから消えている
++    C().Drive.Files.remove(fid);
++    const dirRow = rowsOf(USERS.director, fid)[0];
++    g.api('shares.revoke', { ids: [dirRow.id] });
++    assert.strictEqual(rowsOf(USERS.director, fid)[0].state, 'gone');
++    // 残す共有（バックアップの管理者など）：止めても外さない
++    t.fresh();
++    g.as(USERS.admin);
++    g.api('settings.save', { values: { keepShares: USERS.leader } });
++    const p2 = r1Pdf();
++    g.as(USERS.leader);
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    g.as(USERS.admin);
++    const res = g.api('master.transition', { email: USERS.leader, kind: 'stop' });
++    assert.strictEqual(res.revoked, 0);
++    assert(peekShares(p2.url).some(x => x.email === USERS.leader), '残す共有を外した');
++  });
++
++  test('今までの共有を調べる（shares.scan）：はじめは調べるだけ（何も変えない）、「この内容で共有を外す」で外す予定だけを外す', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    g.api('settings.save', { values: { keepShares: 'backup@example-hoiku.jp' } });
++    throwsCode(() => g.api('shares.scan', { confirm: true }), 'SCAN_FIRST');
++    const { fid } = r1Pdf();
++    g.as(USERS.admin);
++    const D = C().Drive, DA = C().DriveApp;
++    const opt = { sendNotificationEmail: false };
++    D.Permissions.create({ role: 'reader', type: 'user', emailAddress: USERS.leader }, fid, opt);    // 見られる人 → 残す
++    D.Permissions.create({ role: 'reader', type: 'user', emailAddress: USERS.staff2 }, fid, opt);    // ほかの園の人 → 外す
++    D.Permissions.create({ role: 'reader', type: 'user', emailAddress: 'backup@example-hoiku.jp' }, fid, opt);   // 残す共有
++    const loose = C().Folders.root().createFile('メモ.txt', 'x', 'text/plain');
++    D.Permissions.create({ role: 'writer', type: 'user', emailAddress: USERS.staff }, loose.getId(), opt);   // 記録と結びつかない → 外す
++    const link = C().Folders.root().createFile('リンク.txt', 'x', 'text/plain');
++    link.setSharing(DA.Access.ANYONE_WITH_LINK, DA.Permission.VIEW);                                  // リンクの共有 → 止める
++    const docs = C().Folders.get(['書類']);
++    docs.addViewer('outsider@example-hoiku.jp');                                                      // フォルダ → 報告だけ
++    DA.getFileById(g.state.props.DB_ID).addEditor('sheet-editor@example-hoiku.jp');                   // データ → 報告だけ
++    const snap = () => JSON.stringify([peekShares(fid), peekShares(loose.getId()), peekShares(link.getId()), peekShares(docs.getId()), peekShares(g.state.props.DB_ID)]);
++    const before = snap();
++    const ledgerBefore = ledger().length;
++    // 調べるだけ
++    const dry = g.api('shares.scan', { dryRun: true });
++    assert(dry.done && dry.dryRun && !dry.cursor, JSON.stringify(dry).slice(0, 200));
++    const key = (x) => x.fileName + '|' + x.email;
++    const pdfName = g.drive.peek(fid).name;
++    assert.deepStrictEqual(dry.toRevoke.map(key).sort(), [pdfName + '|' + USERS.staff2, 'メモ.txt|' + USERS.staff, 'リンク.txt|（リンクを知っている人）'].sort());
++    assert.deepStrictEqual(dry.toKeep.map(key).sort(), [pdfName + '|' + USERS.leader, pdfName + '|backup@example-hoiku.jp'].sort());
++    assert.deepStrictEqual(dry.reported.map(key).sort(), ['データのスプレッドシート|sheet-editor@example-hoiku.jp', '書類|outsider@example-hoiku.jp'].sort());
++    assert.strictEqual(snap(), before, '調べるだけなのに共有が変わった');
++    assert.strictEqual(ledger().length, ledgerBefore, '調べるだけなのに台帳が変わった');
++    assert.strictEqual(g.api('shares.list', {}).scan.toRevoke, 3);
++    // この内容で外す（外す予定のものだけ）
++    const go = g.api('shares.scan', { confirm: true });
++    assert.strictEqual(go.result.revoked + go.result.reset, 3, JSON.stringify(go.result));
++    assert.deepStrictEqual(go.toRevoke.map(key).sort(), dry.toRevoke.map(key).sort());
++    assert(!peekShares(fid).some(x => x.email === USERS.staff2), 'ほかの園の人の共有が残った');
++    assert(!peekShares(loose.getId()).some(x => x.email === USERS.staff), '結びつかない共有が残った');
++    assert.strictEqual(g.drive.peek(link.getId()).sharing.access, 'PRIVATE', 'リンクの共有が残った');
++    assert(peekShares(fid).some(x => x.email === USERS.leader) && peekShares(fid).some(x => x.email === 'backup@example-hoiku.jp'), '残す共有を外した');
++    assert(peekShares(docs.getId()).some(x => x.email === 'outsider@example-hoiku.jp'), 'フォルダの共有を外した（報告だけのはず）');
++    assert(peekShares(g.state.props.DB_ID).some(x => x.email === 'sheet-editor@example-hoiku.jp'), 'データの共有を外した（報告だけのはず）');
++    const lr = rowsOf(USERS.leader, fid)[0];
++    assert(lr.state === 'active' && lr.kind === 'legacy' && lr.recordId === R.R1 && lr.expiresAt, JSON.stringify(lr));
++    assert.strictEqual(rowsOf('backup@example-hoiku.jp', fid)[0].state, 'kept');
++    assert.strictEqual(rowsOf('outsider@example-hoiku.jp')[0].state, 'reported');
++    assert.strictEqual(rowsOf(USERS.staff2, fid)[0].state, 'revoked');
++    // 2回目は何も増えない
++    const n = ledger().length;
++    g.api('shares.scan', { dryRun: true });
++    g.api('shares.scan', { confirm: true });
++    assert.strictEqual(ledger().length, n, '2回目で台帳が増えた');
++    assert(g.api('settings.get', {}).checklist.find(c => c.key === 'shareScan').done, '進み具合が「調べた」にならない');
++    // 保育者は使えない
++    g.as(USERS.staff);
++    throwsCode(() => g.api('shares.scan', { dryRun: true }), 'FORBIDDEN');
++  });
++
++  test('毎晩の点検：フォルダの人への共有は報告だけ（reported）、リンクの共有のフォルダは止める、残す共有は kept', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    g.api('settings.save', { values: { keepShares: 'backup@example-hoiku.jp' } });
++    installJobs();
++    const sub = C().Folders.get(['書類', 'さくら保育園']);
++    sub.addViewer('outsider@example-hoiku.jp');
++    sub.addEditor('backup@example-hoiku.jp');
++    const open = C().Folders.get(['利用記録の書き出し']);
++    open.setSharing(C().DriveApp.Access.ANYONE_WITH_LINK, C().DriveApp.Permission.VIEW);
++    nightly();
++    assert.strictEqual(rowsOf('outsider@example-hoiku.jp')[0].state, 'reported');
++    assert(peekShares(sub.getId()).some(x => x.email === 'outsider@example-hoiku.jp'), 'フォルダの共有を外した');
++    assert.strictEqual(rowsOf('backup@example-hoiku.jp')[0].state, 'kept');
++    assert.strictEqual(g.drive.peek(open.getId()).sharing.access, 'PRIVATE', 'リンクの共有が止まっていない');
++    g.as(USERS.admin);
++    assert.strictEqual(g.api('shares.list', {}).counts.reported, 1);
++    // 次の晩：報告は増えない。共有がなくなったら gone
++    nightly();
++    assert.strictEqual(rowsOf('outsider@example-hoiku.jp').length, 1, '報告が増えた');
++    sub.removeViewer('outsider@example-hoiku.jp');
++    nightly();
++    assert.strictEqual(rowsOf('outsider@example-hoiku.jp')[0].state, 'gone');
++  });
++
++  test('期限と一時ファイル（時計を進める）：14日より前の一時ファイルを消し、利用記録の書き出しは30日で共有を外してファイルも消す', () => {
++    t.fresh();
++    installJobs();
++    g.as(USERS.staff);
++    const tmp = g.api('export.record', { id: R.R1, format: 'pdf', delivery: 'link' });
++    const tid = fileIdOf(tmp.url);
++    assert.strictEqual(rowsOf(USERS.staff, tid)[0].kind, 'temp');
++    g.as(USERS.hq);
++    const ax = g.api('audit.export', { kind: 'op', from: '2020-01-01', to: '2099-12-31' });
++    const aid = fileIdOf(ax.url);
++    const arow = rowsOf(USERS.hq, aid)[0];
++    assert(arow && arow.kind === 'audit', '利用記録の書き出しが台帳にない');
++    days(13);
++    nightly();
++    assert(g.drive.peek(tid), '14日の前に一時ファイルを消した');
++    days(2);
++    nightly();
++    assert(!g.drive.peek(tid), '一時ファイルが残っている');
++    assert(['gone', 'expired'].indexOf(rowsOf(USERS.staff, tid)[0].state) >= 0, rowsOf(USERS.staff, tid)[0].state);
++    assert(g.drive.peek(aid), '30日の前に書き出しを消した');
++    days(16);
++    nightly();
++    assert(!g.drive.peek(aid), '利用記録の書き出しが残っている');
++    assert.strictEqual(rowsOf(USERS.hq, aid)[0].state, 'expired');
++    g.state.now = null;
++  });
++
++  test('毎晩の自動処理を始める（jobs.install）：Webアプリからはデプロイしたアカウントのトリガー、2回押しても1つ。メニューは持ち主のアカウントだけ', () => {
++    t.fresh();
++    g.as(USERS.staff);
++    throwsCode(() => g.api('jobs.install', {}), 'FORBIDDEN');
++    throwsCode(() => g.api('jobs.status', {}), 'FORBIDDEN');
++    g.as(USERS.admin);
++    const st0 = g.api('jobs.status', {});
++    assert(!st0.installed && st0.stale && st0.text === '毎晩の自動処理：まだ始めていません', JSON.stringify(st0));
++    const s1 = g.api('jobs.install', {});
++    assert(s1.installed && s1.owner === USERS.admin, JSON.stringify(s1));
++    g.api('jobs.install', {});
++    const trig = g.state.triggers.filter(x => x.handler === 'jobsNightly');
++    assert.strictEqual(trig.length, 1, '2回押してトリガーが増えた');
++    assert.strictEqual(trig[0].owner, USERS.admin);
++    assert(trig[0].everyDays === 1 && trig[0].atHour === 2 && trig[0].nearMinute === 10, JSON.stringify(trig[0]));
++    // メニューから：持ち主でないアカウント（押した人として動く）は断る
++    const r = g.withContext({ call: 'menu', user: USERS.hq }, () => g.call('menuJobsInstall'));
++    assert.strictEqual(r.ok, false);
++    assert.strictEqual(r.message, 'アプリの持ち主のアカウントで開いて『毎晩の自動処理を始める』を押してください');
++    assert(g.state.ui.some(u => u.prompt === r.message), '画面に知らせていない');
++    assert.strictEqual(g.state.triggers.filter(x => x.handler === 'jobsNightly').length, 1);
++    // 持ち主のアカウントなら、メニューからも始められる（増えない）
++    g.withContext({ call: 'menu', user: USERS.admin }, () => g.call('menuJobsInstall'));
++    assert.strictEqual(g.state.triggers.filter(x => x.handler === 'jobsNightly').length, 1);
++    g.withContext({ call: 'menu', user: USERS.admin }, () => g.call('onOpen'));
++    assert((g.state.menus['ほいくAI'] || []).some(i => i.fn === 'menuJobsInstall' && i.caption === '毎晩の自動処理を始める'), 'メニューにない');
++    // 動かす → 状態（JOB_STATUS）
++    nightly();
++    g.as(USERS.admin);
++    const st = g.api('jobs.status', {});
++    assert(st.installed && !st.stale && st.ok && st.lastRun, JSON.stringify(st));
++    assert(/^毎晩の自動処理：動いています（最後 \d\d\/\d\d \d\d:\d\d・持ち主 admin@example-hoiku\.jp）$/.test(st.text), st.text);
++    assert(st.steps.expire && st.steps.memos && st.steps.links, Object.keys(st.steps).join(','));
++    // 画面から呼ばれても、トリガーでなければ断る（開いている人が分からないとき）
++    g.as('');
++    assert.throws(() => g.call('jobsNightly', { triggerUid: 'trig_x' }), /スクリプトの持ち主/);
++    g.as(USERS.admin);
++    // 止める
++    const un = g.api('jobs.uninstall', {});
++    assert(!un.installed, JSON.stringify(un));
++    assert.strictEqual(g.state.triggers.filter(x => x.handler === 'jobsNightly').length, 0);
++  });
++
++  test('毎晩の自動処理が26時間動いていない：管理者のホームに消せないお知らせ、jobs.status { sweep } で20秒だけ片づける（10分に1回）', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    let b = g.api('boot', {}).banners.find(x => x.key === 'jobsStale');
++    assert(b && b.sticky && b.sweep && /まだ始まっていません/.test(b.text), JSON.stringify(b));
++    installJobs();
++    const { url } = r1Pdf();
++    g.state.driveRefuseExpiry = true;   // 期限つき共有を使えない（ドライブは自分では外さない）ことにする
++    g.as(USERS.director);
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    g.state.driveRefuseExpiry = false;
++    nightly();
++    g.as(USERS.admin);
++    assert(!g.api('boot', {}).banners.some(x => x.key === 'jobsStale'), '動いているのにお知らせが出る');
++    days(8);
++    b = g.api('boot', {}).banners.find(x => x.key === 'jobsStale');
++    assert(b && /止まっています/.test(b.text), JSON.stringify(b));
++    // 「わかった」を押しても消えない（止まっているあいだは出る）
++    g.api('prefs.save', { prefs: { banners: { jobsStale: b.at || 'x' } } });
++    assert(g.api('boot', {}).banners.some(x => x.key === 'jobsStale'));
++    assert(peekShares(url).some(x => x.email === USERS.director), '前提：期限つきでない共有が残っている');
++    const st = g.api('jobs.status', { sweep: true });
++    assert(st.stale && st.swept && st.swept.expired >= 1, JSON.stringify(st.swept));
++    assert(!peekShares(url).some(x => x.email === USERS.director), '片づけで外れていない');
++    assert.strictEqual(g.api('jobs.status', { sweep: true }).swept.skipped, true, '10分以内に2回片づけた');
++    assert(opsText().indexOf('毎晩の自動処理が止まっているので片づけた') >= 0);
++    g.state.now = null;
++  });
++
++  test('契約の終わりの日（leftAt が先の日付）：その日の毎晩の自動処理で利用を止めて、共有を外す', () => {
++    t.fresh();
++    installJobs();
++    const { url } = r1Pdf();
++    g.as(USERS.admin);
++    const until = C().U.addDays(C().U.today(), 3);
++    const dry = g.api('master.transition', { email: USERS.staff, kind: 'leave', leftAt: until, dryRun: true });
++    assert(dry.preview.some(x => x.indexOf('になると、毎晩の自動処理がこの人の利用を止めて、ドライブの共有を外します。') > 0), JSON.stringify(dry.preview));
++    assert(dry.preview.indexOf('名前は、過去の記録に残るため、AIに送る前の置き換えに引き続き使います。') >= 0);
++    const res = g.api('master.transition', { email: USERS.staff, kind: 'leave', leftAt: until });
++    assert.strictEqual(res.status, 'active');
++    assert.strictEqual(res.revoked, 0);
++    days(2);
++    nightly();
++    g.as(USERS.staff);
++    assert(g.api('records.list', {}).items.length > 0, '契約の終わりの日の前に止まった');
++    assert(peekShares(url).some(x => x.email === USERS.staff));
++    days(1);
++    nightly();
++    g.as(USERS.staff);
++    throwsCode(() => g.api('records.list', {}), 'STOPPED');
++    assert(!peekShares(url).some(x => x.email === USERS.staff), '共有が外れていない');
++    assert(opsText().indexOf('職員の手続き：利用の停止（契約の終わりの日（' + until + '））') >= 0, '操作記録にない');
++    g.state.now = null;
++  });
++
++  test('退職（leave 今日）：利用を止め、名前はAIに送る前の置き換えに使い続ける（職員の行は消さない）。再開は管理者だけ', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    const res = g.api('master.transition', { email: USERS.staff, kind: 'leave' });
++    assert.strictEqual(res.status, 'stopped');
++    assert(/^退職の手続きをしました。/.test(res.toast), res.toast);
++    C().Db.reset();
++    const u = C().Db.get('users', USERS.staff);
++    assert(!u.deleted && u.leftAt === C().U.today());
++    g.as(USERS.leader);
++    const from = t.aiMark();
++    g.api('ai.draft', { docType: 'diary', facilityId: f1, classId: risu, date: '2026-12-01', input: '先生 一郎さんが朝の受け入れをした。' });
++    const sent = JSON.stringify(t.aiBodiesSince(from));
++    assert(sent.indexOf('一郎') < 0, '退職した職員の名前をそのまま送った');
++    // 利用を再開できるのは管理者だけ（退職の日は消す）
++    g.as(USERS.director);
++    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'resume' }), 'FORBIDDEN');
++    g.as(USERS.admin);
++    const back = g.api('master.transition', { email: USERS.staff, kind: 'resume' });
++    assert.strictEqual(back.status, 'active');
++    C().Db.reset();
++    assert.strictEqual(C().Db.get('users', USERS.staff).leftAt, '');
++    g.as(USERS.staff);
++    assert(g.api('records.list', {}).items.length > 0);
++  });
++
++  test('職員の手続きの決まり：自分はできない・園長は自分の園の保育者と主任だけ（ほかの園の人は、いない人と同じ答え）', () => {
++    t.fresh();
++    g.as(USERS.director);
++    throwsCode(() => g.api('master.transition', { email: USERS.director, kind: 'stop' }), 'FORBIDDEN');
++    throwsCode(() => g.api('master.transition', { email: USERS.hqF1, kind: 'stop' }), 'NOT_FOUND');
++    const why = (email) => { try { g.api('master.transition', { email, kind: 'stop' }); return null; } catch (e) { return [e.code, e.message]; } };
++    const a = why(USERS.staff2), b = why('nobody@example-hoiku.jp');
++    assert.deepStrictEqual(a, b);
++    assert.strictEqual(a[0], 'NOT_FOUND');
++    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2 }), 'FORBIDDEN');
++    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'fly' }), 'ERROR');
++    const ok = g.api('master.transition', { email: USERS.staff, kind: 'stop' });
++    assert.strictEqual(ok.status, 'stopped');
++    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'stop' }), 'INVALID_STATE');
++    g.as(USERS.staff2);
++    throwsCode(() => g.api('master.transition', { email: USERS.staff, kind: 'resume' }), 'FORBIDDEN');
++    // 本部の人（所属する園がない）の手続きは管理者だけ（ほかの人には、いない人と同じ答え）
++    g.as(USERS.hq);
++    throwsCode(() => g.api('master.transition', { email: USERS.hqF1, kind: 'stop' }), 'NOT_FOUND');
++    g.as(USERS.admin);
++    assert.strictEqual(g.api('master.transition', { email: USERS.hqF1, kind: 'stop' }).status, 'stopped');
++  });
++
++  test('shares.step：園長は自分の園の職員の分だけ、保育者は使えない。shares.list・shares.revoke は管理者だけ', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    for (let i = 0; i < 6; i++) {
++      const f = C().DriveApp.createFile('一時_' + i + '.pdf', 'x', 'application/pdf');
++      C().Shares.grant(f.getId(), USERS.staff, 'reader', { kind: 'temp' });
++    }
++    g.state.driveCallMs = 8000;
++    g.as(USERS.director);
++    const res = g.api('master.transition', { email: USERS.staff, kind: 'stop' });
++    assert(res.remaining > 0, JSON.stringify(res));
++    g.state.driveCallMs = 0;
++    g.as(USERS.staff2);
++    throwsCode(() => g.api('shares.step', { email: USERS.staff }), 'FORBIDDEN');
++    g.as(USERS.leader);
++    throwsCode(() => g.api('shares.step', { email: USERS.staff }), 'FORBIDDEN');
++    g.as(USERS.director);
++    throwsCode(() => g.api('shares.step', {}), 'FORBIDDEN');
++    const st = g.api('shares.step', { email: USERS.staff });
++    assert.strictEqual(st.remaining, 0);
++    throwsCode(() => g.api('shares.list', {}), 'FORBIDDEN');
++    throwsCode(() => g.api('shares.revoke', { email: USERS.staff }), 'FORBIDDEN');
++  });
++
++  test('shares.list：札の数（開ける・止めた職員に残っている）、担当する園の外のファイル名は出さない。この人の共有をすべて外す', () => {
++    t.fresh();
++    const { fid } = r1Pdf();
++    g.as(USERS.leader);
++    g.api('export.open', { id: R.R1, kind: 'pdf' });
++    // 止めた職員に残っている共有（シートを直接書きかえた・見直しの前）
++    C().Db.update('users', USERS.leader, { status: '停止' });
++    g.as(USERS.admin);
++    const l = g.api('shares.list', {});
++    assert.strictEqual(l.counts.active, 2);
++    assert.strictEqual(l.counts.stoppedUsers, 1);
++    assert(l.limitText.indexOf('アプリでは回収できません') > 0);
++    const it = l.items.find(x => x.email === USERS.leader);
++    assert(it.userOff && it.fileName && it.recordId === R.R1 && it.stateLabel === '開ける' && it.roleLabel === '見る', JSON.stringify(it));
++    assert.strictEqual(g.api('shares.list', { email: USERS.leader }).items.length, 1);
++    assert.strictEqual(g.api('shares.list', { state: 'revoked' }).items.length, 0);
++    // IT担当の管理者（記録を扱う範囲なし）にはファイル名・記録IDを出さない
++    g.as(USERS.itAdmin);
++    const li = g.api('shares.list', {});
++    assert(li.items.length === 2 && li.items.every(x => x.recordId === '' && x.fileName === '（担当する園の外の記録のファイル）'), JSON.stringify(li.items[0]));
++    // 管理者が「この人の共有をすべて外す」
++    g.as(USERS.admin);
++    const rv = g.api('shares.revoke', { email: USERS.leader });
++    assert.strictEqual(rv.done, 1);
++    assert.strictEqual(rowsOf(USERS.leader, fid)[0].revokedBy, USERS.admin);
++  });
++
++  test('見直しのきっかけ：保育者が見られる範囲（staffView）を戻したとき・利用記録の確認を外したとき', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    g.api('settings.save', { values: { staffView: 'facility' } });
++    g.as(USERS.staff);
++    const r2 = g.api('export.record', { id: R.R2, format: 'drive' });   // りす組の日誌（園のすべてを見られるときだけ）
++    const r1 = g.api('export.record', { id: R.R1, format: 'drive' });
++    g.as(USERS.admin);
++    g.api('settings.save', { values: { staffView: 'class' } });
++    assert(!peekShares(r2.url).some(x => x.email === USERS.staff), 'りす組の日誌の共有が残った');
++    assert(peekShares(r1.url).some(x => x.email === USERS.staff), 'うさぎ組の日誌の共有まで外した');
++    // 利用記録の書き出しは、利用記録の確認を外すと外れる
++    g.as(USERS.hq);
++    const ax = g.api('audit.export', { kind: 'op', from: '2020-01-01', to: '2099-12-31' });
++    g.as(USERS.admin);
++    g.api('master.user', { item: { email: USERS.hq, name: '経営 三郎', role: 'hq', facilityId: '', auditor: false } });
++    assert(!peekShares(ax.url).some(x => x.email === USERS.hq), '利用記録の書き出しの共有が残った');
++  });
++
++  test('引き継ぎメモ：設定の日数（60日）より古いものは、毎晩の自動処理が消す', () => {
++    t.fresh();
++    installJobs();
++    g.as(USERS.staff);
++    g.api('handover.add', { classId: usagi, text: '古い引き継ぎメモ' });
++    const mm = () => { C().Db.reset(); return C().Db.parts('memos').reduce((a, p) => a.concat(C().Db.all('memos', C().Db.partName('memos', p))), []).filter(m => m.text === '古い引き継ぎメモ' && !m.deleted); };
++    assert.strictEqual(mm().length, 1);
++    days(59);
++    nightly();
++    assert.strictEqual(mm().length, 1, '60日の前に消した');
++    days(3);
++    nightly();
++    assert.strictEqual(mm().length, 0, '古いメモが残っている');
++    g.state.now = null;
++  });
++
++  test('設定の進み具合（v6）：毎晩の自動処理・データの共有・今までの共有・1人1アカウント・更新の準備・動作の点検', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    const keys = ['jobs', 'dbShare', 'shareScan', 'accounts', 'v6', 'selfTest'];
++    const get = () => { const o = {}; g.api('settings.get', {}).checklist.forEach(c => { o[c.key] = c; }); return o; };
++    let c = get();
++    keys.forEach(k => assert(c[k], k + ' がない'));
++    assert.deepStrictEqual(keys.map(k => c[k].done), [false, true, false, false, false, false]);
++    assert.strictEqual(c.accounts.label, '1人1アカウントにする（共有アカウント 1件）');
++    assert(g.api('boot', {}).setup.some(x => x.key === 'jobs'), 'ホームの進み具合にない');
++    installJobs();
++    nightly();
++    g.as(USERS.admin);
++    g.api('settings.save', { confirm: 'accounts' });
++    g.api('shares.scan', { dryRun: true });
++    g.api('shares.scan', { confirm: true });
++    quiet(() => g.call('selfTest_'));
++    c = get();
++    assert.deepStrictEqual(keys.map(k => c[k].done), [true, true, true, true, true, true]);
++    // データのスプレッドシートを人に共有すると、だめ（10分覚えているので、覚えた分を消してから）
++    C().DriveApp.getFileById(g.state.props.DB_ID).addEditor('sheet-editor@example-hoiku.jp');
++    C().CacheService.getScriptCache().remove('db-sharing');
++    assert.strictEqual(get().dbShare.done, false);
++    // 残す共有に入れた人ならよい
++    g.api('settings.save', { values: { keepShares: 'sheet-editor@example-hoiku.jp' } });
++    assert.strictEqual(get().dbShare.done, true);
++  });
++
++  test('動作の点検：トリガーを作って消せる・一時ファイルで共有を付けて外せる。期限つき共有を断るドライブは「注意」', () => {
++    t.fresh();
++    g.as(USERS.admin);
++    const r = quiet(() => g.call('selfTest_'));
++    ['trigger', 'share', 'shareExpiry', 'shareTrash'].forEach(k => assert(r.items.some(i => i.key === k && i.ok && !i.warn), k + '：' + C().SelfTest.text(r)));
++    assert.strictEqual(g.state.props.SHARE_EXPIRY_OK, '1');
++    assert.strictEqual(g.state.triggers.filter(x => x.handler === 'jobsSelfTestNoop').length, 0, '点検のトリガーが残っている');
++    assert.strictEqual(g.drive.find(f => /動作の点検（すぐ消します）/.test(f.name)).length, 0, '点検のファイルが残っている');
++    g.state.driveRefuseExpiry = true;
++    const r2 = quiet(() => g.call('selfTest_'));
++    assert(r2.ok, C().SelfTest.text(r2));
++    const it = r2.items.find(i => i.key === 'shareExpiry');
++    assert(it.ok && it.warn, JSON.stringify(it));
++    assert(C().SelfTest.text(r2).indexOf('期限つき共有：このドライブでは使えません（毎晩の点検で外します）') >= 0, C().SelfTest.text(r2));
++    assert.strictEqual(g.state.props.SHARE_EXPIRY_OK, '0');
++  });
++
++  test('持ち主の確かめ（guardOwner_）：開いている人が分からないとき、メニュー・エディタの持ち主のアカウントと、はじめての導入は通す', () => {
++    t.fresh();
++    // メニューから、持ち主のアカウント（開いている人は分からない）
++    const ok = g.withContext({ call: 'menu', user: '', effectiveUser: USERS.admin }, () => quiet(() => g.call('selfTest')));
++    assert(ok.items.length > 0);
++    // 持ち主でないアカウント
++    assert.throws(() => g.withContext({ call: 'menu', user: '', effectiveUser: 'someone@example-hoiku.jp' }, () => g.call('selfTest')), /スクリプトの持ち主/);
++    // Webアプリの画面から（開いている人が分からない）は、持ち主として動いていても断る
++    g.as('');
++    assert.throws(() => g.call('selfTest'), /スクリプトの持ち主/);
++    // はじめての導入（アプリの持ち主がまだ決まっていない）
++    const keep = g.state.props.OWNER_EMAIL;
++    delete g.state.props.OWNER_EMAIL;
++    try {
++      const r = g.withContext({ call: 'menu', user: '', effectiveUser: USERS.admin }, () => quiet(() => g.call('selfTest')));
++      assert(r.items.length > 0);
++    } finally { g.state.props.OWNER_EMAIL = keep; g.as(USERS.admin); }
++  });
++
++  test('更新中の印（MAINTENANCE）は20秒キャッシュに覚える：更新の手順が付け外しするとすぐ効き、手で書きかえたときは20秒以内に効く', () => {
++    t.fresh();
++    const S = C().Setup;
++    g.as(USERS.staff);
++    let day = 0;
++    const save = () => g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: '2026-11-' + (10 + (day++)) }) });
++    assert(g.api('records.list', {}).items.length > 0);
++    S.setMaintenance({ since: '2026-12-01T20:00:00', by: USERS.admin, label: 'v6への更新', step: '記録', done: 1, total: 9 });
++    throwsCode(save, 'MAINTENANCE');
++    S.setMaintenance(null);
++    assert(save().id, '外したのに断られた');
++    // 手でスクリプトのプロパティを書いた（キャッシュには「更新中でない」が残っている）
++    g.state.props.MAINTENANCE = '1';
++    assert(save().id, 'キャッシュを使っていない（毎回プロパティを読んでいる）');
++    days(21 / 86400);
++    throwsCode(save, 'MAINTENANCE');
++    delete g.state.props.MAINTENANCE;
++    days(21 / 86400);
++    assert(save().id);
++    g.state.now = null;
++  });
++
++  test('試行のようす（dash.trial）：書きはじめから提出まで・提出から確認まで（中央値）・差し戻し・AIの使われ方・職員からの声。見られる人の決まり', () => {
++    t.fresh();
++    g.as(USERS.staff);
++    const r = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: t.fullDiary({ date: C().U.today() }) });
++    g.api('records.status', { id: r.id, action: 'submit' });
++    g.as(USERS.leader);
++    g.api('records.status', { id: r.id, action: 'return', comment: '健康の欄をもう少し' });
++    g.as(USERS.staff);
++    g.api('ai.refine', { text: '子どもたちが元気に遊んだ', action: 'polish', facilityId: f1 });
++    g.api('feedback.add', { text: '日誌の出欠を毎日書くのが手間です', route: '/make/diary', device: 'iPhone' });
++    g.as(USERS.hq);
++    const m = g.api('dash.trial', { facilityId: f1 });
++    assert(m.records.total > 0 && m.createToSubmit.n > 0 && m.submitToApprove.n > 0, JSON.stringify(m).slice(0, 300));
++    assert(m.createToSubmit.hours >= 0 && m.submitToApprove.hours >= 0);
++    assert(m.returns.count >= 1 && m.returns.records >= 1, JSON.stringify(m.returns));
++    assert(m.ai.total >= 1 && m.ai.features.length >= 1, JSON.stringify(m.ai));
++    assert.deepStrictEqual(m.feedback, { count: 1, 'new': 1 });
++    assert('resolved' in m.checks && 'pending' in m.checks);
++    assert.strictEqual(m.from, C().U.addDays(C().U.today(), -29));
++    // 見られる人
++    g.as(USERS.director);
++    assert(g.api('dash.trial', {}).records.total > 0);
++    throwsCode(() => g.api('dash.trial', { facilityId: f2 }), 'FORBIDDEN');
++    g.as(USERS.hqF1);
++    throwsCode(() => g.api('dash.trial', { facilityId: f2 }), 'FORBIDDEN');
++    g.as(USERS.itAdmin);
++    throwsCode(() => g.api('dash.trial', {}), 'FORBIDDEN');
++    g.as(USERS.staff);
++    throwsCode(() => g.api('dash.trial', {}), 'FORBIDDEN');
++    g.as(USERS.leader);
++    throwsCode(() => g.api('dash.trial', {}), 'FORBIDDEN');
++  });
++
++  test('職員からの声（feedback.*）：だれでも送れる・本部（担当する園）と管理者が見る・状態（新しい／見た／対応した）を変えられる', () => {
++    t.fresh();
++    g.as(USERS.staff);
++    throwsCode(() => g.api('feedback.add', { text: '   ' }), 'ERROR');
++    throwsCode(() => g.api('feedback.add', { text: 'あ'.repeat(2001) }), 'ERROR');
++    const a = g.api('feedback.add', { text: '日誌の出欠を毎日書くのが手間です', route: '/make/diary', device: 'iPhone・390px' });
++    assert(a.ok && a.id);
++    throwsCode(() => g.api('feedback.list', {}), 'FORBIDDEN');
++    g.as(USERS.staff2);
++    g.api('feedback.add', { text: 'ひまわりの声', route: '', device: 'PC' });
++    g.as(USERS.admin);
++    const l = g.api('feedback.list', {});
++    const it = l.items.find(x => x.text === '日誌の出欠を毎日書くのが手間です');
++    assert(it && it.route === '/make/diary' && it.roleLabel === '保育者' && it.facilityName === 'さくら保育園' && it.state === 'new' && it.stateLabel === '新しい', JSON.stringify(it));
++    assert.deepStrictEqual(l.counts, { 'new': 2, seen: 0, done: 0 });
++    // 本部（さくら保育園の担当）には、ひまわりの声は出ない・変えられない
++    g.as(USERS.hqF1);
++    const lh = g.api('feedback.list', {});
++    assert(lh.items.some(x => x.id === a.id) && !lh.items.some(x => x.text === 'ひまわりの声'));
++    const other = l.items.find(x => x.text === 'ひまわりの声');
++    throwsCode(() => g.api('feedback.mark', { id: other.id, state: 'done' }), 'NOT_FOUND');
++    const mk = g.api('feedback.mark', { id: a.id, state: 'done', note: '出欠は前の日から写せるようにします' });
++    assert.strictEqual(mk.stateLabel, '対応した');
++    assert.strictEqual(g.api('feedback.list', { state: 'done' }).items[0].note, '出欠は前の日から写せるようにします');
++    g.as(USERS.director);
++    throwsCode(() => g.api('feedback.list', {}), 'FORBIDDEN');
++    throwsCode(() => g.api('feedback.mark', { id: a.id, state: 'seen' }), 'FORBIDDEN');
++  });
+ };
+diff --git a/hoiku-ai/dev/tools/static-checks.js b/hoiku-ai/dev/tools/static-checks.js
+index 80b4a1a..54091a0 100644
+--- a/hoiku-ai/dev/tools/static-checks.js
++++ b/hoiku-ai/dev/tools/static-checks.js
+@@ -33,15 +33,19 @@ const GUARDS = {
+     files: /\.gs$/,
+     re: /\bDb\.(all|get|getMany|search|whereEquals)\(\s*['"](records|bodies)['"]/g,
+     // WS-B が足したもの：Access.gs:original（別保存の元を見る判定）・Access.gs:preview（この人に見える範囲。Access.filter で数える）、
+-    // RecordRead.gs:handover・handoverCount（今日の引き継ぎ：引き継ぎの文は同じ園の人に見せ、記録のIDは Access.canView のときだけ。spec V2）
++    // RecordRead.gs:handover・handoverCount（今日の引き継ぎ：引き継ぎの文は同じ園の人に見せ、記録のIDは Access.canView のときだけ。spec V2）、
++    // Oversight.gs:measures（試行のようす：Access.filter で見られる記録だけを数える。spec V8）、
++    // Shares.gs:unjustified・fileRecords・revokeForRecord（ドライブの共有を残してよいかを Access の決まりで確かめる・消した記録のファイルの共有を外す。
++    // 画面には記録を出さない。spec 1.4）
+     allow: [
+       'Access.gs:original', 'Access.gs:preview',
+       'Export.gs:autoArchive', 'Export.gs:collect', 'Export.gs:listRows', 'Export.gs:openSaved',
+-      'Oversight.gs:incidentRows', 'Oversight.gs:overview',
++      'Oversight.gs:incidentRows', 'Oversight.gs:measures', 'Oversight.gs:overview',
+       'RecordLife.gs:applyCopy', 'RecordLife.gs:body', 'RecordLife.gs:mutate', 'RecordLife.gs:remove', 'RecordLife.gs:restoreFields',
+       'RecordLife.gs:review', 'RecordLife.gs:setStatus', 'RecordLife.gs:undelete', 'RecordLife.gs:writeContent',
+       'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:handover', 'RecordRead.gs:handoverCount',
+-      'RecordRead.gs:list', 'RecordRead.gs:suggestRefs'
++      'RecordRead.gs:list', 'RecordRead.gs:suggestRefs',
++      'Shares.gs:fileRecords', 'Shares.gs:revokeForRecord', 'Shares.gs:unjustified'
+     ],
+     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'
+   },
+diff --git a/hoiku-ai/src/Code.gs b/hoiku-ai/src/Code.gs
+index 907cd27..9a96d2e 100644
+--- a/hoiku-ai/src/Code.gs
++++ b/hoiku-ai/src/Code.gs
+@@ -147,7 +147,12 @@ function Handlers_() {
+     'records.save': function (p, c) { return Records.save(p, c); },
+     'records.status': function (p, c) { return Records.setStatus(p, c); },
+     'records.applyCopy': function (p, c) { return Records.applyCopy(p, c); },
+-    'records.delete': function (p, c) { return Records.remove(p, c); },
++    // 記録を消したら、その記録のファイルの共有も外す（ロックの外。外せなかった分は毎晩の見直しが外す。WS-B・spec 1.4）
++    'records.delete': function (p, c) {
++      var r = Records.remove(p, c);
++      try { Shares.revokeForRecord(p.id, '記録の削除', c); } catch (e) { console.error('記録の削除のあとの共有の見直し: ' + (e && e.stack || e)); }
++      return r;
++    },
+     'records.review': function (p, c) { return Records.review(p, c); },
+     'records.refs': function (p, c) { return Records.suggestRefs(p, c); },
+     'records.reopen': function (p, c) { return Records.reopen(p, c); },
+@@ -219,6 +224,7 @@ function Handlers_() {
+ 
+     'feedback.add': function (p, c) { return Trial.feedbackAdd(p, c); },
+     'feedback.list': function (p, c) { return Trial.feedbackList(p, c); },
++    'feedback.mark': function (p, c) { return Trial.feedbackMark(p, c); },
+ 
+     'history.list': function (p, c) { return Restore.list(p, c); },
+     'history.restore': function (p, c) { return Restore.apply(p, c); },
+@@ -371,7 +377,7 @@ var Page = (function () {
+       },
+       counts: Records.counts(ctx),
+       exportIssues: Exporter.issueCount(ctx),
+-      setup: ctx.role === 'admin' ? AppSettings.checklist() : null,
++      setup: ctx.role === 'admin' ? AppSettings.checklistAll() : null,
+       // 管理者に1回だけ出すお知らせ（v6 への更新で変わったこと。消したものは表示設定 prefs.banners に残す。WS-B）
+       banners: ctx.role === 'admin' ? AppSettings.banners(ctx) : [],
+       today: U.today(),
+@@ -491,7 +497,7 @@ var AppSettings = (function () {
+     SETTING_DEFS.forEach(function (d) { out.values[d[0]] = s[d[0]]; });
+     try { out.dbUrl = Db.ss().getUrl(); } catch (e) { /* なし */ }
+     try { out.folderUrl = Folders.root().getUrl(); } catch (e2) { /* なし */ }
+-    out.checklist = checklist();
++    out.checklist = checklistAll();
+     out.aiPolicyDefault = AI_POLICY_DEFAULT;
+     // 運用（spec 1.6）：動作の点検の最後の結果・v6への更新の進み具合・更新中か（画面のカードは WS-B が作る）
+     out.selfTest = SelfTest.last();
+@@ -529,9 +535,25 @@ var AppSettings = (function () {
+       }
+     });
+     if (Object.keys(after).length) Logs.op(ctx, '設定を変更', '設定', JSON.stringify({ before: before, after: after }));
++    afterSaveB(p, ctx, after);
+     return get(p, ctx);
+   }
+ 
++  /**
++   * 設定を保存したあと（WS-B）：保育者が見られる範囲（staffView）を変えたら、ドライブの共有を見直す（spec 1.4。ロックの外で20秒まで）。
++   * p.confirm === 'accounts'：進み具合の「1人1アカウント」を、管理者が確かめた印（ACCOUNTS_CHECKED）
++   */
++  function afterSaveB(p, ctx, after) {
++    if (after.staffView !== undefined) {
++      try { Shares.revalidateAll('保育者が見られる範囲の変更', { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS }); } catch (e) { console.error('共有の見直し: ' + e); }
++    }
++    if (after.keepShares !== undefined) { try { CacheService.getScriptCache().remove('db-sharing'); } catch (e2) { /* なし */ } }
++    if (p.confirm === 'accounts') {
++      Props.set('ACCOUNTS_CHECKED', JSON.stringify({ at: U.now(), by: ctx.email }));
++      Logs.op(ctx, '1人1アカウントを確かめた', '設定', '共有アカウント ' + sharedAccounts() + '件');
++    }
++  }
++
+   /** 見える範囲・ドライブの共有・休園日の設定の値をそろえる（WS-B） */
+   var B_SETTING_CHECK = {
+     staffView: function (v) { return U.str(v).trim() === 'facility' ? 'facility' : 'class'; },
+@@ -657,6 +679,35 @@ var AppSettings = (function () {
+     ];
+   }
+ 
++  /** 共有アカウント（クラスのiPadなど）の数 */
++  function sharedAccounts() {
++    return Db.all('users').filter(function (u) { return !u.deleted && U.bool(u.shared); }).length;
++  }
++
++  /**
++   * 導入の進み具合に、v6 の項目を足したもの（WS-B。spec 3.2）：毎晩の自動処理・データのスプレッドシートの共有・今までの共有を調べた・
++   * 1人1アカウント（共有アカウント n件）・更新の準備（v6）・動作の点検
++   */
++  function checklistAll() {
++    var list = checklist();
++    var safe = function (fn, fb) { try { return fn(); } catch (e) { return fb; } };
++    var job = safe(function () { return Jobs.status({}, null, true); }, { installed: false, stale: true });
++    var db = safe(function () { return Shares.dbSharing(); }, { ok: false });
++    var scan = safe(function () { return Shares.scanState(); }, null);
++    var scanned = !!(scan && scan.confirmedAt);
++    var migrated = safe(function () { return Setup.migrated(); }, false);
++    var st = safe(function () { return SelfTest.last(); }, null);
++    var shared = safe(sharedAccounts, 0);
++    return list.concat([
++      { key: 'jobs', label: '毎晩の自動処理を始める（ドライブの共有の期限・片づけ）', done: !!job.installed && !job.stale, route: '/settings' },
++      { key: 'dbShare', label: 'データのスプレッドシートを、持ち主のほかに共有しない', done: !!db.ok, route: '/shares' },
++      { key: 'shareScan', label: '今までの共有を調べて、いらない共有を外す', done: scanned, route: '/shares' },
++      { key: 'accounts', label: '1人1アカウントにする（共有アカウント ' + shared + '件）', done: !!Props.get('ACCOUNTS_CHECKED'), route: '/master/users' },
++      { key: 'v6', label: '更新の準備（v6）：v6への更新と、今までの共有を調べる', done: !!migrated && scanned, route: '/settings' },
++      { key: 'selfTest', label: '動作の点検（selfTest）をする', done: !!(st && st.ok), route: '/settings' }
++    ]);
++  }
++
+   /**
+    * 管理者のホームに出すお知らせ（Setup.banners の印から。WS-B）→ [{ key, text, route }]。
+    * 管理者が「わかった」を押したものは、その人の表示設定（prefs.banners[key] = 印の日時）に残して出さない（印が新しくなったらまた出す）
+@@ -677,10 +728,14 @@ var AppSettings = (function () {
+         text: '主任・保育者の「利用記録の確認」を外しました（' + names.length + '人：' + names.slice(0, 5).join('、') + (names.length > 5 ? ' ほか' : '') +
+           '）。利用記録の確認は、園長・本部・管理者だけに任せられます。' });
+     }
+-    return out.filter(function (x) { return !seen[x.key] || U.str(seen[x.key]) < x.at; });
++    // 毎晩の自動処理が止まっているとき（消せないお知らせ。画面はホームを出したあとで jobs.status { sweep: true } を呼ぶ）
++    var job = null;
++    try { job = Jobs.banner(); } catch (e) { job = null; }
++    if (job) out.push(job);
++    return out.filter(function (x) { return x.sticky || !seen[x.key] || U.str(seen[x.key]) < x.at; });
+   }
+ 
+-  return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist, banners: banners };
++  return { get: get, save: save, setKey: setKey, test: test, refreshModels: refreshModels, checklist: checklist, checklistAll: checklistAll, banners: banners };
+ })();
+ 
+ var GS_V_Code = '6.0.0';
+diff --git a/hoiku-ai/src/Export.gs b/hoiku-ai/src/Export.gs
+index a3392be..4deee57 100644
+--- a/hoiku-ai/src/Export.gs
++++ b/hoiku-ai/src/Export.gs
+@@ -322,13 +322,26 @@ var Exporter = (function () {
+ 
+   /* ---------- 1件の記録 ---------- */
+ 
+-  /** Googleドキュメントで開く（編集できるコピーを作って、開いた人に編集で共有） */
++  /**
++   * 編集用のコピーの印（spec 1.4）：編集する人がほかの人に共有できないようにし、ファイルの説明に「もとにした記録の版」を書く。
++   * 文書の本文には何も足さない（保護者へのおたよりなどを、このコピーから作るため）
++   */
++  function editCopy(file, rec) {
++    var final = rec.status === 'approved' && (!rec.approvedVersion || Number(rec.approvedVersion) === Number(rec.version));
++    try { file.setShareableByEditors(false); } catch (e) { console.warn('編集用のコピーの再共有を止められませんでした: ' + e); }
++    try {
++      file.setDescription('ほいくAIの記録（版' + (Number(rec.version) || 1) + '・' + (final ? '確認済み' : '確認前') + '）をもとにした編集用のコピーです。正式な記録はアプリの中にあります。');
++    } catch (e2) { /* 説明を書けなくてもコピーは使える */ }
++    return file;
++  }
++
++  /** Googleドキュメントで開く（編集できるコピーを作って、開いた人に編集で共有。名前は「編集用_」から） */
+   function toDoc(p, ctx) {
+     var rec = Records.get({ id: p.id }, ctx);
+     assertLive(rec);
+     var folder = folderFor(rec);
+-    var doc = buildDoc([rec], uniqueName(folder, baseName(rec)));
+-    var file = DriveApp.getFileById(doc.getId());
++    var doc = buildDoc([rec], uniqueName(folder, '編集用_' + baseName(rec)));
++    var file = editCopy(DriveApp.getFileById(doc.getId()), rec);
+     moveToFolder(file, folder);
+     Shares.grant(doc.getId(), ctx.email, 'writer', { kind: 'doc', recordId: rec.id, facilityId: rec.facilityId, reason: 'ドキュメントに書き出し' });
+     Db.update('records', rec.id, { docUrl: doc.getUrl() });
+@@ -619,7 +632,7 @@ var Exporter = (function () {
+     toDoc: toDoc, toPdf: toPdf, record: record, openSaved: openSaved, bulk: bulk, list: list, autoArchive: autoArchive,
+     issues: issues, clearIssues: clearIssues, issueCount: issueCount,
+     moveToFolder: moveToFolder, baseName: baseName, uniqueName: uniqueName, csvText: csvText,
+-    PRESETS: PRESETS, LIMITS: LIM
++    PRESETS: PRESETS, LIMITS: LIM, TEMP_FOLDER: TEMP_FOLDER, TEMP_DAYS: TEMP_DAYS
+   };
+ })();
+ 
+diff --git a/hoiku-ai/src/Jobs.gs b/hoiku-ai/src/Jobs.gs
+index ddf4944..6a07a29 100644
+--- a/hoiku-ai/src/Jobs.gs
++++ b/hoiku-ai/src/Jobs.gs
+@@ -1,36 +1,287 @@
+ /**
+- * ほいくAI — 毎晩の自動処理（共有の期限切れ・一時ファイルの片づけ・退職日の停止・メモの片づけ など）
++ * ほいくAI — 毎晩の自動処理（spec 1.4・V5）
+  *
+- * F0 では入れ物だけです。中身・トリガーの登録・状態の表示は WS-B が入れます（spec 1.4）。
++ * Jobs.nightly_ は、毎晩 2時10分ごろ、アプリの持ち主（デプロイしたアカウント）のトリガーで動きます。1回のロックは3秒まで（台帳は短いロックで）。
++ *  1. 契約の終わりの日（leftAt）が来た人の利用を止めて、共有を外す
++ *  2. 期限の切れた共有・外す順番待ちの共有を外す（利用記録の書き出しは、期限が来たらファイルも消す）
++ *  3. 開ける共有を順番に見直す（見られなくなった記録の共有を外す）
++ *  4. 14日より前の一時ファイル（ダウンロード用）を消す
++ *  5. 期限を過ぎた利用記録の書き出しを消す
++ *  6. アプリのフォルダとデータのスプレッドシートの、リンク・組織全体への共有を止め、人への共有を報告する（外さない）
++ *  7. 古い引き継ぎメモを消す（設定 memoKeepDays）
++ * 結果はスクリプトのプロパティ JOB_STATUS { lastRun, ok, steps, errors, owner, … } と操作記録に残します。
++ * 26時間動いていないときは、管理者のホームを開いたあとに、画面が jobs.status { sweep: true } で20秒だけ片づけます。
++ *
++ * トリガーの持ち主（spec 1.4）：Webアプリからの jobs.install は、いつもデプロイしたアカウントとして動くので、そのアカウントのトリガーになります。
++ * スプレッドシートのメニュー（押した人として動く）からは、アプリの持ち主（OWNER_EMAIL）のアカウントのときだけ始めます。
++ * ほかのファイルの関数は、呼ばれたときに参照します。
+  */
++
++/** トリガーから呼ぶ入口（「_」のない名前。Webアプリの画面から呼ばれても、このスクリプトのトリガー・持ち主・管理者でなければ断る） */
++function jobsNightly(e) {
++  guardOwner_(e);
++  return Jobs.nightly_(e);
++}
++
++/** 動作の点検で作って消すトリガーの入口（何もしない） */
++function jobsSelfTestNoop() {
++  return null;
++}
++
++/** スプレッドシートのメニュー「毎晩の自動処理を始める」。押した人として動くので、アプリの持ち主のアカウントかを確かめる */
++function menuJobsInstall() {
++  var ui = null;
++  try { ui = SpreadsheetApp.getUi(); } catch (e) { ui = null; }
++  try {
++    var r = Jobs.install({}, null, { menu: true });
++    if (ui) ui.alert('毎晩の自動処理', '毎晩の自動処理を始めました（毎晩 2時10分ごろ）。', ui.ButtonSet.OK);
++    return r;
++  } catch (err) {
++    if (ui) ui.alert('毎晩の自動処理', U.str(err && err.message || err), ui.ButtonSet.OK);
++    return { ok: false, code: err && err.code, message: U.str(err && err.message || err) };
++  }
++}
++
+ var Jobs = {
+-  /** 毎晩の自動処理を始める（jobs.install） */
+-  install: function (p, ctx) {
+-    // WS-B fills this in
+-    return U.notReady();
++  HANDLER: 'jobsNightly',
++  AT_HOUR: 2,
++  AT_MINUTE: 10,
++  /** 1回の実行で進める時間（Apps Script の上限 6 分より短く） */
++  RUN_MS: 4.5 * 60 * 1000,
++  /** これより長く動いていなければ「止まっています」 */
++  STALE_MS: 26 * 3600 * 1000,
++  /** 止まっているときに、管理者のホームを開いたあとで片づける時間 */
++  SWEEP_MS: 20000,
++  OWNER_TEXT: 'アプリの持ち主のアカウントで開いて『毎晩の自動処理を始める』を押してください',
++
++  /** 動かしているアカウント（トリガーの持ち主になる人） */
++  me: function () {
++    try { return U.str(Session.getEffectiveUser().getEmail()).trim().toLowerCase(); } catch (e) { return ''; }
++  },
++
++  /** JOB_STATUS（なければ {}） */
++  state: function () {
++    var s = U.parseJson(Props.get('JOB_STATUS'), null);
++    return s && typeof s === 'object' ? s : {};
++  },
++
++  /** JOB_STATUS に足して書く（大きくなりすぎないように、エラーは5件まで） */
++  save: function (patch) {
++    var s = Jobs.state();
++    Object.keys(patch || {}).forEach(function (k) { s[k] = patch[k]; });
++    if (Array.isArray(s.errors)) s.errors = s.errors.slice(0, 5).map(function (x) { return U.truncate(x, 200); });
++    var text = JSON.stringify(s);
++    if (text.length > 8500) { delete s.steps; text = JSON.stringify(s); }
++    Props.set('JOB_STATUS', text);
++    return s;
++  },
++
++  /** この実行のアカウントが持つ、毎晩の自動処理のトリガー */
++  triggers: function () {
++    try { return ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === Jobs.HANDLER; }); }
++    catch (e) { return []; }
+   },
+ 
+-  /** 毎晩の自動処理を止める（jobs.uninstall） */
++  /** 最後に動いてから 26 時間より長いか（一度も動いていないときも） */
++  stale: function (s) {
++    s = s || Jobs.state();
++    var ms = Number(s.lastRunMs) || Shares.msOf(s.lastRun);
++    return !(ms > 0) || Date.now() - ms > Jobs.STALE_MS;
++  },
++
++  /** 毎晩の自動処理を始める（jobs.install。管理者。メニューからは opts.menu）。2回押してもトリガーは1つ */
++  install: function (p, ctx, opts) {
++    opts = opts || {};
++    if (!opts.menu) Auth.assert(!!(ctx && ctx.can.settings), '毎晩の自動処理を始められるのは管理者です。');
++    var me = Jobs.me();
++    var owner = U.str(Props.get('OWNER_EMAIL')).trim().toLowerCase();
++    if (opts.menu && owner && me !== owner) throw new AppError(Jobs.OWNER_TEXT, 'FORBIDDEN');
++    if (!owner && me) Props.set('OWNER_EMAIL', me);
++    Jobs.triggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
++    ScriptApp.newTrigger(Jobs.HANDLER).timeBased().everyDays(1).atHour(Jobs.AT_HOUR).nearMinute(Jobs.AT_MINUTE).inTimezone(U.tz()).create();
++    Jobs.save({ installed: true, owner: me, installedAt: U.now(), installedBy: ctx ? ctx.email : me });
++    Logs.op(ctx || Shares.sysCtx(), '毎晩の自動処理を始める', '自動処理', '毎晩 ' + Jobs.AT_HOUR + '時' + Jobs.AT_MINUTE + '分ごろ・持ち主 ' + me);
++    return Jobs.status({}, ctx, true);
++  },
++
++  /** 毎晩の自動処理を止める（jobs.uninstall。管理者） */
+   uninstall: function (p, ctx) {
+-    // WS-B fills this in
+-    return U.notReady();
++    Auth.assert(!!(ctx && ctx.can.settings), '毎晩の自動処理を止められるのは管理者です。');
++    var list = Jobs.triggers();
++    list.forEach(function (t) { ScriptApp.deleteTrigger(t); });
++    var s = Jobs.state();
++    var other = !list.length && s.installed && s.owner && s.owner !== Jobs.me();
++    if (!other) Jobs.save({ installed: false, uninstalledAt: U.now(), uninstalledBy: ctx.email });
++    Logs.op(ctx, '毎晩の自動処理を止める', '自動処理', other ? 'ほかのアカウント（' + s.owner + '）のトリガーなので止められませんでした' : '止めました');
++    var out = Jobs.status({}, ctx, true);
++    if (other) out.note = 'このトリガーは ' + s.owner + ' のものです。そのアカウントで開いて止めてください。';
++    return out;
++  },
++
++  /**
++   * 毎晩の自動処理の状態（jobs.status。管理者）→ { installed, owner, lastRun, ok, lastErrors, stale, text, steps, lastSweep, swept? }
++   * p.sweep が true で止まっているときは、20秒だけ片づける（管理者のホームを開いたあと、画面が別に呼ぶ。更新中はしない）
++   */
++  status: function (p, ctx, internal) {
++    if (!internal) Auth.assert(!!(ctx && ctx.can.settings), '毎晩の自動処理の状態を見られるのは管理者です。');
++    p = p || {};
++    var s = Jobs.state();
++    var trig = Jobs.triggers();
++    var ownerOther = !trig.length && !!s.installed && !!s.owner && s.owner !== Jobs.me();
++    var out = {
++      installed: trig.length > 0 || ownerOther, ownerOther: ownerOther, owner: U.str(s.owner || (trig.length ? Jobs.me() : '')),
++      lastRun: U.str(s.lastRun), ok: !!s.lastRun && s.ok !== false, lastErrors: Array.isArray(s.errors) ? s.errors : [],
++      steps: s.steps || {}, revoked: Number(s.revoked) || 0, failed: Number(s.failed) || 0, stale: Jobs.stale(s),
++      lastSweep: s.lastSweep || null, at: Jobs.AT_HOUR + '時' + Jobs.AT_MINUTE + '分ごろ'
++    };
++    if (p.sweep === true && out.stale && !Setup.maintenance()) out.swept = Jobs.catchUp(ctx);
++    var when = out.lastRun ? out.lastRun.slice(5, 10).replace('-', '/') + ' ' + out.lastRun.slice(11, 16) : '';
++    var who = out.owner ? '・持ち主 ' + out.owner : '';
++    if (!out.installed) out.text = '毎晩の自動処理：まだ始めていません';
++    else if (out.stale) out.text = '毎晩の自動処理が止まっています' + (when ? '（最後 ' + when + who + '）' : '（まだ一度も動いていません' + who + '）');
++    else out.text = '毎晩の自動処理：動いています（最後 ' + when + who + '）';
++    return out;
++  },
++
++  /**
++   * 止まっているときの片づけ（管理者のホームを開いたあと。20秒まで・10分に1回まで）：契約の終わりの日の停止と、期限の切れた共有
++   * → { at, stopped, expired, revoked, remaining } / { skipped: true }
++   */
++  catchUp: function (ctx) {
++    var cache = null;
++    try { cache = CacheService.getScriptCache(); if (cache.get('jobs-catchup')) return { skipped: true }; cache.put('jobs-catchup', '1', 600); } catch (e) { cache = null; }
++    var started = Date.now();
++    var a = Jobs.stopLeavers(Jobs.SWEEP_MS / 2);
++    var b = Shares.sweep(Math.max(0, Jobs.SWEEP_MS - (Date.now() - started)));
++    var res = { at: U.now(), by: ctx ? ctx.email : '', stopped: a.stopped, expired: b.expired, revoked: b.revoked + a.revoked, remaining: b.remaining + a.remaining };
++    Jobs.save({ lastSweep: res });
++    Logs.op(ctx || Shares.sysCtx(), '毎晩の自動処理が止まっているので片づけた', '自動処理',
++      '利用を止めた ' + res.stopped + '人・期限で外した共有 ' + res.expired + '件・外した共有 ' + res.revoked + '件・のこり ' + res.remaining + '件');
++    return res;
++  },
++
++  /**
++   * 契約の終わりの日（leftAt）が今日までの、利用中の人の利用を止めて共有を外す（master.transition の stop と同じ）
++   * → { stopped, revoked, remaining }
++   */
++  stopLeavers: function (budgetMs) {
++    var started = Date.now();
++    var today = U.today();
++    var out = { stopped: 0, revoked: 0, remaining: 0 };
++    var list = Db.all('users').filter(function (u) {
++      return !u.deleted && Auth.statusKey(u.status) === 'active' && /^\d{4}-\d{2}-\d{2}$/.test(U.str(u.leftAt)) && U.str(u.leftAt) <= today;
++    });
++    var ctx = Shares.sysCtx();
++    list.forEach(function (u) {
++      if (Date.now() - started >= budgetMs) { out.remaining++; return; }
++      try {
++        var r = Master.transition({ email: u.email, kind: 'stop', note: '契約の終わりの日（' + u.leftAt + '）', auto: true }, ctx);
++        out.stopped++;
++        out.revoked += Number(r.revoked) || 0;
++        out.remaining += Number(r.remaining) || 0;
++      } catch (e) { console.error('契約の終わりの日で止められませんでした: ' + u.email + ' ' + (e && e.message || e)); }
++    });
++    return out;
++  },
++
++  /**
++   * フォルダの中の、days 日より前に作ったファイルを消す（一時ファイル・利用記録の書き出し）。台帳の行は gone / expired に
++   * → { removed, remaining }
++   */
++  trashOld: function (folderName, days, kind, budgetMs) {
++    var started = Date.now();
++    var folder = Folders.get([folderName]);
++    var limit = new Date(Date.now() - days * 86400000).toISOString();
++    var ids = [], token = '', guard = 0;
++    do {
++      var q = { q: "'" + folder.getId() + "' in parents and trashed = false and createdTime < '" + limit + "'", fields: 'nextPageToken,files(id,name)', pageSize: 100,
++        supportsAllDrives: true, includeItemsFromAllDrives: true };
++      if (token) q.pageToken = token;
++      var res = Drive.Files.list(q);
++      (res.files || []).forEach(function (f) { ids.push(f.id); });
++      token = res.nextPageToken || '';
++    } while (token && ++guard < 20);
++    var out = { removed: 0, remaining: 0 };
++    var done = {};
++    ids.forEach(function (id) {
++      if (Date.now() - started >= budgetMs) { out.remaining++; return; }
++      if (Shares.removeFile(id)) { out.removed++; done[id] = true; }
++    });
++    var rows = Db.all('shares').filter(function (r) { return done[r.fileId] && Shares.LIVE.indexOf(r.state) >= 0; });
++    var reason = kind === 'audit' ? '期限を過ぎた利用記録の書き出しを消した' : '一時ファイルを片づけた';
++    Shares.writeLedger(rows.map(function (r) {
++      return { id: r.id, patch: { state: kind === 'audit' ? 'expired' : 'gone', revokedAt: U.now(), revokedBy: Shares.sysCtx().email, revokeReason: reason } };
++    }));
++    return out;
+   },
+ 
+-  /** 毎晩の自動処理の状態（jobs.status） */
+-  status: function (p, ctx) {
+-    // WS-B fills this in
+-    return U.notReady();
++  /** 毎晩の自動処理の本体（トリガーの jobsNightly から）→ { ok, steps, errors } */
++  nightly_: function (e) {
++    var started = Date.now();
++    Db.reset(); Settings.reset(); Auth.reset();
++    var ctx = Shares.sysCtx();
++    if (Setup.maintenance()) {
++      Jobs.save({ lastSkip: U.now(), skipReason: '更新中のため動かしませんでした' });
++      return { skipped: true };
++    }
++    var until = started + Jobs.RUN_MS;
++    var left = function (cap) { return Math.max(0, Math.min(cap, until - Date.now())); };
++    var steps = [
++      { key: 'leavers', label: '契約の終わりの日で利用を止める', run: function () { return Jobs.stopLeavers(left(60000)); } },
++      { key: 'expire', label: '期限の切れた共有を外す', run: function () { return Shares.sweep(left(90000)); } },
++      { key: 'rotate', label: '共有の見直し（順番に）', run: function () { return Shares.rotate(left(30000)); } },
++      { key: 'temp', label: '一時ファイルの片づけ', run: function () { return Jobs.trashOld(Exporter.TEMP_FOLDER, Shares.TEMP_DAYS, 'temp', left(30000)); } },
++      { key: 'audit', label: '利用記録の書き出しの片づけ', run: function () { return Jobs.trashOld(Shares.AUDIT_FOLDER, Shares.daysFor('audit'), 'audit', left(30000)); } },
++      { key: 'links', label: 'リンクの共有を止める・フォルダの共有の報告', run: function () { return Shares.inspect(left(60000)); } },
++      { key: 'memos', label: '古い引き継ぎメモを消す', run: function () { return RecordRead.sweepMemos(U.today()); } }
++    ];
++    var out = {}, errors = [];
++    steps.forEach(function (s) {
++      if (Date.now() >= until) { out[s.key] = { label: s.label, skipped: true }; return; }
++      try { out[s.key] = { label: s.label, result: s.run() }; }
++      catch (err) {
++        var msg = U.truncate(U.str(err && err.message || err), 200);
++        console.error('毎晩の自動処理（' + s.label + '）: ' + (err && err.stack || err));
++        out[s.key] = { label: s.label, error: msg };
++        errors.push(s.label + '：' + msg);
++      }
++    });
++    var n = function (k, f) { var r = out[k] && out[k].result; return r ? Number(r[f]) || 0 : 0; };
++    var revoked = n('leavers', 'revoked') + n('expire', 'expired') + n('expire', 'revoked') + n('rotate', 'revoked');
++    var failed = n('expire', 'failed') + n('rotate', 'failed');
++    Jobs.save({ lastRun: U.now(), lastRunMs: Date.now(), ok: !errors.length, steps: out, errors: errors, revoked: revoked, failed: failed, owner: Jobs.me() });
++    Logs.op(ctx, '毎晩の自動処理', '自動処理',
++      (errors.length ? 'エラー ' + errors.length + '件・' : '') + '利用を止めた ' + n('leavers', 'stopped') + '人・外した共有 ' + revoked + '件・外せなかった ' + failed + '件・' +
++      '一時ファイル ' + n('temp', 'removed') + '件・書き出し ' + n('audit', 'removed') + '件・リンクを止めた ' + n('links', 'reset') + '件・メモ ' + n('memos', 'deleted') + '件');
++    return { ok: !errors.length, steps: out, errors: errors };
+   },
+ 
+-  /** 毎晩の自動処理の本体（トリガーから呼ぶ入口は WS-B が作る）。F0 では何もしない */
+-  nightly_: function () {
+-    // WS-B fills this in
++  /** 管理者のホームのお知らせ（止まっているとき）→ { key, text, route, sticky, sweep } / null */
++  banner: function () {
++    var s = Jobs.state();
++    if (!Jobs.stale(s)) return null;
++    var installed = !!s.installed || Jobs.triggers().length > 0;
++    return {
++      key: 'jobsStale', at: U.str(s.lastRun), route: '/settings', sticky: true, sweep: true,
++      text: installed ? '毎晩の自動処理が止まっています。設定の「ドライブの共有」で確かめてください（期限の切れた共有は、いま片づけます）。'
++        : '毎晩の自動処理がまだ始まっていません。設定の「ドライブの共有」で『毎晩の自動処理を始める』を押してください。'
++    };
+   },
+ 
+-  /** 動作の点検（SelfTest.run から呼ぶ） */
++  /** 動作の点検（SelfTest.run から）：トリガーを作って、あることを確かめて、消す */
+   selfCheck: function () {
+-    // WS-B fills this in（トリガーを作って消せるか）
+-    return [];
++    var label = 'トリガー（毎晩の自動処理・更新の続き）';
++    try {
++      var t = ScriptApp.newTrigger('jobsSelfTestNoop').timeBased().after(24 * 3600 * 1000).create();
++      var id = t.getUniqueId();
++      var has = function () { return ScriptApp.getProjectTriggers().some(function (x) { return x.getUniqueId() === id; }); };
++      var made = has();
++      ScriptApp.deleteTrigger(t);
++      var gone = !has();
++      return [{ key: 'trigger', label: label, ok: made && gone, detail: made && gone ? 'トリガーを作って消せました' : 'トリガーを' + (made ? '消せませんでした' : '作れませんでした') }];
++    } catch (e) {
++      return [{ key: 'trigger', label: label, ok: false, detail: 'トリガーを作れませんでした（' + U.truncate(U.str(e && e.message || e), 100) + '）。authorize を実行して、トリガーの権限を許可してください' }];
++    }
+   }
+ };
+ 
+diff --git a/hoiku-ai/src/Master.gs b/hoiku-ai/src/Master.gs
+index 559df61..254d64e 100644
+--- a/hoiku-ai/src/Master.gs
++++ b/hoiku-ai/src/Master.gs
+@@ -294,7 +294,7 @@ var Master = (function () {
+         (item.scope !== undefined && U.str(live.scope) !== item.scope) || (U.bool(live.auditor) && item.auditor === false) ||
+         (Auth.statusKey(live.status) === 'active' && status !== 'active');
+       if (changed) {
+-        try { Shares.revalidate(email, '職員の情報の変更'); } catch (e) { console.error('共有の見直し: ' + e); }
++        try { Shares.revalidate(email, '職員の情報の変更', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
+       }
+     }
+     return email;
+@@ -344,7 +344,7 @@ var Master = (function () {
+     History.add(ctx, kind, id, row.facilityId || row.id, '削除', { deleted: false }, { deleted: true }, ['deleted']);
+     Logs.op(ctx, KIND_DEFS[kind].label + 'を削除', id, row.name || id, row.facilityId || row.id);
+     if (kind === 'users') {
+-      try { Shares.revalidate(row.email || id, '職員の削除'); } catch (e) { console.error('共有の見直し: ' + e); }
++      try { Shares.revalidate(row.email || id, '職員の削除', { ctx: ctx, by: ctx.email }); } catch (e) { console.error('共有の見直し: ' + e); }
+     }
+     return true;
+   }
+@@ -454,10 +454,111 @@ var Master = (function () {
+     return prefs;
+   }
+ 
+-  /** 異動・停止・退職・再開（master.transition。共有を外す・引き継ぎ） */
++  var TRANSITION_KINDS = { move: '異動', stop: '利用の停止', leave: '退職', resume: '利用の再開' };
++
++  /**
++   * 異動・停止・退職・再開（master.transition。spec 3.3・4.3・V6）
++   *  move  ：ほかの園へ（facilityId・classIds）。前の園は pastFacilityIds に、外したクラスは前のクラス（pastClasses）に残す
++   *  stop  ：利用を止める（休職など）
++   *  leave ：退職。leftAt が先の日付なら、その日に毎晩の自動処理が止める。今日までなら、すぐ止める。行は消さない
++   *          （名前は過去の記録に残るので、AIに送る前の置き換えに使い続ける）
++   *  resume：利用を再開（管理者だけ）
++   * 決まりは職員の画面（saveUser）と同じ（園長は自分の園の保育者・主任、本部は担当する園の園長まで、自分の手続きはできない）。
++   * dryRun：何も変えずに、画面の確かめの文（preview）と外す共有の数（shares）を返す。
++   * 職員の行はロックの中で書き（短く）、共有はロックの外で 20 秒まで外す。のこりは shares.step と毎晩の自動処理
++   * → { kind, revoked, remaining, failed, preview, toast, status }
++   */
+   function transition(p, ctx) {
+-    // WS-B fills this in（spec 3.3・V6）
+-    return U.notReady();
++    var kind = U.str(p.kind);
++    if (!TRANSITION_KINDS[kind]) throw new AppError('手続きの種類（異動・利用の停止・退職・再開）を選んでください。');
++    Auth.assert(ctx.can.manageUsers, '職員の手続きができるのは園長・本部・管理者です。');
++    var email = U.str(p.email).trim().toLowerCase();
++    if (email && email === ctx.email) throw new AppError('自分自身の手続きはできません。ほかの管理者に頼んでください。', 'FORBIDDEN');
++    var u = email ? Db.get('users', email) : null;
++    // いない人・担当していない園の人は、同じ答え（ほかの園の職員がいるかを探られないように）
++    var mine = !!u && !u.deleted && (ctx.role === 'admin' || ctx.facilities.indexOf(u.facilityId) >= 0);
++    if (!mine) throw new AppError('職員が見つかりません。', 'NOT_FOUND');
++    var role = Auth.roleKey(u.role);
++    if (ctx.role !== 'admin') {
++      if (['admin', 'hq'].indexOf(role) >= 0) Auth.assert(false, 'この職員の手続きができるのは管理者です。');
++      if (assignableRoles(ctx).indexOf(role) < 0) Auth.assert(false, 'この職員（' + ROLE_DEFS[role].label + '）の手続きができるのは本部・管理者です。');
++    }
++    var st = Auth.statusKey(u.status);
++    var today = U.today();
++    var facName = function (id) { var f = id ? Db.get('facilities', id) : null; return f ? f.name : '前の園'; };
++    var patch = {}, preview = [];
++    if (kind === 'resume') {
++      Auth.assert(ctx.role === 'admin', '利用を再開できるのは管理者です。');
++      if (st === 'active') throw new AppError('この職員は、いま利用中です。', 'INVALID_STATE');
++      patch.status = USER_STATUS.active;
++      if (U.str(u.leftAt) && U.str(u.leftAt) <= today) patch.leftAt = '';   // 退職の日が過ぎたままだと、毎晩また止まるので消す
++      preview.push('利用を再開すると、この人はまたアプリを使えます。ドライブの共有は、記録を開いたときに必要な分だけ付けなおします。');
++    } else if (kind === 'move') {
++      var to = U.str(p.facilityId);
++      if (role === 'hq' || role === 'admin') throw new AppError('本部・管理者の担当する園は、職員の画面の「担当する園」で変えます。');
++      var toFac = to && to !== 'ALL' ? Db.get('facilities', to) : null;
++      if (!toFac || toFac.deleted) throw new AppError('異動先の園を選んでください。');
++      if (to === U.str(u.facilityId)) throw new AppError('いまと同じ園です。異動先の園を選び直してください。');
++      Auth.assertFacility(ctx, to);
++      if (st !== 'active') throw new AppError('利用を止めている職員は、再開してから異動してください。', 'INVALID_STATE');
++      var classes = U.list(p.classIds);
++      if (classes.indexOf('*') >= 0) classes = ['*'];
++      else if (classes.length) {
++        var inFac = Db.all('classes').filter(function (c) { return !c.deleted && c.facilityId === to; }).map(function (c) { return c.id; });
++        if (classes.some(function (id) { return inFac.indexOf(id) < 0; })) throw new AppError('担当クラスは、異動先の園のクラスから選んでください。');
++        classes = classes.filter(function (id, i) { return classes.indexOf(id) === i; });
++      }
++      var pastFac = U.list(u.pastFacilityIds);
++      if (u.facilityId && pastFac.indexOf(u.facilityId) < 0) pastFac.push(u.facilityId);
++      var past = U.parseJson(u.pastClasses, []);
++      if (!Array.isArray(past)) past = [];
++      U.list(u.classIds).forEach(function (id) {
++        past = past.filter(function (pc) { return !(pc && pc.classId === id && U.str(pc.facilityId) === U.str(u.facilityId)); });
++        past.push({ classId: id, until: today, facilityId: U.str(u.facilityId) });
++      });
++      patch = { facilityId: to, classIds: classes.join(','), pastFacilityIds: pastFac.join(','), movedAt: today, pastClasses: past.slice(-40) };
++      preview.push(facName(u.facilityId) + 'の記録は見られなくなります（担任だった期間の記録は、前のクラスとして残ります）。');
++    } else if (kind === 'stop') {
++      if (st === 'stopped') throw new AppError('この職員の利用は、もう止まっています。', 'INVALID_STATE');
++      patch.status = USER_STATUS.stopped;
++    } else {
++      var la = U.str(p.leftAt).trim();
++      if (la && !/^\d{4}-\d{2}-\d{2}$/.test(la)) throw new AppError('退職の日（契約の終わりの日）を正しく入れてください。');
++      if (!la) la = today;
++      patch.leftAt = la;
++      if (la <= today) patch.status = USER_STATUS.stopped;
++      else preview.push(U.dateJa(la) + 'になると、毎晩の自動処理がこの人の利用を止めて、ドライブの共有を外します。');
++    }
++    // 外す共有の数：変えたあとの職員で、いまの共有を見直す（退職の日が先なら、その日まではまだ外さない）
++    var after = clean(u);
++    Object.keys(patch).forEach(function (k) { after[k] = patch[k]; });
++    var bad = kind === 'resume' ? [] : Shares.unjustified(Shares.liveRowsFor(email), after);
++    var stopping = !!patch.status && patch.status === USER_STATUS.stopped;
++    if (stopping) preview.unshift('利用を止めると、この人に共有していたドライブのファイル（' + bad.length + '件）も見られなくなります。');
++    else if (kind === 'move') preview.push(bad.length ? 'ドライブで共有しているファイル ' + bad.length + '件の共有を外します。' : 'ドライブで共有しているファイルで、外すものはありません。');
++    if (kind === 'leave') preview.push('名前は、過去の記録に残るため、AIに送る前の置き換えに引き続き使います。');
++    if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: bad.length, revoked: 0, remaining: 0 };
++
++    // 職員の行（ロックの中で短く）。変更の記録には、変えた項目だけを残す
++    var before = {};
++    Object.keys(patch).forEach(function (k) { before[k] = u[k] === undefined ? '' : u[k]; });
++    patch.updatedAt = now();
++    patch.updatedBy = ctx.email;
++    Db.update('users', email, patch);
++    var fields = History.diff(before, patch).filter(function (k) { return ['updatedAt', 'updatedBy'].indexOf(k) < 0; });
++    var action = TRANSITION_KINDS[kind] + (p.note ? '（' + U.truncate(p.note, 40) + '）' : '');
++    History.add(ctx, 'users', email, patch.facilityId || u.facilityId, action, before, patch, fields);
++    Logs.op(ctx, '職員の手続き：' + action, email, (u.name || email) + '：' + fields.join(','), u.facilityId);
++    // 共有を外す（ロックの外。20秒まで。のこりは shares.step と毎晩の自動処理）
++    var r = { revoked: 0, remaining: 0, failed: 0 };
++    if (bad.length) r = Shares.revalidate(email, TRANSITION_KINDS[kind], { ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS, user: after });
++    var toast;
++    if (stopping) toast = (kind === 'stop' ? '利用を止めました。' : '退職の手続きをしました。') + '共有していたファイル ' + r.revoked + '件の共有を外しました。';
++    else if (kind === 'leave') toast = U.dateJa(patch.leftAt) + 'に利用を止めます。';
++    else if (kind === 'move') toast = facName(patch.facilityId) + 'に異動しました。' + (r.revoked ? '共有していたファイル ' + r.revoked + '件の共有を外しました。' : '');
++    else toast = '利用を再開しました。';
++    if (r.remaining) toast += 'のこり ' + r.remaining + '件は、このあと外します。';
++    return { kind: kind, revoked: r.revoked, remaining: r.remaining, failed: r.failed, preview: preview, toast: toast, status: Auth.statusKey(patch.status || u.status) };
+   }
+ 
+   return {
+diff --git a/hoiku-ai/src/Oversight.gs b/hoiku-ai/src/Oversight.gs
+index 70d5515..c5c708f 100644
+--- a/hoiku-ai/src/Oversight.gs
++++ b/hoiku-ai/src/Oversight.gs
+@@ -446,23 +446,172 @@ var Dashboard = (function () {
+ })();
+ 
+ /** お試し運用の数字（本部が見る）と、「こまったこと・ほしいこと」（spec 1.6・V8） */
++/**
++ * 試行のようす（dash.trial）と、職員からの声（feedback.*）。spec 1.6・V8（WS-B）
++ * 1園・1クラスの試行で、本部が「使える」と決めるための数字：書きはじめから提出まで・提出から確認まで（どちらも中央値）・差し戻し・
++ * 確かめた要確認と確認中・AIの使われ方（機能ごと）・職員からの声の数
++ */
+ var Trial = {
+-  /** お試しの園の数字（dash.trial） */
++  STATES: { 'new': '新しい', seen: '見た', done: '対応した' },
++
++  /** 見られる園（本部・管理者は記録を扱う範囲、園長は自分の園）。p.facilityId があればその園だけ */
++  facilities_: function (p, ctx) {
++    Auth.assert(['hq', 'admin', 'director'].indexOf(ctx.role) >= 0, '試行のようすを見られるのは、本部・管理者と園長です。');
++    var scope = ctx.role === 'director' ? [ctx.facilityId] : Access.recordScope(ctx).filter(function (id) { return id !== 'ALL'; });
++    var fid = U.str(p.facilityId);
++    if (fid && scope.indexOf(fid) < 0) throw new AppError('この園の情報を扱う権限がありません。', 'FORBIDDEN');
++    var facs = fid ? [fid] : scope;
++    if (!facs.length) throw new AppError('担当する園が決まっていません。管理者に担当範囲を設定してもらってください。', 'FORBIDDEN');
++    return facs;
++  },
++
++  /** 期間（既定は今日までの30日）→ { from, to } */
++  range_: function (p) {
++    var ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(U.str(d)); };
++    var to = ok(p.to) ? p.to : U.today();
++    var from = ok(p.from) ? p.from : U.addDays(to, -29);
++    if (from > to) { var x = from; from = to; to = x; }
++    return { from: from, to: to };
++  },
++
++  /** 中央値（時間。小数1けた）と件数 */
++  median_: function (hours) {
++    var a = hours.filter(function (h) { return h >= 0 && isFinite(h); }).sort(function (x, y) { return x - y; });
++    if (!a.length) return { hours: null, n: 0 };
++    var m = a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2;
++    return { hours: Math.round(m * 10) / 10, n: a.length };
++  },
++
++  /**
++   * 試行のようす（dash.trial { facilityId, from, to }）。本部・管理者（担当する園）、園長（自分の園）。
++   * 記録は Access の決まりで見られるものだけ数える（日付が期間の中の記録）
++   */
+   measures: function (p, ctx) {
+-    // WS-B fills this in
+-    return U.notReady();
++    p = p || {};
++    var facs = Trial.facilities_(p, ctx);
++    var r = Trial.range_(p);
++    var ms = function (s) { return Shares.msOf(U.str(s).slice(0, 19)); };
++    var recs = Access.filter(ctx, Db.all('records').filter(function (x) {
++      return !x.deleted && facs.indexOf(x.facilityId) >= 0 && U.str(x.date) >= r.from && U.str(x.date) <= r.to;
++    }));
++    var toSubmit = [], toApprove = [], returns = 0, returned = 0, byStatus = {}, byType = {};
++    recs.forEach(function (x) {
++      byStatus[x.status] = (byStatus[x.status] || 0) + 1;
++      byType[x.docType] = (byType[x.docType] || 0) + 1;
++      var sub = ms(x.submittedAt), made = ms(x.createdAt);
++      if (sub && made && sub >= made) toSubmit.push((sub - made) / 3600000);
++      var aps = (x.approvals || []).filter(function (a) { return a && a.type === 'approve'; });
++      var appr = ms(x.approvedAt || (aps.length ? aps[aps.length - 1].at : ''));
++      if (x.status === 'approved' && sub && appr && appr >= sub) toApprove.push((appr - sub) / 3600000);
++      var n = (x.approvals || []).filter(function (a) { return a && a.type === 'return'; }).length;
++      returns += n;
++      if (n) returned++;
++    });
++    // 要確認・確認中（記録の内容の checks。見られる記録の行だけを読む）
++    var checks = { resolved: 0, pending: 0, open: 0 };
++    var bodies = recs.length ? Db.rowsById('bodies', recs.map(function (x) { return x.id; })) : {};
++    Object.keys(bodies).forEach(function (id) {
++      var list = bodies[id].obj.checks;
++      (Array.isArray(list) ? list : []).forEach(function (c) {
++        if (!c) return;
++        if (c.done) checks.resolved++;
++        else if (c.source === 'pending') checks.pending++;
++        else checks.open++;
++      });
++    });
++    // AIの使われ方（機能ごと）
++    var ai = {}, aiTotal = 0;
++    U.monthsBetween(r.from, r.to).forEach(function (m) {
++      Db.all('aiLog', Db.partName('aiLog', m)).forEach(function (l) {
++        var d = U.str(l.at).slice(0, 10);
++        if (d < r.from || d > r.to || facs.indexOf(l.facilityId) < 0) return;
++        var k = U.str(l.feature) || 'その他';
++        ai[k] = (ai[k] || 0) + 1;
++        aiTotal++;
++      });
++    });
++    var fb = Db.all('feedback').filter(function (f) {
++      var d = U.str(f.at).slice(0, 10);
++      return d >= r.from && d <= r.to && facs.indexOf(f.facilityId) >= 0;
++    });
++    var facName = {};
++    Db.all('facilities').forEach(function (f) { facName[f.id] = f.name; });
++    return {
++      from: r.from, to: r.to, facilityId: U.str(p.facilityId),
++      facilities: facs.map(function (id) { return { id: id, name: facName[id] || id }; }),
++      records: {
++        total: recs.length, byStatus: byStatus,
++        byType: Object.keys(byType).map(function (k) { return { docType: k, label: (DOC_TYPES[k] || {}).label || k, count: byType[k] }; })
++      },
++      createToSubmit: Trial.median_(toSubmit),
++      submitToApprove: Trial.median_(toApprove),
++      returns: { count: returns, records: returned },
++      checks: checks,
++      ai: { total: aiTotal, features: Object.keys(ai).map(function (k) { return { feature: k, count: ai[k] }; }).sort(function (a, b) { return b.count - a.count; }) },
++      feedback: { count: fb.length, 'new': fb.filter(function (f) { return U.str(f.state || 'new') === 'new'; }).length }
++    };
+   },
+ 
+-  /** 「こまったこと・ほしいこと」を送る（feedback.add） */
++  /** 「こまったこと・ほしいこと」を送る（feedback.add。利用中の人ならだれでも）。書いた文はそのまま残す（入力を止めたり変えたりしない） */
+   feedbackAdd: function (p, ctx) {
+-    // WS-B fills this in（「意見」シート）
+-    return U.notReady();
++    p = p || {};
++    var text = U.str(p.text).trim();
++    if (!text) throw new AppError('こまったこと・ほしいことを書いてください。');
++    if (text.length > 2000) throw new AppError('長すぎます（2000字まで）。分けて送ってください。');
++    // たくさん続けて送られたとき（まちがいで何回も押したなど）は、少し待ってもらう
++    try {
++      var cache = CacheService.getScriptCache(), key = 'feedback:' + ctx.email;
++      var n = Number(cache.get(key)) || 0;
++      if (n >= 30) throw new AppError('続けてたくさん送られました。少し時間をおいてから送ってください。', 'BUSY');
++      cache.put(key, String(n + 1), 3600);
++    } catch (e) { if (e && e.code === 'BUSY') throw e; }
++    var row = {
++      id: U.id('FB'), at: U.now(), email: ctx.email, name: ctx.name, facilityId: ctx.facilityId || '本部', role: ctx.role,
++      route: U.truncate(U.str(p.route), 100), device: U.truncate(U.str(p.device), 200), text: text, state: 'new', note: ''
++    };
++    Db.insert('feedback', row);
++    return { id: row.id, ok: true };
+   },
+ 
+-  /** 届いた意見の一覧（feedback.list） */
++  /** 届いた声の一覧（feedback.list { state, facilityId, from, to }。管理者はすべて、本部は担当する園と本部）→ { items, counts } */
+   feedbackList: function (p, ctx) {
+-    // WS-B fills this in
+-    return U.notReady();
++    p = p || {};
++    Auth.assert(ctx.role === 'admin' || ctx.role === 'hq', '職員からの声を見られるのは、本部・管理者です。');
++    var scope = ctx.role === 'admin' ? null : Access.recordScope(ctx).concat(['本部']);
++    var ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(U.str(d)); };
++    var facName = { '本部': '本部' };
++    Db.all('facilities').forEach(function (f) { facName[f.id] = f.name; });
++    var all = Db.all('feedback').filter(function (f) { return !scope || scope.indexOf(U.str(f.facilityId)) >= 0; });
++    var counts = { 'new': 0, seen: 0, done: 0 };
++    all.forEach(function (f) { var s = Trial.STATES[f.state] ? f.state : 'new'; counts[s]++; });
++    var items = all.filter(function (f) {
++      var d = U.str(f.at).slice(0, 10);
++      if (p.state && (Trial.STATES[f.state] ? f.state : 'new') !== p.state) return false;
++      if (p.facilityId && f.facilityId !== p.facilityId) return false;
++      if (ok(p.from) && d < p.from) return false;
++      if (ok(p.to) && d > p.to) return false;
++      return true;
++    }).sort(function (a, b) { return U.str(a.at) < U.str(b.at) ? 1 : -1; }).slice(0, 300).map(function (f) {
++      var s = Trial.STATES[f.state] ? f.state : 'new';
++      return { id: f.id, at: f.at, name: f.name, email: f.email, facilityId: f.facilityId, facilityName: facName[f.facilityId] || f.facilityId,
++        role: f.role, roleLabel: (ROLE_DEFS[f.role] || {}).label || '', route: U.str(f.route), device: U.str(f.device), text: U.str(f.text),
++        state: s, stateLabel: Trial.STATES[s], note: U.str(f.note) };
++    });
++    return { items: items, counts: counts, states: Trial.STATES };
++  },
++
++  /** 声の状態を変える（feedback.mark { id, state: new|seen|done, note }。本部・管理者。見つからない・担当外は同じ答え） */
++  feedbackMark: function (p, ctx) {
++    Auth.assert(ctx.role === 'admin' || ctx.role === 'hq', '職員からの声を扱えるのは、本部・管理者です。');
++    if (!Trial.STATES[p.state]) throw new AppError('状態（新しい・見た・対応した）を選んでください。');
++    var f = p.id ? Db.get('feedback', p.id) : null;
++    var scope = ctx.role === 'admin' ? null : Access.recordScope(ctx).concat(['本部']);
++    if (!f || (scope && scope.indexOf(U.str(f.facilityId)) < 0)) throw new AppError('見つかりません。', 'NOT_FOUND');
++    var patch = { state: p.state };
++    if (p.note !== undefined) patch.note = U.truncate(U.str(p.note), 500);
++    Db.update('feedback', f.id, patch);
++    Logs.op(ctx, '職員からの声：' + Trial.STATES[p.state], f.id, U.str(patch.note || ''), f.facilityId);
++    return { id: f.id, state: p.state, stateLabel: Trial.STATES[p.state], note: patch.note !== undefined ? patch.note : U.str(f.note) };
+   }
+ };
+ 
+diff --git a/hoiku-ai/src/Setup.gs b/hoiku-ai/src/Setup.gs
+index 9b22531..2720802 100644
+--- a/hoiku-ai/src/Setup.gs
++++ b/hoiku-ai/src/Setup.gs
+@@ -23,6 +23,7 @@ function onOpen() {
+       .addItem('v6への更新を始める', 'menuMigrateV6')
+       .addItem('v6の更新を元に戻す', 'menuUnmigrateV6')
+       .addItem('動作の点検', 'selfTest')
++      .addItem('毎晩の自動処理を始める', 'menuJobsInstall')
+       .addToUi();
+   } catch (e) { /* エディタから実行した場合など */ }
+ }
+@@ -106,8 +107,12 @@ function setup() {
+ /**
+  * 初期設定・更新・点検の入口の確かめ（Webアプリの画面から google.script.run で呼ばれても、持ち主・管理者でなければ断る）。
+  *  - 動かしている人（getActiveUser）が分かるとき：スクリプトの持ち主か、職員の表で「管理者」（利用中）の人だけ
+- *  - 分からないとき（空）：このスクリプトのトリガーから動いたとき（e.triggerUid が今あるトリガーのもの）だけ。
+- *    エディタ・メニューから持ち主が動かすときは、動かしている人が分かる。画面から呼ばれて分からないときは断る
++ *  - 分からないとき（空。Workspace の設定やアカウントの種類によっては、持ち主がエディタ・メニューから動かしても空になる）：
++ *    1. このスクリプトのトリガーから動いたとき（e.triggerUid が今あるトリガーのもの）
++ *    2. はじめての導入で、アプリの持ち主（OWNER_EMAIL）がまだ決まっていないとき（初期設定を動かせるように）
++ *    3. 動かしているアカウント（getEffectiveUser）がアプリの持ち主で、スプレッドシートから動かしたとき（エディタ・メニュー）。
++ *       Webアプリの画面（google.script.run）からは、デプロイしたアカウント（＝持ち主）として動くので、開いている人が分からないときは断る
++ *       （Webアプリの中では、開いているスプレッドシート getActiveSpreadsheet がない）
+  * e：トリガーから呼ばれたときのイベント（migrateStep など）。ほかの入口は渡さない
+  */
+ function guardOwner_(e) {
+@@ -118,6 +123,12 @@ function guardOwner_(e) {
+   try { me = U.str(Session.getEffectiveUser().getEmail()).toLowerCase(); } catch (e2) { me = ''; }
+   if (!active) {
+     if (fromOwnTrigger_(e)) return;
++    var owner = '';
++    try { owner = U.str(Props.get('OWNER_EMAIL')).trim().toLowerCase(); } catch (e4) { owner = ''; }
++    if (!owner) return;
++    var bound = null;
++    try { bound = SpreadsheetApp.getActiveSpreadsheet(); } catch (e5) { bound = null; }
++    if (me && me === owner && bound) return;
+     throw deny();
+   }
+   if (me && active === me) return;
+@@ -308,7 +319,7 @@ var Setup = {
+    * forClient=true なら、画面に渡してよいものだけ（メールアドレスを除く）
+    */
+   maintenance: function (forClient) {
+-    var v = Props.get('MAINTENANCE');
++    var v = Setup.maintenanceRaw();
+     if (!v) return null;
+     var m = U.parseJson(v, null);
+     // 手で「1」などを入れたときも「更新中」として扱う
+@@ -317,6 +328,33 @@ var Setup = {
+     return { since: U.str(m.since), step: U.str(m.step), label: U.str(m.label), done: Number(m.done) || 0, total: Number(m.total) || 0 };
+   },
+ 
++  /** 更新中の印をキャッシュに覚えておく秒数（api() のたびにスクリプトのプロパティを読まないように。WS-B） */
++  MAINT_CACHE_S: 20,
++  MAINT_CACHE_KEY: 'maintenance-v1',
++
++  /**
++   * MAINTENANCE の中身（文字。なければ ''）。20秒キャッシュに覚える（更新の手順が付け外しするときは setMaintenance がキャッシュも書きかえる）。
++   * スクリプトのプロパティを手で書きかえたときは、20秒以内に効く
++   */
++  maintenanceRaw: function () {
++    var cache = null;
++    try {
++      cache = CacheService.getScriptCache();
++      var c = cache.get(Setup.MAINT_CACHE_KEY);
++      if (c !== null && c !== undefined) return c === '-' ? '' : c;
++    } catch (e) { cache = null; }
++    var v = U.str(Props.get('MAINTENANCE'));
++    try { if (cache) cache.put(Setup.MAINT_CACHE_KEY, v || '-', Setup.MAINT_CACHE_S); } catch (e2) { /* なし */ }
++    return v;
++  },
++
++  /** MAINTENANCE を付ける（obj）・外す（null）。キャッシュも同じに */
++  setMaintenance: function (obj) {
++    var v = obj ? JSON.stringify(obj) : '';
++    if (v) Props.set('MAINTENANCE', v); else Props.del('MAINTENANCE');
++    try { CacheService.getScriptCache().put(Setup.MAINT_CACHE_KEY, v || '-', Setup.MAINT_CACHE_S); } catch (e) { /* なし */ }
++  },
++
+   /** どこまで進んだか（MIGRATED_V6）→ { job, state: 'running'|'done'|'stopped', step, from, startedAt, doneAt, changed, … } / null */
+   migrationState: function () {
+     var c = U.parseJson(Props.get(Setup.CURSOR), null);
+@@ -523,7 +561,7 @@ var Setup = {
+     };
+     var save = function (maint) {
+       Props.set(Setup.CURSOR, JSON.stringify(cur));
+-      if (maint) Props.set('MAINTENANCE', JSON.stringify(progress()));
++      if (maint) Setup.setMaintenance(progress());
+     };
+     var result = function (state, extra) {
+       var p = progress();
+@@ -551,7 +589,7 @@ var Setup = {
+           // くり返しエラーになるときは止めて、アプリをふだんどおり使えるようにする（メニューからまた始めると、ここから続ける）
+           cur.state = 'stopped';
+           Props.set(Setup.CURSOR, JSON.stringify(cur));
+-          Props.del('MAINTENANCE');
++          Setup.setMaintenance(null);
+           Setup.dropTriggers();
+           Logs.op(ctx, label + 'が止まりました', '更新', '手順：' + st.label + '・エラー：' + cur.lastError);
+           return result('stopped', { error: cur.lastError });
+@@ -576,7 +614,7 @@ var Setup = {
+       cur.step = steps.length; cur.from = 0;
+       delete cur.lastError;
+       Props.set(Setup.CURSOR, JSON.stringify(cur));
+-      Props.del('MAINTENANCE');
++      Setup.setMaintenance(null);
+       Setup.dropTriggers();
+       Logs.op(ctx, label + 'が終わりました', '更新', '変えたもの：' + JSON.stringify(cur.changed));
+       return result('done');
+diff --git a/hoiku-ai/src/Shares.gs b/hoiku-ai/src/Shares.gs
+index 4e2afb6..356d6b9 100644
+--- a/hoiku-ai/src/Shares.gs
++++ b/hoiku-ai/src/Shares.gs
+@@ -1,96 +1,940 @@
+ /**
+- * ほいくAI — ドライブの共有（だれに・どのファイルを・いつまで）
++ * ほいくAI — ドライブの共有（だれに・どのファイルを・いつまで）。spec 1.4（V4・V5）
+  *
+- * ドライブのファイルを人に共有するときは、かならず Shares.grant を通します。
+- * F0 の grant は、今までの Export.gs の share と同じ動き（通知メールなし・すでに編集できる人には閲覧を付けない）です。
+- * 台帳（「ドライブの共有」シート）・期限・外す処理・毎晩の見直しは WS-B が入れます（spec 1.4）。
++ * アプリが入口で、ドライブの共有は「期限つきの通行証」です。
++ *  - 共有はかならず Shares.grant を通す：1人ずつ（type user）だけ・お知らせのメールなし・共有のIDを残す・
++ *    期限（expiresAt）をいつも台帳「ドライブの共有」に書く。ドライブの期限つき共有（expirationTime）も試し、
++ *    ドライブが断ったら（エディション・共有ドライブ・編集の権限・1年より先）期限なしでもう一度。本当の期限は毎晩の自動処理が守る
++ *  - 外すのも、ここだけ（revoke・revalidate・revokeForRecord・step・sweep・rotate）
++ *  - ドライブを呼ぶのは、かならずロック（Db.withLock）の外。台帳は BATCH 行ずつ、短いロックでまとめて書く
++ *  - 共有が残ってよいのは、まだ理由があるときだけ：利用中の人で、記録のファイルならその記録を今も見られる（Access.canView）、
++ *    利用記録の書き出しなら利用記録を確認できる人、一時ファイルなら期限の前。設定「残す共有」（keepShares）の人は外さない
++ *  - 今までの共有を調べる（scan）・毎晩の点検（inspect）：アプリのフォルダ「ほいくAIのファイル」と、その下のすべてのフォルダ・ファイル、
++ *    データのスプレッドシートを見る。リンク・組織全体への共有は止めて報告。フォルダとデータのスプレッドシートの人への共有は報告だけ（外さない）
++ *
++ * 台帳の状態（state）：active（開ける）/ revoking（外す順番待ち）/ revoked（外した）/ expired（期限で外した）/ gone（ファイルがない）/
++ *   error（外せなかった）/ reported（報告だけ：フォルダ・データのスプレッドシート）/ kept（残す共有）
++ * ほかのファイルの関数は、呼ばれたときに参照します。
+  */
+ var Shares = {
++  /** 台帳の種類：open（保管したファイルを開く）/ doc（編集用のドキュメント）/ archive（PDFで保管）/ temp（一時ファイル）/
++   *  audit（利用記録の書き出し）/ legacy（台帳を作る前の共有）/ folder（フォルダ・データのスプレッドシート） */
++  KINDS: ['open', 'doc', 'archive', 'temp', 'audit', 'legacy', 'folder'],
++  KIND_LABELS: { open: '保管したファイルを開く', doc: '編集用のドキュメント', archive: 'PDFで保管', temp: 'ダウンロード用（一時）',
++    audit: '利用記録の書き出し', legacy: '前からの共有', folder: 'フォルダ・データの共有' },
++  STATE_LABELS: { active: '開ける', revoking: '外す順番待ち', revoked: '外した', expired: '期限で外した', gone: 'ファイルがない',
++    error: '外せなかった', reported: '報告だけ', kept: '残す共有' },
++  /** 外す前の状態（まだ開ける） */
++  LIVE: ['active', 'revoking'],
++  /** 1回のロックで台帳に書きかえる行の数（続いている行はまとめて書く）と、足す行の数（1行ずつ書くので少なめ）。どちらもロックは3秒まで */
++  BATCH: 40,
++  ADD_BATCH: 20,
++  /** 画面の操作の中で外す時間（のこりは shares.step と毎晩の自動処理。spec 1.4） */
++  STEP_MS: 20000,
++  /** 一時ファイル（ダウンロード用）の日数（決まった値） */
++  TEMP_DAYS: 14,
++  FOLDER_MIME: 'application/vnd.google-apps.folder',
++  /** 利用記録の書き出しを置くフォルダ（Oversight.gs の Audit.exportSheet と同じ名前） */
++  AUDIT_FOLDER: '利用記録の書き出し',
++  /** アプリでは回収できないもの（画面に出す決まった文。spec 1.4） */
++  LIMIT_TEXT: 'ダウンロードしたファイルや印刷した紙、ドキュメントの『コピーを作成』で作られたファイルは、アプリでは回収できません。',
++
++  /* ---------- 小さな道具 ---------- */
++
++  lower: function (e) { return U.str(e).trim().toLowerCase(); },
++  isEmail: function (e) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(U.str(e)); },
++
+   /** このアプリを動かしているアカウント（ファイルの持ち主） */
+   ownerEmail: function () {
+-    try { return U.str(Session.getEffectiveUser().getEmail()).toLowerCase(); } catch (e) { return ''; }
++    try { return Shares.lower(Session.getEffectiveUser().getEmail()); } catch (e) { return ''; }
+   },
+ 
+-  /**
+-   * ファイルを1人に共有（reader＝閲覧 / writer＝編集）。通知メールは送らない
+-   * meta：{ kind: 'open'|'doc'|'archive'|'temp'|'audit'|…, recordId, facilityId, reason }（台帳に書く情報。WS-B が使う）
+-   */
+-  grant: function (fileId, email, role, meta) {
+-    // WS-B fills this in（台帳・期限・ユーザーだけ・編集者の再共有なし）
+-    if (!email || U.str(email).toLowerCase() === Shares.ownerEmail()) return;
+-    role = role === 'reader' ? 'reader' : 'writer';
+-    // すでに編集できる人に「閲覧」を付けると、Drive では編集の権限が閲覧に下がってしまうことがあるので、先に確かめる
+-    if (Shares.hasEditAccess(fileId, email)) return;
+-    try {
+-      if (typeof Drive !== 'undefined' && Drive && Drive.Permissions) {
+-        Drive.Permissions.create({ role: role, type: 'user', emailAddress: email }, fileId, { sendNotificationEmail: false, supportsAllDrives: true });
+-        return;
+-      }
+-    } catch (e) { /* 次の方法で */ }
+-    try {
+-      var f = DriveApp.getFileById(fileId);
+-      if (role === 'reader') f.addViewer(email); else f.addEditor(email);
+-    } catch (e2) { console.error('共有できませんでした: ' + e2); }
++  /** 設定「残す共有（バックアップの管理者など）」のメールアドレス（小文字） */
++  keepList: function () {
++    return U.list(U.str(Settings.get('keepShares')).toLowerCase()).filter(Shares.isEmail);
++  },
++
++  /** 種類ごとの日数（設定。一時ファイルは 14 日で決まり） */
++  daysFor: function (kind) {
++    var n = function (k, def) { var v = Number(Settings.get(k)); return v > 0 ? Math.min(365, v) : def; };
++    if (kind === 'temp') return Shares.TEMP_DAYS;
++    if (kind === 'doc') return n('docShareDays', 30);
++    if (kind === 'audit') return n('auditExportDays', 30);
++    return n('shareDays', 7);
++  },
++
++  /** ミリ秒 → 台帳に書く日時（U.now と同じ形。アプリの時間帯） */
++  stamp: function (ms) {
++    return Utilities.formatDate(new Date(ms), U.tz(), "yyyy-MM-dd'T'HH:mm:ss");
++  },
++  /** 台帳の日時（アプリの時間帯）→ ミリ秒（読めなければ NaN） */
++  msOf: function (s) {
++    s = U.str(s);
++    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(s)) return NaN;
++    var d = new Date();
++    var off = Date.parse(Utilities.formatDate(d, U.tz(), "yyyy-MM-dd'T'HH:mm:ss") + 'Z') - Math.floor(d.getTime() / 1000) * 1000;
++    return Date.parse(s + 'Z') - off;
++  },
++
++  /** ドライブのファイルの URL から ID を取り出す */
++  fileIdOf: function (url) {
++    var m = /\/d\/([A-Za-z0-9_\-]{6,})/.exec(U.str(url)) || /[?&]id=([A-Za-z0-9_\-]{6,})/.exec(U.str(url));
++    return m ? m[1] : '';
+   },
+ 
+   /** その人がすでにファイルを編集できるか（わからないときは false） */
+   hasEditAccess: function (fileId, email) {
+-    var em = U.str(email).toLowerCase();
++    var em = Shares.lower(email);
+     try {
+       var eds = DriveApp.getFileById(fileId).getEditors();
+       for (var i = 0; i < eds.length; i++) {
+-        if (U.str(eds[i].getEmail()).toLowerCase() === em) return true;
++        if (Shares.lower(eds[i].getEmail()) === em) return true;
+       }
+     } catch (e) { /* 確かめられないときは、そのまま共有する */ }
+     return false;
+   },
+ 
+-  /** 共有を外す（画面の shares.revoke） */
+-  revoke: function (p, ctx) {
+-    // WS-B fills this in
+-    return U.notReady();
++  /* ---------- 台帳を読む ---------- */
++
++  /** そのファイル・その人の、まだ開ける台帳の行（なければ null） */
++  liveRow: function (fileId, email) {
++    var em = Shares.lower(email);
++    var rows = Db.whereEquals('shares', 'fileId', fileId).filter(function (r) {
++      return Shares.lower(r.email) === em && Shares.LIVE.indexOf(r.state) >= 0;
++    });
++    return rows[0] || null;
++  },
++
++  /** その人の、まだ開ける台帳の行 */
++  liveRowsFor: function (email) {
++    var em = Shares.lower(email);
++    if (!em) return [];
++    return Db.whereEquals('shares', 'email', em).filter(function (r) { return Shares.LIVE.indexOf(r.state) >= 0; });
++  },
++
++  /* ---------- 共有する ---------- */
++
++  /**
++   * ファイルを1人に共有（reader＝閲覧 / writer＝編集）。お知らせのメールは送らない。→ 台帳の行（共有しなかったときは null）
++   * meta：{ kind: open|doc|archive|temp|audit|legacy, recordId, facilityId, reason, fileName, days, by, type }
++   *  - type は user だけ（anyone・domain は断る）。持ち主・利用中でない人には共有しない
++   *  - 同じ人に2回目（開き直し）は、同じ台帳の行の期限をのばす（編集の権限は閲覧に下げない）
++   *  - すでに（フォルダなどで）編集できる人に閲覧を足すと、ドライブでは編集が閲覧に下がることがあるので、何もしない
++   * かならずロックの外で呼ぶ（ドライブを呼ぶため）
++   */
++  grant: function (fileId, email, role, meta) {
++    meta = meta || {};
++    var type = U.str(meta.type || 'user');
++    var em = Shares.lower(email);
++    if (type !== 'user' || em === 'anyone' || em === 'domain') {
++      throw new AppError('ドライブの共有は、1人ずつ（メールアドレスで）だけです。リンクを知っている人・組織の全員への共有はできません。', 'SHARE_TYPE');
++    }
++    if (!fileId || !em) return null;
++    if (!Shares.isEmail(em)) throw new AppError('共有する相手のメールアドレスが正しくありません。', 'SHARE_TYPE');
++    if (em === Shares.ownerEmail()) return null;
++    // 利用中の職員にだけ共有する（止めた人・退職の日を過ぎた人・登録のない人には、記録を作った人であっても共有しない）
++    var who = Db.get('users', em);
++    if (!who || who.deleted || Auth.statusKey(who.status) !== 'active' || (U.str(who.leftAt) && U.str(who.leftAt) <= U.today())) return null;
++    role = role === 'writer' ? 'writer' : 'reader';
++    var kind = Shares.KINDS.indexOf(meta.kind) >= 0 ? meta.kind : 'open';
++    var days = Number(meta.days) > 0 ? Math.min(365, Number(meta.days)) : Shares.daysFor(kind);
++    var untilMs = Date.now() + days * 86400000;
++    var prev = Shares.liveRow(fileId, em);
++    if (prev) {
++      if (prev.role === 'writer') role = 'writer';                     // 編集の人を閲覧に下げない
++      var pm = Shares.msOf(prev.expiresAt);
++      if (pm > untilMs) untilMs = pm;                                  // 長いほうの期限
++    } else if (role === 'reader' && Shares.hasEditAccess(fileId, em)) {
++      return null;
++    }
++    var name = U.str(meta.fileName), mime = '';
++    try { var f = DriveApp.getFileById(fileId); name = name || f.getName(); mime = U.str(f.getMimeType()); } catch (e0) { /* 名前がわからなくても共有はする */ }
++    // 保管したPDFは、見る人がコピー・ダウンロード・印刷できないように（設定 shareNoCopy）
++    if (role === 'reader' && mime === 'application/pdf' && Settings.bool('shareNoCopy')) Shares.noCopy(fileId);
++    var res;
++    try {
++      res = Shares.createPermission(fileId, em, role, untilMs);
++    } catch (e) {
++      console.error('共有できませんでした: ' + fileId + ' ' + (e && e.message || e));
++      return null;
++    }
++    var expiresAt = Shares.stamp(untilMs);
++    var by = Shares.lower(meta.by) || Auth.email();
++    return Db.withLock(function () {
++      var cur = Shares.liveRow(fileId, em);   // ロックの中で読み直す（同時に2回開いても1行に）
++      var at = U.now();
++      if (cur) {
++        var patch = { role: role, permissionId: res.permissionId || cur.permissionId, expiresAt: expiresAt, driveExpiry: res.driveExpiry,
++          lastUsedAt: at, state: 'active', revokeReason: '', error: '' };
++        Db.update('shares', cur.id, patch);
++        Object.keys(patch).forEach(function (k) { cur[k] = patch[k]; });
++        return cur;
++      }
++      var row = {
++        id: U.id('SH'), fileId: fileId, fileName: U.truncate(name, 120), kind: kind, recordId: U.str(meta.recordId), facilityId: U.str(meta.facilityId),
++        email: em, role: role, permissionId: res.permissionId, grantedAt: at, grantedBy: by, reason: U.truncate(meta.reason, 80),
++        expiresAt: expiresAt, driveExpiry: res.driveExpiry, lastUsedAt: at, state: 'active', revokedAt: '', revokedBy: '', revokeReason: '', error: ''
++      };
++      Db.insert('shares', row);
++      return row;
++    }, ['shares']);
++  },
++
++  /**
++   * ドライブに共有を作る。期限つき（expirationTime）を先に試し、断られたら期限なしでもう一度 → { permissionId, driveExpiry }。
++   * どちらもだめなら、DriveApp（閲覧・編集を足す）で
++   */
++  createPermission: function (fileId, email, role, untilMs) {
++    var opts = { sendNotificationEmail: false, supportsAllDrives: true, fields: 'id' };
++    if (typeof Drive !== 'undefined' && Drive && Drive.Permissions) {
++      try {
++        var p = Drive.Permissions.create({ role: role, type: 'user', emailAddress: email, expirationTime: new Date(untilMs).toISOString() }, fileId, opts);
++        return { permissionId: U.str(p && p.id), driveExpiry: true };
++      } catch (e) {
++        // 期限つき共有を使えないドライブ。期限は台帳に書き、毎晩の自動処理が外す
++        try {
++          var p2 = Drive.Permissions.create({ role: role, type: 'user', emailAddress: email }, fileId, opts);
++          return { permissionId: U.str(p2 && p2.id), driveExpiry: false };
++        } catch (e2) { console.warn('ドライブの共有（高度なサービス）: ' + (e2 && e2.message || e2)); }
++      }
++    }
++    var f = DriveApp.getFileById(fileId);
++    if (role === 'reader') f.addViewer(email); else f.addEditor(email);
++    return { permissionId: Shares.findPermissionId(fileId, email), driveExpiry: false };
+   },
+ 
+-  /** その人の共有が、いまも必要かを見直す（異動・停止・役割の変更など） */
+-  revalidate: function (email, reason) {
+-    // WS-B fills this in
+-    return { done: 0, remaining: 0 };
++  /** 見る人がコピー・ダウンロード・印刷できないようにする（できなくても共有は続ける） */
++  noCopy: function (fileId) {
++    try { Drive.Files.update({ copyRequiresWriterPermission: true }, fileId, null, { supportsAllDrives: true }); }
++    catch (e) { console.warn('コピーの制限を付けられませんでした: ' + (e && e.message || e)); }
+   },
+ 
+-  /** 記録を削除したときに、その記録のファイルの共有を外す */
++  /** その人の共有のID（ドライブにきく。なければ ''） */
++  findPermissionId: function (fileId, email) {
++    var em = Shares.lower(email);
++    try {
++      var list = Drive.Permissions.list(fileId, { fields: 'permissions(id,emailAddress,type)', supportsAllDrives: true }).permissions || [];
++      for (var i = 0; i < list.length; i++) if (Shares.lower(list[i].emailAddress) === em) return U.str(list[i].id);
++    } catch (e) { /* なし */ }
++    return '';
++  },
++
++  /* ---------- 外す ---------- */
++
++  /** 1つの共有をドライブで外す（ロックの外）→ { state: revoked|gone|error, error } */
++  removeOne: function (r) {
++    if (typeof Drive === 'undefined' || !Drive || !Drive.Permissions) {
++      try {
++        var f0 = DriveApp.getFileById(r.fileId);
++        if (r.role === 'writer') f0.removeEditor(r.email); else f0.removeViewer(r.email);
++        return { state: 'revoked' };
++      } catch (e0) { return { state: 'error', error: U.truncate(U.str(e0 && e0.message || e0), 200) }; }
++    }
++    try {
++      var pid = U.str(r.permissionId) || Shares.findPermissionId(r.fileId, r.email);
++      if (!pid) return { state: 'revoked' };   // もう共有されていない（ドライブの期限で外れたなど）
++      Drive.Permissions.remove(r.fileId, pid, { supportsAllDrives: true });
++      return { state: 'revoked' };
++    } catch (e) {
++      var msg = U.str(e && e.message || e);
++      if (/File not found/i.test(msg)) return { state: 'gone' };
++      if (/Permission not found/i.test(msg)) return { state: 'revoked' };
++      return { state: 'error', error: U.truncate(msg, 200) };
++    }
++  },
++
++  /** ファイルを消す（一時ファイル・期限の切れた利用記録の書き出し。ゴミ箱に入れず、完全に消す）→ 消せた（もうない）か */
++  removeFile: function (fileId) {
++    try { Drive.Files.remove(fileId, { supportsAllDrives: true }); return true; }
++    catch (e) {
++      if (/File not found/i.test(U.str(e && e.message))) return true;
++      try { DriveApp.getFileById(fileId).setTrashed(true); return true; } catch (e2) { return false; }
++    }
++  },
++
++  /** 台帳の行に patch を書く（短いロック。1回に BATCH 行まで。ロックの中で行を読み直す）。items：[{ id, patch }] */
++  writeLedger: function (items) {
++    for (var i = 0; i < items.length; i += Shares.BATCH) {
++      var part = items.slice(i, i + Shares.BATCH);
++      Db.withLock(function () {
++        var found = Db.rowsById('shares', part.map(function (x) { return x.id; }));
++        var writes = [];
++        part.forEach(function (x) {
++          var it = found[String(x.id)];
++          if (!it) return;
++          var p = Db.diff('shares', it.obj, x.patch);
++          if (p) writes.push({ row: it.row, raw: it.raw, patch: p });
++        });
++        Db.writeRows('shares', writes);
++      }, ['shares']);
++    }
++  },
++
++  /** 台帳に行を足す（短いロック。1回に ADD_BATCH 行まで） */
++  addLedger: function (rows) {
++    for (var i = 0; i < rows.length; i += Shares.ADD_BATCH) {
++      var part = rows.slice(i, i + Shares.ADD_BATCH);
++      Db.withLock(function () { part.forEach(function (r) { Db.insert('shares', r); }); }, ['shares']);
++    }
++  },
++
++  /**
++   * 台帳の行の共有を外す（ドライブはロックの外、台帳は BATCH 行ずつ短いロックで）。
++   * opts：{ reason, by, budgetMs（既定 20 秒）, state（外したあとの状態。既定 revoked。期限は expired）, trash（ファイルも消す） }
++   * 時間内に外せなかった行は「外す順番待ち」（revoking）にして、shares.step か毎晩の自動処理が続ける
++   * → { done, remaining, failed, gone, total }
++   */
++  revokeRows: function (rows, opts) {
++    opts = opts || {};
++    var started = Date.now();
++    var budget = opts.budgetMs === undefined ? Shares.STEP_MS : Number(opts.budgetMs) || 0;
++    var out = { done: 0, remaining: 0, failed: 0, gone: 0, total: rows.length };
++    var pending = [];
++    var flush = function () { if (pending.length) { Shares.writeLedger(pending); pending = []; } };
++    var i = 0;
++    for (; i < rows.length; i++) {
++      if (Date.now() - started >= budget) break;
++      var r = rows[i];
++      var res = Shares.removeOne(r);
++      if (opts.trash && res.state !== 'error') Shares.removeFile(r.fileId);
++      var st = res.state === 'revoked' ? (opts.state || 'revoked') : res.state;
++      if (st === 'error') out.failed++; else { out.done++; if (st === 'gone') out.gone++; }
++      pending.push({ id: r.id, patch: {
++        state: st, revokedAt: U.now(), revokedBy: Shares.lower(opts.by),
++        revokeReason: U.truncate(r.state === 'revoking' && r.revokeReason ? r.revokeReason : U.str(opts.reason), 80), error: res.error || ''
++      } });
++      if (pending.length >= Shares.BATCH) flush();
++    }
++    flush();
++    var rest = rows.slice(i);
++    out.remaining = rest.length;
++    if (rest.length) {
++      Shares.writeLedger(rest.filter(function (r) { return r.state !== 'revoking'; }).map(function (r) {
++        return { id: r.id, patch: { state: 'revoking', revokeReason: U.truncate(U.str(opts.reason), 80) } };
++      }));
++    }
++    return out;
++  },
++
++  /**
++   * その共有が、もう理由をなくしているもの（外すもの）だけを返す。user は職員の行（変えたあとの形でもよい。なければ外す）
++   *  - 「残す共有」の人：外さない
++   *  - 利用中でない人・退職の日を過ぎた人：外す
++   *  - 期限を過ぎた：外す
++   *  - 一時ファイル：期限の前なら残す / 利用記録の書き出し：利用記録を確認できる人なら残す
++   *  - 記録のファイル：その記録が削除されておらず、その人が今も見られる（Access の決まり）なら残す
++   *  - 記録と結びつかない共有（台帳を作る前の、わからない共有）：外す
++   */
++  unjustified: function (rows, user) {
++    var keep = Shares.keepList();
++    var today = U.today(), now = U.now();
++    var active = !!user && !user.deleted && Auth.statusKey(user.status) === 'active' && !(U.str(user.leftAt) && U.str(user.leftAt) <= today);
++    var t = active ? Auth.build(user) : null;
++    var ids = [];
++    rows.forEach(function (r) { if (r.recordId && ids.indexOf(r.recordId) < 0) ids.push(r.recordId); });
++    var recs = t && ids.length ? Db.getMany('records', ids) : {};
++    var viewer = t ? Access.viewer(t, []) : null;
++    return rows.filter(function (r) {
++      if (keep.indexOf(Shares.lower(r.email)) >= 0) return false;
++      if (!t) return true;
++      if (r.expiresAt && U.str(r.expiresAt) <= now) return true;
++      if (r.kind === 'temp') return false;
++      if (r.kind === 'audit') return !(t.auditor && (t.auditAll || (t.auditFacilities || []).length));
++      if (r.recordId) {
++        var rec = recs[r.recordId];
++        return !rec || !!rec.deleted || !viewer.can(rec);
++      }
++      return true;
++    });
++  },
++
++  /**
++   * その人の共有が、いまも必要かを見直して、理由のなくなった共有を外す（spec 1.4：停止・異動・退職・役割・担当クラス・担当範囲の変更、
++   * 利用記録の確認を外したとき）。opts：{ by, ctx, budgetMs, user（変えたあとの職員の行。なければ今の行） }
++   * → { checked, revoked, remaining, failed }
++   */
++  revalidate: function (email, reason, opts) {
++    opts = opts || {};
++    var em = Shares.lower(email);
++    var rows = Shares.liveRowsFor(em);
++    if (!rows.length) return { checked: 0, revoked: 0, remaining: 0, failed: 0 };
++    var user = opts.user || Db.get('users', em);
++    var bad = Shares.unjustified(rows, user);
++    var r = Shares.revokeRows(bad, { reason: reason, by: opts.by || (opts.ctx && opts.ctx.email) || Auth.email(), budgetMs: opts.budgetMs });
++    if (bad.length) {
++      Logs.op(opts.ctx || Shares.sysCtx(), 'ドライブの共有を外した（' + U.truncate(reason, 30) + '）', em,
++        '外した ' + r.done + '件・のこり ' + r.remaining + '件' + (r.failed ? '・外せなかった ' + r.failed + '件' : ''), user && user.facilityId);
++    }
++    return { checked: rows.length, revoked: r.done, remaining: r.remaining, failed: r.failed };
++  },
++
++  /** すべての人の共有を見直す（設定 staffView を変えたとき）。時間内に終わらない分は順番待ちに → { checked, revoked, remaining, failed } */
++  revalidateAll: function (reason, opts) {
++    opts = opts || {};
++    var live = Db.all('shares').filter(function (r) { return r.state === 'active'; });
++    if (!live.length) return { checked: 0, revoked: 0, remaining: 0, failed: 0 };
++    var users = {};
++    Db.all('users').forEach(function (u) { users[Shares.lower(u.email)] = u; });
++    var byEmail = {}, bad = [];
++    live.forEach(function (r) { var k = Shares.lower(r.email); (byEmail[k] = byEmail[k] || []).push(r); });
++    Object.keys(byEmail).forEach(function (k) { bad = bad.concat(Shares.unjustified(byEmail[k], users[k] || null)); });
++    var res = Shares.revokeRows(bad, { reason: reason, by: opts.by || (opts.ctx && opts.ctx.email) || Auth.email(), budgetMs: opts.budgetMs });
++    if (bad.length) Logs.op(opts.ctx || Shares.sysCtx(), 'ドライブの共有を外した（' + U.truncate(reason, 30) + '）', '全員', '外した ' + res.done + '件・のこり ' + res.remaining + '件');
++    return { checked: live.length, revoked: res.done, remaining: res.remaining, failed: res.failed };
++  },
++
++  /**
++   * 記録を削除したとき：その記録のファイルの、持ち主以外の共有をすべて外す（「残す共有」の人をのぞく）。
++   * 台帳にない共有（台帳を作る前の共有）も、記録のドキュメント・PDF からさがして外す。ロックの外で呼ぶ
++   */
+   revokeForRecord: function (recordId, reason, ctx) {
+-    // WS-B fills this in
+-    return { done: 0, remaining: 0 };
++    var rec = recordId ? Db.get('records', recordId) : null;
++    if (!rec) return { revoked: 0, remaining: 0, failed: 0 };
++    var keep = Shares.keepList();
++    var owner = Shares.ownerEmail();
++    var rows = Db.whereEquals('shares', 'recordId', recordId).filter(function (r) {
++      return Shares.LIVE.indexOf(r.state) >= 0 && keep.indexOf(Shares.lower(r.email)) < 0;
++    });
++    var seen = {};
++    rows.forEach(function (r) { seen[r.fileId + '|' + Shares.lower(r.email)] = true; });
++    var extra = [];
++    [Shares.fileIdOf(rec.docUrl), Shares.fileIdOf(rec.pdfUrl)].forEach(function (fid) {
++      if (!fid) return;
++      var perms = [];
++      try { perms = Drive.Permissions.list(fid, { fields: 'permissions(id,type,role,emailAddress)', supportsAllDrives: true }).permissions || []; } catch (e) { perms = []; }
++      perms.forEach(function (pm) {
++        var em = Shares.lower(pm.emailAddress);
++        if (pm.type !== 'user' || pm.role === 'owner' || !em || em === owner || keep.indexOf(em) >= 0 || seen[fid + '|' + em]) return;
++        seen[fid + '|' + em] = true;
++        extra.push({ id: U.id('SH'), fileId: fid, fileName: '', kind: 'legacy', recordId: rec.id, facilityId: rec.facilityId, email: em,
++          role: pm.role === 'reader' || pm.role === 'commenter' ? 'reader' : 'writer', permissionId: U.str(pm.id), grantedAt: '', grantedBy: '',
++          reason: '台帳を作る前の共有', expiresAt: '', driveExpiry: false, lastUsedAt: '', state: 'revoking', revokedAt: '', revokedBy: '',
++          revokeReason: U.truncate(reason, 80), error: '' });
++      });
++    });
++    Shares.addLedger(extra);
++    var all = rows.concat(extra);
++    if (!all.length) return { revoked: 0, remaining: 0, failed: 0 };
++    var r = Shares.revokeRows(all, { reason: reason, by: ctx && ctx.email, budgetMs: Shares.STEP_MS });
++    Logs.op(ctx || Shares.sysCtx(), 'ドライブの共有を外した（' + U.truncate(reason, 30) + '）', recordId, '外した ' + r.done + '件・のこり ' + r.remaining + '件', rec.facilityId);
++    return { revoked: r.done, remaining: r.remaining, failed: r.failed };
+   },
+ 
+-  /** 残っている共有外しを少しずつ進める（画面の shares.step） */
++  /** 自動処理のときの「だれが」 */
++  sysCtx: function () {
++    var owner = Shares.lower(Props.get('OWNER_EMAIL')) || Shares.ownerEmail();
++    return { email: owner, name: 'ほいくAI（自動）', role: 'admin', roleLabel: '管理者', facilityId: '本部', facilities: [], classIds: [],
++      recordScope: [], readFacilities: [], can: { manageUsers: true, settings: true } };
++  },
++
++  /* ---------- 画面の操作（shares.*） ---------- */
++
++  /**
++   * 外す順番待ちの共有を少しずつ外す（shares.step。異動・停止のあと、画面が「ドライブの共有を外しています（12件中 8件）」を出しながら呼ぶ）。
++   * 管理者はだれの分でも。園長・本部は、自分の担当の職員（p.email）の分だけ（spec 3.3 の「管理者」をこの分だけ広げた）
++   * → { done, remaining, failed, total }
++   */
+   step: function (p, ctx) {
+-    // WS-B fills this in
+-    return U.notReady();
++    var em = Shares.lower(p.email);
++    if (ctx.role !== 'admin') {
++      Auth.assert(!!(ctx.can.manageUsers && em), '共有を外せるのは管理者です。');
++      var u = Db.get('users', em);
++      Auth.assert(!!u && !u.deleted && ctx.facilities.indexOf(u.facilityId) >= 0 && ['admin', 'hq'].indexOf(Auth.roleKey(u.role)) < 0, '共有を外せるのは管理者です。');
++    }
++    var rows = (em ? Shares.liveRowsFor(em) : Db.all('shares')).filter(function (r) { return r.state === 'revoking'; });
++    var r = Shares.revokeRows(rows, { by: ctx.email, budgetMs: Shares.STEP_MS });
++    return { done: r.done, remaining: r.remaining, failed: r.failed, total: rows.length };
++  },
++
++  /** 管理者が選んだ共有を外す（shares.revoke { ids } か、その人の共有をすべて { email }）→ { done, remaining, failed } */
++  revoke: function (p, ctx) {
++    Auth.assert(ctx.can.settings, '共有を外せるのは管理者です。');
++    var rows;
++    if (p.email) rows = Shares.liveRowsFor(p.email);
++    else {
++      var ids = U.list(p.ids);
++      if (!ids.length) throw new AppError('外す共有を選んでください。');
++      var found = Db.rowsById('shares', ids);
++      rows = ids.map(function (id) { return found[String(id)] ? found[String(id)].obj : null; })
++        .filter(function (r) { return r && Shares.LIVE.indexOf(r.state) >= 0; });
++    }
++    var r = Shares.revokeRows(rows, { reason: '管理者が外した', by: ctx.email, budgetMs: Shares.STEP_MS });
++    Logs.op(ctx, 'ドライブの共有を外した（管理者）', p.email || U.list(p.ids).join(','), '外した ' + r.done + '件・のこり ' + r.remaining + '件');
++    return { done: r.done, remaining: r.remaining, failed: r.failed };
++  },
++
++  /**
++   * 共有の一覧（shares.list。管理者）。p：{ email, facilityId, state（live＝開けるもの）, kind }
++   * → { items（新しい順に500件まで）, total, counts（画面の札）, lastCheck, scan, limitText }
++   * 担当する園の外の記録のファイルは、名前と記録IDを出さない（IT担当の管理者など）
++   */
++  list: function (p, ctx) {
++    Auth.assert(ctx.can.settings, '共有の一覧を見られるのは管理者です。');
++    p = p || {};
++    var all = Db.all('shares');
++    var users = {};
++    Db.all('users').forEach(function (u) { users[Shares.lower(u.email)] = u; });
++    var facName = { ALL: '本部' };
++    Db.all('facilities').forEach(function (f) { facName[f.id] = f.name; });
++    var scope = Access.recordScope(ctx);
++    var now = U.now(), today = U.today();
++    var userOff = function (em) {
++      var u = users[Shares.lower(em)];
++      return !u || !!u.deleted || Auth.statusKey(u.status) !== 'active' || !!(U.str(u.leftAt) && U.str(u.leftAt) <= today);
++    };
++    var counts = { active: 0, stoppedUsers: 0, waiting: 0, reported: 0, errors: 0 };
++    all.forEach(function (r) {
++      var off = r.email && userOff(r.email);
++      if (r.state === 'active') {
++        counts.active++;
++        if (off) counts.stoppedUsers++;
++        if (U.str(r.expiresAt) && U.str(r.expiresAt) <= now) counts.waiting++;
++      }
++      if (r.state === 'revoking') { counts.waiting++; if (off) counts.stoppedUsers++; }
++      if (r.state === 'reported') counts.reported++;
++      if (r.state === 'error') counts.errors++;
++    });
++    var em = Shares.lower(p.email);
++    var items = all.filter(function (r) {
++      if (em && Shares.lower(r.email) !== em) return false;
++      if (p.facilityId && r.facilityId !== p.facilityId) return false;
++      if (p.kind && r.kind !== p.kind) return false;
++      if (p.state === 'live') return Shares.LIVE.indexOf(r.state) >= 0;
++      if (p.state && r.state !== p.state) return false;
++      return true;
++    }).sort(function (a, b) {
++      var x = U.str(a.revokedAt || a.lastUsedAt || a.grantedAt), y = U.str(b.revokedAt || b.lastUsedAt || b.grantedAt);
++      return x < y ? 1 : (x > y ? -1 : 0);
++    });
++    var total = items.length;
++    items = items.slice(0, 500).map(function (r) {
++      var hide = !!r.recordId && !!r.facilityId && scope.indexOf(r.facilityId) < 0;
++      var u = users[Shares.lower(r.email)];
++      return {
++        id: r.id, fileName: hide ? '（担当する園の外の記録のファイル）' : U.str(r.fileName), kind: r.kind, kindLabel: Shares.KIND_LABELS[r.kind] || r.kind,
++        recordId: hide ? '' : U.str(r.recordId), facilityId: U.str(r.facilityId), facilityName: facName[r.facilityId] || '',
++        email: r.email, name: u ? U.str(u.name) : '', userOff: !!(r.email && userOff(r.email)), role: r.role, roleLabel: r.role === 'writer' ? '直す' : '見る',
++        grantedAt: U.str(r.grantedAt), expiresAt: U.str(r.expiresAt), driveExpiry: !!r.driveExpiry, state: r.state,
++        stateLabel: Shares.STATE_LABELS[r.state] || r.state, revokedAt: U.str(r.revokedAt), revokeReason: U.str(r.revokeReason), error: U.str(r.error),
++        reason: U.str(r.reason)
++      };
++    });
++    var job = Jobs.state();
++    return {
++      items: items, total: total, counts: counts,
++      lastCheck: job.lastRun ? { at: job.lastRun, revoked: Number(job.revoked) || 0, failed: Number(job.failed) || 0, ok: !!job.ok } : null,
++      scan: Shares.scanState(), limitText: Shares.LIMIT_TEXT
++    };
+   },
+ 
+-  /** 期限の切れた共有を外す（毎晩の自動処理） */
+-  sweep: function (budgetMs) {
+-    // WS-B fills this in
+-    return { done: 0, remaining: 0 };
++  /* ---------- 期限・順番の見直し（毎晩の自動処理） ---------- */
++
++  /**
++   * 期限の切れた共有と、外す順番待ちの共有を外す（毎晩の自動処理・止まっているときの20秒の片づけ）。
++   * 利用記録の書き出しは、期限が来たらファイルも消す。「残す共有」の人は外さずに kept にする
++   * → { expired, revoked, remaining, failed, kept }
++   */
++  sweep: function (budgetMs, opts) {
++    opts = opts || {};
++    var started = Date.now();
++    var budget = budgetMs === undefined ? Shares.STEP_MS : budgetMs;
++    var now = U.now();
++    var keep = Shares.keepList();
++    var kept = [], expiredRows = [], auditRows = [], queued = [];
++    Db.all('shares').forEach(function (r) {
++      if (Shares.LIVE.indexOf(r.state) < 0) return;
++      var past = !!U.str(r.expiresAt) && U.str(r.expiresAt) <= now;
++      if (keep.indexOf(Shares.lower(r.email)) >= 0) { if (past || r.state === 'revoking') kept.push(r); return; }
++      if (past) (r.kind === 'audit' ? auditRows : expiredRows).push(r);
++      else if (r.state === 'revoking') queued.push(r);
++    });
++    if (kept.length) Shares.writeLedger(kept.map(function (r) { return { id: r.id, patch: { state: 'kept', revokeReason: '残す共有' } }; }));
++    var left = function () { return Math.max(0, budget - (Date.now() - started)); };
++    var by = opts.by || Shares.sysCtx().email;
++    var a = Shares.revokeRows(auditRows, { reason: '期限（利用記録の書き出し）', by: by, budgetMs: left(), state: 'expired', trash: true });
++    var b = Shares.revokeRows(expiredRows, { reason: '期限', by: by, budgetMs: left(), state: 'expired' });
++    var c = Shares.revokeRows(queued, { by: by, budgetMs: left() });
++    return { expired: a.done + b.done, revoked: c.done, remaining: a.remaining + b.remaining + c.remaining, failed: a.failed + b.failed + c.failed, kept: kept.length };
+   },
+ 
+-  /** 今までの共有を調べる（画面の shares.scan） */
++  /**
++   * 開ける共有を、毎晩少しずつ順番に見直す（理由のなくなった共有を外す。どこまで見たかは SHARE_ROTATE）
++   * → { checked, revoked, remaining, failed }
++   */
++  rotate: function (budgetMs, max) {
++    var live = Db.all('shares').filter(function (r) { return r.state === 'active'; });
++    if (!live.length) { Props.del('SHARE_ROTATE'); return { checked: 0, revoked: 0, remaining: 0, failed: 0 }; }
++    var from = Number(Props.get('SHARE_ROTATE')) || 0;
++    if (from >= live.length) from = 0;
++    var part = live.slice(from, from + (max || 300));
++    Props.set('SHARE_ROTATE', String(from + part.length >= live.length ? 0 : from + part.length));
++    var users = {};
++    Db.all('users').forEach(function (u) { users[Shares.lower(u.email)] = u; });
++    var byEmail = {}, bad = [];
++    part.forEach(function (r) { var k = Shares.lower(r.email); (byEmail[k] = byEmail[k] || []).push(r); });
++    Object.keys(byEmail).forEach(function (k) { bad = bad.concat(Shares.unjustified(byEmail[k], users[k] || null)); });
++    var r = Shares.revokeRows(bad, { reason: '毎晩の見直し（見られなくなった記録など）', by: Shares.sysCtx().email, budgetMs: budgetMs });
++    return { checked: part.length, revoked: r.done, remaining: r.remaining, failed: r.failed };
++  },
++
++  /* ---------- フォルダを歩く（今までの共有を調べる・毎晩の点検） ---------- */
++
++  /** 人への共有のメールアドレス（持ち主をのぞく） */
++  userEmails: function (perms) {
++    var owner = Shares.ownerEmail();
++    return (perms || []).filter(function (p) { return p.type === 'user' && p.role !== 'owner' && p.emailAddress && Shares.lower(p.emailAddress) !== owner; })
++      .map(function (p) { return Shares.lower(p.emailAddress); });
++  },
++
++  /** フォルダの中を順に読む。state：{ queue: [{ id, top, inh }], token }。budgetMs を過ぎたら止めて false（続きは state に） */
++  walk: function (state, budgetMs, visit) {
++    var started = Date.now();
++    while (state.queue.length) {
++      if (Date.now() - started >= budgetMs) return false;
++      var cur = state.queue[0];
++      var q = { q: "'" + cur.id + "' in parents and trashed = false", pageSize: 100, supportsAllDrives: true, includeItemsFromAllDrives: true,
++        fields: 'nextPageToken,files(id,name,mimeType,createdTime,permissions(id,type,role,emailAddress,domain))' };
++      if (state.token) q.pageToken = state.token;
++      var res = Drive.Files.list(q);
++      (res.files || []).forEach(function (f) {
++        visit(f, cur);
++        if (f.mimeType === Shares.FOLDER_MIME) {
++          var inh = cur.inh.concat(Shares.userEmails(f.permissions)).filter(function (e, i, a) { return a.indexOf(e) === i; }).slice(0, 60);
++          state.queue.push({ id: f.id, top: cur.top || f.name, inh: inh });
++        }
++      });
++      if (res.nextPageToken) state.token = res.nextPageToken;
++      else { state.queue.shift(); state.token = ''; }
++    }
++    return true;
++  },
++
++  /** 歩き始め：アプリのフォルダ（ほいくAIのファイル）とデータのスプレッドシート → { state, first: [ファイルの形] } */
++  walkStart: function () {
++    var root = Folders.root();
++    var perms = [];
++    try { perms = Drive.Permissions.list(root.getId(), { fields: 'permissions(id,type,role,emailAddress,domain)', supportsAllDrives: true }).permissions || []; } catch (e) { perms = []; }
++    var first = [{ id: root.getId(), name: root.getName(), mimeType: Shares.FOLDER_MIME, permissions: perms }];
++    var db = Shares.dbPerms();
++    if (db.id) {
++      first.push({ id: db.id, name: db.name, isDb: true, mimeType: 'application/vnd.google-apps.spreadsheet',
++        permissions: db.users.map(function (u) { return { id: u.id, type: 'user', role: u.role, emailAddress: u.email }; })
++          .concat(db.link.map(function (l) { return { id: l.id, type: l.type, role: 'reader', domain: l.domain }; })) });
++    }
++    return { first: first, state: { queue: [{ id: root.getId(), top: '', inh: Shares.userEmails(perms) }], token: '' } };
++  },
++
++  /** データのスプレッドシートの共有（持ち主以外の人・リンク）→ { id, name, users: [{ email, role, id }], link: [{ id, type, domain }] } */
++  dbPerms: function () {
++    var id = Props.get('DB_ID');
++    var out = { id: U.str(id), name: 'データのスプレッドシート', users: [], link: [] };
++    if (!id) return out;
++    try {
++      var perms = Drive.Permissions.list(id, { fields: 'permissions(id,type,role,emailAddress,domain)', supportsAllDrives: true }).permissions || [];
++      var owner = Shares.ownerEmail();
++      perms.forEach(function (p) {
++        if (p.type === 'anyone' || p.type === 'domain') out.link.push({ id: U.str(p.id), type: p.type, domain: U.str(p.domain) });
++        else if (p.type === 'user' && p.role !== 'owner' && Shares.lower(p.emailAddress) !== owner) out.users.push({ email: Shares.lower(p.emailAddress), role: p.role, id: U.str(p.id) });
++      });
++    } catch (e) { out.error = U.truncate(U.str(e && e.message || e), 120); }
++    return out;
++  },
++
++  /** データのスプレッドシートが持ち主以外に共有されていないか（設定の進み具合。10分覚えておく）→ { ok, users, link } */
++  dbSharing: function () {
++    var cache = null, key = 'db-sharing';
++    try { cache = CacheService.getScriptCache(); var c = cache.get(key); if (c) return JSON.parse(c); } catch (e) { cache = null; }
++    var d = Shares.dbPerms();
++    var keep = Shares.keepList();
++    var users = d.users.map(function (u) { return u.email; }).filter(function (e) { return keep.indexOf(e) < 0; });
++    var res = { ok: !d.error && !users.length && !d.link.length, users: users.length, link: d.link.length > 0 };
++    try { if (cache) cache.put(key, JSON.stringify(res), 600); } catch (e2) { /* なし */ }
++    return res;
++  },
++
++  /** リンク・組織全体への共有を止める（ファイルもフォルダも）→ true / false */
++  resetLink: function (id, isFolder) {
++    try {
++      var f = isFolder ? DriveApp.getFolderById(id) : DriveApp.getFileById(id);
++      f.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
++      return true;
++    } catch (e) {
++      console.warn('リンクの共有を止められませんでした: ' + id + ' ' + (e && e.message || e));
++      return false;
++    }
++  },
++
++  /** アプリの記録のファイル（ドキュメント・PDF）→ 記録（今までの共有を調べるとき。見せるためではなく、共有を残してよいかを決めるため） */
++  fileRecords: function () {
++    var map = {};
++    Db.all('records').forEach(function (r) {
++      [Shares.fileIdOf(r.docUrl), Shares.fileIdOf(r.pdfUrl)].forEach(function (fid) { if (fid) map[fid] = r; });
++    });
++    return map;
++  },
++
++  /** 分ける決まりに使うもの（1回の呼び出しで1回だけ読む） */
++  env: function () {
++    var users = {};
++    Db.all('users').forEach(function (u) { users[Shares.lower(u.email)] = u; });
++    var tracked = {};
++    Db.all('shares').forEach(function (r) {
++      if (Shares.LIVE.indexOf(r.state) >= 0 || r.state === 'reported' || r.state === 'kept') tracked[r.fileId + '|' + Shares.lower(r.email)] = r.state;
++    });
++    return { users: users, tracked: tracked, keep: Shares.keepList(), records: Shares.fileRecords(), viewers: {},
++      tempFolder: Exporter.TEMP_FOLDER, auditFolder: Shares.AUDIT_FOLDER };
++  },
++
++  /**
++   * 1つのファイル・フォルダの共有を分ける（今までの共有を調べる・毎晩の点検で同じ決まり）
++   * → [{ action: revoke|keep|report|reset|kept, fileId, fileName, email, role, permissionId, kind, recordId, facilityId, why, expiresAt, folder }]
++   */
++  classify: function (f, cur, env) {
++    var out = [];
++    var folder = f.mimeType === Shares.FOLDER_MIME;
++    var owner = Shares.ownerEmail();
++    (f.permissions || []).forEach(function (p) {
++      var base = { fileId: f.id, fileName: U.str(f.name), folder: folder, permissionId: U.str(p.id) };
++      if (p.type === 'anyone' || p.type === 'domain') {
++        out.push(Object.assign(base, { action: 'reset', kind: folder || f.isDb ? 'folder' : 'legacy', role: p.role === 'writer' ? 'writer' : 'reader',
++          email: p.type === 'anyone' ? '（リンクを知っている人）' : '（' + (p.domain || '組織') + 'の全員）', why: 'リンク・組織全体への共有は止めます' }));
++        return;
++      }
++      if (p.type !== 'user' || p.role === 'owner') return;
++      var em = Shares.lower(p.emailAddress);
++      if (!em || em === owner) return;
++      if ((cur.inh || []).indexOf(em) >= 0) return;   // 上のフォルダから受けついだ共有（上のフォルダの方で報告する）
++      var role = p.role === 'reader' || p.role === 'commenter' ? 'reader' : 'writer';
++      Object.assign(base, { email: em, role: role });
++      if (env.keep.indexOf(em) >= 0) { out.push(Object.assign(base, { action: 'kept', kind: folder || f.isDb ? 'folder' : 'legacy', why: '残す共有' })); return; }
++      if (folder || f.isDb) {
++        out.push(Object.assign(base, { action: 'report', kind: 'folder', why: f.isDb ? 'データのスプレッドシートの共有（外しません）' : 'フォルダの共有（外しません）' }));
++        return;
++      }
++      if (env.tracked[f.id + '|' + em]) return;        // 台帳にある共有（期限と見直しで扱う）
++      var user = env.users[em];
++      var t = null;
++      if (user && !user.deleted && Auth.statusKey(user.status) === 'active') {
++        if (!env.viewers[em]) { var b = Auth.build(user); env.viewers[em] = { t: b, v: Access.viewer(b, []) }; }
++        t = env.viewers[em];
++      }
++      var created = Date.parse(U.str(f.createdTime));
++      if (isNaN(created)) created = Date.now();
++      var ageDays = (Date.now() - created) / 86400000;
++      if (cur.top === env.tempFolder) {
++        if (t && ageDays < Shares.TEMP_DAYS) out.push(Object.assign(base, { action: 'keep', kind: 'temp', why: '一時ファイル（' + Shares.TEMP_DAYS + '日で消えます）', expiresAt: Shares.stamp(created + Shares.TEMP_DAYS * 86400000) }));
++        else out.push(Object.assign(base, { action: 'revoke', kind: 'temp', why: t ? '古い一時ファイル' : '利用中でない人' }));
++        return;
++      }
++      if (cur.top === env.auditFolder) {
++        var days = Shares.daysFor('audit');
++        if (t && t.t.auditor && ageDays < days) out.push(Object.assign(base, { action: 'keep', kind: 'audit', why: '利用記録を確認できる人', expiresAt: Shares.stamp(created + days * 86400000) }));
++        else out.push(Object.assign(base, { action: 'revoke', kind: 'audit', why: !t ? '利用中でない人' : (t.t.auditor ? '期限を過ぎた書き出し' : '利用記録を確認できない人') }));
++        return;
++      }
++      var rec = env.records[f.id];
++      if (rec) {
++        Object.assign(base, { kind: 'legacy', recordId: rec.id, facilityId: rec.facilityId });
++        if (t && !rec.deleted && t.v.can(rec)) out.push(Object.assign(base, { action: 'keep', why: 'その記録を今も見られる人', expiresAt: Shares.stamp(Date.now() + Shares.daysFor('open') * 86400000) }));
++        else out.push(Object.assign(base, { action: 'revoke', why: !t ? '利用中でない人' : (rec.deleted ? '削除した記録' : 'その記録を見られない人') }));
++        return;
++      }
++      out.push(Object.assign(base, { action: 'revoke', kind: 'legacy', why: 'アプリの記録と結びつかない共有' }));
++    });
++    return out;
++  },
++
++  /**
++   * 分けた結果を、台帳とドライブに当てる（ロックの外でドライブ、台帳は短いロックで）。
++   * 報告・残す共有で、もう台帳にあるものは足さない → { revoked, kept, reported, reset, failed, remaining }
++   */
++  apply: function (items, ctx, budgetMs) {
++    var started = Date.now();
++    var out = { revoked: 0, kept: 0, reported: 0, reset: 0, failed: 0, remaining: 0 };
++    var by = ctx ? ctx.email : Shares.sysCtx().email;
++    var mk = function (x, state, extra) {
++      return Object.assign({
++        id: U.id('SH'), fileId: x.fileId, fileName: U.truncate(x.fileName, 120), kind: x.kind || 'legacy', recordId: U.str(x.recordId), facilityId: U.str(x.facilityId),
++        email: x.email, role: x.role || 'reader', permissionId: U.str(x.permissionId), grantedAt: '', grantedBy: '', reason: U.truncate(x.why, 80),
++        expiresAt: U.str(x.expiresAt), driveExpiry: false, lastUsedAt: U.now(), state: state, revokedAt: '', revokedBy: '', revokeReason: '', error: ''
++      }, extra || {});
++    };
++    var adds = [], toRevoke = [];
++    items.forEach(function (x) {
++      if (x.action === 'keep') { adds.push(mk(x, 'active')); out.kept++; }
++      else if (x.action === 'kept') { adds.push(mk(x, 'kept')); out.kept++; }
++      else if (x.action === 'report') { adds.push(mk(x, 'reported')); out.reported++; }
++      else if (x.action === 'revoke') { var row = mk(x, 'revoking', { revokeReason: U.truncate(x.why, 80) }); adds.push(row); toRevoke.push(row); }
++      else if (x.action === 'reset') {
++        var ok = Shares.resetLink(x.fileId, x.folder);
++        adds.push(mk(x, ok ? 'revoked' : 'error', { revokedAt: U.now(), revokedBy: by, revokeReason: 'リンク・組織全体への共有を止めた', error: ok ? '' : '止められませんでした' }));
++        if (ok) out.reset++; else out.failed++;
++      }
++    });
++    Shares.addLedger(adds);
++    var left = budgetMs === undefined ? Shares.STEP_MS : Math.max(0, budgetMs - (Date.now() - started));
++    var r = Shares.revokeRows(toRevoke, { by: by, budgetMs: left });
++    out.revoked = r.done; out.failed += r.failed; out.remaining = r.remaining;
++    return out;
++  },
++
++  /** 今までの共有を調べた結果（スクリプトのプロパティ SHARE_SCAN）→ { dryAt, confirmedAt, toRevoke, toKeep, reported, revoked } / null */
++  scanState: function () {
++    var s = U.parseJson(Props.get('SHARE_SCAN'), null);
++    if (!s || typeof s !== 'object') return null;
++    return { dryAt: U.str(s.dryAt), confirmedAt: U.str(s.confirmedAt), toRevoke: Number(s.toRevoke) || 0, toKeep: Number(s.toKeep) || 0,
++      reported: Number(s.reported) || 0, revoked: Number(s.revoked) || 0 };
++  },
++
++  /**
++   * 今までの共有を調べる（shares.scan。管理者）。spec 1.4：はじめは「調べるだけ」（dryRun。何も変えない）で「外す予定」「残す」を出し、
++   * 管理者が「この内容で共有を外す」（confirm）を押すと、同じ決まりで分けなおして外す（調べてから 24 時間以内）。
++   * 1回は 20 秒まで歩き、終わらなければ cursor を返すので、画面が { cursor } を付けてもう一度呼ぶ
++   * → { dryRun, done, scanned, toRevoke: [..], toKeep: [..], reported: [..], counts, cursor, result?（confirm のとき） }
++   */
+   scan: function (p, ctx) {
+-    // WS-B fills this in
+-    return U.notReady();
++    Auth.assert(ctx.can.settings, '今までの共有を調べられるのは管理者です。');
++    p = p || {};
++    var dry = !p.confirm;
++    var saved = U.parseJson(Props.get('SHARE_SCAN'), {}) || {};
++    if (!dry) {
++      var fresh = !!saved.dryAt && Date.now() - Shares.msOf(saved.dryAt) < 24 * 3600 * 1000;
++      if (!fresh) throw new AppError('先に「今までの共有を調べる（まだ外しません）」を押して、外す予定を確かめてください。', 'SCAN_FIRST');
++    }
++    // 続き（cursor）は、この人が始めた同じ種類の歩きのときだけ
++    var walkKey = 'share-scan:' + (dry ? 'dry' : 'go');
++    var cache = CacheService.getScriptCache();
++    var st = null, first = !p.cursor;
++    var env = Shares.env();
++    var items = [];
++    var scanned = 0;
++    if (!first) {
++      var c = U.parseJson(cache.get(walkKey), null);
++      if (!c || c.cursor !== p.cursor || c.by !== ctx.email) throw new AppError('調べる途中の情報が古くなりました。もう一度はじめから押してください。', 'SCAN_FIRST');
++      st = c.state;
++    } else {
++      var w = Shares.walkStart();
++      st = w.state;
++      w.first.forEach(function (f) { scanned++; items = items.concat(Shares.classify(f, { inh: [], top: '' }, env)); });
++    }
++    var done = Shares.walk(st, Shares.STEP_MS, function (f, cur) { scanned++; items = items.concat(Shares.classify(f, cur, env)); });
++    var pick = function (a) { return items.filter(function (x) { return a.indexOf(x.action) >= 0; }); };
++    var view = function (x) { return { fileName: x.fileName, email: x.email, role: x.role === 'writer' ? '直す' : '見る', why: x.why, kind: x.kind || '', folder: !!x.folder }; };
++    var toRevoke = pick(['revoke', 'reset']), toKeep = pick(['keep', 'kept']), reported = pick(['report']);
++    var res = { dryRun: dry, done: done, scanned: scanned, toRevoke: toRevoke.map(view), toKeep: toKeep.map(view), reported: reported.map(view),
++      counts: { toRevoke: toRevoke.length, toKeep: toKeep.length, reported: reported.length }, cursor: '' };
++    if (!dry) {
++      // 報告・残す共有で、もう台帳にあるものは足さない（何回押しても同じ）
++      res.result = Shares.apply(items.filter(function (x) {
++        return !((x.action === 'report' || x.action === 'kept') && env.tracked[x.fileId + '|' + x.email]);
++      }), ctx);
++    }
++    if (!done) {
++      res.cursor = Utilities.getUuid();
++      cache.put(walkKey, JSON.stringify({ cursor: res.cursor, by: ctx.email, state: st }), 3600);
++    } else cache.remove(walkKey);
++    // 合計は呼び出しごとに足していく（はじめの呼び出しで0から）
++    var sum = function (k, n) { saved[k] = (first ? 0 : Number(saved[k]) || 0) + n; };
++    if (dry) {
++      sum('dryRevoke', toRevoke.length); sum('dryKeep', toKeep.length); sum('dryReported', reported.length);
++      if (done) { saved.dryAt = U.now(); saved.toRevoke = saved.dryRevoke; saved.toKeep = saved.dryKeep; saved.reported = saved.dryReported; }
++    } else {
++      sum('goRevoked', res.result.revoked + res.result.reset);
++      if (done) { saved.confirmedAt = U.now(); saved.revoked = saved.goRevoked; }
++    }
++    Props.set('SHARE_SCAN', JSON.stringify(saved));
++    if (done) {
++      Logs.op(ctx, dry ? '今までの共有を調べた（まだ外さない）' : '今までの共有を外した', '共有',
++        dry ? '外す予定 ' + saved.toRevoke + '件・残す ' + saved.toKeep + '件・報告 ' + saved.reported + '件' : '外した ' + saved.revoked + '件');
++    }
++    return res;
+   },
+ 
+-  /** 共有の一覧（画面の shares.list） */
+-  list: function (p, ctx) {
+-    // WS-B fills this in
+-    return U.notReady();
++  /**
++   * 毎晩の点検：リンク・組織全体への共有を止め、フォルダとデータのスプレッドシートの人への共有を報告（外さない）。
++   * 歩き終わったら、もう見つからない報告は gone にする。続きは SHARE_WALK（大きすぎるときは次の晩にはじめから）
++   * → { scanned, reset, reported, done }
++   */
++  inspect: function (budgetMs) {
++    var env = Shares.env();
++    var st = U.parseJson(Props.get('SHARE_WALK'), null);
++    var items = [], scanned = 0;
++    if (!st || !st.queue || !st.queue.length) {
++      var w = Shares.walkStart();
++      st = w.state;
++      st.seen = [];
++      w.first.forEach(function (f) { scanned++; items = items.concat(Shares.classify(f, { inh: [], top: '' }, env)); });
++    }
++    var done = Shares.walk(st, budgetMs === undefined ? 60000 : budgetMs, function (f, cur) { scanned++; items = items.concat(Shares.classify(f, cur, env)); });
++    // 毎晩は、リンクの共有を止めることと、報告・残す共有を台帳に書くことだけ（ファイルの人への共有は、台帳の期限と見直しで扱う）
++    var act = items.filter(function (x) { return x.action === 'reset' || x.action === 'report' || (x.action === 'kept' && (x.folder || x.kind === 'folder')); });
++    st.seen = (st.seen || []).concat(items.filter(function (x) { return x.action === 'report' || x.action === 'kept'; }).map(function (x) { return x.fileId + '|' + x.email; }));
++    var res = Shares.apply(act.filter(function (x) { return x.action === 'reset' || !env.tracked[x.fileId + '|' + x.email]; }), null, 0);
++    if (done) {
++      Props.del('SHARE_WALK');
++      var seen = {};
++      st.seen.forEach(function (k) { seen[k] = true; });
++      var goneRows = Db.all('shares').filter(function (r) { return r.state === 'reported' && !seen[r.fileId + '|' + Shares.lower(r.email)]; });
++      Shares.writeLedger(goneRows.map(function (r) { return { id: r.id, patch: { state: 'gone', revokeReason: 'もう共有されていない' } }; }));
++      try { CacheService.getScriptCache().remove('db-sharing'); } catch (e) { /* なし */ }
++    } else {
++      var text = JSON.stringify(st);
++      if (text.length < 8000) Props.set('SHARE_WALK', text); else Props.del('SHARE_WALK');
++    }
++    return { scanned: scanned, reset: res.reset, reported: act.filter(function (x) { return x.action === 'report'; }).length, done: done };
+   },
+ 
+-  /** 動作の点検（SelfTest.run から呼ぶ） */
++  /* ---------- 動作の点検 ---------- */
++
++  /**
++   * 動作の点検（SelfTest.run から）：一時ファイルを作り、利用中の職員1人に期限つき・期限なしの共有を付けて、一覧で確かめ、外し、ファイルを消す。
++   * 期限つき共有がこのドライブで使えるかを残す（SHARE_EXPIRY_OK）。使えなくても「注意」（毎晩の自動処理が外す）
++   */
+   selfCheck: function () {
+-    // WS-B fills this in（一時ファイルで共有・期限・外す・ゴミ箱）
+-    return [];
++    var items = [];
++    var owner = Shares.ownerEmail();
++    var target = '';
++    try {
++      var us = Db.all('users').filter(function (u) { return !u.deleted && Auth.statusKey(u.status) === 'active' && Shares.lower(u.email) !== owner && Shares.isEmail(u.email); });
++      us.sort(function (a, b) { return (Auth.roleKey(a.role) === 'admin' ? 0 : 1) - (Auth.roleKey(b.role) === 'admin' ? 0 : 1); });
++      target = us.length ? Shares.lower(us[0].email) : '';
++    } catch (e) { target = ''; }
++    if (!target) {
++      items.push({ key: 'share', label: 'ドライブの共有', ok: true, warn: true, detail: '共有を試す相手がいません（持ち主のほかに、利用中の職員を登録してから点検してください）' });
++      return items;
++    }
++    var fileId = '';
++    var opts = { sendNotificationEmail: false, supportsAllDrives: true, fields: 'id' };
++    var listed = function () {
++      return (Drive.Permissions.list(fileId, { fields: 'permissions(id,emailAddress)', supportsAllDrives: true }).permissions || [])
++        .some(function (x) { return Shares.lower(x.emailAddress) === target; });
++    };
++    try {
++      fileId = Folders.root().createFile('動作の点検（すぐ消します）.txt', 'ほいくAIの動作の点検', 'text/plain').getId();
++      var withExpiry = true, expErr = '';
++      try {
++        var p1 = Drive.Permissions.create({ role: 'reader', type: 'user', emailAddress: target, expirationTime: new Date(Date.now() + 86400000).toISOString() }, fileId, opts);
++        Drive.Permissions.remove(fileId, p1.id, { supportsAllDrives: true });
++      } catch (e1) { withExpiry = false; expErr = U.truncate(U.str(e1 && e1.message || e1), 80); }
++      var p2 = Drive.Permissions.create({ role: 'reader', type: 'user', emailAddress: target }, fileId, opts);
++      var seen = listed();
++      Drive.Permissions.remove(fileId, p2.id, { supportsAllDrives: true });
++      var gone = !listed();
++      items.push({ key: 'share', label: 'ドライブの共有（付ける・確かめる・外す）', ok: seen && gone,
++        detail: seen && gone ? '一時ファイルで、共有を付けて外せました（お知らせのメールは送っていません）' : '共有を' + (seen ? '外せませんでした' : '付けられませんでした') });
++      try { Props.set('SHARE_EXPIRY_OK', withExpiry ? '1' : '0'); } catch (e2) { /* なし */ }
++      items.push({ key: 'shareExpiry', label: '期限つき共有', ok: true, warn: !withExpiry,
++        detail: withExpiry ? 'このドライブで使えます（期限が来るとドライブが外します）' : 'このドライブでは使えません（毎晩の点検で外します）' + (expErr ? '（' + expErr + '）' : '') });
++    } catch (e) {
++      items.push({ key: 'share', label: 'ドライブの共有（付ける・確かめる・外す）', ok: false,
++        detail: '点検できませんでした（' + U.truncate(U.str(e && e.message || e), 120) + '）。authorize を実行して、ドライブの権限を許可してください' });
++    } finally {
++      if (fileId) {
++        var removed = Shares.removeFile(fileId);
++        items.push({ key: 'shareTrash', label: '点検のファイルを消す', ok: removed, detail: removed ? '消しました' : '消せませんでした（ドライブで「動作の点検（すぐ消します）」を消してください）' });
++      }
++    }
++    return items;
+   }
+ };
+ 
+-- 
+2.43.0
+

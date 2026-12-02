@@ -1,0 +1,1205 @@
+diff --git a/hoiku-ai/dev/e2e/ai-send.js b/hoiku-ai/dev/e2e/ai-send.js
+index 0c5cb9c..3b3032c 100644
+--- a/hoiku-ai/dev/e2e/ai-send.js
++++ b/hoiku-ai/dev/e2e/ai-send.js
+@@ -9,10 +9,14 @@
+  *  2 写真・PDF の読み方（phone_extract_choice）：「文字だけ読む」はAIに送らない。写真は送る前に作り直され、EXIF（撮影場所）が消える。
+  *    うまく読めないときの案内から「AIで読む」を選んだときだけ consent:true で送る。前回えらんだ読み方の印。Img.normalize（JPEG・2000px まで）。HEIC
+  *  3 録音（偽物のマイク）：この端末ではじめてのときだけお知らせ。画面を消さない（wakeLock）。「あと1分」。画面が消えたら、そこまでを文字にする。20MB まで
+- *  4 この画面で話す（Android）：前の文をくり返す結果を2回入れない。10秒に3回より多く止まったら、入力欄の下に次の手
++ *  4 この画面で話す（Android）：前の文をくり返す結果を2回入れない。10秒に3回より多く止まったら、入力欄の下に次の手。
++ *    iPhone の service-not-allowed（「Siriと音声入力」がオフ）は「許可しない」ではなく Siri の案内
+  *  5 資料（phone_material_save_choice）：「保存する」はAIを呼ばない。「AIで要約して保存」だけが呼ぶ。本文を変えたら要約を直すか聞く
+- *  6 相談の資料：読み方を選ぶ  7 形のある項目：「AIの読み取り：10時半ごろ」と要確認の印  8 名簿：毎回確かめる（やめたら送らない）
+- *  9 設定「AIに送るもの」→ 名前の置き換えをオフ → AIのボタンに「名前の置き換え：オフ」（phone_mask_off_label）、利用ルールのはじめの文。利用記録の「AIに送ったもの」
++ *  6 相談の資料：読み方を選ぶ  7 形のある項目：「AIの読み取り：10時半ごろ」と要確認の印。もとの日時は空にし（必須の確かめで止まる）、
++ *    「12/2 10:30 にする」「もとの値（…）にもどす」を押して決める  8 名簿：毎回確かめる（やめたら送らない）
++ *  9 設定「AIに送るもの」（390px でも丸と文が同じ行）→ 名前の置き換えをオフ → AIのボタンに「名前の置き換え：オフ」（phone_mask_off_label）、利用ルールのはじめの文。
++ *    利用記録の「AIに送ったもの」（「名前の置き換えのあと」は置き換えた記録だけ）
++ *  2 の続き：大きい写真（作り直す前 15MB より大きい）は作り直してから大きさを見る。PDF は選んだ大きさで見る
+  */
+ 'use strict';
+ const path = require('path');
+@@ -181,6 +185,22 @@ module.exports = async function (t) {
+     if (st.aiCalls !== ai0 + 1 || !(last.files || []).some(f => f.mime === 'image/jpeg')) err('「AIで読む」で写真がAIの会社に1回だけ送られていない: ' + JSON.stringify(last.files));
+     if (!(await page.locator('#mk-refs .ref-chip:has-text("AIで読んだ")').count())) err('AIで読んだ資料の印がない');
+     await server.set({ driveOcrText: null });
++    // 大きい写真：作り直す前は 15MB より大きくても、作り直すと小さくなるので受けつける（読み方のシートが出る）
++    await closeModals(page);
++    await hideToast(page);
++    const bigJpg = Buffer.concat([media.bytes('photo.jpg'), Buffer.alloc(16 * 1024 * 1024, 0)]);
++    await pick('big-photo.jpg', bigJpg, 'image/jpeg');
++    await page.waitForSelector('.modal [data-read="drive"]', { timeout: 15000 }).catch(() => null);
++    if (!(await page.locator('.modal [data-read="drive"]').count())) err('16MB の写真を「大きすぎます」で断った（作り直すと小さくなる）: ' + (await toastText(page)));
++    await closeModals(page);
++    await hideToast(page);
++    // PDF は選んだファイルの大きさで見る（15MB まで）
++    const bigPdf = Buffer.concat([media.bytes('long.pdf'), Buffer.alloc(16 * 1024 * 1024, 32)]);
++    await pick('big.pdf', bigPdf, 'application/pdf');
++    await page.waitForTimeout(600);
++    const pt = await toastText(page);
++    if (!/大きすぎます（15MBまで）/.test(pt) || (await page.locator('.modal [data-read]').count())) err('16MB の PDF を断っていない: ' + pt);
++    await hideToast(page);
+     await ctx.close();
+   }
+ 
+@@ -318,6 +338,36 @@ module.exports = async function (t) {
+     await ctx.close();
+   }
+ 
++  /* ---------- 4b. この画面で話す（iPhone）：service-not-allowed は「Siriと音声入力」の案内（「許可しない」ではない） ---------- */
++  {
++    const { ctx, page } = await t.open('staff', phone);
++    await page.addInitScript(() => {
++      class FakeSR {
++        start() { setTimeout(() => { if (this.onerror) this.onerror({ error: 'service-not-allowed' }); }, 10); }
++        stop() { /* なにもしない */ }
++        abort() { /* なにもしない */ }
++      }
++      window.SpeechRecognition = FakeSR;
++      window.webkitSpeechRecognition = FakeSR;
++    });
++    await page.reload();
++    await page.waitForSelector('#view .tile, #view .card');
++    const calls = watchApi(page);
++    await t.nav(page, '/make/diary');
++    await page.click('#mk-mic');
++    await page.waitForSelector('.modal [data-v="A"]');
++    await page.click('.modal [data-v="A"]');
++    await page.waitForSelector('.voice-coach', { timeout: 5000 });
++    const coach = await page.locator('.voice-coach').innerText();
++    if (!/iPhoneの『Siriと音声入力』がオフかもしれません/.test(coach) || /許可しない/.test(coach)) err('service-not-allowed で Siri の案内が出ない: ' + coach.slice(0, 120));
++    await page.locator('.voice-coach').scrollIntoViewIfNeeded();
++    await vshot(page, 'phone_voice_siri_off', [390, 360]);
++    await page.waitForTimeout(300);
++    const mf = calls.filter(c => c.action === 'ai.micFail');
++    if (mf.length !== 1 || mf[0].payload.error !== 'service-not-allowed' || mf[0].payload.kind !== 'live') err('service-not-allowed が操作ログに残らない: ' + JSON.stringify(mf.map(x => x.payload.error)));
++    await ctx.close();
++  }
++
+   /* ---------- 5. 資料：「保存する」と「AIで要約して保存」 ---------- */
+   {
+     const { ctx, page } = await t.open('staff', phone);
+@@ -403,11 +453,22 @@ module.exports = async function (t) {
+     if (!/発生日時：AIの答え『10時半ごろ』を日時にできませんでした（要確認）/.test(head)) err('確かめることに日時にできなかったことが出ない');
+     await box.scrollIntoViewIfNeeded();
+     await vshot(page, 'phone_typed_datetime_hint', [390, 360]);
+-    // 新しい報告は、欄に今の日時が入っている → 確かめて「いまの値のままでよい」で印を消せる（入れ直しても消える）
+-    if (!(await box.locator('[data-typed-ok]').count())) err('もとから値がある欄に「いまの値のままでよい」がない');
+-    await box.locator('[data-typed-ok]').click();
+-    if (await page.locator('.fbox.typed-miss').count()) err('「いまの値のままでよい」で要確認の印が消えない');
+-    if (!(await page.inputValue('#mk-fields [data-key="occurredAt"]'))) err('「いまの値のままでよい」で値が消えた');
++    // 新しい報告に入っていた今の日時は残さない（値は空。必須の確かめで止まる。spec 5.2）。押して決める：
++    // 「12/2 10:30 にする」（ごろを外した値）と「もとの値（…）にもどす」。「いまの値のままでよい」は出さない
++    const v0 = await page.inputValue('#mk-fields [data-key="occurredAt"]');
++    if (v0) err('形にできなかった日時のとき、もとの日時が欄に残っている: ' + v0);
++    const miss = await page.evaluate(() => Editor.missing());
++    if (miss.indexOf('発生日時') < 0) err('発生日時が空なのに、足りない項目に入っていない: ' + miss.join('・'));
++    if (await box.locator('[data-typed-ok]').count()) err('空の欄に「のままでよい」が出た');
++    const btns = await box.locator('[data-typed-use]').allInnerTexts();
++    const today = await page.evaluate(() => todayIso());
++    const md = Number(today.slice(5, 7)) + '/' + Number(today.slice(8, 10));
++    if (!btns.some(x => x.indexOf(md + ' 10:30 にする') >= 0)) err('「' + md + ' 10:30 にする」がない: ' + btns.join(' / '));
++    if (!btns.some(x => /^もとの値（\d+\/\d+ \d{2}:\d{2}）にもどす$/.test(x.trim()))) err('「もとの値（…）にもどす」がない: ' + btns.join(' / '));
++    await box.locator('[data-typed-use]').first().click();
++    if (await page.locator('.fbox.typed-miss').count()) err('「' + md + ' 10:30 にする」で要確認の印が消えない');
++    const v1 = await page.inputValue('#mk-fields [data-key="occurredAt"]');
++    if (v1 !== today + 'T10:30') err('「' + md + ' 10:30 にする」で日時が入らない: ' + v1);
+     await server.set({ fake: { draft: null } });
+     await ctx.close();
+   }
+@@ -443,6 +504,27 @@ module.exports = async function (t) {
+     await ctx.close();
+   }
+ 
++  /* ---------- 9. 設定「AIに送るもの」（スマホ）：写真・PDFの読み取りの丸と文が同じ行に並ぶ（丸だけが上の行にはならない） ---------- */
++  {
++    const { ctx, page } = await t.open('admin', phone);
++    await t.nav(page, '/settings');
++    await page.waitForSelector('#st-aisend');
++    const radios = async () => page.$$eval('#st-aisend .radio', ls => ls.map(l => {
++      const a = l.querySelector('input').getBoundingClientRect(), b = l.querySelector('span').getBoundingClientRect();
++      return { inTop: Math.round(a.top), spTop: Math.round(b.top), inRight: Math.round(a.right), spLeft: Math.round(b.left), w: Math.round(a.width) };
++    }));
++    const bad = (rr) => rr.length !== 2 || rr.some(x => Math.abs(x.inTop - x.spTop) > 8 || x.inRight > x.spLeft || x.w > 30);
++    let rr = await radios();
++    if (bad(rr)) err('390px：写真・PDFの読み取りの丸と文が同じ行にない: ' + JSON.stringify(rr));
++    await page.locator('#st-aisend fieldset').scrollIntoViewIfNeeded();
++    await vshot(page, 'phone_settings_ai_send', [390, 360]);
++    await page.setViewportSize({ width: 360, height: 740 });
++    await page.waitForTimeout(200);
++    rr = await radios();
++    if (bad(rr)) err('360px：写真・PDFの読み取りの丸と文が同じ行にない: ' + JSON.stringify(rr));
++    await ctx.close();
++  }
++
+   /* ---------- 9. 設定「AIに送るもの」→ 名前の置き換えをオフ → AIのボタンの印・利用ルール。利用記録の「AIに送ったもの」 ---------- */
+   {
+     const { ctx, page } = await t.open('admin', pc);
+@@ -459,6 +541,7 @@ module.exports = async function (t) {
+     if (!/^※いまは、名前の置き換えをしない設定です/.test(pv)) err('利用ルールの見本のはじめに「いまは、名前の置き換えをしない設定です」がない: ' + pv.slice(0, 60));
+     await page.locator('#st-aisend').screenshot({ path: path.join(t.OUT, 'ai-send_pc_settings_ai_send.png') });
+     await t.noOverflow(page, 'pc_settings_ai_send', [390, 360]);
++
+     await page.click('#st-aisend-save');
+     await page.waitForSelector('.modal:has-text("名前の置き換えをオフにしますか？")');
+     await page.click('.modal [data-off="1"]');
+@@ -474,6 +557,12 @@ module.exports = async function (t) {
+     if (!/AIに送ったもの/.test(d) || !/名前の置き換え：/.test(d)) err('利用記録の詳細に「AIに送ったもの」がない: ' + d.slice(0, 200));
+     await page.locator('.modal h3:has-text("AIに送ったもの")').scrollIntoViewIfNeeded();
+     await vshot(page, 'pc_audit_sent', []);
++    // 「（名前の置き換えのあと）」は、名前を置き換えて送った記録だけ（名簿・接続テスト・置き換えオフは出さない）
++    const heads = await page.evaluate(() => {
++      const h = (d) => { const x = document.createElement('div'); x.innerHTML = auditSentHtml(d); const e = x.querySelector('h4'); return e ? e.textContent : ''; };
++      return { on: h({ sentKnown: true, maskOn: true, sent: 'x' }), off: h({ sentKnown: true, maskOn: false, sent: '山田 はな', consentLabel: '名簿' }) };
++    });
++    if (heads.on !== 'AIに送った内容（名前の置き換えのあと）' || heads.off !== 'AIに送った内容') err('利用記録の「AIに送った内容」の見出しが置き換えのあり・なしで変わらない: ' + JSON.stringify(heads));
+     await ctx.close();
+   }
+   {
+diff --git a/hoiku-ai/dev/tests/ai-send.test.js b/hoiku-ai/dev/tests/ai-send.test.js
+index c1e709d..b05accd 100644
+--- a/hoiku-ai/dev/tests/ai-send.test.js
++++ b/hoiku-ai/dev/tests/ai-send.test.js
+@@ -20,6 +20,7 @@ const fs = require('fs');
+ const os = require('os');
+ const path = require('path');
+ const crypto = require('crypto');
++const vm = require('vm');
+ const checks = require('../tools/static-checks');
+ const media = require('../fixtures/media');
+ 
+@@ -251,6 +252,104 @@ module.exports = function (t) {
+     assert(!/[\uE000-\uE003]/.test(log.sent), '印の文字が利用記録に残った');
+   });
+ 
++  test('名前が外に出ない（独自の書式）：書式の名前・選択肢・表の行・補足・書き方・欄の名前に書いた名前も置き換え、答えでは元に戻して選択肢・行に合わせる', () => {
++    fresh();
++    addPeople();
++    as('director');
++    const tpl = g.api('templates.save', { template: { docType: 'custom', facilityId: f1, name: '山田 はなの個別記録', fields: [
++      { key: 'date', label: '日付', type: 'date' },
++      { key: 'subject', label: '件名', type: 'text' },
++      { key: 'tanto', label: '担当（先生 一郎か主任 美香）', type: 'select', options: ['先生 一郎', '主任 美香'] },
++      { key: 'kids', label: '子どもごとの様子', type: 'table', rows: ['山田 はな', '鈴木 そうた'], columns: [{ key: 'c1', label: '様子' }] },
++      { key: 'note', label: '山田 はなの様子', type: 'textarea', hint: 'はなちゃんはアレルギーあり', aiHint: '鈴木そうたくんと退職 ふみかさんのことも書く' }
++    ] } });
++    assert(tpl.id);
++    as('staff');
++    const n = aiMark();
++    const d = g.api('ai.draft', { docType: 'custom', templateId: tpl.id, facilityId: f1, date: today(), input: '砂場で遊んだ。' });
++    const sent = sentSince(n);
++    noNames(sent, ['山田', 'はな', '鈴木', 'そうた', '一郎', '美香', 'ふみか'], '独自の書式の下書き');
++    // 決まった言葉（項目の名前のうちアプリが決めたもの・形式の言葉）は置き換えない
++    assert(sent.indexOf('- key: "date" ／ 名前: 日付 ／ 形式: 日付 YYYY-MM-DD') >= 0, '決まった言葉が置き換わった');
++    assert(/key: "tanto"[^\n]*形式: 次のどれか1つ（\[職員\d+\]、\[職員\d+\]）/.test(sent), '選択肢が記号になっていない：' + (sent.match(/key: "tanto".*/) || [''])[0]);
++    assert(/行は「\[子ども\d+\]・\[子ども\d+\]」の順で 2行/.test(sent), '表の行が記号になっていない');
++    // 偽物のAIは記号のまま答える（選択肢は1つめ・表は行の見出し）→ 元の名前に戻して、選択肢・行に合わせる
++    assert.strictEqual(d.fields.tanto, '先生 一郎', '選ぶ項目が元に戻らない：' + d.fields.tanto);
++    assert.deepStrictEqual(d.fields.kids.map(r => r.row), ['山田 はな', '鈴木 そうた']);
++    assert(d.fields.kids.every(r => r.c1), '表の行に答えが入らない：' + JSON.stringify(d.fields.kids));
++    assert.deepStrictEqual(JSON.parse(JSON.stringify(d.rawTyped)), {}, '戻した答えが選択肢に合わない');
++    // 行の見出しが記号で、空白のちがう名前で戻っても（「鈴木そうた」）その行に入る
++    g.state.fake.draft = (prompt, base) => {
++      const toks = (/行は「(\[子ども\d+\])・(\[子ども\d+\])」/.exec(prompt) || []).slice(1);
++      return Object.assign({}, base, { fields: Object.assign({}, base.fields, { kids: [{ row: toks[1], c1: 'B' }, { row: toks[0], c1: 'A' }] }) });
++    };
++    try {
++      const d2 = g.api('ai.draft', { docType: 'custom', templateId: tpl.id, facilityId: f1, date: today(), input: '鈴木そうたくんが先に来た。' });
++      assert.deepStrictEqual(d2.fields.kids.map(r => r.row + ':' + r.c1), ['山田 はな:A', '鈴木 そうた:B'], JSON.stringify(d2.fields.kids));
++    } finally { delete g.state.fake.draft; }
++    // 整える：独自の書式の欄の名前（園が書いた文）は置き換える。アプリが決めた欄の名前はそのまま
++    let m = aiMark();
++    g.api('ai.refine', { text: '笑った', action: 'polish', facilityId: f1, docType: 'custom', fieldLabel: '山田 はなの様子' });
++    noNames(sentSince(m), ['山田', 'はな'], '整える（独自の欄の名前）');
++    m = aiMark();
++    g.api('ai.refine', { text: '笑った', action: 'polish', facilityId: f1, docType: 'diary', fieldLabel: '子どもの姿' });
++    assert(sentSince(m).indexOf('「子どもの姿」の欄の') >= 0, sentSince(m).slice(0, 300));
++  });
++
++  test('下書きを画面に入れる（DraftMerge・js_input）：空いている項目だけ・振り返りの段階の表・形にできなかった形のある項目（もとの値は空にして prev に）', () => {
++    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
++    const i = src.indexOf('const DraftMerge = {');
++    const j = src.indexOf('\n};\n', i);
++    assert(i >= 0 && j > i, 'js_input に DraftMerge がない');
++    const D = new Function(src.slice(i, j + 3) + '\nreturn DraftMerge;')();
++    const plan = (r, a, n, act) => ({ row: r, activity: a, note: n, actual: act });
++    const cur = { weekStart: '2026-11-30', aim: '計画のねらい', reflection: '', days: [plan('月', '散歩', '帽子', ''), plan('火', '製作', 'のり', '雨で室内'), plan('水', '', '', '')] };
++    const ai = { reflection: 'AIの振り返り', days: [plan('月', '散歩', '帽子', 'AIの実際月'), plan('火', '製作', 'のり', 'AIの実際火'), plan('水', 'AIの計画水', '', '')] };
++    // 振り返りの段階・空いている項目だけ（ふだん）：表は捨てずに、空いている振り返りのマスに入れる。書いてあるマスは変えない
++    let r = D.merge(cur, ai, { fillMode: 'empty', dk: 'weekStart', stage: 'review', typed: {}, rawTyped: {} });
++    assert.strictEqual(r.next.reflection, 'AIの振り返り');
++    assert.deepStrictEqual(r.next.days.map(x => x.actual), ['AIの実際月', '雨で室内', ''], '振り返りの列が入らない・書いた文が変わった');
++    assert.strictEqual(r.next.days[2].activity, 'AIの計画水', '空いているマスに入らない');
++    assert.strictEqual(r.next.aim, '計画のねらい');
++    assert('days' in r.applied && 'reflection' in r.applied);
++    // 全体を書き直す：AIが書いたマスは書きかえる。AIが空で返したマスで、いまの文を消さない
++    r = D.merge(cur, { days: [plan('月', '', '', ''), plan('火', '製作', 'のり', 'AIの実際火')] }, { fillMode: 'all', stage: 'review' });
++    assert.deepStrictEqual(r.next.days.slice(0, 2).map(x => x.activity + '/' + x.actual), ['散歩/', '製作/AIの実際火']);
++    // 段階のない書類（v5 と同じ）：空いている項目だけなら、値のある表はそのまま
++    r = D.merge(cur, ai, { fillMode: 'empty', dk: 'weekStart', stage: '', typed: {} });
++    assert.strictEqual(r.next.days, cur.days);
++    assert(!('days' in r.applied));
++    // 形にできなかった日時：新しい報告の今の日時は残さず空に（必須の確かめで止まる）。もとの値は prev に
++    const inc = { occurredAt: '2026-12-02T11:42', place: '園庭', situation: '' };
++    r = D.merge(inc, { occurredAt: '', place: '', situation: 'すべり台で' }, { fillMode: 'empty', dk: 'occurredAt', typed: { occurredAt: true, place: true }, rawTyped: { occurredAt: '10時半ごろ' } });
++    assert.strictEqual(r.next.occurredAt, '', 'まちがった日時が残った');
++    assert.strictEqual(r.prev.occurredAt, '2026-12-02T11:42');
++    assert.strictEqual(r.next.place, '園庭', 'AIが答えなかった選ぶ項目を消した');
++    assert.strictEqual(r.next.situation, 'すべり台で');
++    // 空の欄なら prev はない
++    r = D.merge({ occurredAt: '' }, { occurredAt: '' }, { typed: { occurredAt: true }, rawTyped: { occurredAt: '10時半ごろ' } });
++    assert.deepStrictEqual(r.prev, {});
++    // ボタンの言葉
++    const y = String(new Date().getFullYear());
++    assert.strictEqual(D.label('datetime', y + '-12-02T11:42'), '12/2 11:42');
++    assert.strictEqual(D.label('datetime', '2020-12-02T11:42'), '2020/12/2 11:42');
++    assert.strictEqual(D.label('month', '2026-01'), '2026年1月');
++    assert.strictEqual(D.label('time', '10:30'), '10:30');
++  });
++
++  test('声の入力のわけ（Voice.explain・js_input）：service-not-allowed は「Siriと音声入力」、not-allowed は「許可しない」、埋め込みは「この開き方」', () => {
++    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
++    const i = src.indexOf('  explain(err, pr) {');
++    const j = src.indexOf('\n  },\n', i);
++    assert(i >= 0 && j > i, 'js_input に Voice.explain がない');
++    const ex = new Function('return {' + src.slice(i, j + 4) + '}.explain;')();
++    assert.strictEqual(ex('service-not-allowed', { env: { ios: true } }).title, 'iPhoneの『Siriと音声入力』がオフかもしれません');
++    assert.strictEqual(ex('not-allowed', { env: { ios: true }, policy: true }).key, 'denied');
++    assert.strictEqual(ex('NotAllowedError', { env: {}, policy: false }).key, 'embed');
++    assert.strictEqual(ex('NotFoundError', { env: {} }).key, 'nomic');
++    assert.strictEqual(ex('network', { env: {} }).fallback, 'record');
++  });
++
+   /* ---------- 4. 名前の置き換えオフ ---------- */
+   test('名前の置き換えオフ（maskNames=FALSE）：利用記録は maskOn:false、画面に印を出すための値と、利用ルールの「いまは、名前の置き換えをしない設定です」', () => {
+     fresh();
+@@ -335,14 +434,35 @@ module.exports = function (t) {
+     assert.strictEqual(d.summaryNote, 'AIの要約ができなかったため、本文のはじめを要約にしました。');
+     const fail = lastAi();
+     assert(fail.ok === false && fail.consent === 'masked-text' && fail.sent, '失敗した要約の送ったものが残っていない');
++    // 失敗しても、書いてあった要約（手で書いた）は消さない
++    g.state.fake.faults.push({ provider: 'openai', status: 500, body: { error: { message: 'boom', type: 'server_error' } } }, { provider: 'openai', status: 500, body: { error: { message: 'boom', type: 'server_error' } } }, { provider: 'openai', status: 500, body: { error: { message: 'boom', type: 'server_error' } } });
++    const k1 = g.api('materials.save', { item: { facilityId: f1, title: '手の要約', text: '本文のはじめ。つづき。', summary: '手で書いた大事な要約' }, aiSummary: true });
++    assert(k1.summary === '手で書いた大事な要約' && k1.summaryBy === 'user', '失敗したら手で書いた要約が消えた：' + JSON.stringify(k1));
++    assert.strictEqual(k1.summaryNote, 'AIの要約ができなかったため、要約は書いてあったものを残しました。');
++    g.state.fake.faults.length = 0;
++    // 更新で要約の欄を空にして「AIで要約して保存」→ 失敗：前の AI の要約を残す（本文のはじめにしない）
++    g.state.fake.faults.push({ provider: 'openai', status: 401, body: { error: { message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key' } } });
++    const k2 = g.api('materials.save', { item: { id: c.id, facilityId: f1, title: 'AIで要約', text: NAMES_TEXT + '追記。もう1つ。', summary: '' }, aiSummary: true });
++    assert(k2.summary === c.summary && k2.summaryBy === 'ai', '前の AI の要約が消えた：' + JSON.stringify({ s: k2.summary, by: k2.summaryBy }));
++    assert(/要約は書いてあったものを残しました/.test(k2.summaryNote), k2.summaryNote);
++    g.state.fake.faults.length = 0;
++    // 前の要約が本文のはじめ（summaryBy: text）なら、新しい本文のはじめにする
++    const k3 = g.api('materials.save', { item: { id: a.id, facilityId: f1, title: '保存だけ', text: '新しい本文です。' }, aiSummary: true });
++    assert.strictEqual(k3.summaryBy, 'ai', 'AIで要約できるのに要約しない');
++    g.state.fake.faults.push({ provider: 'openai', status: 401, body: { error: { message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key' } } });
++    const k4 = g.api('materials.save', { item: { id: b.id, facilityId: f1, title: '要約を書いた', text: 'ちがう本文。' }, aiSummary: true });
++    assert(k4.summary === '手で書いた要約' && k4.summaryBy === 'user', '前の手の要約が消えた：' + JSON.stringify(k4));
++    g.state.fake.faults.length = 0;
+     // 法人の設定で止めているとき
+     setS({ aiSummary: 'FALSE' });
+     as('staff');
+     n = aiMark();
+     const e = g.api('materials.save', { item: { facilityId: f1, title: '止めている', text: '本文' }, aiSummary: true });
+     assert.strictEqual(aiBodiesSince(n).length, 0);
+-    assert(e.id && /法人の設定で止められています/.test(e.summaryNote));
++    assert(e.id && /法人の設定で止められています/.test(e.summaryNote) && /本文のはじめを要約にしました/.test(e.summaryNote));
+     assert.strictEqual(g.api('boot', {}).settings.aiSummary, false);
++    const e2 = g.api('materials.save', { item: { facilityId: f1, title: '止めている（手の要約）', text: '本文', summary: '手で書いた要約2' }, aiSummary: true });
++    assert(e2.summary === '手で書いた要約2' && e2.summaryBy === 'user' && /法人の設定で止められています。要約は書いてあったものを残しました/.test(e2.summaryNote), JSON.stringify(e2));
+   });
+ 
+   /* ---------- 7. 写真・PDF ---------- */
+@@ -425,6 +545,39 @@ module.exports = function (t) {
+     setS({ aiRoster: 'TRUE' });
+   });
+ 
++  test('録音の文字起こし：録音の中身の配列は1回だけ作る（getBytes() を何度も呼ばない。大きい録音で本物の Apps Script のメモリ・時間を使いすぎない）。指紋は送った録音と同じ', () => {
++    fresh();
++    as('staff');
++    const C = X();
++    const U0 = C.Utilities;
++    const orig = U0.newBlob;
++    let made = 0, reads = 0;
++    U0.newBlob = function () {
++      const b = orig.apply(this, arguments);
++      made++;
++      const gb = b.getBytes;
++      // 数えるのはアプリ（.gs）からの呼び出しだけ（偽物のAI・UrlFetchApp のモックが送られた中身を読むのは数えない）
++      b.getBytes = function () { if (/\.gs:\d+/.test(String(new Error().stack).split('\n')[2] || '')) reads++; return gb.apply(this, arguments); };
++      return b;
++    };
++    const n = aiMark();
++    try {
++      ['openai', 'gemini'].forEach(pv => {
++        if (pv === 'gemini') setS({ 'model.transcribe': C.Models.format('gemini', C.Models.recommended('transcribe', 'gemini')) });
++        as('staff');
++        made = 0; reads = 0;
++        assert(g.api('ai.transcribe', { dataUrl: media.dataUrl('voice.webm'), consent: true, facilityId: f1 }).text);
++        assert(made >= 1, pv + '：録音の Blob を作っていない');
++        assert.strictEqual(reads, 0, pv + '：getBytes() を ' + reads + ' 回呼んだ（中身はもう持っている）');
++        const log = lastAi();
++        assert.strictEqual(log.files[0].sha256, sha(media.bytes('voice.webm')), pv + '：録音の指紋がちがう');
++        assert.strictEqual(log.files[0].bytes, media.bytes('voice.webm').length);
++      });
++      const sent = aiBodiesSince(n);
++      assert(sent.some(x => x.provider === 'gemini' && x.files.some(f => f.sha256 === sha(media.bytes('voice.webm')))), 'Gemini に送った録音がちがう');
++    } finally { U0.newBlob = orig; }
++  });
++
+   test('マイクが使えなかった（ai.micFail）：操作ログには端末と開き方のようすだけ。声・文・URL・知らない値は残さない', () => {
+     fresh();
+     as('staff');
+@@ -434,7 +587,7 @@ module.exports = function (t) {
+       kind: 'record', error: 'NotAllowedError<script>', policy: false, perm: 'denied', text: '山田 はなちゃんが…', url: 'https://example-hoiku.jp/secret',
+       env: { ios: true, android: 'yes', desktop: false, inSites: true, embedded: true, frameDepth: 42, ua: 'Mozilla/5.0 秘密' }
+     });
+-    assert.deepStrictEqual(r, { ok: true });
++    assert.deepStrictEqual(r, { ok: true, logged: true });
+     const rows = opRows().slice(before);
+     assert.strictEqual(rows.length, 1, '1行だけ残す');
+     const row = rows[0];
+@@ -449,6 +602,25 @@ module.exports = function (t) {
+     assert(d2.kind === 'other' && d2.perm === 'unknown' && d2.policy === null && d2.frameDepth === 0, JSON.stringify(d2));
+   });
+ 
++  test('マイクが使えなかった（ai.micFail）：同じ人・同じ種類は10分に1行だけ（50回呼んでも1行）。ほかの種類・ほかの人・10分あとは残す', () => {
++    fresh();
++    as('staff');
++    const before = opRows().length;
++    const results = [];
++    for (let i = 0; i < 50; i++) results.push(g.api('ai.micFail', { kind: 'live', error: 'err' + i, env: { ios: true } }));
++    assert.strictEqual(opRows().length - before, 1, '同じ種類が何行も残った');
++    assert(results[0].logged === true && results.slice(1).every(r => r.ok === true && r.logged === false), JSON.stringify(results.slice(0, 3)));
++    g.api('ai.micFail', { kind: 'record', error: 'NotAllowedError' });
++    assert.strictEqual(opRows().length - before, 2, 'ほかの種類が残らない');
++    as('staff2');
++    g.api('ai.micFail', { kind: 'live', error: 'network' });
++    assert.strictEqual(opRows().length - before, 3, 'ほかの人が残らない');
++    as('staff');
++    g.state.clock = (g.state.clock || 0) + 601 * 1000;
++    assert.strictEqual(g.api('ai.micFail', { kind: 'live', error: 'network' }).logged, true, '10分たっても残らない');
++    assert.strictEqual(opRows().length - before, 4);
++  });
++
+   test('「要確認」の印の表（spec 5.2）：画面の Markers（js_input）は表のとおりに見つけてそろえる。サーバーの Approval.scanMarkers があれば、同じ答え', () => {
+     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
+     const i = src.indexOf('const Markers = {');
+@@ -473,16 +645,21 @@ module.exports = function (t) {
+       assert.strictEqual(M.normalize(text), norm, text);
+     });
+     assert.strictEqual(M.count({ a: '（要確認）', t: [{ row: '月', x: '【要確認】' }], p: '（確認中：待ち）' }), 2);
++    // 画面とサーバーの答えをくらべる。サーバーの配列は GAS の vm の中で作られる（Node の配列と prototype がちがう）ので、
++    // deepStrictEqual ではなく JSON の文字でくらべる（vm の中の配列でも通ることを、vm の中で動かした画面の Markers で確かめる）
++    const same = (serverScan, serverNorm, who) => rows.forEach(([text]) => {
++      const c = M.scan(text).map(x => x.kind + ':' + x.text);
++      const sv = serverScan(text);
++      assert.strictEqual(Object.getPrototypeOf(sv) === Array.prototype, false, who + '：vm の中の配列になっていない（くらべ方の確かめにならない）');
++      const sx = Array.from(sv).map(x => (x.kind === 'pending' ? 'pending' : 'marker') + ':' + x.text);
++      assert.strictEqual(JSON.stringify(c), JSON.stringify(sx), who + '：画面とサーバーで印の見つけ方がちがう：' + text);
++      assert.strictEqual(M.normalize(text), serverNorm(text), who + '：画面とサーバーで印のそろえ方がちがう：' + text);
++    });
++    const inVm = vm.runInContext('(function () {\n' + src.slice(i, j + 3) + '\nreturn Markers;\n})()', g.context);
++    same(inVm.scan, inVm.normalize, 'vm の中の Markers');
+     // サーバー側（WS-A の Approval.scanMarkers）ができていれば、同じ文で同じ印を見つける（いまの土台では空の答え）
+     const A = X().Approval;
+-    if (A.scanMarkers('（要確認）').length) {
+-      rows.forEach(([text]) => {
+-        const c = M.scan(text).map(x => x.kind + ':' + x.text);
+-        const s = A.scanMarkers(text).map(x => (x.kind === 'pending' ? 'pending' : 'marker') + ':' + x.text);
+-        assert.deepStrictEqual(c, s, '画面とサーバーで印の見つけ方がちがう：' + text);
+-        assert.strictEqual(M.normalize(text), A.normalizeMarkers(text), '画面とサーバーで印のそろえ方がちがう：' + text);
+-      });
+-    }
++    if (A.scanMarkers('（要確認）').length) same(A.scanMarkers, A.normalizeMarkers, 'Approval.scanMarkers');
+   });
+ 
+   test('前の版の画面（キャッシュに残った古い画面）からの呼び出しは、どれもAIの会社に何も送らない', () => {
+@@ -616,6 +793,20 @@ module.exports = function (t) {
+     assert.strictEqual(v('select', '給食', B, opts), '給食・おやつ中');
+     assert.strictEqual(v('select', 'プール', B, opts), '×プール', 'その他に変えない');
+     assert.strictEqual(v('select', '給食・おやつ中に保育室で', B, opts), '×給食・おやつ中に保育室で', 'どちらとも言えるものは選ばない');
++    // 打ち消しのある答えは、打ち消しのない選択肢にしない（「ありません」→「あり」にしない）。1字の答え・1字の選択肢で一部を合わせない
++    const yn = { options: ['あり', 'なし'] };
++    assert.strictEqual(v('select', 'ありません', B, yn), '×ありません', '「ありません」を「あり」にした');
++    assert.strictEqual(v('select', 'ありませんでした', B, yn), '×ありませんでした');
++    assert.strictEqual(v('select', 'なし', B, yn), 'なし');
++    assert.strictEqual(v('select', 'けがはなし', B, yn), 'なし');
++    assert.strictEqual(v('select', 'あり（すり傷）', B, yn), 'あり');
++    assert.strictEqual(v('select', '有無', B, { options: ['有', '無'] }), '×有無');
++    assert.strictEqual(v('select', 'し', B, yn), '×し', '1字の答えで一部を合わせた');
++    const lv = { options: ['ヒヤリハット（けがなし）', '軽いけが（園内で手当て）', '受診が必要なけが'] };
++    assert.strictEqual(v('select', 'けがなし', B, lv), 'ヒヤリハット（けがなし）', '打ち消しのある選択肢には合わせる');
++    assert.strictEqual(v('select', '受診は必要ない', B, lv), '×受診は必要ない');
++    // 空白のちがい（名前の置き換えから戻した「山田はな」と選択肢の「山田 はな」）
++    assert.strictEqual(v('select', '先生一郎', B, { options: ['先生 一郎', '主任 美香'] }), '先生 一郎');
+     // 文章の項目はそのまま
+     assert.strictEqual(v('textarea', '（要確認：理由）がある文', B), '（要確認：理由）がある文');
+   });
+@@ -636,6 +827,16 @@ module.exports = function (t) {
+       assert.strictEqual(e.fields.occurredAt, '');
+       assert.strictEqual(e.rawTyped.occurredAt, '10時半ごろ（要確認）');
+       assert(e.missing.indexOf('発生日時：AIの答え『10時半ごろ（要確認）』を日時にできませんでした（要確認）') >= 0, e.missing.join(' / '));
++      // 「ごろ」「（要確認）」を外すと読める値は、画面のボタン用に返す（値には入れない）。選ぶ項目・外しても読めないものは返さない
++      assert.deepStrictEqual(JSON.parse(JSON.stringify(e.suggestTyped)), { occurredAt: '2026-12-01T10:30' });
++      assert.deepStrictEqual(JSON.parse(JSON.stringify(d.suggestTyped)), {}, '選ぶ項目に読みかえの案を出した');
++      g.state.fake.draft = { fields: { occurredAt: 'お昼ごろ' } };
++      const e2 = g.api('ai.draft', { docType: 'incident', facilityId: f1, date: '2026-12-01', input: 'お昼ごろ。' });
++      assert(e2.fields.occurredAt === '' && e2.rawTyped.occurredAt === 'お昼ごろ' && !('occurredAt' in e2.suggestTyped), JSON.stringify(e2.suggestTyped));
++      // AIが日時を返さなかったとき、日時の項目を日付だけで埋めない（時刻を作らない・日時の欄に入らない形にしない）
++      g.state.fake.draft = (prompt, base) => { const f = Object.assign({}, base.fields); delete f.occurredAt; return Object.assign({}, base, { fields: f }); };
++      const e3 = g.api('ai.draft', { docType: 'incident', facilityId: f1, date: '2026-12-01', input: '園庭で転びそうになった。' });
++      assert(!e3.fields.occurredAt, '日時の項目を日付だけで埋めた：' + e3.fields.occurredAt);
+       // 週案の表：「火」「水曜日」の答えは火・水の行へ（月は空）
+       g.state.fake.draft = (prompt, base) => Object.assign({}, base, { fields: Object.assign({}, base.fields, { days: [{ row: '火', activity: 'A' }, { row: '水曜日', activity: 'B' }] }) });
+       const w = g.api('ai.draft', { docType: 'weekly', facilityId: f1, classId: usagi, date: '2026-11-30', input: '来週の計画。' });
+diff --git a/hoiku-ai/src/Ai.gs b/hoiku-ai/src/Ai.gs
+index 141de62..11f1891 100644
+--- a/hoiku-ai/src/Ai.gs
++++ b/hoiku-ai/src/Ai.gs
+@@ -674,8 +674,9 @@ var Ai = (function () {
+     return 'audio/webm';
+   }
+ 
+-  function openaiTranscribe(rt, blob) {
+-    var size = blob.getBytes().length;
++  /** audio: { blob, bytes, size, base64 }（Ai.transcribe が1回だけ作る。getBytes() を何度も呼ばない） */
++  function openaiTranscribe(rt, audio) {
++    var blob = audio.blob, size = audio.size;
+     if (size > OPENAI_AUDIO_MAX) throw err('録音が大きすぎます（GPT（OpenAI）の文字起こしは25MBまで）。録音を分けるか、短くしてからお試しください。', 'AI_TOO_LONG', { aiKind: 'tooLong' });
+     var fam = rt.family || {};
+     var payload = { file: blob, model: rt.model, prompt: VOCAB, response_format: 'json' };
+@@ -700,11 +701,11 @@ var Ai = (function () {
+   }
+ 
+   /** Gemini の Files API に音声を上げる（大きい録音用）。使い終わったら消す */
+-  function geminiUpload(blob, mime) {
+-    var bytes = blob.getBytes();
++  function geminiUpload(audio, mime) {
++    var bytes = audio.bytes;
+     var start = request('gemini', GEMINI_UPLOAD, {
+-      payload: { file: { display_name: blob.getName() || 'recording' } },
+-      headers: { 'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start', 'X-Goog-Upload-Header-Content-Length': String(bytes.length), 'X-Goog-Upload-Header-Content-Type': mime }
++      payload: { file: { display_name: audio.blob.getName() || 'recording' } },
++      headers: { 'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start', 'X-Goog-Upload-Header-Content-Length': String(audio.size), 'X-Goog-Upload-Header-Content-Type': mime }
+     });
+     if (start.code !== 200) throw toError('gemini', start, '');
+     var upUrl = start.headers['x-goog-upload-url'];
+@@ -722,17 +723,17 @@ var Ai = (function () {
+     return file;
+   }
+ 
+-  function geminiTranscribe(rt, blob) {
+-    var size = blob.getBytes().length;
++  function geminiTranscribe(rt, audio) {
++    var blob = audio.blob, size = audio.size;
+     if (size > GEMINI_FILE_MAX) throw err('録音が大きすぎます（45MBまで）。録音を分けるか、短くしてからお試しください。', 'AI_TOO_LONG', { aiKind: 'tooLong' });
+     var mime = audioMime(blob.getContentType(), blob.getName());
+     var prompt = '次の音声を、日本語で一字一句正確に文字起こししてください。話す人が変わったら改行してください。文字起こしした本文だけを返してください（説明や見出しは不要です）。\n' + VOCAB;
+     var file = null, part;
+     if (size > GEMINI_INLINE_MAX) {
+-      file = geminiUpload(blob, mime);
++      file = geminiUpload(audio, mime);
+       part = { type: 'fileUri', mime: file.mimeType || mime, uri: file.uri };
+     } else {
+-      part = { type: 'file', mime: mime, data: Utilities.base64Encode(blob.getBytes()) };
++      part = { type: 'file', mime: mime, data: audio.base64 || Utilities.base64Encode(audio.bytes) };
+     }
+     try {
+       var res = once(rt, [{ role: 'user', content: [part, { type: 'text', text: prompt }] }], { maxTokens: rt.maxTokens });
+@@ -745,6 +746,8 @@ var Ai = (function () {
+   /**
+    * 音声の文字起こし。opts.send = { audio: 'consented', facilityIds }（spec 1.3）。
+    * 録音はそのまま送るので（名前の置き換えはできない）、使う人がその場で選んだこと（audio:'consented'）と、法人の設定 useAudioAI が要ります。
++   * opts.bytes・opts.base64：呼んだ側がもう持っている録音の中身（blob と同じもの）。本物の Apps Script では getBytes() のたびに大きな配列ができるので、
++   * 20MB 近い録音でも中身の配列は1つだけにする（なければここで1回だけ読む）
+    * 返り値：{ text, model, provider, tokens, sent }（sent.files に録音の種類・大きさ・指紋。録音そのものは残さない）
+    */
+   function transcribe(blob, opts) {
+@@ -752,11 +755,13 @@ var Ai = (function () {
+     var send = checkSend(opts.send, 'transcribe');
+     if (!Settings.bool('useAudioAI')) throw new AppError(ERROR_TEXT.AUDIO_OFF, 'AUDIO_OFF');
+     if (send.audio !== 'consented' || send.unmasked) throw needsConsent('audio');
+-    var sent = sentInfo('', [fileInfo(blob.getContentType(), blob.getName(), blob.getBytes())], send, null, true);
++    var bytes = opts.bytes || blob.getBytes();
++    var audio = { blob: blob, bytes: bytes, size: bytes.length, base64: U.str(opts.base64) };
++    var sent = sentInfo('', [fileInfo(blob.getContentType(), blob.getName(), bytes)], send, null, true);
+     var rt = Models.route('transcribe', opts.model);
+     var before = fetched, res;
+     try {
+-      res = withFallback(rt, opts, function (r) { return r.provider === 'openai' ? openaiTranscribe(r, blob) : geminiTranscribe(r, blob); });
++      res = withFallback(rt, opts, function (r) { return r.provider === 'openai' ? openaiTranscribe(r, audio) : geminiTranscribe(r, audio); });
+     } catch (e) {
+       if (e && typeof e === 'object' && fetched > before) e.aiSent = sent;
+       throw e;
+diff --git a/hoiku-ai/src/Generate.gs b/hoiku-ai/src/Generate.gs
+index e9b8ac1..0495119 100644
+--- a/hoiku-ai/src/Generate.gs
++++ b/hoiku-ai/src/Generate.gs
+@@ -3,7 +3,9 @@
+  *
+  * AIに送るのは Ai.chat / Ai.transcribe だけで、何を送るか（send）を必ず書きます（spec 1.3）。
+  * 名前の置き換えは Ai.chat の中で行うので、ここでは Mask.build で作って渡すだけです。
+- * プロンプトの決まった部分（指示・書類の説明・項目の名前・書き方）は Ai.trusted で包み、それ以外（入力・参考資料・いまの内容）はすべて置き換えます。
++ * Ai.trusted で包む（置き換えない）のは、アプリが決めた文だけです：指示・書類の説明・形式の言葉と、DOC_TYPES にある書類の名前・項目の名前・選択肢・行の見出し・補足（fixedOr）。
++ * 園や本部が書式に書いた文（書式の名前・独自の項目の名前・選択肢・表の行・補足・書き方）は、入力・参考資料・いまの内容と同じく置き換えます。
++ * 名前は送る前に記号にし、答えの JSON を読む前に戻すので、選ぶ項目・表の行の見出しも元の名前で合わせられます。
+  */
+ var Generate = (function () {
+ 
+@@ -72,42 +74,70 @@ var Generate = (function () {
+     return f.stage === 'review' || (f.type === 'table' && colsFor(f, stage).length > 0);
+   }
+ 
++  /* ---------- アプリが決めた文（置き換えない部分。spec 1.3・I1） ---------- */
++  var fixedSet = null;
++  /** DOC_TYPES にある文：書類の名前・標準の書式の名前・項目の名前・選択肢・行の見出し・列の名前・補足・書き方 */
++  function fixedWords() {
++    if (fixedSet) return fixedSet;
++    var s = {};
++    var add = function (x) { x = U.str(x); if (x) s[x] = true; };
++    Object.keys(DOC_TYPES).forEach(function (k) {
++      var dt = DOC_TYPES[k];
++      add(dt.label);
++      add(dt.label + '（標準）');
++      (dt.fields || []).forEach(function (f) {
++        add(f.label); add(f.hint); add(f.aiHint);
++        (f.options || []).forEach(add);
++        (f.rows || []).forEach(add);
++        (f.columns || []).forEach(function (c) { add(c.label); });
++      });
++    });
++    fixedSet = s;
++    return s;
++  }
++  /**
++   * 書式から来た文：アプリが決めた文と同じなら置き換えない印をつけ、園や本部が書いた文はそのまま返す（Ai.chat が名前を置き換える）。
++   * 独自の書式の「担当」の選択肢（職員の名前）や、子どもごとの表の行（子どもの名前）が、そのままAIの会社に送られないように
++   */
++  function fixedOr(text) {
++    text = U.str(text);
++    return Object.prototype.hasOwnProperty.call(fixedWords(), text) ? Ai.trusted(text) : text;
++  }
++
+   /* ---------- 形のある項目（日付・日時・年月・時刻・数字・選ぶ項目。spec 5.2・I6） ---------- */
+   var TYPE_WORD = { date: '日付', datetime: '日時', month: '年月', time: '時刻', number: '数字', select: '選べる答えのどれか' };
+   var TYPED_HINT = 'わからないときは空にして missing に書く（値に「要確認」を入れない）';
++  var FORMAT_WORD = {
++    date: '日付 YYYY-MM-DD', datetime: '日時 YYYY-MM-DDTHH:MM', month: '年月 YYYY-MM', time: '時刻 HH:MM', number: '数字だけ', text: '1行の短い文字'
++  };
+ 
++  /**
++   * AIに頼む項目の説明。形式の言葉はアプリが決めた文なので置き換えない（Ai.trusted）。
++   * 項目の名前・選択肢・表の行と列の名前・補足・書き方は、書式から来た文なので fixedOr（アプリが決めた文と同じときだけ置き換えない）
++   */
+   function describeFields(tpl, stage) {
++    var T = Ai.trusted, F = fixedOr;
+     return tpl.fields.filter(function (f) { return inDraft(f, stage); }).map(function (f) {
+-      var s = '- key: "' + f.key + '" ／ 名前: ' + f.label;
++      var s = T('- key: "' + f.key + '" ／ 名前: ') + F(f.label);
+       if (f.type === 'table') {
+-        s += ' ／ 形式: 表（配列）。各行は {' + (f.rows ? '"row": 行の見出し, ' : '') + colsFor(f, stage).map(function (c) {
+-          return '"' + c.key + '": ' + c.label + (stage === 'review' && c.stage === 'review' ? '（' + REVIEW_HINT + '）' : '');
+-        }).join(', ') + '}';
+-        if (f.rows) s += ' ／ 行は「' + f.rows.join('・') + '」の順で ' + f.rows.length + '行（"row" には行の見出しをそのまま入れる）';
++        s += T(' ／ 形式: 表（配列）。各行は {' + (f.rows ? '"row": 行の見出し, ' : '')) + colsFor(f, stage).map(function (c) {
++          return T('"' + c.key + '": ') + F(c.label) + (stage === 'review' && c.stage === 'review' ? T('（' + REVIEW_HINT + '）') : '');
++        }).join(T(', ')) + T('}');
++        if (f.rows) s += T(' ／ 行は「') + f.rows.map(F).join(T('・')) + T('」の順で ' + f.rows.length + '行（"row" には行の見出しをそのまま入れる）');
+       } else if (f.type === 'select') {
+-        s += ' ／ 形式: 次のどれか1つ（' + (f.options || []).join('、') + '）';
+-      } else if (f.type === 'date') {
+-        s += ' ／ 形式: 日付 YYYY-MM-DD';
+-      } else if (f.type === 'datetime') {
+-        s += ' ／ 形式: 日時 YYYY-MM-DDTHH:MM';
+-      } else if (f.type === 'month') {
+-        s += ' ／ 形式: 年月 YYYY-MM';
+-      } else if (f.type === 'time') {
+-        s += ' ／ 形式: 時刻 HH:MM';
+-      } else if (f.type === 'number') {
+-        s += ' ／ 形式: 数字だけ';
+-      } else if (f.type === 'text') {
+-        s += ' ／ 形式: 1行の短い文字';
++        s += T(' ／ 形式: 次のどれか1つ（') + (f.options || []).map(F).join(T('、')) + T('）');
+       } else {
+-        s += ' ／ 形式: 文章（改行可）';
++        s += T(' ／ 形式: ' + (FORMAT_WORD[f.type] || '文章（改行可）'));
+       }
+-      if (TYPE_WORD[f.type]) s += ' ／ ' + TYPED_HINT;
++      var more = '';
++      if (TYPE_WORD[f.type]) more += ' ／ ' + TYPED_HINT;
+       var cap = capacity(tpl, f.key);
+-      if (cap) s += ' ／ 目安: ' + cap + '字以内（印刷枠に入る量）';
+-      if (f.required) s += ' ／ 必須';
+-      if (stage === 'review' && f.stage === 'review') s += ' ／ ' + REVIEW_HINT;
+-      if (f.hint) s += ' ／ 補足: ' + f.hint;
+-      if (f.aiHint) s += ' ／ 書き方: ' + f.aiHint;
++      if (cap) more += ' ／ 目安: ' + cap + '字以内（印刷枠に入る量）';
++      if (f.required) more += ' ／ 必須';
++      if (stage === 'review' && f.stage === 'review') more += ' ／ ' + REVIEW_HINT;
++      if (more) s += T(more);
++      if (f.hint) s += T(' ／ 補足: ') + F(f.hint);
++      if (f.aiHint) s += T(' ／ 書き方: ') + F(f.aiHint);
+       return s;
+     }).join('\n');
+   }
+@@ -220,17 +250,27 @@ var Generate = (function () {
+     if (!m || !UNITS.test(m[2].trim())) return '';
+     return String(Number(m[1]));
+   }
+-  /** 選ぶ項目：そのまま・全角半角のちがい・一部が合うもの（合うものが1つだけのとき） */
++  /** 打ち消しの言葉（「ありません」「なし」「不要」など） */
++  var NEG = /ない|無い|なし|無し|ません|なかった|いいえ|不要|せず/;
++  /**
++   * 選ぶ項目：そのまま・全角半角や空白のちがい・一部が合うもの（合うものが1つだけのとき）。
++   * 一部が合うものは、答えが2字以上・選択肢が2字以上のときだけ。打ち消しのある答え（「ありません」）は、打ち消しのない選択肢（「あり」）にしない
++   */
+   function pickOption(options, raw) {
+     var s = raw.replace(/^[「『"]+|[」』"]+$/g, '').trim();
+     if (!s) return '';
+     if (options.indexOf(s) >= 0) return s;
+-    var hs = half(s);
+-    var same = options.filter(function (o) { return half(o) === hs; });
++    var flat = function (x) { return half(x).replace(/\s+/g, ''); };
++    var hs = flat(s);
++    var same = options.filter(function (o) { return flat(o) === hs; });
+     if (same.length === 1) return same[0];
+-    var inOpt = options.filter(function (o) { return o.indexOf(s) >= 0; });
+-    if (inOpt.length === 1) return inOpt[0];
+-    var inAns = options.filter(function (o) { return s.indexOf(o) >= 0; });
++    var neg = NEG.test(s);
++    var fits = function (o) { return !neg || NEG.test(o); };
++    if (hs.length >= 2) {
++      var inOpt = options.filter(function (o) { return fits(o) && flat(o).indexOf(hs) >= 0; });
++      if (inOpt.length === 1) return inOpt[0];
++    }
++    var inAns = options.filter(function (o) { var fo = flat(o); return fo.length >= 2 && fits(o) && hs.indexOf(fo) >= 0; });
+     if (inAns.length === 1) return inAns[0];
+     return '';
+   }
+@@ -274,15 +314,31 @@ var Generate = (function () {
+     return f.label + '：AIの答え『' + U.truncate(raw, 40) + '』を' + TYPE_WORD[f.type] + 'にできませんでした（要確認）';
+   }
+ 
++  /**
++   * 形にできなかった答えから「ごろ」「くらい」「約」「（要確認…）」を外すと読めるときの値（「10時半ごろ」→ 10:30）。
++   * 値には入れず、画面で「12/1 10:30 にする」のボタンにするだけ（使う人が押して決める。spec 5.2 の「値は空のまま」は変えない）。
++   * 選ぶ項目は出さない（読みちがえると意味が変わるため）。読めなければ ''
++   */
++  var LOOSE_NOTE = /[（(]\s*(?:要確認|確認中)[^）)]*[）)]/g;
++  var LOOSE_HEAD = /^(?:約|およそ|だいたい|大体|おおよそ)\s*/;
++  var LOOSE_TAIL = /\s*(?:ごろ|頃|くらい|ぐらい|位|前後|すぎ|過ぎ|ほど|程度|程)$/;
++  function looseValue(field, raw, baseDate) {
++    if (!field || field.type === 'select' || !TYPE_WORD[field.type]) return '';
++    var s = U.str(raw).replace(LOOSE_NOTE, '').trim().replace(LOOSE_HEAD, '').replace(LOOSE_TAIL, '').trim();
++    if (!s || s === U.str(raw).trim() || /要確認|確認中/.test(s)) return '';
++    var n = normalize(field, s, baseDate);
++    return n.ok ? n.value : '';
++  }
++
+   /** いろいろな「要確認」の書き方をそろえる（Approval.normalizeMarkers。WS-A が中身を作る。ないときはそのまま） */
+   function markers(text) {
+     text = U.str(text);
+     try { return typeof Approval !== 'undefined' && Approval.normalizeMarkers ? U.str(Approval.normalizeMarkers(text)) : text; } catch (e) { return text; }
+   }
+ 
+-  /** 行の見出しをくらべる形に（「火曜日」「火（12/2）」→「火」） */
++  /** 行の見出しをくらべる形に（「火曜日」「火（12/2）」→「火」。空白のちがいは見ない：「山田 はな」と「山田はな」） */
+   function rowKey(s) {
+-    return half(U.str(s)).replace(/[（(][^）)]*[）)]/g, '').replace(/曜日?$/, '').trim();
++    return half(U.str(s)).replace(/[（(][^）)]*[）)]/g, '').replace(/曜日?$/, '').replace(/\s+/g, '');
+   }
+ 
+   /**
+@@ -378,7 +434,7 @@ var Generate = (function () {
+   /**
+    * 書類の下書き
+    * p: { docType, templateId, facilityId, classId, date, input, instruction, refs, current, fillMode, recordId }
+-   * → { fields, title, missing（形にできなかった値も）, note, masked, maskOn, rawTyped, refsDropped, stage }
++   * → { fields, title, missing（形にできなかった値も）, note, masked, maskOn, rawTyped, suggestTyped（「ごろ」などを外すと読める値。画面のボタン用）, refsDropped, stage }
+    */
+   function draft(p, ctx) {
+     var facilityId = p.facilityId || ctx.facilityId;
+@@ -400,16 +456,16 @@ var Generate = (function () {
+     }
+     var current = p.current && typeof p.current === 'object' && Object.keys(p.current).some(function (k) { return U.norm(p.current[k]).replace(/[\[\]{}",:]|row/g, '').trim(); }) ? p.current : null;
+ 
+-    // 決まった部分だけ Ai.trusted で包む（入力・参考資料・いまの内容・園の方針などは、名前を置き換える）
++    // アプリが決めた部分だけ Ai.trusted で包む（入力・参考資料・いまの内容・園の方針・書式に園が書いた文は、名前を置き換える）
+     var T = Ai.trusted;
+     var lines = [];
+-    lines.push(T('# 作る書類\n' + dt.label + '（書式：' + tpl.name + '）\n\n# 書き方のポイント\n' + dt.guide + '\n\n# 園・クラスの情報'));
++    lines.push(T('# 作る書類\n' + dt.label + '（書式：') + fixedOr(tpl.name) + T('）\n\n# 書き方のポイント\n' + dt.guide + '\n\n# 園・クラスの情報'));
+     lines.push(T('園：') + (fac.name || '') + (fac.kind ? '（' + fac.kind + '）' : ''));
+     if (fac.policy) lines.push(T('保育方針：') + U.truncate(fac.policy, 600));
+     if (cls) lines.push(T('クラス：') + cls.name + (cls.age ? '（' + cls.age + '）' : '') + (cls.count ? '・' + cls.count + '名' : ''));
+     if (date) lines.push(T('日付：' + U.dateJa(date) + '（' + date + '）'));
+     lines.push('');
+-    lines.push(T('# 項目（この key で返す）\n' + describeFields(tpl, stage)));
++    lines.push(T('# 項目（この key で返す）\n') + describeFields(tpl, stage));
+     if (stage === 'review') lines.push(T(REVIEW_NOTE));
+     if (refs.length) {
+       lines.push('');
+@@ -459,7 +515,7 @@ var Generate = (function () {
+     var fields = data && typeof data.fields === 'object' && data.fields ? data.fields : {};
+     var curContent = p.current && typeof p.current === 'object' ? p.current : {};
+     var baseDate = date || U.today();
+-    var out = {}, rawTyped = {}, typedFail = [];
++    var out = {}, rawTyped = {}, suggestTyped = {}, typedFail = [];
+     tpl.fields.forEach(function (f) {
+       if (!inDraft(f, stage)) return;
+       var v = fields[f.key];
+@@ -473,12 +529,15 @@ var Generate = (function () {
+       if (!n.ok) {
+         rawTyped[f.key] = n.raw;
+         typedFail.push(typedMissing(f, n.raw));
++        var loose = looseValue(f, n.raw, baseDate);
++        if (loose) suggestTyped[f.key] = loose;
+       }
+       out[f.key] = TYPE_WORD[f.type] ? n.value : markers(n.value);
+     });
+     var dk = dt.dateKey;
+     var dateField = tpl.fields.filter(function (f) { return f.key === dk; })[0];
+-    if (dateField && inDraft(dateField, stage) && !out[dk] && !rawTyped[dk] && date) {
++    // 日付・年月の項目だけ、記録の日付で埋める（日時の項目は時刻を作らないため埋めない）
++    if (dateField && (dateField.type === 'date' || dateField.type === 'month') && inDraft(dateField, stage) && !out[dk] && !rawTyped[dk] && date) {
+       out[dk] = dateField.type === 'month' ? date.slice(0, 7) : date;
+     }
+     var missing = typedFail.concat((Array.isArray(data.missing) ? data.missing : []).map(String).slice(0, 10));
+@@ -488,7 +547,7 @@ var Generate = (function () {
+     }));
+     return {
+       fields: out, title: U.str(data.title), missing: missing, note: U.str(data.note),
+-      masked: res.sent.masked, maskOn: res.sent.maskOn, rawTyped: rawTyped, refsDropped: rr.refs.dropped, stage: stage
++      masked: res.sent.masked, maskOn: res.sent.maskOn, rawTyped: rawTyped, suggestTyped: suggestTyped, refsDropped: rr.refs.dropped, stage: stage
+     };
+   }
+ 
+@@ -511,23 +570,6 @@ var Generate = (function () {
+     return ctx.facilityId || '';
+   }
+ 
+-  /** その書類の種類の項目の名前（標準の項目と、その人が見られる書式の項目。表の列の名前も） */
+-  function knownLabels(docType, ctx) {
+-    if (!DOC_TYPES[docType]) return [];
+-    var out = [];
+-    var add = function (fields) {
+-      (fields || []).forEach(function (f) {
+-        out.push(U.str(f.label));
+-        (f.columns || []).forEach(function (c) { out.push(U.str(c.label)); });
+-      });
+-    };
+-    add(DOC_TYPES[docType].fields);
+-    try {
+-      Templates.visible(ctx).forEach(function (t) { if (t.docType === docType && !t.deleted) add(t.fields); });
+-    } catch (e) { /* 書式が読めなくても、標準の項目の名前だけで */ }
+-    return out;
+-  }
+-
+   /** 文章を整える */
+   function refine(p, ctx) {
+     var text = U.str(p.text);
+@@ -542,10 +584,9 @@ var Generate = (function () {
+     if (p.action === 'shorten' && p.maxChars) how += T('（' + n + '字以内）');
+     var label = (DOC_TYPES[p.docType] || {}).label || '';
+     var fieldLabel = U.str(p.fieldLabel).trim();
+-    // 欄の名前は画面から来るので、その書類の種類の項目の名前（標準・見られる書式）と同じときだけ置き換えない
+-    var known = fieldLabel && knownLabels(p.docType, ctx).indexOf(fieldLabel) >= 0;
++    // 欄の名前は画面から来る。アプリが決めた項目の名前（DOC_TYPES）と同じときだけ置き換えない。独自の書式の項目の名前（園が書いた文）は置き換える
+     var prompt = [
+-      (label ? T('「' + label + '」の') : '') + (fieldLabel ? T('「') + (known ? T(fieldLabel) : fieldLabel) + T('」の欄の') : '') + T('文章です。'),
++      (label ? T('「' + label + '」の') : '') + (fieldLabel ? T('「') + fixedOr(fieldLabel) + T('」の欄の') : '') + T('文章です。'),
+       how,
+       T('整えた文章だけを返してください。説明や前置きは不要です。'),
+       '',
+@@ -586,7 +627,8 @@ var Generate = (function () {
+     var facilityId = ownFacility(ctx, p.facilityId);
+     var res;
+     try {
+-      res = Ai.transcribe(blob, { send: { audio: 'consented', facilityIds: facilityId ? [facilityId] : [] } });
++      // 録音の中身（bytes・base64）はここで1回だけ作って渡す（大きい録音で getBytes() を何度も呼ばないように）
++      res = Ai.transcribe(blob, { send: { audio: 'consented', facilityIds: facilityId ? [facilityId] : [] }, bytes: bytes, base64: d.data });
+     } catch (e) {
+       Logs.ai(ctx, { feature: '音声の文字起こし', facilityId: facilityId, instruction: '録音を文字にする', input: label, err: e });
+       throw e;
+@@ -595,10 +637,14 @@ var Generate = (function () {
+     return { text: res.text };
+   }
+ 
++  /** マイクが使えなかったことを残す間隔（同じ人・同じ種類は、この時間に1行だけ） */
++  var MIC_FAIL_SEC = 600;
+   /**
+    * マイクが使えなかったことを操作ログに残す（spec 5.3。画面の Voice.report から。1つの画面で同じわけは1回だけ届く）。
+-   * 残すのは端末と開き方のようすだけ（声・文・画面の中身・URL は受けとらない）。書類には書かないので、だれでも呼べる
++   * 残すのは端末と開き方のようすだけ（声・文・画面の中身・URL は受けとらない）。書類には書かないので、だれでも呼べる。
++   * 操作ログが増えすぎないように、サーバーでも同じ人・同じ種類（kind）は10分に1行だけ（CacheService。使えないときは毎回残す）
+    * p: { kind: 'live'|'record'|'file'|'probe'（はじめに調べた時点で使えない）, error, policy: true|false|null, perm, env: { ios, android, desktop, inSites, embedded, frameDepth } }
++   * → { ok: true, logged: true|false }
+    */
+   function micFail(p, ctx) {
+     p = p || {};
+@@ -611,8 +657,15 @@ var Generate = (function () {
+       ios: env.ios === true, android: env.android === true, desktop: env.desktop === true,
+       inSites: env.inSites === true, embedded: env.embedded === true, frameDepth: Math.max(0, Math.min(9, Math.floor(Number(env.frameDepth) || 0)))
+     };
++    // Web アプリは作った人として動くので、ユーザーごとのキャッシュではなく、スクリプトのキャッシュに「人（指紋）＋種類」で置く
++    var cache = null, ck = 'micFail:' + kind + ':' + U.sha256Hex(U.str(ctx.email).toLowerCase());
++    try {
++      cache = CacheService.getScriptCache();
++      if (cache.get(ck)) return { ok: true, logged: false };
++    } catch (e) { cache = null; }
+     Logs.op(ctx, 'マイクが使えなかった', { live: 'この画面で話す', record: '録音', file: '録音ファイル', probe: 'マイクの確かめ' }[kind] || 'マイク', JSON.stringify(facts));
+-    return { ok: true };
++    if (cache) { try { cache.put(ck, '1', MIC_FAIL_SEC); } catch (e2) { /* 残せなくてもよい */ } }
++    return { ok: true, logged: true };
+   }
+ 
+   /** ドライブで読み取った文字がこれより短いと「うまく読めなかった」（画面が『AIで読む』をすすめる） */
+diff --git a/hoiku-ai/src/Materials.gs b/hoiku-ai/src/Materials.gs
+index b190923..a289f17 100644
+--- a/hoiku-ai/src/Materials.gs
++++ b/hoiku-ai/src/Materials.gs
+@@ -4,7 +4,7 @@
+  * v6 で Master.gs から移しました。spec 1.3（I2）：
+  *  ・「保存する」は AI を呼ばない。要約は、書いた要約か、本文のはじめ（120字）
+  *  ・「AIで要約して保存」（aiSummary:true のときだけ）は、本文の名前を記号に置き換えてから AI の会社に送る。
+- *    要約できなくても資料は保存し、summaryNote で知らせる
++ *    要約できなくても資料は保存し、summaryNote で知らせる。書いてあった要約（手で書いた・前の AI の要約）は消さない（なければ本文のはじめ）
+  *  ・前の版の画面（aiSummary を送らない）からの保存は、AI を呼ばない
+  *  ・summaryBy（要約の作り方）：ai＝AIで要約 / user＝手で書いた / text＝本文のはじめ
+  */
+@@ -43,9 +43,12 @@ var Materials = (function () {
+     return ctx.facilities.indexOf(m.facilityId) >= 0 && (m.createdBy === ctx.email || ctx.can.editOthers);
+   }
+ 
+-  var SUMMARY_NOTE_FAIL = 'AIの要約ができなかったため、本文のはじめを要約にしました。';
+-  var SUMMARY_NOTE_OFF = 'AIで要約することは、法人の設定で止められています。本文のはじめを要約にしました。';
+-  var SUMMARY_NOTE_NOKEY = 'AIの設定がまだ終わっていないため、本文のはじめを要約にしました。';
++  /** AIで要約できなかったときの知らせ。[本文のはじめにしたとき, 書いてあった要約を残したとき] */
++  var SUMMARY_NOTES = {
++    fail: ['AIの要約ができなかったため、本文のはじめを要約にしました。', 'AIの要約ができなかったため、要約は書いてあったものを残しました。'],
++    off: ['AIで要約することは、法人の設定で止められています。本文のはじめを要約にしました。', 'AIで要約することは、法人の設定で止められています。要約は書いてあったものを残しました。'],
++    nokey: ['AIの設定がまだ終わっていないため、本文のはじめを要約にしました。', 'AIの設定がまだ終わっていないため、要約は書いてあったものを残しました。']
++  };
+ 
+   /** 本文をAIで要約する（名前は記号に置き換えて送る）。できなければ null */
+   function aiSummary(text, title, facilityId, ctx) {
+@@ -84,13 +87,22 @@ var Materials = (function () {
+     var summaryBy = summary ? (before0 && summary === U.str(before0.summary).trim() && before0.summaryBy ? before0.summaryBy : 'user') : 'text';
+     var note = '';
+     if (p.aiSummary === true) {
+-      if (!Settings.bool('aiSummary')) note = SUMMARY_NOTE_OFF;
+-      else if (!Ai.hasKey()) note = SUMMARY_NOTE_NOKEY;
+-      else {
++      var why = !Settings.bool('aiSummary') ? 'off' : (!Ai.hasKey() ? 'nokey' : '');
++      if (!why) {
+         var made = aiSummary(m.text, U.str(m.title).trim(), facilityId, ctx);
+-        if (made) { summary = made; summaryBy = 'ai'; } else note = SUMMARY_NOTE_FAIL;
++        if (made) { summary = made; summaryBy = 'ai'; } else why = 'fail';
++      }
++      if (why) {
++        // 要約できなかった：送られてきた要約（手で書いた・いまの AI の要約）は残す。空なら、前に保存した要約（本文のはじめから作ったものは除く）。
++        // どちらもなければ本文のはじめ（下の item で作る）
++        if (!summary && before0) {
++          var prev = U.str(before0.summary).trim();
++          var bodyStart = before0.summaryBy === 'text' || (!before0.summaryBy && prev === U.truncate(before0.text, 120).trim());
++          if (prev && !bodyStart) { summary = prev; summaryBy = before0.summaryBy || 'user'; }
++        }
++        if (!summary) summaryBy = 'text';
++        note = SUMMARY_NOTES[why][summary ? 1 : 0];
+       }
+-      if (note) { summary = ''; summaryBy = 'text'; }
+     }
+     var item = {
+       facilityId: facilityId, category: CATEGORIES.indexOf(m.category) >= 0 ? m.category : 'その他', title: U.str(m.title).trim(),
+diff --git a/hoiku-ai/src/js_admin.html b/hoiku-ai/src/js_admin.html
+index 36f20df..289060c 100644
+--- a/hoiku-ai/src/js_admin.html
++++ b/hoiku-ai/src/js_admin.html
+@@ -316,7 +316,7 @@ function auditSentHtml(d) {
+       <span class="chip ${d.maskOn ? 'ok' : 'returned'}">${d.maskOn ? '名前の置き換え：した' : '名前の置き換え：しない'}</span>
+       ${fids.length ? `<span class="chip">${esc(fids.map(facName).join('・'))}</span>` : ''}
+     </div>
+-    ${d.sent ? `<h4 class="small" style="margin:10px 0 4px">AIに送った内容（名前の置き換えのあと）</h4><div class="prewrap small sent-box">${esc(d.sent)}</div>
++    ${d.sent ? `<h4 class="small" style="margin:10px 0 4px">AIに送った内容${d.maskOn ? '（名前の置き換えのあと）' : ''}</h4><div class="prewrap small sent-box">${esc(d.sent)}</div>
+       <p class="tiny" style="margin:4px 0 0">${d.sentChars ? d.sentChars + '字' : ''}${d.sentHash ? '・指紋（SHA-256）' + esc(String(d.sentHash).slice(0, 16)) + '…' : ''}</p>` : ''}
+     ${d.files && d.files.length ? `<h4 class="small" style="margin:10px 0 4px">送ったファイル（ファイルそのものは保存していません）</h4>
+       <ul class="small sent-files">${d.files.map(f => `<li>${esc(kinds[f.kind] || f.kind || 'ファイル')}：${esc(f.name || '')}（${esc(f.mime || '')}・${esc(size(f.bytes))}）<span class="tiny">指紋 ${esc(String(f.sha256 || '').slice(0, 16))}…</span></li>`).join('')}</ul>` : ''}
+diff --git a/hoiku-ai/src/js_input.html b/hoiku-ai/src/js_input.html
+index aa6efe5..1ba7f9c 100644
+--- a/hoiku-ai/src/js_input.html
++++ b/hoiku-ai/src/js_input.html
+@@ -13,6 +13,7 @@ function readAsDataUrl(blob) {
+ const Img = {
+   QUALITY: 0.85,
+   MAX_PX: 2000,
++  RAW_MAX_MB: 40, // 作り直す前の写真の大きさの上限（作り直したあとは、選ぶところの上限で見る）
+   HEIC_MSG: 'この写真の形式（HEIC）はこの端末では読めません。iPhoneは『設定 → カメラ → フォーマット → 互換性優先』にするか、スクリーンショットにしてから選んでください。',
+   BAD_MSG: 'この写真の形式は、この端末では読み込めません。JPEG・PNG の写真か、スクリーンショットにしてから選んでください。',
+   read: readAsDataUrl,
+@@ -56,8 +57,17 @@ function shrinkImage(dataUrl, maxPx) { return Img.shrink(dataUrl, maxPx); }
+ /* ---------- ファイル・写真を選ぶ ---------- */
+ /**
+  * ファイルを1つ選ぶ。写真は Img.normalize で作り直す（EXIF を消す・2000px まで・JPEG）。
+- * opts: { maxMb, maxPx, capture, shrink:false（作り直さない）, tooBig（大きすぎるときの文） } → { name, type, size, dataUrl } | null
++ * 大きさの上限（maxMb）は、写真は作り直したあとの大きさで見る（いまのスマホの写真は大きいが、作り直すと小さくなる）。
++ * 作り直す前の写真は Img.RAW_MAX_MB（40MB）まで。PDF・録音などは選んだファイルの大きさで見る。
++ * opts: { maxMb, maxPx, capture, shrink:false（作り直さない）, tooBig（大きすぎるときの文） } → { name, type, size（送る大きさ）, dataUrl } | null
+  */
++/** data URL の中身の大きさ（バイト。base64 から数える） */
++function dataUrlBytes(u) {
++  const s = String(u || '');
++  const i = s.indexOf(',');
++  const b = i >= 0 ? s.length - i - 1 : 0;
++  return Math.floor(b * 3 / 4) - (/==$/.test(s) ? 2 : /=$/.test(s) ? 1 : 0);
++}
+ function pickFile(accept, opts) {
+   opts = opts || {};
+   return new Promise((resolve) => {
+@@ -74,17 +84,23 @@ function pickFile(accept, opts) {
+       const f = inp.files && inp.files[0];
+       if (!f) { finish(null); return; }
+       const max = opts.maxMb || 20;
+-      if (f.size > max * 1024 * 1024) { UI.toast(opts.tooBig || `ファイルが大きすぎます（${max}MBまで）。`, true); finish(null); return; }
++      const MB = 1024 * 1024;
++      const remake = Img.isImage(f.type || '', f.name) && opts.shrink !== false;
++      const big = () => { UI.toast(opts.tooBig || `ファイルが大きすぎます（${max}MBまで）。`, true); finish(null); };
++      if (f.size > (remake ? Math.max(max, Img.RAW_MAX_MB) : max) * MB) { big(); return; }
+       try {
+         let dataUrl = await readAsDataUrl(f);
+         let type = f.type || '';
+         let name = f.name;
+-        if (Img.isImage(type, name) && opts.shrink !== false) {
++        let size = f.size;
++        if (remake) {
+           dataUrl = await Img.normalize(dataUrl, { maxPx: opts.maxPx, type, name });
+           type = 'image/jpeg';
+           name = Img.jpegName(name);
++          size = dataUrlBytes(dataUrl);
++          if (size > max * MB) { big(); return; }
+         }
+-        finish({ name, type: type || 'application/octet-stream', size: f.size, dataUrl });
++        finish({ name, type: type || 'application/octet-stream', size, dataUrl });
+       } catch (e) { UI.toast(e && e.code === 'IMAGE' ? e.message : 'ファイルを読み込めませんでした。', true); finish(null); }
+     };
+     inp.click();
+@@ -313,6 +329,78 @@ const Markers = {
+   }
+ };
+ 
++/* ---------- AIの下書きを、いまの内容に入れる（DraftMerge。画面の部品を使わない。サーバーのテストでも読む） ---------- */
++const DraftMerge = {
++  has(v) {
++    if (Array.isArray(v)) return v.some(r => r && Object.keys(r).some(x => x !== 'row' && String(r[x] == null ? '' : r[x]).trim()));
++    return !!String(v == null ? '' : v).trim();
++  },
++  /**
++   * current：いまの内容、fields：AIの答え（サーバーで形をそろえたもの）。
++   * o: { fillMode: 'empty'（空いている項目だけ）| 'all', dk: 日付の項目, stage: ''|'plan'|'review', rawTyped: { key: AIの答え }, typed: { key: true }（形のある項目） }
++   * → { next（新しい内容）, applied（AIから入れた値）, prev（空にした項目のもとの値） }
++   *  ・「空いている項目だけ」：値のある項目はそのまま（日付の項目は除く。v5 と同じ）
++   *  ・形にできなかった形のある項目（rawTyped）：もとの値（新しい報告に入っている今の日時など）を残さず空にする。
++   *    必須の確かめで止まり、まちがった日時のまま提出されないように（spec 5.2）。もとの値は prev に入れ、画面で「もとの値にもどす」を出す
++   *  ・振り返りの段階の表：計画の列は、いまの内容のまま（サーバーもいまの内容を返す）。振り返りの列は、空いているマスに入れる
++   *    （「全体を書き直す」なら、AIが書いたマスは書きかえる）。どちらの書き方でも、AIが空で返したマスで、いまの文を消さない
++   */
++  merge(current, fields, o) {
++    o = o || {};
++    current = current || {};
++    fields = fields || {};
++    const next = Object.assign({}, current), applied = {}, prev = {};
++    const raw = o.rawTyped || {}, typed = o.typed || {};
++    const str = v => String(v == null ? '' : v);
++    const keys = Object.keys(fields).concat(Object.keys(raw).filter(k => !(k in fields)));
++    keys.forEach(k => {
++      const v = fields[k];
++      if (typed[k] && str(raw[k]).trim()) {
++        if (DraftMerge.has(current[k])) { prev[k] = current[k]; next[k] = ''; }
++        return;
++      }
++      if (!DraftMerge.has(v)) return;
++      if (Array.isArray(v) && o.stage === 'review') {
++        const cur = Array.isArray(current[k]) ? current[k] : [];
++        let changed = false;
++        const rows = v.map((r, i) => {
++          r = r || {};
++          const c = (r.row !== undefined ? cur.find(x => x && x.row === r.row) : null) || cur[i] || {};
++          const out = Object.assign({}, c);
++          Object.keys(r).forEach(x => {
++            if (x === 'row') { out.row = r.row; return; }
++            const put = str(r[x]);
++            if (!put.trim() || put === str(c[x])) return;
++            if (o.fillMode === 'empty' && str(c[x]).trim()) return;
++            out[x] = put;
++            changed = true;
++          });
++          return out;
++        });
++        if (changed) { next[k] = rows; applied[k] = rows; }
++        return;
++      }
++      if (o.fillMode === 'empty' && DraftMerge.has(current[k]) && k !== o.dk) return;
++      next[k] = v;
++      applied[k] = v;
++    });
++    return { next, applied, prev };
++  },
++  /** 形のある項目の値を、ボタンに出す短い形に（「2026-12-02T11:42」→「12/2 11:42」。今年でなければ年も） */
++  label(type, v) {
++    v = String(v == null ? '' : v);
++    const y0 = String(new Date().getFullYear());
++    const md = (y, m, d) => (y === y0 ? '' : y + '/') + Number(m) + '/' + Number(d);
++    let m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(v);
++    if (m) return md(m[1], m[2], m[3]) + ' ' + m[4];
++    m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
++    if (m) return md(m[1], m[2], m[3]);
++    m = /^(\d{4})-(\d{2})$/.exec(v);
++    if (m) return m[1] + '年' + Number(m[2]) + '月';
++    return v;
++  }
++};
++
+ /* ---------- 音声入力（spec 5.3） ----------
+    はじめてマイクを押したときに、この端末・この開き方で使えるものを調べて（Voice.probe）、「声で入力する」のシートに使えるものだけを出す。
+      A この画面で話す（ブラウザの音声認識）  B 録音して文字にする（AIの会社に送る）  C キーボードのマイク（いつでも）
+@@ -447,14 +535,15 @@ const Voice = {
+     const n = String(err || '');
+     const env = (pr && pr.env) || {};
+     const tab = !!(env.embedded && pr && pr.appUrl);
+-    if (/NotAllowed|not-allowed|Security|PermissionDenied/.test(n)) {
++    // 'service-not-allowed'（iPhone の「Siriと音声入力」がオフ）は 'not-allowed' をふくむので、先に見る
++    if (n === 'service-not-allowed') return { key: 'siri', title: 'iPhoneの『Siriと音声入力』がオフかもしれません', text: '「設定」→「Siri」で音声入力をオンにするか、録音して文字にする方法を使ってください。', next: ['B', 'C', 'D'] };
++    if (/NotAllowed|^not-allowed$|Security|PermissionDenied/.test(n)) {
+       if (pr && pr.policy === false) return { key: 'embed', title: 'この開き方（埋め込み）ではマイクが使えません', text: 'キーボードのマイクか、録音アプリのファイルを使ってください。' + (tab ? '別のタブで開くと、マイクが使えることがあります。' : ''), next: ['C', 'D', 'E'] };
+       return { key: 'denied', title: 'マイクが『許可しない』になっています', text: env.ios ? 'iPhone：画面の上の「ぁあ」→「Webサイトの設定」→「マイク」を「許可」にしてから、もう一度押してください。' : 'アドレスバーの左の鍵のマーク →「マイク」→「許可」にしてから、もう一度押してください。', next: ['C', 'D', 'E'] };
+     }
+     if (/NotFound|audio-capture|DevicesNotFound/.test(n)) return { key: 'nomic', title: 'マイクが見つかりません', text: 'マイクのついた端末で開くか、キーボードのマイクを使ってください。', next: ['C', 'D'] };
+     if (/NotReadable|Abort|TrackStart/.test(n)) return { key: 'busy', title: 'ほかのアプリがマイクを使っています', text: '通話や録音を終えてから、もう一度押してください。', next: ['C', 'D'] };
+     if (n === 'network') return { key: 'network', title: '音声認識につながりません', text: '録音して文字にする方法か、キーボードのマイクを使ってください。', next: ['B', 'C', 'D'], fallback: 'record' };
+-    if (n === 'service-not-allowed') return { key: 'siri', title: 'iPhoneの『Siriと音声入力』がオフかもしれません', text: '「設定」→「Siri」で音声入力をオンにするか、録音して文字にする方法を使ってください。', next: ['B', 'C', 'D'] };
+     if (n === 'language-not-supported') return { key: 'lang', title: 'この端末の音声認識は日本語に対応していません', text: 'キーボードのマイクを使ってください。', next: ['C', 'D'] };
+     if (n === 'restarts') return { key: 'restarts', title: '音声認識が何度も止まりました', text: '録音して文字にする方法か、キーボードのマイクを使ってください。', next: ['B', 'C', 'D'] };
+     return { key: 'other', title: 'マイクが使えませんでした', text: 'キーボードのマイクか、録音アプリのファイルを使ってください。', next: ['C', 'D', 'E'] };
+@@ -896,22 +985,18 @@ const EditorInput = {
+         docType: E.docType, templateId: E.templateId, facilityId: E.facilityId, classId: E.classId, date,
+         input: E.input, instruction: E.instruction, refs, current: EditorInput.hasContent() ? current : null, fillMode, recordId: E.rec ? E.rec.id : ''
+       }, 'AIが下書きを作っています…\n30秒ほどかかることがあります');
+-      const next = Object.assign({}, current);
+-      const applied = {};
++      const typed = {};
++      E.template.fields.forEach(f => { if (EditorInput.TYPED[f.type]) typed[f.key] = true; });
++      const mg = DraftMerge.merge(current, res.fields, { fillMode, dk, stage: res.stage || '', rawTyped: res.rawTyped, typed });
++      const applied = mg.applied;
+       E.aiFilled = {};
+-      Object.keys(res.fields).forEach(k => {
+-        const v = res.fields[k];
+-        const empty = Array.isArray(v) ? !v.some(r => Object.keys(r).some(x => x !== 'row' && String(r[x] || '').trim())) : !String(v || '').trim();
+-        if (empty) return;
+-        if (fillMode === 'empty' && Editor.hasValue(current[k]) && k !== dk) return;
+-        next[k] = v;
+-        applied[k] = v;
+-        E.aiFilled[k] = true;
+-      });
+-      E.content = next;
++      Object.keys(applied).forEach(k => { E.aiFilled[k] = true; });
++      E.content = mg.next;
+       E.aiMissing = (res.missing || []).slice();
+       E.aiNote = res.note || '';
+       E.aiRaw = Object.assign({}, res.rawTyped || {});
++      E.aiPrev = mg.prev;                                   // 形にできなかったので空にした項目の、もとの値（「もとの値にもどす」）
++      E.aiSuggest = Object.assign({}, res.suggestTyped || {}); // 「ごろ」などを外すと読める値（「12/2 10:30 にする」）
+       E.aiRawOwner = E.aiMissing; // 別の書類を開くと aiMissing が新しくなるので、そのときは印を付け直さない
+       S.dirty = true;
+       Editor.renderFields();
+@@ -932,7 +1017,9 @@ const EditorInput = {
+   markTyped(given) {
+     const box = $('#mk-fields');
+     if (!box || !E.template) return;
+-    if (!E.aiRaw || E.aiRawOwner !== E.aiMissing) { E.aiRaw = {}; return; }
++    if (!E.aiRaw || E.aiRawOwner !== E.aiMissing) { E.aiRaw = {}; E.aiPrev = {}; E.aiSuggest = {}; return; }
++    E.aiPrev = E.aiPrev || {};
++    E.aiSuggest = E.aiSuggest || {};
+     E.template.fields.forEach(f => {
+       const word = EditorInput.TYPED[f.type];
+       if (!word) return;
+@@ -951,12 +1038,22 @@ const EditorInput = {
+       inp.setAttribute('aria-invalid', 'true');
+       const head = $('.fhead', fb);
+       if (head) head.insertAdjacentHTML('beforeend', '<span class="chip need">要確認</span>');
+-      // 欄にもとから値がある（新しい書類の今日の日時など）ときは、確かめて「このままでよい」で印を消せる
+-      const keep = String(inp.value || '').trim() ? `<button type="button" class="btn btn-sm" data-typed-ok>${icon('check')}いまの値のままでよい</button>` : '';
+-      inp.insertAdjacentHTML('afterend', `<div class="ai-raw">${icon('alert')}<span>AIの読み取り：${esc(raw)}<span class="tiny">（この形では入れられませんでした。確かめて入れてください）</span>${keep}</span></div>`);
++      // 値は空のまま（必須の確かめで止まる）。使う人が押して決める：「ごろ」などを外すと読める値（「12/2 10:30 にする」）と、
++      // 空にする前の値（新しい報告に入っていた今の日時など。「もとの値（12/2 11:42）にもどす」）。どちらも値を見せてから入れる
++      const word2 = v => DraftMerge.label(f.type, v);
++      const sug = E.aiSuggest[f.key], prev = E.aiPrev[f.key];
++      const now = String(inp.value || '').trim();
++      const btns = [
++        sug && sug !== now ? `<button type="button" class="btn btn-sm" data-typed-use="${esc(sug)}">${icon('check')}${esc(word2(sug))} にする</button>` : '',
++        prev && String(prev) !== sug && String(prev) !== now ? `<button type="button" class="btn btn-sm" data-typed-use="${esc(prev)}">${icon('undo')}もとの値（${esc(word2(prev))}）にもどす</button>` : '',
++        now ? `<button type="button" class="btn btn-sm" data-typed-ok>${icon('check')}${esc(word2(now))} のままでよい</button>` : ''
++      ].join('');
++      inp.insertAdjacentHTML('afterend', `<div class="ai-raw">${icon('alert')}<span>AIの読み取り：${esc(raw)}<span class="tiny">（この形では入れられませんでした。確かめて入れてください）</span>${btns ? `<span class="ai-raw-btns">${btns}</span>` : ''}</span></div>`);
+       const clear = (ev) => {
+         if (!(ev && ev.type === 'click') && !String(inp.value || '').trim()) return;
+         delete E.aiRaw[f.key];
++        delete E.aiPrev[f.key];
++        delete E.aiSuggest[f.key];
+         fb.classList.remove('typed-miss');
+         inp.removeAttribute('aria-invalid');
+         $$('.chip.need, .ai-raw', fb).forEach(x => x.remove());
+@@ -967,6 +1064,12 @@ const EditorInput = {
+       inp.addEventListener('input', clear);
+       const ok = $('[data-typed-ok]', fb);
+       if (ok) ok.addEventListener('click', clear);
++      $$('[data-typed-use]', fb).forEach(b => b.addEventListener('click', (ev) => {
++        inp.value = b.dataset.typedUse;
++        S.dirty = true;
++        inp.dispatchEvent(new Event('change', { bubbles: true }));
++        clear(ev);
++      }));
+     });
+   },
+   /** AIが「確かめてください」とした点（見出しの下に出す。js_review の見出しから呼ばれる） */
+diff --git a/hoiku-ai/src/js_manage.html b/hoiku-ai/src/js_manage.html
+index 5bda3e7..1038244 100644
+--- a/hoiku-ai/src/js_manage.html
++++ b/hoiku-ai/src/js_manage.html
+@@ -695,7 +695,7 @@ const Materials = {
+         if (!again) return; // ×で閉じたら、まだ保存しない（書いた内容は画面に残っている）
+         useAi = again === 'ai';
+       }
+-      if (useAi) payload.summary = '';
++      // 「AIで要約して保存」でも、書いてある要約は送る（AIで要約できなかったとき、サーバーがそれを残す。できたら AI の要約になる）
+       try {
+         const res = await run('materials.save', useAi ? { item: payload, aiSummary: true } : { item: payload },
+           useAi ? (MaskOff.on() ? 'AIで要約しています…' : 'AIで要約しています（名前は記号に置き換えて送ります）…') : '保存しています…');
+diff --git a/hoiku-ai/src/styles.html b/hoiku-ai/src/styles.html
+index 413a6f6..b44c271 100644
+--- a/hoiku-ai/src/styles.html
++++ b/hoiku-ai/src/styles.html
+@@ -1282,7 +1282,8 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
+ .ai-raw { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0 0; font-size: 15px; line-height: 1.6; font-weight: 700; color: var(--text); }
+ .ai-raw > .icon { width: 18px; height: 18px; flex: none; margin-top: 3px; --ic-wax: var(--cr-orange); --ic-wax-o: .6; }
+ .ai-raw .tiny { display: block; font-weight: 500; }
+-.ai-raw [data-typed-ok] { margin-top: 6px; min-height: 44px; }
++.ai-raw .ai-raw-btns { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
++.ai-raw [data-typed-ok], .ai-raw [data-typed-use] { min-height: 44px; }
+ /* 資料の「保存する」「AIで要約して保存」 */
+ .save-choice { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; align-items: flex-start; }
+ .save-choice .ai-col { display: flex; flex-direction: column; gap: 4px; max-width: 360px; }
+@@ -1297,9 +1298,11 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
+ .sent-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0; }
+ .sent-files { margin: 6px 0 0; padding-left: 1.2em; line-height: 1.8; overflow-wrap: anywhere; }
+ /* 設定「AIに送るもの」 */
+-#st-aisend .radio { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 6px 0; cursor: pointer; font-size: 15.5px; line-height: 1.5; font-weight: 500; }
++/* .field > label（折り返す見出しの形）より強く：丸と文を同じ行に並べ、長い文は文の中で折り返す */
++#st-aisend .radio { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; min-height: 44px; padding: 6px 0; margin-bottom: 0; cursor: pointer; font-size: 15.5px; line-height: 1.5; font-weight: 500; letter-spacing: normal; }
++#st-aisend .radio > span { flex: 1 1 auto; min-width: 0; }
+ #st-aisend .radio .tiny { font-weight: 400; }
+-#st-aisend .radio input { width: 22px; height: 22px; flex: none; margin-top: 2px; accent-color: var(--primary); }
++#st-aisend .radio input { width: 22px !important; height: 22px; flex: none; margin: 2px 0 0; accent-color: var(--primary); }
+ #st-aisend .policy-preview { margin-top: 8px; padding: 12px; border-radius: 12px; background: var(--surface-2); max-height: 320px; overflow: auto; font-size: 14px; }
+ /* ==== WS-D ==== */
+ /* ==== WS-E ==== */
