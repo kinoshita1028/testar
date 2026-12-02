@@ -395,7 +395,8 @@ module.exports = function (t) {
       let counts, list;
       try { counts = g.api('home.counts', {}); list = g.api('records.review', {}); } catch (e) { return; }
       assert.strictEqual(counts.review, list.items.length, k + ' の件数と一覧がちがう');
-      list.items.forEach(x => assert.notStrictEqual(x.createdBy, USERS[k], k + ' の一覧に自分の書類'));
+      // 作った人のメールアドレスは画面に送らない（自分のものかは mine）
+      list.items.forEach(x => assert(x.mine === false && !('createdBy' in x), k + ' の一覧に自分の書類（または作った人のメールアドレス）'));
     });
   });
 
@@ -2374,5 +2375,47 @@ module.exports = function (t) {
     assert(sent.length >= 1 && sent.every(m => /再確認をお願いします/.test(m.subject) && /保存の途中で止まったため/.test(m.body)), JSON.stringify(sent.map(m => [m.subject, m.body.slice(0, 60)])));
     get(a.id);
     assert.strictEqual(mailsSince(n).length, sent.length, '開くたびに送った');
+  });
+
+  test('画面に送るもの（spec 7.6）：どの操作の返事にも、確認の生のデータ（approvals）と確認した人のメールアドレスが入らない（保育者・園長で、すべての操作）', () => {
+    t.fresh();
+    // 主任が確認した日誌（R1）・園長が確認したヒヤリハット・差し戻した書類・開き直した書類
+    const inc = submitNew('staff', 'incident');
+    approve('director', inc.id);
+    const ret = submitNew('staff', 'diary');
+    as('leader');
+    g.api('records.status', { id: ret.id, action: 'return', comment: '書き足してください', version: get(ret.id).version });
+    const ro = submitNew('staff', 'diary');
+    approve('leader', ro.id);
+    as('leader');
+    g.api('records.reopen', { id: ro.id, reason: '天気を直すため', mode: 'self' });
+    const ids = [R.R1, inc.id, ret.id, ro.id];
+    const approvers = [USERS.leader, USERS.director];
+    const payloads = {
+      '*': { id: R.R1 },
+      'records.get': ids.map(id => ({ id })),
+      'records.version': ids.map(id => ({ id })),
+      'history.list': ids.map(id => ({ entity: 'records', id })),
+      'records.list': [{}, { status: 'approved' }, { mine: 1 }],
+      'records.review': [{}, { kind: 'edited' }],
+      'export.record': [{ id: R.R1, format: 'docx' }, { id: inc.id, format: 'csv' }],
+      'export.bulk': { ids, format: 'csv' }
+    };
+    // 保育者：どの操作でも、確認した人（主任・園長）のメールアドレスと approvals が出ない
+    const staffRes = t.sweepHandlers(USERS.staff, payloads, approvers.concat(['"approvals"']));
+    const staffLeaks = staffRes.filter(r => r.leaks.indexOf('response') >= 0).map(r => r.action + ' ' + JSON.stringify(r.payload));
+    assert.deepStrictEqual(staffLeaks, [], '保育者の返事に確認の生のデータ・確認した人のメールアドレス');
+    // 園長：記録を返す操作では、確認した人（主任）のメールアドレスと approvals が出ない
+    // （職員の一覧・ドライブの共有の一覧など、職員を扱う画面のメールアドレスは別：その画面で使うため）
+    const recordish = /^(records|history|export|home|trash|review|handover|dash|ai\.|consult|print)/;
+    const dirRes = t.sweepHandlers(USERS.director, payloads, [USERS.leader, '"approvals"']);
+    const dirLeaks = dirRes.filter(r => recordish.test(r.action) && r.leaks.indexOf('response') >= 0).map(r => r.action + ' ' + JSON.stringify(r.payload));
+    assert.deepStrictEqual(dirLeaks, [], '園長の返事に確認の生のデータ・主任のメールアドレス');
+    // 印刷画面に入れるデータも同じ（書類として・園の控え・確認した版）
+    as('staff');
+    [[R.R1, {}], [inc.id, { mode: 'archive' }], [ro.id, { version: '1' }]].forEach(([id, extra]) => {
+      const html = g.call('doGet', { parameter: Object.assign({ page: 'print', id, mode: 'sheet' }, extra) }).getContent();
+      approvers.concat(['"approvals"', '"createdBy"']).forEach(m => assert(html.indexOf(m) < 0, '印刷画面のデータに ' + m + '（' + id + '）'));
+    });
   });
 };

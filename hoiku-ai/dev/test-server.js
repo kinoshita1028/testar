@@ -796,7 +796,10 @@ test('書き出し：見られない記録は書き出せない（1件・まと�
   g.as(USERS.admin);
   g.api('master.user', { item: { email: 'hq2@example-hoiku.jp', name: '本部 二', role: 'hq', facilityId: '', scope: f2 } });
   g.as('hq2@example-hoiku.jp');
-  const res = g.api('export.bulk', { preset: 'monthIncident', date: own[0].date, format: 'pdf' });
+  // その月のヒヤリハットのまとめ：ひまわりこども園のヒヤリハットのある月で（お試しデータの日付は今日から数えるので、
+  // 月のはじめの数日は日誌とヒヤリハットの月がちがう。日誌の月で探すと、月のはじめだけ 0件になっていた）
+  const incOwn = own.find(x => x.docType === 'incident') || own[0];
+  const res = g.api('export.bulk', { preset: 'monthIncident', date: incOwn.date, format: 'pdf' });
   assert(res.count >= 1 && b64(res.data).indexOf('さくら保育園') < 0, '担当外の園の記録が入っている');
   const csv = b64(g.api('export.list', { format: 'csv', from: '2020-01-01' }).data);
   assert(csv.indexOf('さくら保育園') < 0 && csv.indexOf('ひまわりこども園') > 0, '一覧に担当外の園が入っている');

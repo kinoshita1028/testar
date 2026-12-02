@@ -291,7 +291,10 @@ module.exports = async function (t) {
       if (!hasPage) err('管理者の「職員からの声」（/feedback）の画面がない（WS-B）');
       if (hasPage) {
         await nav(a.page, '/feedback');
-        if ((await a.page.locator('#view').innerText()).indexOf('日誌の出欠を毎日同じように書くのが手間です') < 0) err('/feedback に送った声が出ない');
+        const fbView = await a.page.locator('#view').innerText();
+        if (fbView.indexOf('日誌の出欠を毎日同じように書くのが手間です') < 0) err('/feedback に送った声が出ない');
+        // 送った画面の場所も一緒に出る（spec 6.5：the admin /feedback lists it with the route）
+        else if (!/画面 \/make/.test(fbView)) err('/feedback に送った画面の場所（/make）が出ない: ' + fbView.slice(0, 200));
       }
       await a.ctx.close();
     }
@@ -792,13 +795,9 @@ module.exports = async function (t) {
     await page.click('#view-foot [data-feedback]');
     await page.waitForSelector('#fb-text');
     const A = await t.open('admin', pc);
+    // 利用の停止は WS-B の職員の手続き（master.transition stop）で（spec 7.6 の D × B：止めたら書きかけも消える）
     const tr = await call(A.page, 'master.transition', { email: t.U.staff, kind: 'stop', note: 'e2e' });
-    if (!tr.ok) {
-      const users = ((await call(A.page, 'master.load', {})).r || {}).users || [];
-      const u = users.find(x => x.email === t.U.staff);
-      const r2 = await call(A.page, 'master.user', { item: Object.assign({}, u, { status: 'stopped' }) });
-      if (!r2.ok) err('職員を止められない: ' + (tr.msg || '') + ' / ' + r2.msg);
-    }
+    if (!tr.ok) err('職員の手続き（利用を止める）ができない: ' + (tr.msg || JSON.stringify(tr).slice(0, 160)));
     await A.ctx.close();
     await page.evaluate(() => { Shell.refreshCounts(); });
     await page.waitForSelector('text=利用が止められています', { timeout: 10000 });

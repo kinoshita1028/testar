@@ -1,7 +1,7 @@
 /**
  * 見える範囲・共有・職員の画面の確認 — 担当：WS-B（spec 6.5 Access）
  * 始める前に、サーバーはお試しデータを入れた直後に戻っています。
- *   phone_staff_records_scope・phone_handover_monday（引き継ぎの画面は WS-D。画面がまだなければ api だけ確かめる）・
+ *   phone_staff_records_scope・phone_handover_monday（引き継ぎの画面は WS-D。月曜に金曜の引き継ぎと「引き継ぎを書く」）・
  *   pc_admin_home_banners・pc_admin_shares・pc_shares_inventory_dryrun・phone_shares_list・pc_user_editor_v6・pc_user_move_dialog・
  *   pc_access_preview・phone_away_editor・phone_user_stop_dialog（共有を外す進み具合も）・pc_class_promotes・pc_settings_visibility・
  *   pc_trial_measures・pc_feedback_list・pc_shares_scan_unfinished（調べるのが1回で終わらないとき）・phone_access_preview（スマホはカード）
@@ -61,15 +61,18 @@ module.exports = async function (t) {
       if (ho.prevDay !== '2026-12-04') err('月曜日の前の保育日が金曜日にならない: ' + ho.prevDay);
       if (!(ho.items || []).some(x => /37\.4/.test(x.text || ''))) err('金曜日の日誌の引き継ぎが出ない: ' + JSON.stringify(ho.items).slice(0, 200));
     }
+    // 引き継ぎの画面（WS-D）で、月曜日に金曜日の引き継ぎと「引き継ぎを書く」が出る（spec 7.6 の D × B。画面がなければまちがい）
     const hasScreen = await page.evaluate(() => ROUTES.some(r => r.pattern === '/handover'));
-    if (hasScreen) {
+    if (!hasScreen) err('引き継ぎの画面（/handover）がない（WS-D）');
+    else {
       await t.nav(page, '/handover');
-      await page.waitForTimeout(400);
+      await page.waitForSelector('#hv-list .hv-item', { timeout: 10000 }).catch(() => null);
       const txt = await page.textContent('#view');
       if (!/37\.4/.test(txt)) err('引き継ぎの画面に金曜日の引き継ぎが出ない');
-      if (!/引き継ぎを書く/.test(txt)) err('引き継ぎの画面に「引き継ぎを書く」がない');
+      if (!/前の保育日（12\/4 金）からの引き継ぎ/.test(txt)) err('引き継ぎの画面に「前の保育日（12/4 金）」が出ない: ' + txt.slice(0, 200));
+      if (!(await page.locator('#hv-write').count())) err('引き継ぎの画面に「引き継ぎを書く」がない');
       await t.shot(page, 'phone_handover_monday', { widths: [390, 360] });
-    } else console.log('   （引き継ぎの画面 /handover はまだないので、phone_handover_monday は api だけ確かめました。画面は WS-D）');
+    }
     await t.server.clock({ reset: 1 });
     // 職員からの声（あとで管理者の /feedback と試行のようすに出る）
     const fb = await api(page, 'feedback.add', { text: '週案の「実際・変更」をスマホで書くと、表がせまくて書きにくいです。', route: '/make/weekly', device: 'iPhone 13' });

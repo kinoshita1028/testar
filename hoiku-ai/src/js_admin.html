@@ -237,7 +237,7 @@ function settingsCardsA(s, v) {
   const types = Object.keys(S.boot.docTypes || {});
   const def = {};
   (s.defs || []).forEach(d => { def[d[0]] = d[2]; });
-  const ROUTES = [['any', '主任か園長のどちらか1人'], ['director', '園長（主任は途中で確認できる）'], ['both', '主任と園長の両方']];
+  const ROUTES = [['any', '主任か園長のどちらか1人'], ['director', '園長（主任も途中で確認可）'], ['both', '主任と園長の両方']];
   const REOPEN = [['creator', '作った人も直せる'], ['approver', '確認する人だけ']];
   const ROUTE_TEXT = { any: '主任か園長のどちらか1人', director: '園長', both: '主任と園長の両方' };
   const pick = (attr, key, list, cur, label) => `<label class="rt-sel"><span class="tiny">${esc(label)}</span><select class="input" ${attr}="${esc(key)}">${list.map(o => `<option value="${o[0]}" ${cur === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>`;

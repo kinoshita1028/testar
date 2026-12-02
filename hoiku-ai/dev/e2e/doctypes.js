@@ -6,8 +6,9 @@
  *     → 印刷画面（書類として）に書いた値がすべて出る・390px で横にはみ出さない。入力の画面と印刷のスクリーンショット
  *     → 切り取って貼る：書式のどの項目も一覧にあり、値のある項目だけチェック（日付・選ぶ項目ははじめはチェックなし）、切る枠に値
  *     → 用紙の枠に合わせて：値のある項目に枠をつけた書式にすると、枠に値が出る（どの種類も）
- *     （提出・確認・確認印・透かしは WS-A を取りこんだあとに足す。spec 6.5）
+ *     （書類は「書類をつくる」のカードから作る（WS-D の /make））
  *     週案はわざと水曜日を入れ、「11月30日（月）〜12月5日（土）」と「週のはじめを月曜日（11/30）にそろえました」を確かめる
+ * 1b. 提出 → 園長が確認（週案・月案・行事は計画と振り返りの2段）→ 確認前の透かし・確認コード（保護者向けの手紙はなし・園の控えはあり）
  *  2. 長すぎる項目（2万字）の知らせ・前の版の「その他の書類」の件名（赤い枠にしない）・印刷のメニュー・同じ日の書類（別保存の知らせと、
  *     閉じたあとの「この日のうさぎ組の…は、ほかの人がもう作っていた」）・日付を変えて、もう日誌のある日に移す保存（開いていた記録はそのまま）
  *  3. 共有の端末：記入者を選ばないと保存しない → 選ぶと保存でき、印刷に「記入：…」
@@ -98,7 +99,11 @@ module.exports = async function (t) {
     for (const type of TYPES) {
       const vals = JSON.parse(JSON.stringify(FIX.byType[type]));
       if (type === 'diary') vals.date = today; // お試しデータのりす組の日誌（2日前）と同じ日にしない
-      await t.nav(page, '/make/' + type);
+      // 「書類をつくる」（WS-D の /make）のカードから作る（spec 6.5：create from the hub）
+      await t.nav(page, '/make');
+      const card = page.locator(`.mk-sec[data-group] [data-make="${type}"]`).first();
+      if (!(await card.count())) { err(`${type}: 「書類をつくる」にカードがない`); await t.nav(page, '/make/' + type); }
+      else await card.click();
       await page.waitForSelector('#mk-fields .fbox');
       const title = await page.locator('#page-title').innerText().catch(() => '');
       if (!/をつくる/.test(title)) err(`${type}: 「〜をつくる」の画面にならない（${title}）`);
@@ -268,6 +273,108 @@ module.exports = async function (t) {
     await t.shot(page, 'phone_print_menu_parents');
     await page.keyboard.press('Escape');
     await ctx.close();
+  }
+
+  /* ---------- 1b. 提出 → 確認（2段の書類は計画と振り返り）→ 確認印と確認コード・透かし（WS-E × WS-A。spec 6.5・6.4.9） ----------
+     主任が作った9種類を、主任が提出し、園長が画面で確認する（作った人は確認できない）。確認の前の印刷は「確認前」の透かし、
+     確認のあとは園の中の書類に確認コード、保護者向けの手紙（保護者への連絡・園だより）は書類として印刷しても確認コード・確認印なし
+     （「園の控え」には出る） */
+  {
+    const L = await t.open('leader', phone);
+    const D = await t.open('director', t.devices['iPad (gen 7)']);
+    const printText = async (ctx, id, mode) => {
+      const pr = await ctx.newPage();
+      pr.on('pageerror', e => err(`${id} 印刷: ${e.message}`));
+      await pr.goto(`${t.BASE}/exec?page=print&id=${encodeURIComponent(id)}&mode=${mode}`);
+      await pr.waitForSelector('#pages .sheet, #pages .page', { timeout: 10000 }).catch(() => null);
+      await pr.waitForTimeout(250);
+      const out = await pr.evaluate(() => ({ text: document.body.innerText, wm: (document.querySelector('.wm') || {}).textContent || '', ov: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+      return { pr, out };
+    };
+    const submitUi = async (id, type, review) => {
+      await t.nav(L.page, '/record/' + id);
+      const b = await L.page.waitForSelector('#ac-submit', { timeout: 8000 }).catch(() => null);
+      if (!b) { err(`${type}: 主任の画面に「${review ? '振り返りを提出' : '提出する'}」がない`); return false; }
+      await b.click();
+      await t.waitIdle(L.page);
+      // 提出の前の確かめ（WS-A）：AIの下書きの「AIからの確認」は「確かめた」を押してから出し直す（要確認・必須が残っていればまちがい）
+      for (let i = 0; i < 6 && (await L.page.locator('.modal .gate-sheet').count()); i++) {
+        const sheet = await L.page.locator('.modal .gate-sheet').innerText();
+        const done = L.page.locator('.modal .gate-sheet [data-done]').first();
+        if (/要確認|まだ書いていない/.test(sheet) || !(await done.count())) {
+          err(`${type}: 提出の前の確かめに、直していない項目: ` + sheet.slice(0, 160));
+          await L.page.keyboard.press('Escape');
+          return false;
+        }
+        await done.click();
+        await t.waitIdle(L.page);
+        await L.page.waitForTimeout(200);
+        await L.page.click('#ac-submit');
+        await t.waitIdle(L.page);
+      }
+      if (await L.page.locator('.modal .gate-sheet').count()) { err(`${type}: 確かめたのに提出できない`); return false; }
+      // はじめての提出のお祝い（「とじる」で閉じる）
+      const cel = await L.page.waitForSelector('.celebrate[role="dialog"]', { timeout: 1500 }).catch(() => null);
+      if (cel) { await L.page.click('.celebrate button:has-text("とじる")'); await L.page.waitForSelector('.celebrate', { state: 'detached', timeout: 3000 }).catch(() => null); }
+      return true;
+    };
+    const approveUi = async (id, type) => {
+      await t.nav(D.page, '/record/' + id);
+      const b = await D.page.waitForSelector('#ac-approve', { timeout: 8000 }).catch(() => null);
+      if (!b) { err(`${type}: 園長の画面に「確認する」がない`); return false; }
+      await b.click();
+      await D.page.waitForSelector('#ap-ok');
+      if (await D.page.locator('#ap-ack').count()) await D.page.check('#ap-ack');
+      await D.page.click('#ap-ok');
+      await t.waitIdle(D.page);
+      return true;
+    };
+    for (const type of TYPES) {
+      const id = made[type];
+      if (!id) continue;
+      const parents = type === 'notice' || type === 'newsletter';
+      const two = ['weekly', 'monthly', 'event'].indexOf(type) >= 0;
+      if (!(await submitUi(id, type, false))) continue;
+      let r = await L.page.evaluate((x) => call('records.get', { id: x }), id);
+      if (['submitted', 'recheck'].indexOf(r.status) < 0) { err(`${type}: 提出しても確認待ちにならない（${r.status}）`); continue; }
+      // 確認の前：透かし「確認前」・確認コードなし
+      {
+        const { pr, out } = await printText(L.ctx, id, 'sheet');
+        if (out.wm.indexOf('確認前') < 0) err(`${type}: 確認の前の印刷に「確認前」の透かしがない（${out.wm}）`);
+        if (/確認コード/.test(out.text)) err(`${type}: 確認の前の印刷に確認コード`);
+        if (type === 'diary') await t.shot(pr, 'print_doc_diary_sheet_before_approval');
+        await pr.close();
+      }
+      if (!(await approveUi(id, type))) continue;
+      r = await D.page.evaluate((x) => call('records.get', { id: x }), id);
+      // 計画と振り返りの書類：計画の確認のあと、主任が振り返りを提出 → 園長がもう一度確認
+      if (two && r.status === 'approved' && r.stage === 'plan' && !(r.stamps && r.stamps.final)) {
+        if (!r.stamps || !r.stamps.rows || !r.stamps.rows[0] || !r.stamps.rows[0].done) err(`${type}: 計画の確認印がない`);
+        if (!(await submitUi(id, type, true))) continue;
+        if (!(await approveUi(id, type))) continue;
+        r = await D.page.evaluate((x) => call('records.get', { id: x }), id);
+      }
+      if (!(r.stamps && r.stamps.final)) { err(`${type}: 確認しても確認済みにならない（${r.status}・${r.stage}）`); continue; }
+      if (type === 'weekly') await t.shot(D.page, 'tablet_doc_weekly_two_stages', { widths: [390, 360] });
+      // 確認のあと：書類として印刷（保護者向けの手紙は確認コード・確認印なし）と園の控え（確認コード）
+      {
+        const { pr, out } = await printText(L.ctx, id, 'sheet');
+        if (out.wm) err(`${type}: 確認済みの印刷に透かし（${out.wm}）`);
+        if (out.ov > 1) err(`${type}: 確認済みの印刷が横にはみ出している（${out.ov}px）`);
+        if (parents) {
+          if (/確認コード/.test(out.text) || out.text.indexOf(r.stamps.code || 'なし') >= 0) err(`${type}: 保護者向けの手紙の印刷に確認コード`);
+        } else if (!r.stamps.code || out.text.indexOf(r.stamps.code) < 0) err(`${type}: 確認済みの印刷に確認コード（${r.stamps.code}）がない`);
+        if (type === 'diary' || type === 'notice') await t.shot(pr, `print_doc_${type}_sheet_final`);
+        await pr.close();
+      }
+      if (parents) {
+        const { pr, out } = await printText(L.ctx, id, 'archive');
+        if (!r.stamps.code || out.text.indexOf(r.stamps.code) < 0) err(`${type}: 園の控えに確認コード（${r.stamps.code}）がない`);
+        await pr.close();
+      }
+    }
+    await L.ctx.close();
+    await D.ctx.close();
   }
 
   /* ---------- 2d. 同じクラス・同じ日の日誌：2つ目は別保存（だれが作ったかと、見くらべる） ---------- */

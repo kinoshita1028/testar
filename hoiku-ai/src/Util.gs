@@ -123,8 +123,25 @@ var U = {
     }
     return out;
   },
-  safeJsonForHtml: function (obj) {
-    return JSON.stringify(obj).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  /**
+   * 画面に送る JSON（api の返事・印刷画面のデータ）：記録の形（id・docType・createdBy）のものは、作った人のメールアドレス（createdBy）を
+   * 送らず、自分が作ったものか（mine）だけにする（spec 6.4.2・7.6：画面に送るものにメールアドレスを入れない。確認の段の人は
+   * 作った人でもあるため）。サーバーの中の値は変えない（JSON にするときだけ）。email：見る人のメールアドレス
+   */
+  publicJson: function (obj, email) {
+    var me = U.str(email).trim().toLowerCase();
+    return JSON.stringify(obj, function (k, v) {
+      if (v && typeof v === 'object' && !Array.isArray(v) && v.docType !== undefined && v.id !== undefined && v.createdBy !== undefined) {
+        var o = {};
+        Object.keys(v).forEach(function (x) { if (x !== 'createdBy') o[x] = v[x]; });
+        if (o.mine === undefined) o.mine = !!me && U.str(v.createdBy).trim().toLowerCase() === me;
+        return o;
+      }
+      return v;
+    });
+  },
+  safeJsonForHtml: function (obj, email) {
+    return (email !== undefined ? U.publicJson(obj, email) : JSON.stringify(obj)).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   },
   pick: function (obj, keys) {
     var o = {};

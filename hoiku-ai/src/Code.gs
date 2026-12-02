@@ -22,8 +22,12 @@ function doGet(e) {
  * 返り値は JSON 文字列：{ ok: true, data, v } または { ok: false, error, code, detail, v }
  * v はサーバーの版（APP_VERSION）。画面は自分の版とくらべて、古い画面のままかを知ります
  */
+/** いま api を呼んでいる人のメールアドレス（返事の JSON で、記録の作った人を mine にするため。U.publicJson） */
+var API_EMAIL_ = '';
+
 function api(action, payload) {
   var started = Date.now();
+  API_EMAIL_ = '';
   try {
     Db.reset(); Auth.reset(); Settings.reset(); Models.reset(); Ai.reset();
     payload = payload || {};
@@ -32,6 +36,7 @@ function api(action, payload) {
     maintenanceGate_(action);
     if (action === 'register.request') return ok_(Master.requestAccess(payload));
     var ctx = Auth.context();
+    API_EMAIL_ = ctx && ctx.email ? ctx.email : '';
     var h = Handlers_()[action];
     // 知らない操作：古い画面が、なくなった操作を呼んでいる（新しい版になった）。画面は「新しい版になりました」を出す（spec 5.7・WS-D）
     if (!h) throw new AppError(ERROR_TEXT.OLD_CLIENT, 'OLD_CLIENT', { action: U.str(action) });
@@ -51,7 +56,7 @@ function api(action, payload) {
 }
 
 function ok_(data) {
-  return JSON.stringify({ ok: true, data: data === undefined ? null : data, v: APP_VERSION });
+  return U.publicJson({ ok: true, data: data === undefined ? null : data, v: APP_VERSION }, API_EMAIL_);
 }
 
 /**
@@ -493,7 +498,7 @@ var Print = {
       throw new AppError('印刷するものが指定されていません。');
     }
     var t = HtmlService.createTemplateFromFile('print');
-    t.dataJson = U.safeJsonForHtml(data);
+    t.dataJson = U.safeJsonForHtml(data, (ctx && ctx.email) || '');
     return Page.output(t, '印刷 - ' + APP_NAME);
   }
 };
@@ -823,7 +828,8 @@ var AppSettings = (function () {
       if (!migrated) left.push('v6への更新（スプレッドシートのメニュー「ほいくAI」→「v6への更新を始める」）');
       if (!scanned) left.push('今までの共有を調べる（「ドライブの共有」の画面）');
       out.push({ key: 'v6prep', at: '', route: scanned ? '/settings' : '/shares', sticky: true, level: 'warn',
-        text: '更新の準備（v6）がまだ終わっていません。のこり：' + left.join('・') + '。' });
+        // 「v6への更新：終わっています」（動作の点検のカード）と食いちがって見えないように、更新が終わっているときはそう書く
+        text: (migrated ? 'v6への更新は終わっています。更新の準備（v6）で、のこり1つ：' : '更新の準備（v6）がまだ終わっていません。のこり：') + left.join('・') + '。' });
     }
     // 確認したあとに、アプリの外で内容が変わった書類（WS-A が印を付ける。数があるあいだは消せない）
     var ig = integrityFlag();

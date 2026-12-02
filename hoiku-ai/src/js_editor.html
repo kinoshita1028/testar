@@ -402,7 +402,8 @@ const Editor = {
       h = `<div class="card"><h2>${icon('mail')}保護者への案内</h2><p class="small muted">この計画書から、保護者向けのお知らせ文を作ります。</p><button class="btn btn-primary" id="ev-notice">${icon('sparkle')}保護者向けのお知らせを作る</button></div>`;
     } else if (t === 'incident') {
       h = `<div class="notice" style="margin-top:4px">${icon('bulb')}<div class="small"><b>要因は4つの視点で：</b>人（保育者・子ども）／物（遊具・おもちゃ）／環境（場所・天候・時間帯）／しくみ（人の配置・ルール・確認の流れ）。<br>報告は責めるためではなく、次の事故を防ぐためのものです。</div></div>`;
-    } else if (t === 'weekly' && E.rec) {
+    } else if (t === 'weekly' && E.rec && E.rec.canEdit !== false && !E.rec.locked) {
+      // 確認済み（固定）・直せない週案には出さない（書けないのに「書き足せます」と言わない。統合のときの見直し）
       h = `<div class="card"><h2>${icon('book')}週の終わりに</h2><p class="small muted">この週の日誌をもとに、「評価・反省」を書き足せます。</p><button class="btn btn-wrap" id="wk-reflect">${icon('sparkle')}今週の日誌から評価・反省を書く</button></div>`;
     }
     box.innerHTML = h;
@@ -823,7 +824,7 @@ const Conflict = {
     const fields = copy.template.fields.slice();
     orig.template.fields.forEach(f => { if (!fields.some(x => x.key === f.key)) fields.push(f); });
     const rows = fields.map(f => ({ f, a: Conflict.text(f, orig.content[f.key]), b: Conflict.text(f, copy.content[f.key]) })).filter(x => x.a.trim() !== x.b.trim());
-    const mine = copy.createdBy === user().email;
+    const mine = !!copy.mine; // 作った人のメールアドレスは画面に来ない（サーバーが mine にする）
     const copyName = mine ? 'あなたの別保存' : (copy.createdByName || '') + 'さんの別保存';
     // 同じ日の書類の別保存が、元の記録とちがう日・クラスにあるときは反映しない（サーバーも COPY_MOVED で断る）
     const canApply = orig.canEdit && copy.canEdit && !copy.copyMoved;

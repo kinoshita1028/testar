@@ -159,7 +159,7 @@ const Review = {
       h += `<div class="notice ok" style="margin-top:10px">${icon('chat')}<div><b>${esc(a.label || a.name)}さんのコメント</b><br>${nl2br(a.comment)}</div></div>`;
     });
     // ヒヤリハット：受診が必要なけがは、すぐに園長・主任へ（第一報）。確認とは別に、いつでも送れる
-    if (r.docType === 'incident' && !r.deleted && (r.status === 'draft' || r.status === 'returned') && (r.canEdit || r.createdBy === user().email)) {
+    if (r.docType === 'incident' && !r.deleted && (r.status === 'draft' || r.status === 'returned') && (r.canEdit || r.mine)) {
       h += `<div class="notice warn rv-alert" style="margin-top:10px">${icon('alert')}<div><span class="small">${r.escalatedAt ? `第一報を送りました（${esc(Review.mdhm(r.escalatedAt))}）。` : 'けががあったときは、書き終わる前でも園長・主任に知らせられます。'}</span>
         <div class="btn-row" style="margin-top:6px"><button class="btn btn-sm btn-wrap" id="rv-alert">${icon('mail')}園長・主任に知らせる（第一報）</button></div></div></div>`;
     }
@@ -181,7 +181,7 @@ const Review = {
   lockedNotice(r) {
     // 確認した人は、封印で確かめた確認印から（サーバーの approvedBy も確認印から作る）
     const by = ((r.stamps && r.stamps.items) || []).map(i => i.label || i.name).filter(Boolean).join('・') || r.approvedBy || '';
-    const ask = !r.canReopen && r.reopenBy === 'approver' && r.createdBy === user().email ? '<br><span class="small">この書類を直すには、園長・主任に『直す』を押してもらってください。</span>' : '';
+    const ask = !r.canReopen && r.reopenBy === 'approver' && r.mine ? '<br><span class="small">この書類を直すには、園長・主任に『直す』を押してもらってください。</span>' : '';
     const how = r.canReopen ? '<br><span class="small">直すときは、下の「直す（確認をやり直す）」を押します（理由が要ります）。</span>' : '';
     const code = r.stamps && r.stamps.final && r.stamps.code ? `<br><span class="small">版${esc(r.version)}・確認コード <b class="nw">${esc(r.stamps.code)}</b></span>` : '';
     return `<div class="notice ok rv-locked" style="margin-top:10px">${icon('shield')}<div>確認済みの書類です（${esc(Review.md(r.approvedAt))} ${esc(by)}${by ? 'さん' : ''}）。内容は固定されています。${code}${ask}${how}</div></div>`;
@@ -434,7 +434,7 @@ const Review = {
         const label = r && (r.stage === 'review' || planDone) ? '振り返りを提出する' : r && r.status === 'returned' ? '直して再提出' : '提出する';
         h += `<button class="btn btn-primary" id="ac-submit">${icon('send')}${label}</button>`;
       }
-      if (r && (r.status === 'submitted' || r.status === 'recheck') && r.createdBy === user().email) h += `<button class="btn" id="ac-withdraw">${icon('undo')}提出を取り消す</button>`;
+      if (r && (r.status === 'submitted' || r.status === 'recheck') && r.mine) h += `<button class="btn" id="ac-withdraw">${icon('undo')}提出を取り消す</button>`;
     }
     if (r && r.locked && r.canReopen) h += `<button class="btn" id="ac-reopen">${icon('edit')}直す（確認をやり直す）</button>`;
     // 確認する人：確認する人の欄（内容のあと）へ移る

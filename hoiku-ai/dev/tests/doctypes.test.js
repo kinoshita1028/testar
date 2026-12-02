@@ -160,6 +160,12 @@ module.exports = function (t) {
       const cur = g.api('templates.get', { id: tpl.id });
       g.api('templates.save', { template: Object.assign({}, cur, { route: 'director' }) });
     }
+    // spec 6.4.9 の 6：どの書類も確認できる人がいる（さくら保育園で、確認する人がいない書類がない）
+    if (A) {
+      C().Db.reset();
+      const cov = C().Approval.coverage(f1);
+      assert.deepStrictEqual(Array.from(cov).map(x => x.docType + '/' + x.creator), [], '確認する人がいない書類');
+    }
     const cases = TYPES.map(docType => ({ docType, values: FIX.byType[docType], templateId: docType === 'custom' ? corp.id : undefined }))
       .concat([{ docType: 'custom', values: FIX.customContent, templateId: tpl.id, label: 'custom（避難訓練の記録・園長の流れ）', route: 'director' }]);
     cases.forEach(cs => {
@@ -1149,7 +1155,22 @@ module.exports = function (t) {
     assert(again.already, '2回目の提出が already にならない');
     const to = {};
     g.state.mails.slice(before).forEach(m => { const k = [].concat(m.to).join(','); to[k] = (to[k] || 0) + 1; });
+    // 提出のメールは届いている（0通で「1通ずつ」にならないように）。どの人にも1通だけ
+    assert(Object.keys(to).length >= 1, '提出のメールが届いていない');
     assert(Object.keys(to).every(k => to[k] === 1), JSON.stringify(to));
+    // 日誌（notifySubmit をオン）：同じ saveId の「保存して提出」のやり直しと、2回目の提出でも、確認する人に1通ずつ
+    as('admin');
+    g.api('settings.save', { values: { notifySubmit: 'TRUE' } });
+    const m0 = g.state.mails.length;
+    const sid = uid('s');
+    const p = { docType: 'diary', facilityId: f1, classId: panda, submit: true, saveId: sid, clientKey: uid('ck'), content: Object.assign({}, FIX.byType.diary, { date: '2026-09-20' }) };
+    const d1 = save('staffAll', p);
+    const d2 = save('staffAll', p);                       // 返事が届かなかったときの、同じ saveId のやり直し
+    assert.strictEqual(d2.id, d1.id);
+    assert(g.api('records.status', { id: d1.id, action: 'submit' }).already, '2回目の提出が already にならない');
+    const per = {};
+    g.state.mails.slice(m0).forEach(m => { [].concat(m.to).join(',').split(',').filter(Boolean).forEach(e => { per[e] = (per[e] || 0) + 1; }); });
+    assert(Object.keys(per).length >= 1 && Object.keys(per).every(e => per[e] === 1), '日誌の二重の提出のメール：' + JSON.stringify(per));
   });
 
   /* ---------- 統合のときの見直し（WS-E の残り） ---------- */

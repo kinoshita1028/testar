@@ -855,9 +855,9 @@ const EditorInput = {
         ${Editor.pickersHtml(isNew)}
         <button class="voice-big" id="mk-mic" data-mic>${icon('mic')}<span>話して入力</span></button>
         <div class="src-row">
-          <button class="btn" id="mk-file">${icon('camera')}写真・ファイル</button>
+          <button class="btn" id="mk-file">${icon('camera')}<span>写真・<wbr>ファイル</span></button>
           ${st.useAudioAI ? `<button class="btn" id="mk-audio">${icon('upload')}録音ファイル</button>` : ''}
-          <button class="btn" id="mk-pick">${icon('folder')}記録・資料</button>
+          <button class="btn" id="mk-pick">${icon('folder')}<span>記録・<wbr>資料</span></button>
         </div>
         <div class="field" style="margin-top:12px">
           <label for="mk-input">話した内容・メモ <span class="hint">そのままの言葉で大丈夫です</span></label>

@@ -13,8 +13,8 @@
  *  6. 週案：計画の確認のあと、振り返りと「実際・変更」だけ書ける（phone_weekly_review_stage）
  *  7. 印刷（どれも A4 の1枚）：下書きの透かし・確認コード・再確認待ちの透かし・保護者向けの手紙（コードなし）・園の控え・確認した版
  *  8. 設定の「確認の流れ」「メール」・書式の確認の流れと振り返りで書く項目
- *  9. 不在のあいだの代理（tablet_away_delegate。away を保存する入口は WS-B の master.user awayOnly。
- *     WS-B の画面（AwayEditor）があるのに入口が動かないときはエラー。WS-B を取りこむ前だけ飛ばす）。ホームの「…が園長の確認を代わりにします」
+ *  9. 不在のあいだの代理（tablet_away_delegate）：園長が WS-B の「クラス・職員」→「不在のあいだ確認を任せる」で主任に任せて保存
+ *     → 主任が代わりに確認すると印は「園長代理」。ホームの「…が園長の確認を代わりにします」
  * 10. ホーム：直された書類（phone_home_edited → 一覧）・管理者の「アプリの外で内容が変わった書類」・クラスと職員の「確認する人がいない書類があります」
  */
 'use strict';
@@ -562,19 +562,32 @@ module.exports = async function (t) {
     await ctx.close();
   }
 
-  /* ---------- 9. 不在のあいだの代理（園長 → 主任）。away を保存する入口（WS-B の master.user awayOnly）があるときだけ ---------- */
+  /* ---------- 9. 不在のあいだの代理（園長 → 主任）。園長が WS-B の「不在のあいだ確認を任せる」（クラス・職員の画面）で保存する ---------- */
   {
     const D = await t.open('director', tablet);
     const today = await D.page.evaluate(() => todayIso());
-    // WS-B の「不在のあいだ確認を任せる」の画面があれば、入口もあるはず（動かなければエラー。WS-B を取りこむ前だけ飛ばす）
-    const hasB = await D.page.evaluate(() => typeof AwayEditor !== 'undefined');
-    let res = null, why = '';
-    try { res = await api(D.page, 'master.user', { awayOnly: true, item: { email: t.U.director, away: [{ to: t.U.leader, from: today, until: today, reason: '研修' }] } }); } catch (e) { res = null; why = (e && e.message) || String(e); }
+    await t.nav(D.page, '/master/users');
+    const btn = await D.page.waitForSelector('#ms-away', { timeout: 8000 }).catch(() => null);
+    let res = null;
+    if (!btn) err('園長の「クラス・職員」に「不在のあいだ確認を任せる」がない（WS-B）');
+    else {
+      await btn.click();
+      await D.page.waitForSelector('.modal #aw-to');
+      await D.page.fill('.modal #aw-from', today);
+      await D.page.fill('.modal #aw-until', today);
+      await D.page.selectOption('.modal #aw-to', t.U.leader);
+      await D.page.fill('.modal #aw-reason', '研修');
+      await D.page.click('.modal #aw-add');
+      await D.page.click('.modal #aw-save');
+      await idle(D.page);
+      const tt = await toast(D.page);
+      if (!/不在のあいだの任せを保存しました/.test(tt)) err('不在のあいだの任せを保存したお知らせが出ない: ' + tt);
+      res = (await api(D.page, 'master.load')).users.find(u => u.email === t.U.director);
+    }
     await D.ctx.close();
-    if (!hasB && (!res || !Array.isArray(res.away))) {
-      console.log('（tablet_away_delegate：不在のあいだ確認を任せる入口（WS-B の master.user awayOnly）がまだないので飛ばします）');
-    } else if (!res || !Array.isArray(res.away) || !res.away.length) {
-      err('不在のあいだ確認を任せる（master.user awayOnly）を保存できない: ' + (why || JSON.stringify(res).slice(0, 160)));
+    const saved = res && (Array.isArray(res.away) ? res.away : []).some(a => a && a.to === t.U.leader && a.from === today);
+    if (!saved) {
+      err('不在のあいだ確認を任せる（画面から master.user awayOnly）が保存されていない: ' + JSON.stringify(res && res.away).slice(0, 160));
     } else {
       const S1 = await t.open('staff', phone);
       const n = await api(S1.page, 'records.save', { docType: 'notice', facilityId: st.seed.f1, content: { date: today, audience: '保護者の皆さま', subject: '園だより配布のお知らせ', body: '今月の園だよりを配ります。', contact: '園まで' } });
