@@ -351,6 +351,46 @@ module.exports = function (t) {
     } finally { delete g.state.props.MAINTENANCE; dropCache(); }
   });
 
+  test('更新中の確かめ（app.status）：進み具合と時刻だけを返す軽い読み取り。boot よりずっと少なく読み、更新中も使える', () => {
+    fresh();
+    g.as(USERS.staff);
+    const dropCache = () => { Object.keys(g.state.cache.script || {}).filter(k => /^maintenance/.test(k)).forEach(k => { delete g.state.cache.script[k]; }); };
+    // 更新中でないとき：maintenance は null
+    const idle = g.api('app.status', {});
+    assert.strictEqual(idle.maintenance, null);
+    assert(typeof idle.nowMs === 'number' && idle.nowMs > 0);
+    assert(C().MAINTENANCE_OPEN.indexOf('app.status') >= 0, 'app.status が更新中に使えない');
+    g.state.props.MAINTENANCE = JSON.stringify({ since: C().U.now(), by: USERS.admin, step: 'records', label: 'v6への更新', job: 'migrate', done: 30, total: 120 });
+    dropCache();
+    try {
+      g.resetIo();
+      const st = g.api('app.status', {});
+      const light = g.state.io.cellsRead;
+      assert.deepStrictEqual(Object.keys(st).sort(), ['maintenance', 'nowMs']);
+      assert(st.maintenance && st.maintenance.done === 30 && st.maintenance.total === 120, JSON.stringify(st));
+      assert(!('by' in st.maintenance), '更新した人のメールアドレスが画面に出る');
+      g.resetIo();
+      g.api('boot', {});
+      const heavy = g.state.io.cellsRead;
+      // 1分ごとにたくさんの端末が呼ぶので、boot より読むものが少ないこと（職員の表を読むだけ）
+      assert(light * 3 < heavy, 'app.status が軽くない: ' + light + ' / boot ' + heavy);
+      // 登録のない人には返さない（ほかの操作と同じ入口 Auth.context を通る）
+      g.as('nobody-app-status@example-hoiku.jp');
+      assert(['STOPPED', 'NOT_REGISTERED', 'PENDING'].indexOf(tryCode(() => g.api('app.status', {}))) >= 0, '登録のない人に返した');
+    } finally { delete g.state.props.MAINTENANCE; dropCache(); }
+  });
+
+  test('職員の手続きのお知らせ：共有していたファイルがない人を止めても「0件の共有を外しました」と言わない', () => {
+    fresh();
+    g.as(USERS.admin);
+    const email = 'no-shares-' + Date.now().toString(36) + '@example-hoiku.jp';
+    g.api('master.user', { item: { email, name: '共有 なし', role: 'staff', facilityId: f1, classIds: usagi } });
+    const res = g.api('master.transition', { email, kind: 'stop', note: 'テスト' });
+    assert.strictEqual(res.revoked, 0);
+    assert.strictEqual(res.toast, '利用を止めました。この人に共有していたファイルはありませんでした。');
+    assert(!/0件の共有を外しました/.test(res.toast), res.toast);
+  });
+
   /* ---------- こまったこと・ほしいこと（feedback.*：サーバーは WS-B。spec V8・N6） ---------- */
 
   test('こまったこと・ほしいこと：送った声は、画面の場所つきで本部・管理者の一覧に出る（サーバーは WS-B）', () => {

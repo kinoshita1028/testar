@@ -1064,7 +1064,7 @@ function userCardsHtml(rows, roleLabel) {
       <div class="m">${esc(u.title || roleLabel(u.role))}${userClassText(u) ? '・' + esc(userClassText(u)) : ''}</div>
       <div class="tiny">${esc(u.email)}</div>
       <div class="mu-card-st">${userStateHtml(u)}</div></div>
-    <button class="btn btn-sm" data-e="${esc(u.email)}" aria-label="${esc(u.name)}を変更">${icon('edit')}変更</button></div>`).join('') || '<div class="empty small">まだ職員がいません。</div>'}</div>`;
+    <button class="btn btn-sm" data-e="${esc(u.email)}" aria-label="${esc(u.name)}を変更">${icon('edit')}変更</button></div>`).join('') || '<div class="empty small">この園には、まだ職員がいません。「職員を足す」から登録します（本人がアプリを開いて申請することもできます）。</div>'}</div>`;
 }
 function promotesNames(c) {
   const ids = String(c.promotesTo || '').split(',').filter(Boolean);
@@ -1291,7 +1291,7 @@ route('/materials', '園の資料', async (el) => {
     const box = $('#mt-list');
     try {
       const list = await call('materials.list', { q: $('#mt-q').value, category: $('#mt-cat').value });
-      box.innerHTML = list.length ? list.map(x => `<button class="item" data-id="${esc(x.id)}"><span class="ti" style="background:var(--c-brown)">${icon('folder')}</span><div class="body"><div class="t">${esc(x.title)} <span class="chip">${esc(x.category)}</span>${x.facilityId === 'ALL' ? '<span class="chip std">法人共通</span>' : ''}</div><div class="s">${esc(x.summary || '')}</div><div class="m">${esc(facName(x.facilityId))}・${x.length}字・${esc(fmtAt(x.updatedAt))}</div></div></button>`).join('') : `<div class="empty">${icon('folder')}<p>まだ資料がありません。</p></div>`;
+      box.innerHTML = list.length ? list.map(x => `<button class="item" data-id="${esc(x.id)}"><span class="ti" style="background:var(--c-brown)">${icon('folder')}</span><div class="body"><div class="t">${esc(x.title)} <span class="chip">${esc(x.category)}</span>${x.facilityId === 'ALL' ? '<span class="chip std">法人共通</span>' : ''}</div><div class="s">${esc(x.summary || '')}</div><div class="m">${esc(facName(x.facilityId))}・${x.length}字・${esc(fmtAt(x.updatedAt))}</div></div></button>`).join('') : `<div class="empty">${icon('folder')}<p>${$('#mt-q').value || $('#mt-cat').value ? '見つかりませんでした。ことばや分類を変えてみてください。' : 'まだ資料がありません。「資料を登録」から、保育方針や年間計画などを登録できます。'}</p></div>`;
       $$('[data-id]', box).forEach(b => b.onclick = () => Materials.open(b.dataset.id, load));
     } catch (e) { box.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`; }
   };

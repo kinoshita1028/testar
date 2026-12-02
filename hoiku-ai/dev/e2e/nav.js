@@ -20,6 +20,8 @@ module.exports = async function (t) {
   const toastText = async (page) => { await page.waitForSelector('#toast:not([hidden])', { timeout: 4000 }); return page.locator('#toast').innerText(); };
   /** わざと通信を切った区間で、ブラウザが出す知らせ（Failed to load resource: net::ERR_…）は失敗に数えない（from：区間のはじめの errors の数） */
   const dropNetErrors = (from) => { for (let i = errors.length - 1; i >= from; i--) if (/Failed to load resource: net::ERR_(INTERNET_DISCONNECTED|CONNECTION_RESET|FAILED)/.test(errors[i])) errors.splice(i, 1); };
+  /** 横取りした呼び出しの [操作の名前, payload]（api 以外は null） */
+  const argsOf = r => { try { const b = r.request().postDataJSON(); return b && b.args ? b.args : null; } catch (e) { return null; } };
   const call = (page, action, payload) => page.evaluate(([a, p]) => call(a, p).then(r => ({ ok: true, r }), e => ({ ok: false, code: e.code, msg: e.message })), [action, payload || {}]);
 
   /* ---------- 1. 準備：主任が園の独自の書式（保健日誌）を作る ---------- */
@@ -183,6 +185,9 @@ module.exports = async function (t) {
     await page.waitForSelector('#mk-fields');
     const fac = await page.evaluate(() => ({ f: E.facilityId, sel: (document.getElementById('mk-fac') || {}).value }));
     if (fac.f !== 'ALL' || fac.sel !== 'ALL') err('本部の会議の記録が本部の場所で開かない: ' + JSON.stringify(fac));
+    // 本部の書類の場所の名前は、見る人に合わせる（会議の記録は本部と各園の園長・主任が見る。WS-B の Access）。「すべての園で共有」と言わない
+    const allLabel = await page.evaluate(() => { const o = document.querySelector('#mk-fac option[value="ALL"]'); return o ? o.textContent : ''; });
+    if (allLabel !== '本部（本部と各園の園長・主任が見る）') err('本部の書類の場所の名前: ' + allLabel);
     await page.evaluate(() => { S.dirty = false; });
     // メニュー：本部の人には日誌・ヒヤリハットを出さない。園長・主任のガイドは出る
     const sideItems = await page.$$eval('.side-link', bs => bs.map(b => b.innerText.trim()));
@@ -813,6 +818,231 @@ module.exports = async function (t) {
     if (after !== 'STOPPED') err('止められたあとも呼べる: ' + after);
     await shot(page, 'phone_stopped_lockout', { widths: [390, 360] });
     await ctx.close();
+  }
+  /* ---------- 16. 保存がうまくいかないときの言い方と、確かめ方（WS-D の見直し） ----------
+     2つのGoogleアカウント（PERMISSION_DENIED）・混んでいる（BUSY）・BUSY のやり直しの返事が切れた・
+     読み直しで同じアカウントのほかの端末の保存とまちがえない・共有のiPadの「同じ日誌」・開き直すが上の画面を変えられない・更新中の確かめ */
+  {
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', phone);
+    const fid = await page.evaluate(() => user().facilityId);
+    const ver = await page.evaluate(() => (S.boot.app || {}).version);
+    const made = await call(page, 'records.save', { docType: 'minutes', facilityId: fid, content: { date: '2026-01-08', kind: '職員会議', agenda: '保存の言い方', summary: 'はじめ' } });
+    const id = made.r.id;
+    const isSave = r => { const a = argsOf(r); return !!(a && a[0] === 'records.save'); };
+    const appErr = (code, error) => ({ json: { result: JSON.stringify({ ok: false, code, error, detail: null, v: ver }) } });
+    const loadingTexts = () => page.evaluate(() => {
+      window.__lt = [];
+      if (!UI.__ltWrapped) { const o = UI.loadingText; UI.loadingText = function (m) { (window.__lt = window.__lt || []).push(m); return o.apply(UI, arguments); }; UI.__ltWrapped = true; }
+    });
+    const savedState = async () => (await page.locator('#mk-actions #sp-state').innerText().catch(() => ''));
+    await nav(page, '/record/' + id);
+    await page.waitForSelector('[data-key="decisions"]');
+
+    // a. 2つのGoogleアカウント：「電波が弱い」と言わず、開き方を伝える。書いた内容は端末に残る。やり直さない
+    await page.fill('[data-key="decisions"]', 'アカウントが2つ');
+    let tries = 0;
+    const denied = r => { if (!isSave(r)) return r.fallback(); tries++; return r.fulfill({ json: { error: "We're sorry, a server error occurred while reading from storage. Error code PERMISSION_DENIED." } }); };
+    await page.route('**/__run', denied);
+    await page.click('#ac-save');
+    await page.waitForSelector('.modal .save-accounts', { timeout: 10000 });
+    const am = await page.locator('.modal .save-accounts').innerText();
+    if (!/ほかのGoogleアカウントでもログインしている/.test(am) || /電波/.test(am) || !/この端末に残っています/.test(am)) err('2つのアカウントのときの知らせ: ' + am);
+    if (tries !== 1) err('2つのアカウントのとき、保存を黙ってやり直した: ' + tries + '回');
+    if ((await draftKeys(page)).length !== 1) err('2つのアカウントで保存できないとき、内容が端末に残っていない');
+    await shot(page, 'phone_save_accounts', { widths: [390, 360] });
+    await page.unroute('**/__run', denied);
+    await page.click('.modal button:has-text("わかりました")');
+    // 保存のほかの操作（読みこみ）でも、同じ言い方（電波とは言わない）
+    const deniedAll = r => r.fulfill({ json: { error: 'ScriptError: We\'re sorry, a server error occurred while reading from storage. Error code PERMISSION_DENIED.' } });
+    await page.route('**/__run', deniedAll);
+    const lr = await call(page, 'records.list', {});
+    await page.unroute('**/__run', deniedAll);
+    if (lr.code !== 'ACCOUNTS' || /電波/.test(lr.msg || '')) err('読みこみの PERMISSION_DENIED: ' + JSON.stringify(lr));
+
+    // b. 混んでいる（BUSY）が続く：1回だけ黙ってやり直し、だめなら「混み合っています」（電波とは言わない）。「もう一度保存する」で保存できる
+    await loadingTexts();
+    let n = 0;
+    const busy = r => { if (!isSave(r)) return r.fallback(); n++; return r.fulfill(appErr('BUSY', 'ほかの人が保存中です。少し待ってからもう一度お試しください。')); };
+    await page.route('**/__run', busy);
+    await page.fill('[data-key="decisions"]', '混んでいるときに書いた');
+    await page.click('#ac-save');
+    await page.waitForSelector('.modal .save-busy', { timeout: 10000 });
+    const bm = await page.locator('.modal .save-busy').innerText();
+    if (!/混み合っています/.test(bm) || /電波/.test(bm) || !/この端末に残っています/.test(bm)) err('混んでいるときの知らせ: ' + bm);
+    if (n !== 2) err('混んでいるときのやり直しは1回だけ: ' + n + '回送った');
+    if (!(await page.evaluate(() => (window.__lt || []).some(m => /ほかの人の保存が終わるのを待っています/.test(m))))) err('混んでいるときに「ほかの人の保存が終わるのを待っています…」が出ない');
+    await shot(page, 'phone_save_busy');
+    await page.unroute('**/__run', busy);
+    await page.click('.modal button:has-text("もう一度保存する")');
+    await waitIdle(page);
+    await page.waitForTimeout(300);
+    if (await page.locator('.modal .save-fail').count()) err('混んでいたあとの「もう一度保存する」で保存できない');
+    if (!/^保存しました/.test(await savedState())) err('混んでいたあとに保存しても「保存しました」が出ない');
+
+    // c. BUSY のやり直しの返事が切れた（サーバーには届いた）：「保存できたか確かめています…」で同じ saveId をもう1回・読み直して、保存できていた
+    await loadingTexts();
+    let k = 0;
+    const busyThenCut = async r => {
+      if (!isSave(r)) return r.fallback();
+      k++;
+      if (k === 1) return r.fulfill(appErr('BUSY', 'ほかの人が保存中です。少し待ってからもう一度お試しください。'));
+      await r.fetch().catch(() => null); // サーバーには届く
+      return r.abort('connectionreset');  // 返事だけが切れる
+    };
+    let e0 = errors.length;
+    await page.route('**/__run', busyThenCut);
+    await page.fill('[data-key="decisions"]', '混んでいて返事が切れたけれど、保存できていた');
+    await page.click('#ac-save');
+    await waitIdle(page);
+    await page.waitForTimeout(500);
+    await page.unroute('**/__run', busyThenCut);
+    dropNetErrors(e0);
+    const lt = await page.evaluate(() => window.__lt || []);
+    if (k !== 3) err('BUSY → 返事が切れた → 同じ saveId でもう1回、の回数: ' + k);
+    if (!lt.some(m => /保存できたか確かめています/.test(m))) err('BUSY のやり直しの返事が切れたときに「保存できたか確かめています…」が出ない: ' + lt.join('/'));
+    if (await page.locator('.modal .save-fail').count()) err('保存できていたのに「保存できませんでした」が出た（BUSY のあと）: ' + (await page.locator('.modal .save-fail').innerText()));
+    if (!/^保存しました/.test(await savedState())) err('BUSY のあと読み直して、保存できたことにならない');
+    if ((await draftKeys(page)).length) err('保存できていたのに書きかけが残っている（BUSY のあと）');
+    const got = await call(page, 'records.get', { id });
+    if (!/保存できていた/.test((got.r.content || {}).decisions || '')) err('BUSY のあとの内容が記録に入っていない');
+
+    // d. 読み直し：返事が来ないあいだに、同じアカウントのほかの端末が保存した → この保存とまちがえない（書いた内容と書きかけを残す）
+    const B = await t.open('staff', pc);
+    const cur = await call(B.page, 'records.get', { id });
+    const other = await call(B.page, 'records.save', { id, docType: 'minutes', baseVersion: cur.r.version, saveId: 'sv-other-device-000001', content: Object.assign({}, cur.r.content, { decisions: 'ほかの端末で保存した' }) });
+    if (!other.ok) err('ほかの端末の保存ができない: ' + other.msg);
+    await B.ctx.close();
+    const lost = r => isSave(r) ? r.abort('connectionreset') : r.fallback(); // この端末の保存はサーバーに届かない
+    e0 = errors.length;
+    await page.route('**/__run', lost);
+    await page.fill('[data-key="decisions"]', 'この端末で書いた大事な内容');
+    await page.click('#ac-save');
+    await page.waitForSelector('.modal .save-fail', { timeout: 20000 });
+    await page.unroute('**/__run', lost);
+    dropNetErrors(e0);
+    if ((await page.inputValue('[data-key="decisions"]')) !== 'この端末で書いた大事な内容') err('読み直しで、ほかの端末の保存を自分の保存とまちがえて、書いた内容を置きかえた');
+    if ((await draftKeys(page)).length !== 1) err('読み直しのあと、この端末の書きかけが消えた（ほかの端末の保存とまちがえた）');
+    await page.click('.modal button:has-text("とじる")');
+    await page.evaluate(() => { S.dirty = false; });
+    await ctx.close();
+  }
+  {
+    // e. 共有のiPad：同じアカウントで別の先生が書いた日誌は、記入者の名前で「…さんがもう作っています」（「あなた」と言わない）
+    await t.server.reset();
+    const { ctx, page } = await t.open('ipadUsagi', phone);
+    const info = await page.evaluate(() => ({ fid: user().facilityId, cls: (user().classIds || [])[0] || (S.boot.classes.find(c => c.name === 'うさぎ組') || {}).id, today: todayIso(), shared: !!user().shared }));
+    if (!info.shared) err('クラスのiPadが共有アカウントになっていない');
+    const made = await call(page, 'records.save', { docType: 'diary', facilityId: info.fid, classId: info.cls, writerName: '先生 二郎', content: { date: info.today, activities: 'iPad で先に作った日誌' } });
+    if (!made.ok) err('iPad で日誌を作れない: ' + made.msg);
+    await nav(page, '/make/diary');
+    await page.waitForSelector('.modal .find-msg', { timeout: 10000 });
+    const fm = (await page.locator('.modal .find-msg').innerText()).replace(/\s/g, '');
+    if (fm.indexOf('先生二郎さんがもう作っています') < 0 || fm.indexOf('あなた') >= 0) err('共有のiPadの同じ日誌の知らせ: ' + fm);
+    await shot(page, 'phone_find_duplicate_shared');
+    await page.click('.modal [data-find="new"]');
+    // 記入者が分からない（共有アカウントの名前だけ）ときも「あなた」と言わない
+    const t2 = await page.evaluate(() => SavePath.findText({ mine: true, byName: user().name, classId: user().classIds[0], docType: 'diary', date: todayIso() }, todayIso()));
+    if (/あなた/.test(t2) || !/この共有アカウントでもう作られています/.test(t2)) err('記入者のない共有アカウントの日誌: ' + t2);
+    await page.evaluate(() => { S.dirty = false; });
+    await ctx.close();
+    // ひとりのアカウントの自分の日誌は「あなた」
+    const S2 = await t.open('staff', phone);
+    const t3 = await S2.page.evaluate(() => SavePath.findText({ mine: true, byName: user().name, classId: (user().classIds || [])[0], docType: 'diary', date: todayIso() }, todayIso()));
+    if (!/あなたがもう作っています/.test(t3)) err('自分の日誌の知らせ: ' + t3);
+
+    // f. 「開き直す」：上の画面を変えられない（Googleサイトの埋め込みで window.open('_top') が null）→ 新しいタブで開き、そう知らせる
+    const opened = await S2.page.evaluate(() => {
+      const calls = []; const o = window.open;
+      window.open = (u, target) => { calls.push({ u: String(u), target }); return target === '_top' ? null : {}; };
+      try { App.reopen(); } finally { window.open = o; }
+      return calls;
+    });
+    if (opened.map(c => c.target).join(',') !== '_top,_blank' || !/reopen=/.test((opened[1] || {}).u || '')) err('開き直すが上の画面を変えられないとき: ' + JSON.stringify(opened));
+    if (!/新しいタブで開き直しました/.test(await toastText(S2.page))) err('新しいタブで開き直したお知らせがない');
+
+    // g. 更新中の確かめ：軽い app.status で（boot は呼ばない）、間をだんだんあける。見ていない画面では確かめない。戻ったらすぐ1回
+    await t.server.set({ props: { MAINTENANCE: JSON.stringify({ since: '', by: '', step: 'records', label: 'v6への更新', job: 'migrate', done: 10, total: 100 }) } });
+    try {
+      const calls = [];
+      const watch = r => { const a = argsOf(r); if (a) calls.push({ a: a[0], at: Date.now() }); return r.fallback(); };
+      await S2.page.route('**/__run', watch);
+      await S2.page.evaluate(() => { Maint.FIRST = 400; Maint.MAX = 1200; Maint._wait = 0; Maint.show({ done: 10, total: 100 }); });
+      await S2.page.waitForTimeout(3300);
+      const polls = calls.filter(c => c.a === 'app.status');
+      if (calls.some(c => c.a === 'boot')) err('更新中の確かめで boot を呼んだ');
+      if (polls.length < 3) err('更新中の確かめが続かない: ' + polls.length + '回');
+      const gaps = polls.slice(1).map((c, i) => c.at - polls[i].at);
+      if (gaps.length >= 2 && !(gaps[1] > gaps[0])) err('更新中の確かめの間があいていかない: ' + gaps.join(','));
+      // 見ていない画面（ほかのタブ）では確かめない
+      await S2.page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); });
+      calls.length = 0;
+      await S2.page.waitForTimeout(2600);
+      if (calls.some(c => c.a === 'app.status')) err('見ていない画面でも更新中の確かめを呼んだ: ' + calls.length + '回');
+      // 画面に戻ったら、すぐに1回確かめる（更新が終わっていれば帯が消える）
+      await t.server.set({ props: { MAINTENANCE: null } });
+      await S2.page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); });
+      await S2.page.waitForSelector('#bn-maint', { state: 'detached', timeout: 5000 });
+      if (!calls.some(c => c.a === 'app.status')) err('画面に戻ったときに更新が終わったかを確かめない');
+      if (!/アプリの更新が終わりました/.test(await toastText(S2.page))) err('更新が終わったお知らせがない');
+      await S2.page.unroute('**/__run', watch);
+    } finally {
+      await t.server.set({ props: { MAINTENANCE: null } });
+      await S2.page.evaluate(() => { try { delete document.hidden; } catch (e) { /* なし */ } Maint.FIRST = 60000; Maint.MAX = 300000; Maint.stop(); });
+    }
+    await S2.ctx.close();
+  }
+  /* ---------- 17. 一日の流れで見つけたところ（統合のとき）：見える範囲の一言・園の状況から記録へ・本部の引き継ぎ ---------- */
+  {
+    await t.server.reset();
+    // 保育者：記録をさがすに「担当クラスの書類と、園全体の書類が出ます。」（spec 4.1-12）。スマホで1件目が1画面目に見える
+    const S1 = await t.open('staff', phone);
+    await nav(S1.page, '/records');
+    await S1.page.waitForSelector('#rf-list .item, #rf-list .empty');
+    const note = await S1.page.locator('#rf-list .rf-scope').first().innerText().catch(() => '');
+    if (note.indexOf('担当クラスの書類と、園全体の書類が出ます。') < 0) err('記録をさがすに見える範囲の一言がない: ' + note);
+    for (const w of [390, 360]) {
+      await S1.page.setViewportSize({ width: w, height: 664 });
+      await S1.page.waitForTimeout(200);
+      const top = await S1.page.evaluate(() => { const it = document.querySelector('#rf-list .item'); return it ? it.getBoundingClientRect().top : 9999; });
+      if (top > 600) err('記録をさがす（' + w + 'px）：1件目が1画面目に入らない（上から ' + Math.round(top) + 'px）');
+    }
+    await shot(S1.page, 'phone_records_scope_note', { widths: [390, 360] });
+    await S1.ctx.close();
+    // 園長：園の状況の「確認待ちの書類を見る」で、確認待ちの記録の一覧へ
+    const D = await t.open('director', phone);
+    await nav(D.page, '/dashboard');
+    await D.page.waitForSelector('#db-overview .stat');
+    const go1 = D.page.locator('#db-overview [data-recs="submitted"]');
+    if (!(await go1.count())) err('園の状況に「確認待ちの書類を見る」がない');
+    else {
+      await go1.click();
+      await D.page.waitForSelector('#rf-list .item, #rf-list .empty');
+      await waitIdle(D.page);
+      const st = await D.page.evaluate(() => ({ route: S.route, status: (document.getElementById('rf-status') || {}).value, period: (document.getElementById('rf-period') || {}).value, chips: Array.from(document.querySelectorAll('#rf-list .item .chip')).map(c => c.textContent.trim()) }));
+      if (st.route !== '/records' || st.status !== 'submitted' || st.period !== 'all') err('「確認待ちの書類を見る」の行き先: ' + JSON.stringify(st));
+      if (!st.chips.length || st.chips.some(c => /下書き|確認済み/.test(c))) err('「確認待ちの書類を見る」で確認待ちでない書類が出た: ' + st.chips.join(','));
+    }
+    await D.ctx.close();
+    // 本部（hqEdit オフ）：引き継ぎは見るだけ、とその理由
+    const H = await t.open('hq', phone);
+    await nav(H.page, '/handover');
+    await H.page.waitForSelector('#hv-list');
+    if (await H.page.locator('#hv-write').count()) err('本部（見るだけ）に「引き継ぎを書く」が出た');
+    if (!/見ることだけできます/.test(await H.page.locator('#view .hv-ro').innerText().catch(() => ''))) err('本部の引き継ぎの画面に「見ることだけ」の説明がない');
+    // 本部：園ごとの「記録を見る」で、その園の記録の一覧へ
+    await nav(H.page, '/dashboard');
+    await H.page.waitForSelector('#db-overview .stat');
+    const fb = H.page.locator('#db-overview [data-fac]').first();
+    if (!(await fb.count())) err('本部の園の状況に、園ごとの「記録を見る」がない');
+    else {
+      const fid = await fb.getAttribute('data-fac');
+      await fb.click();
+      await H.page.waitForSelector('#rf-list .item, #rf-list .empty');
+      const sel = await H.page.evaluate(() => (document.getElementById('rf-fac') || {}).value);
+      if (sel !== fid) err('園ごとの「記録を見る」で、その園が選ばれていない: ' + sel + ' / ' + fid);
+    }
+    await H.ctx.close();
   }
   return finish();
 

@@ -340,6 +340,8 @@ function fmtMsJst(ms) { const s = Clock.jst(ms); return s.slice(5, 7) + '/' + s.
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function uid() { return Math.random().toString(36).slice(2, 9); }
 function facName(id) { if (id === 'ALL') return '法人共通'; if (id === '本部') return '本部'; const f = (S.boot.facilities || []).find(x => x.id === id); return f ? f.name : (id || ''); }
+/** 記録の場所の名前：本部の書類（ALL）は「本部（法人全体）」（書式・資料の「法人共通」とちがい、会議の記録は本部・管理者だけが見るため。WS-B の Access） */
+function recPlace(id) { return id === 'ALL' ? '本部（法人全体）' : facName(id); }
 function className(id) { const c = (S.boot.classes || []).find(x => x.id === id); return c ? c.name : ''; }
 function classesOf(fid) { return (S.boot.classes || []).filter(c => c.facilityId === fid); }
 function docLabel(t) { return (S.boot.docTypes[t] || {}).label || t; }
@@ -394,7 +396,7 @@ class AppErr extends Error { constructor(m, code, detail) { super(m); this.code 
  */
 const CALL_TIMEOUTS = { read: 30000, save: 45000, status: 45000, ai: 150000, long: 330000, write: 60000 };
 /** 読むだけの操作（サーバーの MAINTENANCE_OPEN と同じ。AIの操作はのぞく） */
-const READ_ACTIONS = ['boot', 'home.counts', 'records.list', 'records.get', 'records.review', 'records.refs', 'records.version', 'records.find',
+const READ_ACTIONS = ['boot', 'app.status', 'home.counts', 'records.list', 'records.get', 'records.review', 'records.refs', 'records.version', 'records.find',
   'handover.list', 'consult.list', 'consult.get', 'templates.list', 'templates.get', 'templates.bg', 'materials.list', 'materials.get',
   'master.load', 'access.preview', 'shares.list', 'jobs.status', 'feedback.list', 'history.list', 'trash.list', 'audit.search', 'audit.detail',
   'dash.overview', 'dash.incidents', 'dash.trial', 'settings.get'];
@@ -431,7 +433,7 @@ function callFailure(action, e) {
   }
   // ブラウザで2つ以上のGoogleアカウントにログインしていて、ちがうアカウントで開いた（Apps Script の PERMISSION_DENIED）。
   // 電波の問題ではないので、やり直しても同じ。書いた内容は端末に残す（SavePath.failed の「そのほか」）
-  if (/PERMISSION_DENIED/.test(m)) return new AppErr('ほかのGoogleアカウントでもログインしているため、開けませんでした。シークレットウィンドウか、ブラウザのプロフィールを分けて、このアプリを使うアカウントだけで開いてください。書いた内容はこの端末に残っています。', 'ACCOUNTS');
+  if (/PERMISSION_DENIED/.test(m)) return new AppErr('ほかのGoogleアカウントでもログインしているため、アプリとやりとりできませんでした。シークレットウィンドウか、ブラウザのプロフィールを分けて、このアプリを使うアカウントだけでログインして開いてください。', 'ACCOUNTS');
   // ログインが切れた（Google のログインの期限）：書いている内容を端末に残して「開き直す」（Session.expired）
   if (/authoriz|権限|ログイン|HTTP 401/i.test(m)) return new AppErr('ログインが切れました。画面を開き直してください。', 'AUTH');
   if (/NetworkError|Failed to fetch|network|ScriptError|server error|サーバー/i.test(m)) return new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK');
@@ -919,29 +921,38 @@ const Maint = {
     Banners.show('maint', `${icon('settings')}<div class="grow"><b>アプリを更新しています（数分）。</b>読むことはできます。書いている内容は、この端末に残ります。` +
       (total ? `<div class="bn-prog"><progress max="${total}" value="${Math.min(done, total)}" aria-label="更新の進み具合"></progress><span class="tiny nw">${pct}%（${done} / ${total}）</span></div>` : '') +
       '</div>', 'warn');
-    // 1分ごとに、更新が終わったかを確かめる（読むだけの boot は更新中も使える）。
-    // 見ていない画面（ほかのタブ・閉じたiPadの画面）は確かめない（更新の区切りと同じときに、たくさんの端末が呼ばないように）。
-    // 画面に戻ったら、すぐに1回確かめる
-    if (!Maint._t) {
-      Maint._t = setInterval(Maint.poll, 60000);
-      if (!Maint._vis) {
-        Maint._vis = () => { if (Maint.info && !document.hidden) Maint.poll(); };
-        document.addEventListener('visibilitychange', Maint._vis);
-      }
+    // 更新が終わったかを、軽い読み取り（app.status。boot のようにシートをたくさん読まない）で確かめる。
+    // はじめは1分ごと、続くと1.5倍ずつ5分まであける。少しずらして、たくさんの端末が同じときに呼ばないようにする。
+    // 見ていない画面（ほかのタブ・閉じたiPadの画面）は確かめない。画面に戻ったら、すぐに1回確かめる
+    if (!Maint._t) Maint.next();
+    if (!Maint._vis) {
+      Maint._vis = () => { if (Maint.info && !document.hidden) Maint.poll(); };
+      document.addEventListener('visibilitychange', Maint._vis);
     }
   },
+  /** 確かめるあいだ（ミリ秒）：1分 → 1.5分 → 2.25分 … 5分まで。±10% ずらす */
+  FIRST: 60000, MAX: 300000,
+  next() {
+    Maint.stop();
+    Maint._wait = Math.min(Maint.MAX, Maint._wait ? Math.round(Maint._wait * 1.5) : Maint.FIRST);
+    const jitter = Math.round(Maint._wait * (Math.random() * 0.2 - 0.1));
+    Maint._t = setTimeout(async () => { Maint._t = 0; await Maint.poll(); if (Maint.info && !Maint._t) Maint.next(); }, Maint._wait + jitter);
+  },
+  stop() { if (Maint._t) clearTimeout(Maint._t); Maint._t = 0; },
   async poll() {
-    if (document.hidden) return;
+    if (document.hidden || Maint._busy) return;
+    Maint._busy = true;
     try {
-      const b = await call('boot');
+      const b = await call('app.status');
       Clock.set(b && b.nowMs);
       if (b && b.maintenance) Maint.show(b.maintenance); else Maint.done();
-    } catch (e) { /* 次の1分で */ }
+    } catch (e) { /* 次の確かめで */ }
+    finally { Maint._busy = false; }
   },
   done() {
     if (!Maint.info) return;
     Maint.info = null;
-    clearInterval(Maint._t); Maint._t = 0;
+    Maint.stop(); Maint._wait = 0;
     Banners.hide('maint');
     UI.toast('アプリの更新が終わりました。いつもどおり保存できます。');
   }
@@ -1001,7 +1012,7 @@ const Lockout = {
     S.cache = {}; S.pending = null; S.query = {}; S.stack = []; S.params = {};
     Draft.clearUser(email);
     Clock.stop();
-    clearInterval(Maint._t); Maint._t = 0;
+    Maint.stop();
     if (Shell._footObs) { Shell._footObs.disconnect(); Shell._footObs = null; }
     S.boot = { state: 'register', code: 'STOPPED', message: (err && err.message) || Lockout.error().message, email: '', app: { name: app.name || 'ほいくAI', url: app.url || '' } };
     Register.render();

@@ -40,9 +40,14 @@ route('/dashboard', '園の状況', async (el) => {
             <div class="stat"><div class="v">${sum('incidents')}</div><div class="k">ヒヤリハット（先月 ${sum('incidentsPrev')}件）</div></div>
             <div class="stat"><div class="v">${sum('ai')}</div><div class="k">AIを使った回数</div></div>
           </div>
+          ${sum('waiting') || sum('returned') ? `<div class="btn-row db-go" style="margin-top:12px">${sum('waiting') ? `<button class="btn btn-sm" data-recs="submitted">${icon('search')}確認待ちの書類を見る</button>` : ''}${sum('returned') ? `<button class="btn btn-sm" data-recs="returned">${icon('search')}差し戻しの書類を見る</button>` : ''}</div>` : ''}
           <div class="table-wrap" style="margin-top:14px"><table class="tbl"><thead><tr><th>園</th><th>日誌の提出</th><th>確認待ち</th><th>差し戻し</th><th>ヒヤリハット</th><th>書類の数</th><th>AI利用</th></tr></thead>
-          <tbody>${rows.map(f => { const rate = f.diaryExpected ? Math.round(f.diaryDone / f.diaryExpected * 100) : 0; return `<tr><td><b>${esc(f.name)}</b><div class="tiny">${f.classes}クラス</div></td><td>${f.diaryDone}／${f.diaryExpected}${f.diaryExpected ? ` <span class="chip ${rate >= 80 ? 'ok' : rate >= 50 ? 'submitted' : 'returned'}">${rate}%</span>` : ''}</td><td>${f.waiting}</td><td>${f.returned}</td><td>${f.incidents}<span class="tiny">（先月${f.incidentsPrev}）</span></td><td>${f.documents}</td><td>${f.ai}</td></tr>`; }).join('')}</tbody></table></div>
+          <tbody>${rows.map(f => { const rate = f.diaryExpected ? Math.round(f.diaryDone / f.diaryExpected * 100) : 0; return `<tr><td><b>${esc(f.name)}</b><div class="tiny">${f.classes}クラス</div>${rows.length > 1 ? `<button class="btn btn-sm db-fac" data-fac="${esc(f.id)}" aria-label="${esc(f.name)}の記録を見る">${icon('search')}記録を見る</button>` : ''}</td><td>${f.diaryDone}／${f.diaryExpected}${f.diaryExpected ? ` <span class="chip ${rate >= 80 ? 'ok' : rate >= 50 ? 'submitted' : 'returned'}">${rate}%</span>` : ''}</td><td>${f.waiting}</td><td>${f.returned}</td><td>${f.incidents}<span class="tiny">（先月${f.incidentsPrev}）</span></td><td>${f.documents}</td><td>${f.ai}</td></tr>`; }).join('')}</tbody></table></div>
           <p class="tiny">日誌の目安は「クラス数×平日の日数」です。土曜保育などは園の実情に合わせて見てください。</p></div>`;
+        // 数から、その記録の一覧へ（園長・本部が「どの書類か」をすぐ開けるように。見られる記録だけが出る）
+        const recs = (q) => { S.query = Object.assign({ period: 'all' }, q); go('/records'); };
+        $$('[data-recs]', ov).forEach(b => b.onclick = () => recs(Object.assign({ status: b.dataset.recs }, S.dashFac ? { facilityId: S.dashFac } : {})));
+        $$('[data-fac]', ov).forEach(b => b.onclick = () => recs({ facilityId: b.dataset.fac, period: '1m' }));
       } else ov.innerHTML = '';
       const from = S.dashMonth + '-01';
       const to = addDays(addDays(from, 32).slice(0, 7) + '-01', -1);

@@ -1145,7 +1145,7 @@ const Review = {
     const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
     return `<button class="item" data-id="${esc(r.id)}"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
       <div class="body"><div class="t">${esc(r.title)}</div>
-      <div class="m">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}${r.facilityId ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</div></div></button>`;
+      <div class="m">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}${r.facilityId ? '・' + esc(recPlace(r.facilityId)) : ''}・${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</div></div></button>`;
   }
 };
 
@@ -1172,7 +1172,7 @@ route('/review/:kind', '確認・承認', async (el, p) => {
   const items = res.items || [];
   el.innerHTML = `<p class="muted small review-intro">${esc(intro)}</p>
     ${items.length ? `<p class="small rv-count"><b>${esc(title)} ${items.length}件</b></p>` : ''}
-    <div class="list rv-list">${items.length ? items.map(Review.markedRow).join('') : `<div class="empty">${icon('check')}<p>いまは ありません。</p></div>`}</div>
+    <div class="list rv-list">${items.length ? items.map(Review.markedRow).join('') : `<div class="empty">${icon('check')}<p>${kind === 'edited' ? '確認する人が直した書類は、いまはありません。' : 'アプリの外で内容が変わった書類は、いまはありません。'}</p></div>`}</div>
     <div class="btn-row" style="margin-top:14px"><button class="btn" id="rv-home">${icon('home')}ホームへ</button></div>`;
   $$('[data-id]', el).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
   $('#rv-home', el).onclick = () => go('/');

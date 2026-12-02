@@ -66,7 +66,7 @@ function ok_(data) {
  * 新しい「読むだけ」の操作を Handlers_ に足したら、ここにも足します（dev/tests/ops.test.js が一覧を確かめます）。
  */
 var MAINTENANCE_OPEN = [
-  'boot', 'home.counts',
+  'boot', 'app.status', 'home.counts',
   'records.list', 'records.get', 'records.review', 'records.refs', 'records.version', 'records.find',
   'handover.list',
   'export.list', 'export.issues',
@@ -148,6 +148,8 @@ function selfTest() { return selfTest_(); }
 function Handlers_() {
   return {
     'boot': function (p, c) { return Page.boot(c); },
+    // 更新中に、画面が「更新が終わったか」を確かめる軽い読み取り（boot のようにシートをたくさん読まない。WS-D・spec 1.6）
+    'app.status': function (p, c) { return { maintenance: Setup.maintenance(true), nowMs: Date.now() }; },
     'home.counts': function (p, c) { return Records.counts(c); },
     'prefs.save': function (p, c) { return Master.savePrefs(p, c); },
 

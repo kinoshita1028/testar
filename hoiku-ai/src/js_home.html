@@ -104,20 +104,23 @@ route('/', 'ホーム', async (el) => {
   if (c.review) alerts.push(`<button class="today-item" data-path="/review">${icon('stamp')}<div><b>確認待ち ${c.review}件</b><div class="tiny">提出された書類があります</div></div></button>`);
   if (c.returned) alerts.push(`<button class="today-item" data-path="/records?status=returned&mine=1">${icon('undo')}<div><b>差し戻し ${c.returned}件</b><div class="tiny">直して再提出してください</div></div></button>`);
   // 今日の引き継ぎ（spec V2）：件数はサーバー（home.counts.handover）。数がまだ分からない前の版のサーバーでも、入口は出す
+  let handoverItem = '';
   if (Handover.can() && ['staff', 'leader', 'director'].indexOf(u.role) >= 0) { // 本部・管理者はメニューから（園を選んで見る）
     const hn = typeof c.handover === 'number' ? c.handover : null;
-    alerts.push(`<button class="today-item" data-path="/handover">${icon('board')}<div><b>今日の引き継ぎ${hn ? ' ' + hn + '件' : ''}</b><div class="tiny">${hn === 0 ? 'まだありません・書く' : '前の保育日と今日の連絡'}</div></div></button>`);
+    handoverItem = `<button class="today-item" data-path="/handover">${icon('board')}<div><b>今日の引き継ぎ${hn ? ' ' + hn + '件' : ''}</b><div class="tiny">${hn === 0 ? 'まだありません・書く' : '前の保育日と今日の連絡'}</div></div></button>`;
   }
   // 直された書類（WS-A の home.counts.edited）：確認する人が直して確認した自分の書類。開くと「直したところ」が出る
   // 行き先は「直された書類」の一覧（WS-A の /review/edited。確認済みのすべてではなく、直されたものだけ）
   if (c.edited) alerts.push(`<button class="today-item" data-path="/review/edited">${icon('stamp')}<div><b>直された書類 ${c.edited}件</b><div class="tiny">確認する人が直して確認しました</div></div></button>`);
-  myClasses.forEach(cl => {
+  const diaryItems = myClasses.map(cl => {
     const d = (c.todayDiary || {})[cl.id];
     const st = d ? (S.boot.statuses[d.status] || {}).label : 'まだ';
-    alerts.push(`<button class="today-item" data-path="${d ? '/record/' + esc(d.id) : '/make/diary?classId=' + esc(cl.id)}">${icon('book')}<div><b>${esc(cl.name)}の今日の日誌</b><div class="tiny">${esc(st)}${d ? '' : '・話して作る'}</div></div></button>`);
+    return `<button class="today-item" data-path="${d ? '/record/' + esc(d.id) : '/make/diary?classId=' + esc(cl.id)}">${icon('book')}<div><b>${esc(cl.name)}の今日の日誌</b><div class="tiny">${esc(st)}${d ? '' : '・話して作る'}</div></div></button>`;
   });
+  // 朝は引き継ぎを先に読み、お昼寝のころからは今日の日誌をすぐ開けるように、日誌を先に（横にすべらせなくても1枚目に見える）
+  if (hour >= 12) alerts.push(...diaryItems, handoverItem); else alerts.push(handoverItem, ...diaryItems);
   if (c.drafts) alerts.push(`<button class="today-item" data-path="/records?status=draft&mine=1">${icon('edit')}<div><b>下書き ${c.drafts}件</b><div class="tiny">続きを書く</div></div></button>`);
-  if (alerts.length) html += `<div class="today-strip" style="margin-bottom:16px">${alerts.join('')}</div>`;
+  if (alerts.some(Boolean)) html += `<div class="today-strip" style="margin-bottom:16px">${alerts.filter(Boolean).join('')}</div>`;
   const n = c.mySubmittedThisMonth;
   if (typeof n === 'number' && (['staff', 'leader'].includes(u.role) || n > 0)) html += shiruHtml(n);
 
@@ -314,6 +317,7 @@ route('/handover', '今日の引き継ぎ', async (el) => {
   el.innerHTML = `<p class="muted small hv-intro">今日と前の保育日の、日誌の「連絡・引き継ぎ」と、ここで書いたメモです。</p>
     <div class="btn-row hv-top">${facs.length > 1 ? `<select class="input" id="hv-fac" aria-label="園">${facs.map(f => `<option value="${esc(f.id)}" ${f.id === fid ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>` : ''}
     ${Handover.canWrite() ? `<button type="button" class="btn btn-primary" id="hv-write">${icon('edit')}引き継ぎを書く</button>` : ''}</div>
+    ${Handover.canWrite() ? '' : '<p class="tiny hv-ro">本部・管理者の方は、引き継ぎを見ることだけできます（書くのは園の職員です）。</p>'}
     <div id="hv-list" class="hv-list"><div class="empty"><div class="spinner"></div></div></div>`;
   const load = async () => {
     const box = $('#hv-list', el);
@@ -357,31 +361,36 @@ function recordItem(r) {
   return `<button class="item" data-id="${esc(r.id)}"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
     <div class="body"><div class="t">${esc(r.title)} ${statusChip(r.status)}${r.conflictOf ? ' <span class="chip copy">別保存</span>' : ''}</div>
     <div class="s">${esc(r.summary || '')}</div>
-    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}${typeof approverStamps === 'function' ? approverStamps(r) : ''}</div></div></button>`;
+    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(recPlace(r.facilityId)) : ''}・${esc(r.createdByName || '')}${typeof approverStamps === 'function' ? approverStamps(r) : ''}</div></div></button>`;
 }
 /** えらぶときの1行（チェックボックスつき） */
 function recordPick(r, on) {
   const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
   return `<label class="item rec-pick"><input type="checkbox" data-pick="${esc(r.id)}" ${on ? 'checked' : ''} aria-label="${esc(r.title)}をえらぶ"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
     <div class="body"><div class="t">${esc(r.title)} ${statusChip(r.status)}</div>
-    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(facName(r.facilityId)) : ''}・${esc(r.createdByName || '')}</div></div></label>`;
+    <div class="m">${esc(docLabel(r.docType))}・${esc(fmtMd(r.date))}${r.classId ? '・' + esc(className(r.classId)) : ''}${(S.boot.facilities || []).length > 1 ? '・' + esc(recPlace(r.facilityId)) : ''}・${esc(r.createdByName || '')}</div></div></label>`;
 }
 route('/records', '記録をさがす', async (el) => {
   const q = Object.assign({}, S.query || {});
   S.query = {};
-  const f = { docType: q.docType || '', classId: q.classId || '', status: q.status || '', mine: !!q.mine, q: q.q || '', period: q.period || '3m', facilityId: '' };
+  const f = { docType: q.docType || '', classId: q.classId || '', status: q.status || '', mine: !!q.mine, q: q.q || '', period: q.period || '3m', facilityId: q.facilityId || '' };
+  // 保育者には、見える範囲を一覧の上で伝える（spec 4.1-12。WS-B の Access：担当クラスの書類と園全体の書類／設定で同じ園のすべて）
+  const acc = user().access || {};
+  const scopeNote = user().role !== 'staff' ? ''
+    : acc.staffView === 'facility' || (user().classIds || []).indexOf('*') >= 0 ? '同じ園のすべての記録が出ます。'
+      : '担当クラスの書類と、園全体の書類が出ます。';
   const periods = { '1m': ['1か月', 31], '3m': ['3か月', 92], '1y': ['1年', 366], all: ['すべて', 0] };
   let picking = false;
   const picked = [];
   let last = { items: [], total: 0 };
   el.innerHTML = `
     <div class="filters">
-      <input class="input" id="rf-q" type="search" placeholder="ことばで探す（例：水遊び、かみつき）" value="${esc(f.q)}" style="flex:2 1 220px">
-      <select class="input" id="rf-type"><option value="">すべての書類</option>${docTypeOrder().map(k => `<option value="${k}" ${f.docType === k ? 'selected' : ''}>${esc(docLabel(k))}</option>`).join('')}</select>
-      ${(S.boot.facilities || []).length > 1 ? `<select class="input" id="rf-fac">${facilityOptions('', { blank: 'すべての園' })}</select>` : ''}
-      <select class="input" id="rf-class"><option value="">すべてのクラス</option>${(S.boot.classes || []).map(c => `<option value="${esc(c.id)}" ${f.classId === c.id ? 'selected' : ''}>${esc(c.name)}${(S.boot.facilities || []).length > 1 ? '（' + esc(facName(c.facilityId)) + '）' : ''}</option>`).join('')}</select>
-      <select class="input" id="rf-status"><option value="">すべての状態</option>${Object.keys(S.boot.statuses).map(k => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${esc(S.boot.statuses[k].label)}</option>`).join('')}</select>
-      <select class="input" id="rf-period">${Object.keys(periods).map(k => `<option value="${k}" ${f.period === k ? 'selected' : ''}>${periods[k][0]}</option>`).join('')}</select>
+      <input class="input" id="rf-q" type="search" aria-label="ことばで探す" placeholder="ことばで探す（例：水遊び、かみつき）" value="${esc(f.q)}" style="flex:2 1 220px">
+      <select class="input" id="rf-type" aria-label="書類の種類"><option value="">すべての書類</option>${docTypeOrder().map(k => `<option value="${k}" ${f.docType === k ? 'selected' : ''}>${esc(docLabel(k))}</option>`).join('')}</select>
+      ${(S.boot.facilities || []).length > 1 ? `<select class="input" id="rf-fac" aria-label="園">${facilityOptions(f.facilityId, { blank: 'すべての園' })}</select>` : ''}
+      <select class="input" id="rf-class" aria-label="クラス"><option value="">すべてのクラス</option>${(S.boot.classes || []).map(c => `<option value="${esc(c.id)}" ${f.classId === c.id ? 'selected' : ''}>${esc(c.name)}${(S.boot.facilities || []).length > 1 ? '（' + esc(facName(c.facilityId)) + '）' : ''}</option>`).join('')}</select>
+      <select class="input" id="rf-status" aria-label="状態"><option value="">すべての状態</option>${Object.keys(S.boot.statuses).map(k => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${esc(S.boot.statuses[k].label)}</option>`).join('')}</select>
+      <select class="input" id="rf-period" aria-label="期間">${Object.keys(periods).map(k => `<option value="${k}" ${f.period === k ? 'selected' : ''}>${periods[k][0]}</option>`).join('')}</select>
       <label class="check small"><input type="checkbox" id="rf-mine" ${f.mine ? 'checked' : ''}>自分の記録だけ</label>
     </div>
     <div class="btn-row out-tools">
@@ -405,8 +414,8 @@ route('/records', '記録をさがす', async (el) => {
   const draw = () => {
     const box = $('#rf-list');
     const res = last;
-    box.innerHTML = res.items.length ? `<div class="tiny">${res.total}件${res.total > res.items.length ? '（新しい' + res.items.length + '件を表示）' : ''}${picking ? '・まとめたい記録にチェックを入れてください' : ''}</div>` + res.items.map(r => picking ? recordPick(r, picked.indexOf(r.id) >= 0) : recordItem(r)).join('')
-      : `<div class="empty">${icon('search')}<p>見つかりませんでした。条件を変えてみてください。</p></div>`;
+    box.innerHTML = res.items.length ? `<div class="tiny rf-count">${res.total}件${res.total > res.items.length ? '（新しい' + res.items.length + '件を表示）' : ''}${picking ? '・まとめたい記録にチェックを入れてください' : ''}${scopeNote ? '<span class="rf-scope">・' + esc(scopeNote) + '</span>' : ''}</div>` + res.items.map(r => picking ? recordPick(r, picked.indexOf(r.id) >= 0) : recordItem(r)).join('')
+      : `<div class="empty">${icon('search')}<p>見つかりませんでした。条件を変えてみてください。</p>${scopeNote ? `<p class="tiny rf-scope">${esc(scopeNote)}</p>` : ''}</div>`;
     $$('button[data-id]', box).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
     $$('[data-pick]', box).forEach(c => c.onchange = () => {
       const i = picked.indexOf(c.dataset.pick);
@@ -539,7 +548,7 @@ const GUIDE = {
   },
   away: {
     title: '不在のあいだ確認を任せる', icon: 'calendar',
-    text: '休みや出張のときは、「不在のあいだ確認を任せる」で、期間（から・まで）と任せる人を入れます（理由は書かなくてもかまいません）。その期間は任せた人が代わりに確認でき、ホームに「12/3〜12/5 は 主任 美香さんが園長の確認を代わりにします」と出ます。',
+    text: '休みや出張のときは、メニューの「クラス・職員」を開き、上の「不在のあいだ確認を任せる」を押します。いつから・いつまでと任せる人を選んで「この期間を足す」、そのあと「保存」を押します（理由は書かなくてもかまいません）。その期間は、任せた人の「確認・承認」にあなたの分の書類が出て、代わりに確認できます（印は「主任 美香（園長代理）」のようになります）。ホームには「12/3〜12/5 は 主任 美香さんが園長の確認を代わりにします」と出ます。',
     art: () => `<span class="ga-row"><span class="ga-lbl">期間</span><span class="ga-in">12/3 〜 12/5</span></span><span class="ga-row"><span class="ga-lbl">任せる人</span><span class="ga-in ga-sel">主任 美香</span></span>`
   },
   printVersion: {

@@ -114,21 +114,30 @@ const SavePath = {
     // ほかの人が保存中（ロックが取れない）：1回だけ黙ってやり直す（同じ saveId なので2回保存されない）。
     // そのやり直しの返事が来なかった（時間切れ・電波）ときも、下の「同じ saveId でもう1回・読み直す」を通す
     // （保存できていたのに「電波が弱いようです」と出さないように。WS-D の見直し）
+    let busy = false;
     if (c === 'BUSY') {
+      busy = true;
+      UI.loadingText('ほかの人の保存が終わるのを待っています…');
       try { return await call('records.save', p); }
       catch (eb) { e = eb; c = eb && eb.code; }
     }
-    if (c !== 'TIMEOUT' && c !== 'NETWORK') throw e;
+    // 混んでいた印（busy）：最後まで返事がなかったときに「電波が弱い」ではなく「混んでいる」と伝える（SavePath.failed）
+    const mark = (x) => {
+      if (busy && x instanceof AppErr && ['BUSY', 'TIMEOUT', 'NETWORK'].indexOf(x.code) >= 0 && !(x.detail && x.detail.server)) x.detail = Object.assign({}, x.detail || {}, { busy: true });
+      return x;
+    };
+    if (c !== 'TIMEOUT' && c !== 'NETWORK') throw mark(e);
     if (c === 'TIMEOUT' && e.detail && e.detail.server) throw e; // サーバーの実行時間の上限で止まった（やり直しても同じ）
     // 返事が来なかった：同じ saveId で1回だけ黙ってやり直す。そのあいだは「保存できたか確かめています…」
     UI.loadingText('保存できたか確かめています…');
     try { return await call('records.save', p); }
     catch (e2) {
+      if (e2 && e2.code === 'BUSY') throw mark(e2);
       if (!e2 || (e2.code !== 'TIMEOUT' && e2.code !== 'NETWORK')) throw e2;
       // それでも返事がない：記録を読み直して、保存できていたかを確かめる
       const fresh = await SavePath.reread(p);
       if (fresh) return fresh;
-      throw e2;
+      throw mark(e2);
     }
   },
   /**
@@ -165,6 +174,19 @@ const SavePath = {
   failed(e, submit) {
     if (e && e.shown) return;
     const c = e && e.code;
+    // ほかの人の保存が重なって混んでいた（BUSY が続いた・待っているあいだに返事が切れた）：電波のせいではないので、少し待ってから。
+    // 同じ内容で「もう一度保存する」は同じ saveId なので、もう保存できていても2回にならない
+    const busy = c === 'BUSY' || !!(e && e.detail && e.detail.busy && (c === 'NETWORK' || c === 'TIMEOUT'));
+    if (busy) {
+      const kept = SavePath.flush(true);
+      const text = kept === false
+        ? '保存できませんでした（ほかの人の保存が重なって、混み合っています）。この端末にも残せませんでした。画面を閉じずに、少し待ってから、もう一度『保存』を押してください。'
+        : '保存できませんでした（ほかの人の保存が重なって、混み合っています）。書いた内容はこの端末に残っています。少し待ってから、もう一度『保存』を押してください。';
+      UI.alert('保存できませんでした', `<p class="save-fail save-busy" style="margin:0">${softBreak(text)}</p>`,
+        [{ label: 'とじる' }, { label: 'もう一度保存する', primary: true, fn: () => Editor.save(!!submit) }]);
+      e.shown = true;
+      return;
+    }
     if (c === 'NETWORK' || (c === 'TIMEOUT' && !(e.detail && e.detail.server))) {
       const kept = SavePath.flush(true);
       const text = kept === false
@@ -172,6 +194,18 @@ const SavePath = {
         : '保存できませんでした（電波が弱いようです）。書いた内容はこの端末に残っています。電波のよい場所で、もう一度『保存』を押してください。';
       UI.alert('保存できませんでした', `<p class="save-fail" style="margin:0">${softBreak(text)}</p>`,
         [{ label: 'とじる' }, { label: 'もう一度保存する', primary: true, fn: () => Editor.save(!!submit) }]);
+      e.shown = true;
+      return;
+    }
+    if (c === 'ACCOUNTS') {
+      // 2つ以上のGoogleアカウント（PERMISSION_DENIED）：やり直しても同じ。書いた内容は端末に残し、開き方を伝える
+      const kept = SavePath.flush(true);
+      const text = e.message + (kept === false
+        ? 'この端末にも残せなかったので、画面を閉じる前に「内容をコピー」で写しておいてください。'
+        : '書いた内容はこの端末に残っています。開き直すと「書きかけを戻す」で続きから書けます。');
+      const btns = [{ label: 'わかりました', primary: true }];
+      if (kept === false && typeof Editor !== 'undefined') btns.unshift({ label: '内容をコピー', fn: () => { UI.copy(Editor.plainText()); } });
+      UI.alert('ほかのGoogleアカウントでもログインしています', `<p class="save-fail save-accounts" style="margin:0">${softBreak(text)}</p>`, btns);
       e.shown = true;
       return;
     }
@@ -384,10 +418,13 @@ const SavePath = {
       : m.docType === 'weekly' ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}からの週の週案`
       : m.docType === 'monthly' ? `${d.getUTCMonth() + 1}月の月案`
       : `${p2(d.getUTCMonth() + 1)}/${p2(d.getUTCDate())} の日誌`;
-    // 共有アカウント（クラスのiPad）では、同じアカウントで別の先生が書いていることがあるので、記入者の名前で言う
+    // 共有アカウント（クラスのiPad）では、同じアカウントで別の先生が書いていることがあるので、記入者の名前で言う。
+    // 記入者の名前がない（共有アカウントの名前しか分からない）ときは「あなた」と言わない
     const shared = !!(user().shared || S.sharedAccount);
-    const who = m.mine && !(shared && m.byName && m.byName !== user().name) ? (shared && m.byName ? m.byName + 'さん' : 'あなた') : (m.byName || 'ほかの人') + 'さん';
-    return `${cls}の ${what}は、${who}がもう作っています`;
+    if (!m.mine) return `${cls}の ${what}は、${m.byName ? m.byName + 'さん' : 'ほかの人'}がもう作っています`;
+    if (!shared) return `${cls}の ${what}は、あなたがもう作っています`;
+    if (m.byName && m.byName !== user().name) return `${cls}の ${what}は、${m.byName}さんがもう作っています`;
+    return `${cls}の ${what}は、この共有アカウントでもう作られています`;
   },
   findModal(m, date) {
     const short = { diary: '日誌', weekly: '週案', monthly: '月案' }[m.docType] || docLabel(m.docType);

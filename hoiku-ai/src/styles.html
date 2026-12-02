@@ -1732,6 +1732,25 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .hv-mic { min-height: 64px; font-size: 18px; margin: 4px 0 14px; gap: 10px; }
 .hv-mic .icon { width: 28px; height: 28px; }
 .hv-mic.rec { background: var(--danger-soft); border-color: var(--danger); }
+.hv-ro { margin: 6px 0 0; }
+/* 記録をさがす：見える範囲の一言。スマホでは「まとめる・印刷・Excel」を1行（横にすべらせる）にして、一覧を1画面目に出す */
+.rf-count { margin-bottom: 4px; }
+@media (max-width: 599px) {
+  .out-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px 2px 6px; margin-left: -2px; margin-right: -2px; }
+  .out-tools::-webkit-scrollbar { display: none; }
+  .out-tools .btn { flex: 0 0 auto; }
+}
+/* スマホ：ボタンの並びに入りきらない長いボタンは、文字を切らずに折り返す（「今までの共有を調べる（まだ外しません）」「次の書類へ（のこり21件）」など）。
+   入りきるボタンは今までどおり1行 */
+@media (max-width: 599px) {
+  :where(#view, .modal) :where(.btn-row, .rv-next) > .btn { white-space: normal; max-width: 100%; text-align: center; word-break: keep-all; overflow-wrap: anywhere; }
+  .out-tools > .btn { white-space: nowrap; }
+}
+/* 360px の幅：下の操作の帯は、ボタンの内側の余白をつめて文字とアイコンを入れる（359px 以下は WS-A の決まりでアイコンを消す） */
+@media (min-width: 360px) and (max-width: 374px) {
+  .actionbar { gap: 7px; padding-left: 10px; padding-right: 10px; }
+  .actionbar .btn { padding: 8px 6px; gap: 4px; letter-spacing: 0; }
+}
 /* ==== WS-E ==== */
 /* 項目の下の小さな知らせ（週案の期間・件名のすすめ）と、長すぎる項目の知らせ・共有の端末の記入者 */
 .fnote { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 15px; font-weight: 700; line-height: 1.5; color: var(--text); }

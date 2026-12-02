@@ -860,7 +860,8 @@ var Master = (function () {
         budgetMs: Math.max(0, Shares.STEP_MS - (Date.now() - shareStart)) });
     }
     var toast;
-    if (stopping) toast = (kind === 'stop' ? '利用を止めました。' : '退職の手続きをしました。') + '共有していたファイル ' + r.revoked + '件の共有を外しました。';
+    // 共有していたファイルがなかったときは「0件の共有を外しました」と言わない
+    if (stopping) toast = (kind === 'stop' ? '利用を止めました。' : '退職の手続きをしました。') + (r.revoked || r.remaining ? '共有していたファイル ' + r.revoked + '件の共有を外しました。' : 'この人に共有していたファイルはありませんでした。');
     else if (kind === 'leave') toast = U.dateJa(patch.leftAt) + 'まで使えます（次の日の朝に利用を止めます）。';
     else if (kind === 'move') toast = facName(patch.facilityId) + 'に異動しました。' + (r.revoked ? '共有していたファイル ' + r.revoked + '件の共有を外しました。' : '');
     else toast = '利用を再開しました。';
