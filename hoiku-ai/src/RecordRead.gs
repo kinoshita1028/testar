@@ -7,6 +7,13 @@
  */
 var RecordRead = (function () {
 
+  /** 画面に送る集計用の値（今回直した人の指紋 ed は送らない。Approval.editedByMe だけが使う） */
+  function publicFacets(f) {
+    var o = Object.assign({}, f && typeof f === 'object' ? f : {});
+    delete o.ed;
+    return o;
+  }
+
   function slim(r) {
     return {
       id: r.id, facilityId: r.facilityId, classId: r.classId, docType: r.docType, templateId: r.templateId,
@@ -15,7 +22,7 @@ var RecordRead = (function () {
       stage: U.str(r.stage), openChecks: Number(r.openChecks) || 0, pendingCount: Number(r.pendingCount) || 0,
       createdBy: r.createdBy, createdByName: r.createdByName, createdAt: r.createdAt, submittedAt: r.submittedAt || '',
       updatedAt: r.updatedAt, deleted: !!r.deleted, hasDoc: !!r.docUrl, hasPdf: !!r.pdfUrl,
-      facets: r.facets || {}, version: Number(r.version) || 1, conflictOf: r.conflictOf || '',
+      facets: publicFacets(r.facets), version: Number(r.version) || 1, conflictOf: r.conflictOf || '',
       writerName: r.writerName || ''   // WS-E：共有の端末で書いた人（記入者。印刷の「記入：」）。名前だけ（メールアドレスは送らない）
     };
   }

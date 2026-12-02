@@ -784,7 +784,11 @@ module.exports = function (t) {
     C().Db.reset();
     as('staff');
     assert.strictEqual(g.api('records.version', { id: d, version: row.version }).integrity, 'changed-outside', '確認した版の行の書きかえ');
-    assert.strictEqual(get(d).integrity, 'ok', '記録そのものは変わっていない');
+    // 今の版がその確認した版なので、開いた画面・印刷も確認した版の行の封印を確かめる（書きかえられたタイトル・書式を出さない。
+    // 統合のときの見直し：前は記録だけを見て ok だった）
+    const gd = get(d);
+    assert.strictEqual(gd.integrity, 'changed-outside', '確認した版の行の書きかえに、開いた画面が気づかない');
+    assert.strictEqual(gd.stamps.final, false, '書きかえられた確認した版の行で、確認印を出した');
     // 元に戻したら、また確認印が出る
     C().Db.update('bodies', a, { content: rows0Content(a) });
     as('staff');
@@ -1917,7 +1921,9 @@ module.exports = function (t) {
     assert(tell.length === 1 && /直された書類が確認されました/.test(tell[0].subject) && /主任 美香さんが内容を直し、園長 花子さんが確認しました/.test(tell[0].body), JSON.stringify(tell.map(x => [x.subject, x.body.slice(0, 80)])));
     as('staff');
     assert.strictEqual(g.api('home.counts', {}).edited >= 1, true);
-    // 差し戻すと数え直す：主任が直して差し戻し → 保育者が出し直す → 主任が確認できる（strict でも）
+    // 差し戻しでは数え直さない（統合のときの見直し。前は差し戻しで「今回直した人」を消していたので、主任が書きかえて差し戻し、
+    // 保育者がそのまま出し直すと、主任が自分の書いた文を strict でも確認できた）：主任が直して差し戻し → 保育者がそのまま出し直す
+    // → strict の主任は確認できず（一覧・件数にも出ない）、園長が確認する
     as('staff');
     const d4 = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: uniqDate() }), submit: true });
     as('leader');
@@ -1925,9 +1931,24 @@ module.exports = function (t) {
     g.api('records.status', { id: d4.id, action: 'return', version: w4.version, comment: '健康の欄を見直してください' });
     as('staff');
     g.api('records.status', { id: d4.id, action: 'submit' });
-    const ap4 = approve('leader', d4.id);
+    as('leader');
+    assert.strictEqual(get(d4.id).approveBlock, 'edited', '差し戻して出し直した書類で、直した主任の印が消えた');
+    throwsCode(() => g.api('records.status', { id: d4.id, action: 'approve', version: get(d4.id).version }), 'EDITED_BY_APPROVER');
+    assert(!g.api('records.review', {}).items.some(x => x.id === d4.id), 'strict で直した主任の確認待ちの一覧に出る');
+    const ap4 = approve('director', d4.id);
     assert.strictEqual(ap4.status, 'approved');
-    assert.strictEqual(ap4.stamps.items[0].edited, false);
+    assert.strictEqual(ap4.stamps.items[0].edited, false, '園長は直していない');
+    // strict でないとき：差し戻して出し直した書類を主任が確認すると「修正して確認」
+    setting({ approverEdit: 'notice' });
+    as('staff');
+    const d6 = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: uniqDate() }), submit: true });
+    as('leader');
+    const w6 = g.api('records.save', { id: d6.id, docType: 'diary', baseVersion: d6.version, content: Object.assign({}, d6.content, { health: '主任が足した' }) });
+    g.api('records.status', { id: d6.id, action: 'return', version: w6.version, comment: '健康の欄を見直してください' });
+    as('staff');
+    g.api('records.status', { id: d6.id, action: 'submit' });
+    assert.strictEqual(approve('leader', d6.id).stamps.items[0].edited, true, '差し戻して出し直した書類の「修正して確認」が消えた');
+    setting({ approverEdit: 'strict' });
     // 確認が終わったら数え直す：開き直して作った人が直す → 主任の印は edited なし
     as('staff');
     const ro = g.api('records.reopen', { id: d4.id, reason: '天気のまちがい', mode: 'creator' }).record;
@@ -2198,5 +2219,160 @@ module.exports = function (t) {
     g.api('home.counts', {});
     X.Db.reset();
     assert.strictEqual(opsCount('不在のあいだの確認の任せが終わった'), before + 1, '2回目も操作記録に残した');
+  });
+
+  /* ===================== 統合のときの見直し（A の3回目の指摘の残り・spec 7.6 の「開き直しと第一報のメール」） ===================== */
+
+  test('確認の流れを途中で変えても止まらない：段がもう埋まっている確認待ちは、段の候補が確認すると確認済みになる（一覧・件数にも出る）', () => {
+    t.fresh();
+    // 1) 園長の流れで主任が途中の確認 → 流れを「どちらか」に変える → 園長が確認すると確認済み（前は「まだ登録されていません」で止まった）
+    setting({ 'approveRoute.diary': 'director' });
+    const a = submitNew('staff', 'diary');
+    approve('leader', a.id);
+    assert.strictEqual(get(a.id).status, 'submitted');
+    setting({ 'approveRoute.diary': 'any' });
+    as('director');
+    assert.strictEqual(get(a.id).canApprove, true, '流れを変えたあと、園長が確認できない');
+    assert(g.api('records.review', {}).items.some(x => x.id === a.id), '流れを変えたあと、園長の確認待ちの一覧に出ない');
+    assert(g.api('home.counts', {}).review >= 1);
+    const done = approve('director', a.id);
+    assert.strictEqual(done.status, 'approved', '流れを変えたあとの確認で確認済みにならない');
+    assert.strictEqual(done.stamps.final, true);
+    assert.deepStrictEqual(done.stamps.items.map(x => x.label).sort(), ['主任 美香', '園長 花子'].sort());
+    // 2) 両方の流れで主任が確認 → 「どちらか」に変える → すでに確認した主任が開いても仕上げられる（already で止めない）。確認は足さない
+    setting({ 'approveRoute.diary': 'both' });
+    const b = submitNew('staff', 'diary');
+    approve('leader', b.id);
+    setting({ 'approveRoute.diary': 'any' });
+    as('leader');
+    assert.strictEqual(get(b.id).canApprove, true, '前に確認した主任が仕上げられない');
+    const fin = approve('leader', b.id);
+    assert.strictEqual(fin.status, 'approved');
+    assert.strictEqual(fin.already, undefined, '確認待ちのまま already を返した');
+    assert.deepStrictEqual(fin.stamps.items.map(x => x.label), ['主任 美香'], '確認を2回足した');
+    // 候補でない人（ほかの園の保育者・作った人）は仕上げられない
+    setting({ 'approveRoute.diary': 'both' });
+    const c = submitNew('staff', 'diary');
+    approve('leader', c.id);
+    setting({ 'approveRoute.diary': 'any' });
+    as('staff');
+    assert.strictEqual(get(c.id).canApprove, false);
+    throwsCode(() => g.api('records.status', { id: c.id, action: 'approve', version: get(c.id).version }), 'SELF_APPROVE');
+    setting({ 'approveRoute.diary': 'any' });
+  });
+
+  test('確認した版の行の書式が大きすぎて残さなかったときも、行の封印は合う（確認した版を開いても「書きかえられています」にならない）', () => {
+    t.fresh();
+    const X = C();
+    const s = submitNew('staff', 'diary');
+    const keep = X.Db.CELL_LIMIT;
+    try {
+      X.Db.CELL_LIMIT = 200;
+      approve('leader', s.id);
+    } finally { X.Db.CELL_LIMIT = keep; }
+    X.Db.reset();
+    const row = X.Approval.snapshotRows(s.id)[0];
+    assert.strictEqual(row.template, null, '大きすぎた書式は空（null）で残す');
+    assert.strictEqual(X.Approval.verifyRow(row), 'ok', '書式を残さなかった行の封印が合わない');
+    as('staff');
+    const v = g.api('records.version', { id: s.id, version: row.version });
+    assert.strictEqual(v.integrity, 'ok');
+    assert(/^[0-9A-F]{4}-[0-9A-F]{4}$/.test(v.code), v.code);
+    assert.strictEqual(get(s.id).stamps.final, true);
+  });
+
+  test('確認した版の行のタイトル・書式の書きかえ：開いた画面・印刷は書きかえられたタイトル・見出しを出さず、確認印も出さない（操作記録に残す）', () => {
+    t.fresh();
+    const X = C();
+    const s = submitNew('staff', 'diary');
+    approve('leader', s.id);
+    as('staff');
+    const title0 = get(s.id).title;
+    X.Db.reset();
+    const row = X.Approval.snapshotRows(s.id)[0];
+    const fields = row.template.fields.map(f => f.key === 'children' ? Object.assign({}, f, { label: '（偽の見出し）主任の判断' }) : f);
+    X.Db.update('approvedVersions', row.id, { meta: Object.assign({}, row.meta, { title: '書きかえたタイトル' }), template: Object.assign({}, row.template, { fields }) }, X.Db.partName('approvedVersions', row.at.slice(0, 4)));
+    X.Db.reset();
+    const ops0 = opsCount('確認した版の行がアプリの外で変わっていた');
+    as('staff');
+    const r = get(s.id);
+    assert.strictEqual(r.integrity, 'changed-outside');
+    assert.strictEqual(r.stamps.final, false);
+    assert.strictEqual(r.title, title0, '書きかえたタイトルを出した');
+    assert(!r.template.fields.some(f => /偽の見出し/.test(f.label)), '書きかえた見出しを出した');
+    const html = g.call('doGet', { parameter: { page: 'print', id: s.id, mode: 'sheet' } }).getContent();
+    assert(html.indexOf('書きかえたタイトル') < 0 && html.indexOf('偽の見出し') < 0, '印刷に書きかえた行の値が出た');
+    assert.strictEqual(opsCount('確認した版の行がアプリの外で変わっていた') - ops0, 1, '操作記録');
+  });
+
+  test('メール（spec 7.6）：「自分で直す」で再確認待ち → ほかの確認する人に「再確認をお願いします」（直した本人には送らない）。差し戻す → 作った人に。作った人が直す → 送らない', () => {
+    t.fresh();
+    setting({ notifySubmit: 'TRUE', notifyIncident: 'TRUE' });
+    const to = (list) => [].concat.apply([], list.map(m => [].concat(m.to))).join(',').split(',').filter(Boolean);
+    // 自分で直す（園長）→ 主任・副園長に再確認のお願い
+    const a = submitNew('staff', 'diary');
+    approve('leader', a.id);
+    let n = g.state.mails.length;
+    as('director');
+    const ro = g.api('records.reopen', { id: a.id, reason: '天気のまちがいを直す', mode: 'self' }).record;
+    assert.strictEqual(ro.status, 'recheck');
+    let sent = mailsSince(n);
+    assert(sent.length >= 1 && sent.every(m => /再確認をお願いします/.test(m.subject)), JSON.stringify(sent.map(m => m.subject)));
+    const who = to(sent);
+    assert(who.indexOf(USERS.leader) >= 0, '主任に再確認のお願いが届かない：' + who.join(','));
+    assert(who.indexOf(USERS.director) < 0, '直した本人（園長）に送った');
+    assert(who.indexOf(USERS.staff) < 0, '作った人に再確認のお願いを送った');
+    // 同じ回でもう一度開いても（同じ版・同じ回）2回は送らない：保存（版が上がる）では送らない
+    n = g.state.mails.length;
+    g.api('records.save', { id: a.id, docType: 'diary', baseVersion: ro.version, content: Object.assign({}, ro.content, { weather: '雨' }) });
+    assert.strictEqual(mailsSince(n).length, 0, '再確認待ちの保存でメールを送った');
+    // 作成した人に直してもらう → 作った人に差し戻しのメール
+    const b = submitNew('staff', 'diary');
+    approve('leader', b.id);
+    n = g.state.mails.length;
+    as('director');
+    g.api('records.reopen', { id: b.id, reason: '子どもの姿を書き足してほしい', mode: 'return' });
+    sent = mailsSince(n);
+    assert(sent.length === 1 && to(sent).join() === USERS.staff && /差し戻されました/.test(sent[0].subject), JSON.stringify(sent.map(m => [m.to, m.subject])));
+    // 作った人が直す（下書き）→ だれにも送らない
+    const c = submitNew('staff', 'diary');
+    approve('leader', c.id);
+    n = g.state.mails.length;
+    as('staff');
+    g.api('records.reopen', { id: c.id, reason: '日付のまちがいを直す', mode: 'creator' });
+    assert.strictEqual(mailsSince(n).length, 0, '作った人が直したときにメールを送った');
+    // ヒヤリハット：主任が「自分で直す」→ 園長に再確認のお願い（ヒヤリハットは notifyIncident）
+    setting({ notifySubmit: 'FALSE' });
+    const inc = submitNew('staff', 'incident');
+    approve('director', inc.id);
+    n = g.state.mails.length;
+    as('director');
+    g.api('records.reopen', { id: inc.id, reason: '状況を書き足すため', mode: 'self' });
+    sent = mailsSince(n);
+    assert(to(sent).indexOf(USERS.director) < 0 && sent.length >= 1 && sent.every(m => /再確認をお願いします/.test(m.subject)), JSON.stringify(sent.map(m => [m.to, m.subject])));
+    // どのメールにも書いた文は入らない
+    assert(g.state.mails.every(m => [m.subject, m.body].join('\n').indexOf('天気のまちがいを直す') < 0 || /理由/.test(m.body) === false), 'メールに理由・書いた文が入った');
+  });
+
+  test('メール（spec 7.6）：保存の途中で止まった確認済み → 再確認待ちになったら、確認の段の候補に「再確認をお願いします」（アプリの名前で、1回だけ）', () => {
+    t.fresh();
+    setting({ notifySubmit: 'TRUE' });
+    const a = submitNew('staff', 'diary');
+    approve('leader', a.id);
+    // 記録の内容だけ新しい版（保存の途中で止まった形）
+    const X = C();
+    X.Db.reset();
+    const body = X.Db.get('bodies', a.id);
+    const rec = X.Db.get('records', a.id);
+    X.Db.update('bodies', a.id, { content: Object.assign({}, body.content, { weather: 'くもり' }), bodyVersion: Number(rec.version) + 1, contentHash: X.RecordLife.hashOf(Object.assign({}, body.content, { weather: 'くもり' })) });
+    X.Db.reset();
+    const n = g.state.mails.length;
+    as('staff');
+    const r = get(a.id);
+    assert.strictEqual(r.status, 'recheck', JSON.stringify([r.status, r.integrity]));
+    const sent = mailsSince(n);
+    assert(sent.length >= 1 && sent.every(m => /再確認をお願いします/.test(m.subject) && /保存の途中で止まったため/.test(m.body)), JSON.stringify(sent.map(m => [m.subject, m.body.slice(0, 60)])));
+    get(a.id);
+    assert.strictEqual(mailsSince(n).length, sent.length, '開くたびに送った');
   });
 };

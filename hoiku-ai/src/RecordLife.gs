@@ -25,6 +25,9 @@ var RecordLife = (function () {
       var rec = Db.get('records', id);
       if (!rec) throw new AppError(ERROR_TEXT.NOT_FOUND, 'NOT_FOUND');
       var bodyRow;
+      // 記録の内容の「今回直した人」（cycleEditors）を書いたら、記録の行の facets.ed（短い指紋）も次の saveRecord で合わせる
+      // （approverEdit=strict の確認待ちの一覧・件数は記録の内容を読まないため。Approval.editedByMe）
+      var edNext = null;
       var tx = {
         body: function () {
           if (bodyRow === undefined) bodyRow = Db.get('bodies', id) || null;
@@ -35,6 +38,13 @@ var RecordLife = (function () {
           return b ? b.content || {} : {};
         },
         saveRecord: function (patch) {
+          if (edNext || patch.facets) {
+            var ed = edNext || ((rec.facets && rec.facets.ed) || []);
+            var f = Object.assign({}, patch.facets || rec.facets || {});
+            if (ed.length) f.ed = ed; else delete f.ed;
+            patch = Object.assign({}, patch, { facets: f });
+            edNext = null;
+          }
           Db.update('records', id, patch);
           Object.keys(patch).forEach(function (k) { rec[k] = patch[k]; });
           return rec;
@@ -45,6 +55,10 @@ var RecordLife = (function () {
           else { b = { id: id }; Db.insert('bodies', Object.assign({ id: id }, patch)); }
           Object.keys(patch).forEach(function (k) { b[k] = patch[k]; });
           bodyRow = b;
+          if (patch.cycleEditors !== undefined) {
+            var creator = lower(rec.createdBy);
+            edNext = Approval.edOf(jsonList(patch.cycleEditors).map(lower).filter(function (e) { return e && e !== creator; }));
+          }
           return b;
         }
       };
@@ -52,6 +66,12 @@ var RecordLife = (function () {
       mutating++;
       try {
         var out = fn(rec, tx);
+        // 「今回直した人」を書いたのに、記録の行を書かなかった：facets.ed だけ合わせる
+        if (edNext) {
+          var cur = (rec.facets && rec.facets.ed) || [];
+          if (cur.join() !== edNext.join()) tx.saveRecord({});
+          edNext = null;
+        }
         // 「アプリの外で内容が変わった」書類の数が変わった：管理者のお知らせの印（Setup.banner('integrity')）も合わせる
         if (sealed0 !== (U.str(rec.sealState) === 'changed' && !rec.deleted)) integrityBanner();
         return out;
@@ -340,7 +360,7 @@ var RecordLife = (function () {
       patch.pendingCount = c.pendingCount;
       tx.saveRecord(patch);
       Logs.op(ctx, '保存の途中で止まった記録を直した', rec.id, U.str(rec.title) + '（版' + v + ' → 版' + bv + '）', rec.facilityId);
-      return { rec: clone(rec), body: clone(tx.body()) };
+      return { rec: clone(rec), body: clone(tx.body()), recheck: patch.status === 'recheck' };
     });
   }
 
@@ -383,6 +403,8 @@ var RecordLife = (function () {
     if (res.state === 'torn') {
       if (quiet) return { state: 'ok', rec: r, body: body };
       var fixed = repairTorn(ctx, r.id);
+      // 確認済みが再確認待ちになった：確認の段の候補へ「再確認をお願いします」（ロックの外で。だれの操作でもないのでアプリの名前で）
+      if (fixed.recheck) Notify.submitted(fixed.rec, systemCtx(ctx), null, '保存の途中で止まったため');
       return { state: 'repaired', rec: Object.assign(r, fixed.rec), body: fixed.body };
     }
     if (res.state === 'changed') {
@@ -487,6 +509,18 @@ var RecordLife = (function () {
       return { type: a.type, label: Approval.stampLabel(a), name: U.str(a.name), at: U.str(a.at), comment: U.str(a.comment), reason: U.str(a.reason),
         version: a.version === undefined ? null : Number(a.version), stage: U.str(a.stage), step: U.str(a.step), edited: !!a.edited };
     });
+    // 確認した版の行（確認したときの書式・タイトル・日付）。行の封印（rowSeal）が合わなければ使わない。
+    // 今の版がその確認した版なら、アプリの外で変わった書類として出す（records.version と同じ。確認印は出さない）
+    var av = Number(r.approvedVersion) || 0;
+    var row = null, rowBad = false;
+    if (av && Number(r.schemaV) >= 6 && ig.state !== 'changed-outside') {
+      try { row = Approval.snapshotFor(r.id, av); } catch (e) { row = null; }
+      if (row && Approval.verifyRow(row) !== 'ok') {
+        rowBad = true;
+        snapChanged(ctx, r, av, row);
+        if (r.status === 'approved' && av === (Number(r.version) || 1)) { ig.state = 'changed-outside'; out.integrity = ig.state; }
+      }
+    }
     out.stamps = Approval.stamps(r, body, { integrity: ig.state === 'changed-outside' ? 'changed' : '', creatorRole: plan.creatorRole });
     if (r.status === 'approved' && (out.stamps.final || out.stamps.legacy)) out.approvedBy = (out.stamps.items || []).map(function (a) { return a.label || a.name; }).join('・');
     if (two) {
@@ -499,11 +533,14 @@ var RecordLife = (function () {
     // 確認した版（確認したときの書式・内容）：final の書類は確認したときの書式で出す。前に確認した版からの変わったところ
     out.template = tpl;
     out.templatePinned = false;
-    var av = Number(r.approvedVersion) || 0;
-    if (av && Number(r.schemaV) >= 6 && ig.state !== 'changed-outside') {
-      var row = null;
-      try { row = Approval.snapshotFor(r.id, av); } catch (e) { row = null; }
-      if (row && out.stamps.final && av === (Number(r.version) || 1)) {
+    if (row && rowBad && av !== (Number(r.version) || 1)) {
+      // 前に確認した版の行が書きかえられていた：版の数だけ出す（「確認した版を印刷」は records.version が確認印なしで出す）
+      out.previous = { version: av, at: '', by: '', stage: U.str(row.stage), changedOutside: true };
+      out.sinceApproved = [];
+      out.reopenReason = (Approval.reopenOf(r, Number(r.version) || 1) || {}).reason || '';
+    }
+    if (row && !rowBad && ig.state !== 'changed-outside') {
+      if (out.stamps.final && av === (Number(r.version) || 1)) {
         if (row.template && row.template.fields) {
           out.template = Object.assign({}, tpl, { fields: row.template.fields });
           out.templatePinned = true;
@@ -954,6 +991,9 @@ var RecordLife = (function () {
       var pick = Approval.pick(plan, ctx.email);
       if (pick.already) return { already: true };
       if (!pick.slot) throw new AppError(APPROVAL_TEXT.NOT_APPROVER + (Approval.candidates(rec, plan).join('・') || 'まだ登録されていません'), 'FORBIDDEN');
+      // 段はもう埋まっているのに確認待ちのまま（確認の流れを途中で変えた）：この人の確認で確認済みに仕上げる
+      // （この版をもう確認していた人は、確認を足さずに仕上げる）
+      var finishOnly = !!(pick.finish && pick.mine);
       var body = tx.body();
       // 開いたあとに内容だけ書かれていた（保存の途中で止まった）：確認する人が見た内容とちがうので確認しない
       if (body && Number(body.bodyVersion) && Number(body.bodyVersion) !== (Number(rec.version) || 1)) {
@@ -973,9 +1013,11 @@ var RecordLife = (function () {
         delegateOf: person.delegateOf || '', delegateRole: person.delegateRole || '', edited: edited,
         pendingAtApproval: rd.pending.map(function (x) { return x.label; })
       });
-      var approvals = (rec.approvals || []).concat([entry]);
+      var approvals = finishOnly ? (rec.approvals || []).slice() : (rec.approvals || []).concat([entry]);
+      if (finishOnly) entry = Approval.current(rec).filter(mine).slice(-1)[0] || entry;
       var probe = Object.assign({}, rec, { approvals: approvals });
       var done = Approval.progress(probe, Approval.plan(probe));
+      if (pick.finish) Logs.op(ctx, '確認の流れが変わって止まっていた書類を確認済みにした', rec.id, U.str(rec.title), rec.facilityId);
       var patch = { approvals: approvals, updatedAt: now, updatedBy: ctx.email };
       if (done.complete) {
         patch.status = 'approved';
@@ -1034,8 +1076,8 @@ var RecordLife = (function () {
         email: ctx.email, at: now, comment: comment, version: Number(rec.version) || 1, cycle: Number(rec.cycle) || 0, stage: Approval.stageOf(rec), step: ''
       });
       History.addStatus(ctx, rec, '差し戻し', rec.status, 'returned', { version: entry.version, cycle: entry.cycle, approval: forHistory(entry) });
-      // 差し戻した：作った人が直して出し直す（そこから数え直す）
-      tx.saveBody({ cycleEditors: [] });
+      // 差し戻しでは「今回直した人」を消さない：確認する人が書きかえて差し戻し、作った人がそのまま出し直したときに、
+      // 自分の書いた文を「修正して確認」なしで確認できてしまうため（直した人の印は、段の確認が終わったときに消す）
       tx.saveRecord({ status: 'returned', approvals: (rec.approvals || []).concat([entry]), updatedAt: now, updatedBy: ctx.email });
       Logs.op(ctx, '記録の差し戻し', rec.id, rec.title + '／' + comment, rec.facilityId);
       return { rec: clone(rec) };
@@ -1131,6 +1173,8 @@ var RecordLife = (function () {
       return { rec: clone(rec), mode: mode };
     });
     if (res.mode === 'return') Notify.returned(res.rec, ctx, reason);
+    // 自分で直す（再確認待ち）：提出と同じように、確認の段の候補（直した本人を除く）へ「再確認をお願いします」（spec 1.1）
+    if (res.mode === 'self') Notify.submitted(res.rec, ctx, null);
     return { record: RecordRead.get({ id: p.id }, ctx) };
   }
 
@@ -1427,14 +1471,7 @@ var RecordLife = (function () {
     var row = v ? Approval.snapshotFor(cur.id, v) : null;
     if (!row) throw new AppError(APPROVAL_TEXT.NO_VERSION, 'NOT_FOUND');
     var integ = Approval.verifyRow(row);
-    if (integ !== 'ok') {
-      var key = 'hoiku-snap:' + row.id + ':' + U.today(), cache = null, seen = false;
-      try { cache = CacheService.getScriptCache(); seen = !!cache.get(key); } catch (e) { seen = false; }
-      if (!seen) {
-        Logs.op(ctx, '確認した版の行がアプリの外で変わっていた', cur.id, U.str(cur.title) + '（版' + v + '）', cur.facilityId);
-        try { if (cache) cache.put(key, '1', 21600); } catch (e2) { /* 重なってもよい */ }
-      }
-    }
+    if (integ !== 'ok') snapChanged(ctx, cur, v, row);
     var ok = integ === 'ok';
     var meta = row.meta || {};
     var entries = ok ? (row.approvers || []) : [];
@@ -1465,6 +1502,15 @@ var RecordLife = (function () {
       id: cur.id, version: v, stage: U.str(row.stage), at: U.str(row.at), code: code, integrity: ok ? 'ok' : 'changed-outside',
       content: row.content || {}, template: template, approvers: entries, meta: meta, band: band, record: record
     };
+  }
+
+  /** 確認した版の行がアプリの外で書きかえられていた：操作記録に（1日1回） */
+  function snapChanged(ctx, cur, v, row) {
+    var key = 'hoiku-snap:' + row.id + ':' + U.today(), cache = null, seen = false;
+    try { cache = CacheService.getScriptCache(); seen = !!cache.get(key); } catch (e) { seen = false; }
+    if (seen) return;
+    Logs.op(ctx, '確認した版の行がアプリの外で変わっていた', cur.id, U.str(cur.title) + '（版' + v + '）', cur.facilityId);
+    try { if (cache) cache.put(key, '1', 21600); } catch (e2) { /* 重なってもよい */ }
   }
 
   /** 必須なのに空の項目のラベル（今までの形） */

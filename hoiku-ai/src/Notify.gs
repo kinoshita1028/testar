@@ -161,16 +161,21 @@ var Notify = (function () {
     try { return fn(); } catch (e) { console.error('メールのお知らせ: ' + (e && e.stack || e)); return 0; }
   }
 
-  /** 提出（再確認待ちも）されたとき：確認の段の候補（不在の人は除き、任された人を入れる）に */
-  function submitted(rec, ctx, plan) {
+  /**
+   * 提出（再確認待ちも）されたとき：確認の段の候補（不在の人は除き、任された人を入れる）に。
+   * 「自分で直す」で再確認待ちにしたとき・保存の途中で止まって再確認待ちになったときも同じ（spec 1.1）。
+   * why：だれの操作でもなく再確認待ちになったわけ（「保存の途中で止まったため」）
+   */
+  function submitted(rec, ctx, plan, why) {
     return safe(function () {
       var isIncident = rec.docType === 'incident';
       if (isIncident ? !Settings.bool('notifyIncident') : !Settings.bool('notifySubmit')) return 0;
       plan = plan || Approval.progress(rec, Approval.plan(rec));
       var recheck = rec.status === 'recheck';
       var subject = (recheck ? '再確認をお願いします：' : isIncident ? 'ヒヤリハット報告が提出されました：' : '書類が提出されました：') + docLabel(rec);
-      var body = bodyOf(rec, (ctx.name || '') + 'さんが' + (recheck ? '直した書類をもう一度' : '') + '提出しました。アプリの「確認・承認」から内容を確かめてください。',
-        ['提出：' + md(U.now()) + ' ' + U.now().slice(11, 16)]);
+      var head = why ? 'この書類は、' + why + '、再確認待ちになりました。アプリの「確認・承認」から内容を確かめてください。'
+        : (ctx.name || '') + 'さんが' + (recheck ? '直した書類をもう一度' : '') + '提出しました。アプリの「確認・承認」から内容を確かめてください。';
+      var body = bodyOf(rec, head, [(why ? '再確認待ちになった時刻：' : '提出：') + md(U.now()) + ' ' + U.now().slice(11, 16)]);
       return send('submitted', rec, poolEmails(plan, ctx.email, false), subject, body, 'submitted:' + rec.id + ':{to}:' + (Number(rec.cycle) || 0));
     });
   }

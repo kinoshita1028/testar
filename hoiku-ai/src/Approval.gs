@@ -277,6 +277,8 @@ var Approval = {
     });
     plan.complete = plan.slots.every(function (s) { return s.waived || !s.required || s.entry; });
     plan.entries = entries;
+    // 確認待ち（確認の段がもう埋まっていれば、流れを途中で変えたため止まっている：Approval.pick の finish）
+    plan.waiting = STATUS_WAITING.indexOf(rec.status) >= 0;
     return plan;
   },
 
@@ -291,6 +293,15 @@ var Approval = {
     email = U.str(email).toLowerCase();
     var done = {};
     (plan.entries || []).forEach(function (e) { done[U.str(e.email).toLowerCase()] = true; });
+    // 段はもう埋まっているのに確認待ちのまま（確認の流れを途中で変えた・「おすすめに戻す」など）：段の候補なら、だれでも
+    // 確認済みに仕上げられる（前に確認した人も。だれも仕上げられないと、だれの確認待ちにも出ずに止まるため）
+    if (plan.complete && plan.waiting) {
+      var mineAny = [];
+      plan.slots.forEach(function (s) { if (!s.waived) s.pool.forEach(function (x) { if (x.email === email) mineAny.push({ s: s, x: x }); }); });
+      if (!mineAny.length) return {};
+      var m = mineAny.filter(function (o) { return !o.x.proxy; })[0] || mineAny[0];
+      return { slot: m.s, person: m.x, finish: true, mine: !!done[email] };
+    }
     if (done[email]) return { already: true };
     var open = plan.slots.filter(function (s) {
       return !s.waived && !s.entry && s.pool.some(function (x) { return x.email === email; });
@@ -383,9 +394,30 @@ var Approval = {
   canApprove: function (ctx, rec) {
     if (!rec || !ctx || rec.deleted || ctx.shared) return false;
     if (U.str(rec.createdBy).toLowerCase() === ctx.email || Approval.writtenBy(rec, ctx)) return false;
+    // 直した人は確認できない設定（approverEdit=strict）：今回直した人（記録の行の facets.ed）は、確認待ちの一覧・件数にも出さない
+    if (Approval.editedByMe(rec, ctx)) return false;
     if (!Access.canView(ctx, rec)) return false;
     var plan = Approval.progress(rec, Approval.plan(rec));
     return !!Approval.pick(plan, ctx.email).slot;
+  },
+
+  /**
+   * 今回直した人の印（記録の行の facets.ed。一覧は記録の内容を読まないので、記録の内容の cycleEditors を短い指紋で写す）。
+   * メールアドレスそのものは記録の行に置かない（facets は画面に送るため。RecordRead.slim は ed も外す）
+   */
+  edKey: function (email) {
+    return U.sha256Hex('ed:' + U.str(email).trim().toLowerCase()).slice(0, 12);
+  },
+  edOf: function (editors) {
+    var out = [];
+    [].concat(editors || []).forEach(function (e) { var k = e ? Approval.edKey(e) : ''; if (k && out.indexOf(k) < 0) out.push(k); });
+    return out;
+  },
+  /** approverEdit=strict で、この人が今回直した（確認できない）か（記録の行だけで決める） */
+  editedByMe: function (rec, ctx) {
+    if (U.str(Settings.get('approverEdit')).trim() !== 'strict') return false;
+    var ed = (rec && rec.facets && rec.facets.ed) || [];
+    return Array.isArray(ed) && ed.indexOf(Approval.edKey(ctx.email)) >= 0;
   },
 
   /** 職員（シートの行）がこの段を確認できるか（step を省くと、どれかの段） */
@@ -883,6 +915,8 @@ var Approval = {
   rowSealOf: function (row, key) {
     var o = {};
     Object.keys(row || {}).forEach(function (k) { if (k !== 'rowSeal' && k.charAt(0) !== '_') o[k] = row[k]; });
+    // 大きすぎて残さなかった書式は、シートから読むと空（null）。書いたときの形（前の版の ''）とそろえて封印する
+    if (o.template === '' || o.template === undefined) o.template = null;
     return Approval.hmac_(o, key);
   },
 
@@ -914,7 +948,8 @@ var Approval = {
     var template = { name: U.str(tpl.name), fields: tpl.fields || [], print: tpl.print || {} };
     var tplText = JSON.stringify(template);
     if (tplText.length > Db.CELL_LIMIT) {
-      template = '';
+      // 空（null）にする：シートの空のセルは null で読み戻るので、封印（rowSeal）も null で（'' だと合わなくなる）
+      template = null;
       console.warn('確認した版：書式が大きすぎるため残しませんでした ' + rec.id);
     }
     var reopen = Approval.reopenOf(rec, o.version);
