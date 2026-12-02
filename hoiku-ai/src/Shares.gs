@@ -168,6 +168,16 @@ var Shares = {
     return Db.whereEquals('shares', 'email', em).filter(function (r) { return Shares.HELD.indexOf(r.state) >= 0; });
   },
 
+  /**
+   * その人への、フォルダとデータのスプレッドシートの共有（報告だけの行 reported。アプリは外さない。spec 1.4）。
+   * 職員の手続き（停止・退職・異動）の確かめの文と、/shares の「止めた職員のフォルダの共有」に使う
+   */
+  reportedFor: function (email) {
+    var em = Shares.lower(email);
+    if (!em) return [];
+    return Db.whereEquals('shares', 'email', em).filter(function (r) { return r.state === 'reported'; });
+  },
+
   /* ---------- 共有する ---------- */
 
   /**
@@ -580,7 +590,8 @@ var Shares = {
       var u = users[Shares.lower(em)];
       return !u || !!u.deleted || Auth.statusKey(u.status) !== 'active' || Auth.leftOver(u, today);
     };
-    var counts = { active: 0, stoppedUsers: 0, waiting: 0, reported: 0, errors: 0, kept: 0 };
+    // stoppedReported：止めた職員への、フォルダ・データのスプレッドシートの共有（報告だけ。アプリは外さないので、管理者がドライブで外す）
+    var counts = { active: 0, stoppedUsers: 0, waiting: 0, reported: 0, errors: 0, kept: 0, stoppedReported: 0 };
     all.forEach(function (r) {
       var off = r.email && userOff(r.email);
       if (r.state === 'active') {
@@ -591,7 +602,7 @@ var Shares = {
       if (r.state === 'kept') counts.kept++;
       // 止めた職員に、まだドライブの共有が残っている（残す共有 kept もふくむ。止めた人は「残す共有」に入っていても数える）
       if (off && Shares.HELD.indexOf(r.state) >= 0) counts.stoppedUsers++;
-      if (r.state === 'reported') counts.reported++;
+      if (r.state === 'reported') { counts.reported++; if (off) counts.stoppedReported++; }
       if (r.state === 'error') counts.errors++;
     });
     var em = Shares.lower(p.email);
@@ -947,46 +958,59 @@ var Shares = {
   },
 
   /**
-   * 調べる途中の続き（scan の cursor）を、スクリプトのキャッシュに置く（1つ 100KB までなので、当てなかった件は分けて置く）。
-   * 置けないほど多いとき（ふつうはない）は false
+   * 調べる途中の続き（scan の cursor）を、スクリプトのキャッシュに置く。head：{ cursor, by, walked }。
+   * 続きの位置（state。フォルダが多く、フォルダの共有の人が多いと 100KB をこえる）と、時間内に当てなかった件（pending）は、
+   * 1つの文字にして WALK_CHUNK 字ずつ（UTF-8 で 90KB まで。キャッシュの1つは 100KB まで）に分けて置く。
+   * 分けても WALK_CACHE_PARTS をこえる・キャッシュが断るときは、置かずに false（呼んだ側が SCAN_TOO_BIG で知らせる）
    */
-  putWalk: function (key, body, pending) {
-    var cache = CacheService.getScriptCache();
-    var chunks = [], cur = [], size = 0;
-    (pending || []).forEach(function (x) {
-      var j = JSON.stringify(x);
-      if (size + j.length > 30000 && cur.length) { chunks.push(cur); cur = []; size = 0; }
-      cur.push(x); size += j.length;
-    });
-    if (cur.length) chunks.push(cur);
-    if (chunks.length > 40) return false;
+  WALK_CHUNK: 30000,
+  WALK_CACHE_PARTS: 40,
+  putWalk: function (key, head, state, pending) {
+    var text = JSON.stringify({ state: state, pending: pending || [] });
+    var parts = [];
+    for (var start = 0; start < text.length;) {
+      var end = Math.min(text.length, start + Shares.WALK_CHUNK);
+      // サロゲートペア（絵文字など）を2つに分けない（分けるとキャッシュで文字がこわれる）
+      if (end < text.length) { var c = text.charCodeAt(end - 1); if (c >= 0xD800 && c <= 0xDBFF) end--; }
+      parts.push(text.slice(start, end));
+      start = end;
+    }
+    if (parts.length > Shares.WALK_CACHE_PARTS) return false;
     var vals = {};
-    body.pendingParts = chunks.length;
-    vals[key] = JSON.stringify(body);
-    chunks.forEach(function (c, n) { vals[key + ':p' + n] = JSON.stringify(c); });
-    try { cache.putAll(vals, 3600); return true; } catch (e) { return false; }
+    vals[key] = JSON.stringify(Object.assign({}, head, { parts: parts.length }));
+    parts.forEach(function (x, n) { vals[key + ':p' + n] = x; });
+    try {
+      CacheService.getScriptCache().putAll(vals, 3600);
+      return true;
+    } catch (e) {
+      Shares.delWalk(key);
+      return false;
+    }
   },
-  /** putWalk で置いた続き → { body, pending } / null（ない・欠けている） */
+  /** putWalk で置いた続き → { body: head, state, pending } / null（ない・欠けている・古い形） */
   getWalk: function (key) {
     var cache = CacheService.getScriptCache();
     var body = U.parseJson(cache.get(key), null);
-    if (!body) return null;
-    var n = Number(body.pendingParts) || 0, keys = [];
+    var n = body ? Number(body.parts) || 0 : 0;
+    if (!n) return null;
+    var keys = [];
     for (var i = 0; i < n; i++) keys.push(key + ':p' + i);
-    var got = n ? cache.getAll(keys) : {};
-    var pending = [];
+    var got = cache.getAll(keys);
+    var text = '';
     for (var j = 0; j < n; j++) {
-      var part = U.parseJson(got[key + ':p' + j], null);
-      if (!part) return null;
-      pending = pending.concat(part);
+      var part = got[key + ':p' + j];
+      if (part === null || part === undefined) return null;
+      text += part;
     }
-    return { body: body, pending: pending };
+    var o = U.parseJson(text, null);
+    if (!o || !o.state) return null;
+    return { body: body, state: o.state, pending: Array.isArray(o.pending) ? o.pending : [] };
   },
   delWalk: function (key) {
     var cache = CacheService.getScriptCache();
     var body = U.parseJson(cache.get(key), null);
     var keys = [key];
-    for (var i = 0; body && i < (Number(body.pendingParts) || 0); i++) keys.push(key + ':p' + i);
+    for (var i = 0; body && i < (Number(body.parts) || 0); i++) keys.push(key + ':p' + i);
     cache.removeAll(keys);
   },
 
@@ -1039,7 +1063,7 @@ var Shares = {
     if (!first) {
       var c = Shares.getWalk(walkKey);
       if (!c || c.body.cursor !== p.cursor || c.body.by !== ctx.email) throw new AppError('調べる途中の情報が古くなりました。もう一度はじめから押してください。', 'SCAN_FIRST');
-      st = c.body.state;
+      st = c.state;
       carried = c.pending;
       walked = !!c.body.walked;
     } else {
@@ -1073,13 +1097,24 @@ var Shares = {
     }
     if (!done || leftover.length) {
       res.cursor = Utilities.getUuid();
-      if (!Shares.putWalk(walkKey, { cursor: res.cursor, by: ctx.email, state: st, walked: done }, leftover)) {
-        // 続きを置けないほど多い（ふつうはない）：のこりをここで当てる（時間はかかるが、なくさない）
-        var more = Shares.apply(leftover, ctx, 4 * 60 * 1000);
-        ['revoked', 'kept', 'reported', 'reset', 'failed', 'remaining'].forEach(function (k) { res.result[k] += more[k]; });
-        leftover = [];
-        if (done) { res.cursor = ''; Shares.delWalk(walkKey); }
-        else Shares.putWalk(walkKey, { cursor: res.cursor, by: ctx.email, state: st, walked: false }, []);
+      var head = { cursor: res.cursor, by: ctx.email, walked: done };
+      if (!Shares.putWalk(walkKey, head, st, leftover)) {
+        // 続きを置けないほど大きい（分けて置いても入らない。ふつうはない）。
+        // 調べるだけのときは、まだ何も変えていないので、そのまま知らせる（cursor を返すと、次の呼び出しが「古くなりました」をくり返す）
+        if (dry) throw new AppError(ERROR_TEXT.SCAN_TOO_BIG, 'SCAN_TOO_BIG');
+        // 外すとき：当てなかった件は、ここで当てる（時間はかかるが、なくさない）
+        if (leftover.length) {
+          var more = Shares.apply(leftover, ctx, 4 * 60 * 1000);
+          ['revoked', 'kept', 'reported', 'reset', 'failed', 'remaining'].forEach(function (k) { res.result[k] += more[k]; });
+          leftover = more.left;
+        }
+        if (done && !leftover.length) { res.cursor = ''; Shares.delWalk(walkKey); }
+        else if (!Shares.putWalk(walkKey, head, st, leftover)) {
+          // 歩く続きも置けない：ここまでに外した分は台帳と操作記録に残し、はじめから押し直してもらう
+          Logs.op(ctx, '今までの共有を外す：途中で止めた（フォルダが大きすぎて続きを覚えられない）', '共有',
+            '外した ' + (res.result.revoked + res.result.reset) + '件・見たファイル ' + scanned + '件');
+          throw new AppError(ERROR_TEXT.SCAN_TOO_BIG, 'SCAN_TOO_BIG');
+        }
       }
     } else Shares.delWalk(walkKey);
     // 当てていない件が残っているあいだは、終わっていない（画面は cursor を付けて続けて呼ぶ）

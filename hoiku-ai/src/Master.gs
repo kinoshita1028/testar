@@ -446,8 +446,9 @@ var Master = (function () {
     var r = Auth.roleKey(d.role);
     var left = U.str(d.leftAt).slice(0, 10);
     if (left && left < U.today()) throw new AppError(bad);
+    // 本部は「担当する園」（記録を扱う範囲 recordScope）にその園がある人だけ。「所属する園」だけの本部は記録を見られないので、確認を任せても確認できない
     var ok = ((r === 'leader' || r === 'director') && U.str(d.facilityId) === U.str(facilityId)) ||
-      (r === 'hq' && (Auth.build(d).facilities || []).indexOf(facilityId) >= 0);
+      (r === 'hq' && (Auth.build(d).recordScope || []).indexOf(facilityId) >= 0);
     if (!ok) throw new AppError(bad);
   }
 
@@ -742,7 +743,14 @@ var Master = (function () {
     if (kind !== 'resume' && Shares.keepList().indexOf(email) >= 0) {
       preview.push('この人は、設定の「残す共有（バックアップの管理者など）」に入っているので、ドライブの共有は外しません。外すときは、先に設定の「残す共有」から消してください。');
     }
-    if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: bad.length, revoked: 0, remaining: 0 };
+    // フォルダ・データのスプレッドシートの人への共有（報告だけ。アプリは外さない。spec 1.4）が残っていれば、先に知らせる
+    // （止めた人がフォルダからファイルを開けるままにならないように。/shares の「止めた職員のフォルダの共有」にも出る）
+    var folderShares = kind === 'resume' ? [] : Shares.reportedFor(email);
+    if (folderShares.length) {
+      preview.push('この人には、アプリのフォルダかデータのスプレッドシートの共有が ' + folderShares.length + '件あります。これはアプリでは外しません。' +
+        (ctx.role === 'admin' ? 'いらなければ、ドライブで外してください（「ドライブの共有」の画面の「報告だけ」）。' : 'いらなければ、管理者にドライブで外してもらってください。'));
+    }
+    if (p.dryRun) return { dryRun: true, kind: kind, preview: preview, shares: bad.length, folderShares: folderShares.length, revoked: 0, remaining: 0 };
 
     // 職員の行（ロックの中で短く）。変更の記録には、変えた項目だけを残す
     var before = {};

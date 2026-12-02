@@ -1365,4 +1365,120 @@ module.exports = function (t) {
     assert(g.api('access.preview', { email: USERS.leader }).rows.filter(r => r.facilityId === f1).every(r => r.reasons.join() === '自分の園'));
     assert(g.api('access.preview', { email: USERS.hqF1 }).rows.every(r => r.reasons.join() === '担当する園'));
   });
+
+  /* ===== 3回目の指摘の直しの見直し（WS-B fix3 の2） ===== */
+
+  test('今までの共有を調べる続き（cursor）は分けて置く：フォルダが多く、フォルダの共有の人が多くても（続きが100KBをこえる）、調べるだけ・外すが続きから進む', () => {
+    t.fresh();
+    g.as(USERS.admin);
+    const S = C().Shares, root = C().Folders.root();
+    // 長い名前のフォルダ 90 個に、それぞれ 30 人の共有（続きの位置には、フォルダごとに名前と共有の人が入る）
+    const longName = 'クラスだより・行事の写真・保護者への連絡のまとめ'.repeat(6);
+    for (let i = 0; i < 90; i++) {
+      const fo = root.createFolder(longName + '_' + i);
+      for (let j = 0; j < 30; j++) fo.addEditor('folder-share-tantou-' + i + '-' + j + '@example-hoiku.jp');
+    }
+    // 1回のドライブの呼び出しに 2 秒（1回の scan で歩けるのは 20 秒ぶん＝10回ほど）
+    g.state.driveCallMs = 2000;
+    const putAll = [];
+    try {
+      let cursor = '', r = null, n = 0, calls = 0, reported = 0;
+      do {
+        r = g.api('shares.scan', { dryRun: true, cursor });
+        calls++; reported += r.counts.reported;
+        cursor = r.cursor;
+        if (cursor) {
+          // 続きは、1つ 100KB をこえずに分けて置かれている（モックのキャッシュも 100KB をこえると断る）
+          const key = Object.keys(g.state.cache.script).find(k => /^share-scan:dry:/.test(k) && !/:p\d+$/.test(k));
+          const head = JSON.parse(g.state.cache.script[key].v);
+          let bytes = 0;
+          for (let p = 0; p < head.parts; p++) bytes += Buffer.byteLength(g.state.cache.script[key + ':p' + p].v, 'utf8');
+          putAll.push({ parts: head.parts, bytes });
+        }
+      } while (cursor && n++ < 40);
+      assert(r.done, '調べ終わらない');
+      assert(calls >= 3, '1回で調べ終わった（続きを置くところを通らない）: ' + calls);
+      assert(putAll.some(x => x.bytes > 100 * 1024 && x.parts >= 2), '100KB をこえる続きを置いていない: ' + JSON.stringify(putAll));
+      assert.strictEqual(reported, 90 * 30, 'フォルダの共有の報告の数');
+      // 外す（confirm）も同じ続きで進み、報告の行は 2700 行（2重にしない）
+      cursor = ''; n = 0; calls = 0;
+      do { r = g.api('shares.scan', { confirm: true, cursor }); cursor = r.cursor; calls++; } while (cursor && n++ < 40);
+      assert(r.done && calls >= 3, '外し終わらない');
+      const rep = ledger().filter(x => x.state === 'reported' && /^folder-share-tantou-/.test(x.email));
+      assert.strictEqual(rep.length, 2700);
+      assert.strictEqual(new Set(rep.map(x => x.fileId + '|' + x.email)).size, 2700);
+    } finally { g.state.driveCallMs = 0; }
+    // putWalk / getWalk：分けて置いて、同じものが戻る（絵文字のサロゲートペアも分けない）
+    const big = { queue: Array.from({ length: 400 }, (_, i) => ({ id: 'F' + i, top: '😀フォルダ' + '😀'.repeat(i % 7) + longName, inh: ['a' + i + '@example-hoiku.jp'] })), token: '' };
+    const pend = [{ fileId: 'x', email: 'y@example-hoiku.jp', action: 'report', fileName: '😀' }];
+    assert.strictEqual(S.putWalk('share-scan:test', { cursor: 'c1', by: USERS.admin, walked: false }, big, pend), true);
+    const back = JSON.parse(JSON.stringify(S.getWalk('share-scan:test')));
+    assert.deepStrictEqual(back.state, big);
+    assert.deepStrictEqual(back.pending, pend);
+    assert.strictEqual(back.body.cursor, 'c1');
+    // 欠けた続き（キャッシュから1つ消えた）は null（「古くなりました」になる）
+    delete g.state.cache.script['share-scan:test:p1'];
+    assert.strictEqual(S.getWalk('share-scan:test'), null);
+    // 分けても入らない（WALK_CACHE_PARTS をこえる）ときは置かずに false
+    const chunk = S.WALK_CHUNK;
+    S.WALK_CHUNK = 100;
+    try { assert.strictEqual(S.putWalk('share-scan:test2', { cursor: 'c2' }, big, []), false); } finally { S.WALK_CHUNK = chunk; }
+    assert.strictEqual(S.getWalk('share-scan:test2'), null);
+  });
+
+  test('今までの共有を調べる続きを置けないとき：調べるだけは何も変えずに SCAN_TOO_BIG（こわれたエラーにしない）。外すときは、当てなかった分をその場で当てる', () => {
+    t.fresh();
+    g.as(USERS.admin);
+    const S = C().Shares, DA = C().DriveApp, root = C().Folders.root();
+    for (let i = 0; i < 30; i++) root.createFile('置けない_' + i + '.txt', 'x', 'text/plain').setSharing(DA.Access.ANYONE_WITH_LINK, DA.Permission.VIEW);
+    const origPut = S.putWalk, origStep = S.STEP_MS;
+    try {
+      // 調べるだけ：1回で歩き終わらず（20秒→0秒）、続きも置けない
+      S.putWalk = () => false;
+      S.STEP_MS = 0;
+      const before = JSON.stringify(g.state.props);
+      const e = throwsCode(() => g.api('shares.scan', { dryRun: true }), 'SCAN_TOO_BIG');
+      assert(/もう一度はじめから/.test(e.message), e.message);
+      assert.strictEqual(JSON.stringify(g.state.props), before, '調べるだけなのに、スクリプトのプロパティが変わった');
+      // 外す：歩き終わったが、時間内に当てきれず（当てる時間 0 秒）、のこりの続きを置けない → その場で当てる（なくさない）
+      S.putWalk = origPut;
+      S.STEP_MS = origStep;
+      let cursor = '', r = null, n = 0;
+      do { r = g.api('shares.scan', { dryRun: true, cursor }); cursor = r.cursor; } while (cursor && n++ < 10);
+      assert.strictEqual(r.counts.toRevoke, 30);
+      S.putWalk = () => false;
+      const origApply = S.apply;
+      let first = true;
+      S.apply = function (items, ctx, budgetMs) { if (first) { first = false; return origApply.call(this, items, ctx, 0); } return origApply.call(this, items, ctx, budgetMs); };
+      try { r = g.api('shares.scan', { confirm: true }); } finally { S.apply = origApply; }
+      assert(r.done && !r.cursor, JSON.stringify({ done: r.done, cursor: r.cursor }));
+      assert.strictEqual(r.result.reset, 30, JSON.stringify(r.result));
+      assert.strictEqual(ledger().filter(x => /^置けない_/.test(x.fileName) && x.state === 'revoked').length, 30);
+    } finally { S.putWalk = origPut; S.STEP_MS = origStep; }
+  });
+
+  test('止める・退職の確かめ：フォルダ・データのスプレッドシートの共有（報告だけ。アプリは外さない）が残っていれば知らせ、/shares にも「止めた職員のフォルダの共有」を出す', () => {
+    t.fresh();
+    installJobs();
+    const root = C().Folders.root();
+    root.addEditor(USERS.leader);
+    nightly();
+    g.as(USERS.admin);
+    assert.deepStrictEqual(g.api('shares.list', { email: USERS.leader }).items.map(x => x.kind + ':' + x.state), ['folder:reported']);
+    const dry = g.api('master.transition', { email: USERS.leader, kind: 'stop', dryRun: true });
+    assert.strictEqual(dry.folderShares, 1);
+    assert(dry.preview.some(x => /フォルダかデータのスプレッドシートの共有が 1件/.test(x) && /ドライブで外して/.test(x)), JSON.stringify(dry.preview));
+    // 園長には「管理者に外してもらってください」
+    g.as(USERS.director);
+    const dry2 = g.api('master.transition', { email: USERS.leader, kind: 'leave', dryRun: true });
+    assert(dry2.preview.some(x => /管理者にドライブで外してもらって/.test(x)), JSON.stringify(dry2.preview));
+    // 異動でも知らせる。再開では出さない
+    g.as(USERS.admin);
+    assert(g.api('master.transition', { email: USERS.leader, kind: 'move', facilityId: f2, classIds: '', dryRun: true }).preview.some(x => /フォルダかデータのスプレッドシート/.test(x)));
+    assert.strictEqual(g.api('shares.list', {}).counts.stoppedReported, 0);
+    g.api('master.transition', { email: USERS.leader, kind: 'stop' });
+    assert.strictEqual(g.api('shares.list', {}).counts.stoppedReported, 1, '止めた職員のフォルダの共有を数えていない');
+    assert(peekShares(root.getId()).some(x => x.email === USERS.leader), 'フォルダの共有はアプリでは外さない（spec 1.4）');
+    assert(!g.api('master.transition', { email: USERS.leader, kind: 'resume', dryRun: true }).preview.some(x => /フォルダかデータのスプレッドシート/.test(x)));
+  });
 };

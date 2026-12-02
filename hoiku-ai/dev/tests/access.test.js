@@ -1118,4 +1118,27 @@ module.exports = function (t) {
     assert(!g.api('handover.list', {}).items.some(x => x.memoId === m.memoId), '消したメモが前の園のボードに残った');
     t.fresh();
   });
+
+  test('不在のあいだ確認を任せる：本部は「担当する園」にその園がある人だけ（「所属する園」だけの本部は記録を見られないので任せられない）', () => {
+    t.fresh();
+    const hq9 = 'hq9@example-hoiku.jp';
+    const today = C().U.today();
+    as('admin');
+    g.api('master.user', { item: { email: hq9, name: '本部 九', role: 'hq', facilityId: f1, scope: '' } });
+    as('director');
+    const away = [{ to: hq9, from: today, until: C().U.addDays(today, 3), reason: '研修' }];
+    throws(() => g.api('master.user', { awayOnly: true, item: { email: USERS.director, away } }), /任せられません/);
+    // 職員の画面の保存でも同じ
+    as('admin');
+    throws(() => g.api('master.user', { item: { email: USERS.director, name: '園長 花子', role: 'director', facilityId: f1, away } }), /任せられません/);
+    C().Db.reset();
+    assert.strictEqual(C().U.parseJson(C().Db.get('users', USERS.director).away, []).length, 0);
+    // 担当する園に f1 を入れれば任せられる（その本部は、f1 の記録を見られる）
+    g.api('master.user', { item: { email: hq9, name: '本部 九', role: 'hq', facilityId: f1, scope: f1 } });
+    as('director');
+    g.api('master.user', { awayOnly: true, item: { email: USERS.director, away } });
+    as(hq9);
+    assert(g.api('records.list', { limit: 999 }).items.some(x => x.id === R.R1));
+    t.fresh();
+  });
 };

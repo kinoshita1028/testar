@@ -637,6 +637,7 @@ route('/shares', 'ドライブの共有', async (el) => {
       <li>期限切れを待つ共有 <b>${c.waiting}件</b></li>
       ${c.kept ? `<li>残す共有（バックアップの管理者など）<b>${c.kept}件</b></li>` : ''}
       <li>フォルダの共有（報告だけ）<b>${c.reported}件</b></li>
+      ${c.stoppedReported ? `<li class="st-bad" id="sh-stopped-folder">止めた職員のフォルダの共有 <b>${c.stoppedReported}件</b>（アプリでは外しません。ドライブで外してください）</li>` : ''}
       <li class="${lc && !lc.ok ? 'st-warn' : ''}">${lc ? `最後の点検 <b>${esc(fmtAt(lc.at).slice(5))}</b>（外した共有 ${lc.revoked}件・失敗 ${lc.failed}件）` : '最後の点検：<b>まだ</b>'}</li>
     </ul>
     ${c.stoppedUsers > 0 ? `<div class="btn-row" style="margin:-4px 0 12px"><button class="btn btn-danger" id="sh-offall">${icon('x')}止めた職員に残っている共有をすべて外す</button></div>` : ''}
