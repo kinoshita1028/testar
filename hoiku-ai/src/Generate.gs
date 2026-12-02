@@ -710,7 +710,7 @@ var Generate = (function () {
     var bytes = Utilities.base64Decode(d.data);
     var blob = Utilities.newBlob(bytes, mime, name);
     var facilityId = ownFacility(ctx, p.facilityId);
-    var text = '', method = '', weak = false, failed = false;
+    var text = '', method = '', weak = false, failed = false, sheet = null;
     var media = /^image\//.test(mime) || /pdf/.test(mime);
     if (/^text\/|json|csv/.test(mime) || /\.(txt|csv|md|tsv)$/i.test(name)) {
       text = blob.getDataAsString('UTF-8');
@@ -728,16 +728,21 @@ var Generate = (function () {
     } else if (/word|officedocument\.wordprocessing|msword|rtf|opendocument\.text/.test(mime) || /\.(docx?|rtf|odt)$/i.test(name)) {
       text = Files.convertToText(blob, 'application/vnd.google-apps.document'); method = 'ドライブで変換';
     } else if (/sheet|excel|spreadsheet/.test(mime) || /\.(xlsx?|ods)$/i.test(name)) {
-      text = Files.convertToText(blob, 'application/vnd.google-apps.spreadsheet'); method = 'ドライブで変換';
+      // Excel：すべてのシートを読む（ドライブの CSV の書き出しは、はじめのシートだけ。見直し1・G2）
+      sheet = Files.sheetText(blob);
+      text = sheet.text; method = 'ドライブで変換';
     } else if (/presentation|powerpoint/.test(mime) || /\.(pptx?|odp)$/i.test(name)) {
       text = Files.convertToText(blob, 'application/vnd.google-apps.presentation'); method = 'ドライブで変換';
     } else {
       throw new AppError('このファイルの形式は読み込めません。写真・PDF・Word・Excel・テキストのファイルをお使いください。');
     }
-    Logs.op(ctx, 'ファイルを読み込み', name, method + '（' + U.str(text).length + '字' + (weak ? '・うまく読めなかった' : '') + (failed ? '・ドライブの読み取りに失敗' : '') + '）', facilityId);
+    Logs.op(ctx, 'ファイルを読み込み', name, method + '（' + U.str(text).length + '字' + (weak ? '・うまく読めなかった' : '') + (failed ? '・ドライブの読み取りに失敗' : '') +
+      (sheet && sheet.sheets ? '・シート ' + sheet.read + '/' + sheet.sheets + '枚' : '') + '）', facilityId);
     var out = { text: U.str(text).trim(), method: method, name: name, mode: mode };
     if (weak) out.weak = true;
     if (failed) out.failed = true;
+    // Excel のシートの数（画面が「3枚のシートを読みました」・長くて読み切れなかったシートを知らせる）
+    if (sheet && sheet.sheets) { out.sheets = sheet.sheets; out.sheetsRead = sheet.read; if (sheet.cut) out.sheetsCut = true; }
     // PDF のページ数（spec 3.2 の pages。ドライブの読み取りは長いPDFのはじめのほうしか読まないことがあるので、画面が知らせる）
     if (/pdf/.test(mime)) { var pages = pdfPages(bytes); if (pages) out.pages = pages; }
     return out;
@@ -784,17 +789,60 @@ var Generate = (function () {
 
 /** ドライブの変換機能でファイルを文字にする（写真・PDF は OCR。日本語として読む） */
 var Files = {
+  /** Excel を読むときの文字の上限（すべてのシートで。こえた分は読まず、画面が知らせる） */
+  SHEET_MAX_CHARS: 200000,
+
+  /**
+   * Excel（.xlsx・.xls・.ods）を、すべてのシートの文字にする → { text, sheets（シートの数）, read（読んだシートの数）, cut（上限で切った） }。
+   * ドライブの CSV の書き出しは、はじめのシートしか出さない（Drive API の決まり）ので、スプレッドシートに変換してシートごとに読む。
+   * シートごとに「【シート名】」の行と、CSV の形の行。スプレッドシートとして開けないときは、前と同じ CSV（はじめのシートだけ。sheets 0）
+   */
+  sheetText: function (blob) {
+    if (typeof Drive === 'undefined' || !Drive.Files) throw new AppError('ドライブの高度なサービスが有効になっていません。');
+    var folder = Folders.get(['作業用']);
+    var file = Drive.Files.create({ name: 'tmp_' + blob.getName(), mimeType: 'application/vnd.google-apps.spreadsheet', parents: [folder.getId()] }, blob);
+    try {
+      var ss = null;
+      try { ss = SpreadsheetApp.openById(file.id); } catch (eOpen) { ss = null; }
+      if (!ss) return { text: Files.exportText(file.id, 'text/csv'), sheets: 0, read: 0, cut: false };
+      var sheets = ss.getSheets();
+      var max = Files.SHEET_MAX_CHARS, used = 0, read = 0, cut = false, parts = [];
+      var cell = function (v) { v = U.str(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      for (var i = 0; i < sheets.length; i++) {
+        var head = (sheets.length > 1 ? '【' + U.str(sheets[i].getName()) + '】\n' : '');
+        var rows = sheets[i].getDataRange().getDisplayValues();
+        var lines = [];
+        for (var r = 0; r < rows.length; r++) {
+          var line = rows[r].map(cell).join(',');
+          if (!line.replace(/,/g, '').trim()) continue;   // 空の行はとばす
+          if (used + head.length + line.length + 1 > max) { cut = true; break; }
+          lines.push(line);
+          used += line.length + 1;
+        }
+        if (lines.length || !cut) { parts.push(head + lines.join('\n')); used += head.length; read++; }
+        if (cut) break;
+      }
+      return { text: parts.join('\n\n'), sheets: sheets.length, read: read, cut: cut };
+    } finally {
+      try { DriveApp.getFileById(file.id).setTrashed(true); } catch (e) { /* 片づけ失敗は無視 */ }
+    }
+  },
+
+  /** ドライブのファイルを書き出して文字にする（Drive API の export） */
+  exportText: function (fileId, exportMime) {
+    var res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + fileId + '/export?mimeType=' + encodeURIComponent(exportMime), {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+    });
+    if (res.getResponseCode() !== 200) throw new AppError('ファイルを文字に変換できませんでした。');
+    return res.getContentText('UTF-8');
+  },
+
   convertToText: function (blob, googleMime) {
     if (typeof Drive === 'undefined' || !Drive.Files) throw new AppError('ドライブの高度なサービスが有効になっていません。');
     var folder = Folders.get(['作業用']);
     var file = Drive.Files.create({ name: 'tmp_' + blob.getName(), mimeType: googleMime, parents: [folder.getId()] }, blob, { ocrLanguage: 'ja' });
     try {
-      var exportMime = googleMime === 'application/vnd.google-apps.spreadsheet' ? 'text/csv' : 'text/plain';
-      var res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + file.id + '/export?mimeType=' + encodeURIComponent(exportMime), {
-        headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
-      });
-      if (res.getResponseCode() !== 200) throw new AppError('ファイルを文字に変換できませんでした。');
-      return res.getContentText('UTF-8');
+      return Files.exportText(file.id, googleMime === 'application/vnd.google-apps.spreadsheet' ? 'text/csv' : 'text/plain');
     } finally {
       try { DriveApp.getFileById(file.id).setTrashed(true); } catch (e) { /* 片づけ失敗は無視 */ }
     }

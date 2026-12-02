@@ -170,6 +170,8 @@ function createGas(opts) {
     }
     setValue(v) { return this.setValues([[v]]); }
     getValue() { return this.getValues()[0][0]; }
+    /** 見えている形の文字（本物はいつも文字） */
+    getDisplayValues() { return this.getValues().map(r => r.map(v => (v === undefined || v === null ? '' : String(v)))); }
     getRow() { return this.r; }
     getColumn() { return this.c; }
     getNumRows() { return this.nr; }
@@ -226,6 +228,8 @@ function createGas(opts) {
     getLastColumn() { let m = 0; this.data.forEach(r => { (r || []).forEach((v, j) => { if (v !== '' && v !== undefined && v !== null) m = Math.max(m, j + 1); }); }); return m; }
     getMaxRows() { return this.maxRows; }
     getMaxColumns() { return this.maxCols; }
+    /** 値の入っている範囲（空のシートは A1 だけ。本物と同じ） */
+    getDataRange() { return new Range(this, 1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); }
     getRange(r, c, nr, nc) {
       if (typeof r === 'string') return new Range(this, 1, 1, 1, 1);
       if (r < 1 || c < 1) throw new Error('bad range');
@@ -421,7 +425,8 @@ function createGas(opts) {
   }
 
   /* ---------- ドライブ・ドキュメント・Blob・Utilities（本物にあるメソッドだけ。dev/gas-mock-drive.js） ---------- */
-  const dd = createDriveDocs(state, { now: nowMs, inLock: () => lock.held });
+  // newSpreadsheet：Excel をスプレッドシートに変換したとき（Drive.Files.create）に、SpreadsheetApp.openById で開けるスプレッドシートを作る
+  const dd = createDriveDocs(state, { now: nowMs, inLock: () => lock.held, newSpreadsheet: (name) => new Spreadsheet(name) });
   const { Utilities, DriveApp, DocumentApp, Drive, MimeType } = dd;
 
   /* ---------- AI（OpenAI・Gemini）のふりをする：dev/fake-ai.js ---------- */

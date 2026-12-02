@@ -112,7 +112,8 @@ route('/consult/:id', 'AIに相談', async (el, p) => {
     $('#cs-unattach').onclick = () => { attach = null; $('#cs-attach').innerHTML = ''; };
   };
   const send = async () => {
-    Voice.stop();
+    // 話している途中で送っても、話した分まで入れてから送る（録音は文字になるまで待つ。見直し1・G2）
+    if (!(await Voice.settle())) return;
     const text = ta.value.trim();
     if (!text) { ta.focus(); return; }
     if (!S.boot.settings.aiReady) { showError(new AppErr('AIの設定がまだ終わっていません。管理者に設定を頼んでください。', 'NO_KEY')); return; }

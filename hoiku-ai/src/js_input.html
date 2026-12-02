@@ -206,7 +206,20 @@ const FileChoice = {
       UI.alert('長いPDFです', `<p style="margin-top:0">PDF（${esc(String(res.pages))}ページ）を読みました。ドライブの読み取りでは、<b>はじめのほうのページしか読めていないことがあります。</b></p>
         <p class="small" style="margin-bottom:0">読めた文字を確かめてください。足りないときは、読みたいページだけのPDFにして、読み込み直してください。</p>`);
     }
-    return { name: f.name, text: res.text, method: res.method || '', mode: res.mode || mode, pages: res.pages || 0 };
+    FileChoice.sheetNote(res);
+    return { name: f.name, text: res.text, method: res.method || '', mode: res.mode || mode, pages: res.pages || 0, sheets: res.sheets || 0 };
+  },
+  /**
+   * Excel を読んだとき：いくつのシートを読んだか（ai.extract の sheets・sheetsRead・sheetsCut）。
+   * 長くて読み切れなかったシートがあるときは、押して閉じる知らせ（足りないまま使わないように。見直し1・G2）
+   */
+  sheetNote(res) {
+    const n = Number(res && res.sheets) || 0;
+    if (!n) return;
+    if (res.sheetsCut) {
+      UI.alert('長いExcelです', `<p style="margin-top:0">Excel（${esc(String(n))}枚のシート）のうち、<b>${esc(String(res.sheetsRead || 0))}枚めの途中までしか読めませんでした</b>（文字が多すぎるため）。</p>
+        <p class="small" style="margin-bottom:0">読めた文字を確かめてください。足りないときは、使うシートだけのファイルにして、読み込み直してください。</p>`);
+    } else if (n > 1) UI.toast('Excelの' + n + '枚のシートを、すべて読みました。');
   }
 };
 
@@ -267,6 +280,13 @@ const MaskOff = {
       b.setAttribute('data-mask-tag', '1');
       b.classList.add('has-mask-tag');
       b.insertAdjacentHTML('beforeend', `<span class="mask-off-tag">${MaskOff.LABEL}</span>`);
+    });
+    // 選ぶとAIに送る選択肢（「翻訳する…」）：<span class="ai-select"> で包み、選択肢の下に札（見直し1・G2）
+    $$('.ai-select', root).forEach(w => {
+      if (w.hasAttribute('data-mask-tag')) return;
+      w.setAttribute('data-mask-tag', '1');
+      w.classList.add('has-mask-tag');
+      w.insertAdjacentHTML('beforeend', `<span class="mask-off-tag">${MaskOff.LABEL}</span>`);
     });
   },
   /** 画面が描かれるたびに、新しいボタンにも足す（設定が変わったら refresh） */
@@ -521,11 +541,16 @@ const Voice = {
     const item =(k, ic, color, t, m) => `<button type="button" class="item" data-v="${k}"><span class="ti" style="background:${color}">${icon(ic)}</span><div class="body"><div class="t">${esc(t)}</div><div class="m">${esc(m)}</div></div></button>`;
     let h = cause ? `<div class="notice warn" style="margin-bottom:12px">${icon('alert')}<div><b>${esc(cause.title)}</b><div class="small">${esc(cause.text)}</div></div></div>` : '';
     h += '<div class="list voice-opts">';
-    if (op.A) h += item('A', 'mic', 'var(--c-green)', 'この画面で話す（その場で文字に）', '『この画面で話す』は、ブラウザの会社（Google・Apple）の音声認識を使います。');
-    if (op.B) h += item('B', 'mic', 'var(--c-red)', '録音して文字にする', Consent.AUDIO_TEXT + '10分まで録音できます。');
+    // 埋めこまれた画面で、マイクが許されているか調べられない（iPhone・iPad の Safari）：別のタブで開くを先に、A・B には「使えないことがあります」（見直し1・G2）
+    const unsure = !!(pr.env.embedded && pr.policy === null && pr.perm !== 'granted');
+    const maybe = unsure ? 'この埋めこまれた画面では使えないことがあります。' : '';
+    const tabItem = op.E ? `<a class="item" data-v="E" href="${esc(pr.appUrl)}" target="_blank" rel="noopener"><span class="ti" style="background:var(--c-teal)">${icon('external')}</span><div class="body"><div class="t">別のタブで開く${unsure ? ' <span class="chip">おすすめ</span>' : ''}</div><div class="m">埋めこまれた画面ではマイクが使えないことがあります。別のタブで開くと使えることがあります。</div></div></a>` : '';
+    if (unsure) h += tabItem;
+    if (op.A) h += item('A', 'mic', 'var(--c-green)', 'この画面で話す（その場で文字に）', maybe + '『この画面で話す』は、ブラウザの会社（Google・Apple）の音声認識を使います。');
+    if (op.B) h += item('B', 'mic', 'var(--c-red)', '録音して文字にする', maybe + Consent.AUDIO_TEXT + '10分まで録音できます。');
     h += item('C', 'keyboard', 'var(--c-blue)', 'キーボードのマイクで話す', Voice.keyHint(pr.env));
     if (op.D) h += item('D', 'upload', 'var(--c-purple)', '録音アプリのファイルを読み込む', '20MBまで。' + (pr.env.ios ? 'iPhone：ボイスメモ → 共有 → “ファイル”に保存 してから選びます。' : 'スマホの録音アプリで録ったファイルを選びます。'));
-    if (op.E) h += `<a class="item" data-v="E" href="${esc(pr.appUrl)}" target="_blank" rel="noopener"><span class="ti" style="background:var(--c-teal)">${icon('external')}</span><div class="body"><div class="t">別のタブで開く</div><div class="m">埋めこまれた画面ではマイクが使えないことがあります。別のタブで開くと使えることがあります。</div></div></a>`;
+    if (!unsure) h += tabItem;
     h += '</div>';
     const m = UI.modal('声で入力する', h);
     $$('[data-v]', m.el).forEach(b => b.addEventListener('click', () => {
@@ -553,8 +578,15 @@ const Voice = {
     // 'service-not-allowed'（iPhone の「Siriと音声入力」がオフ）は 'not-allowed' をふくむので、先に見る
     if (n === 'service-not-allowed') return { key: 'siri', title: 'iPhoneの『Siriと音声入力』がオフかもしれません', text: '「設定」→「Siri」で音声入力をオンにするか、録音して文字にする方法を使ってください。', next: ['B', 'C', 'D'] };
     if (/NotAllowed|^not-allowed$|Security|PermissionDenied/.test(n)) {
+      const allow = env.ios ? 'iPhone：画面の上の「ぁあ」→「Webサイトの設定」→「マイク」を「許可」に' : 'アドレスバーの左の鍵のマーク →「マイク」→「許可」に';
       if (pr && pr.policy === false) return { key: 'embed', title: 'この開き方（埋め込み）ではマイクが使えません', text: 'キーボードのマイクか、録音アプリのファイルを使ってください。' + (tab ? '別のタブで開くと、マイクが使えることがあります。' : ''), next: ['C', 'D', 'E'] };
-      return { key: 'denied', title: 'マイクが『許可しない』になっています', text: env.ios ? 'iPhone：画面の上の「ぁあ」→「Webサイトの設定」→「マイク」を「許可」にしてから、もう一度押してください。' : 'アドレスバーの左の鍵のマーク →「マイク」→「許可」にしてから、もう一度押してください。', next: ['C', 'D', 'E'] };
+      // 埋めこまれた画面で、許されているかを調べられないブラウザ（iPhone・iPad の Safari には featurePolicy がない）：
+      // 埋め込みのせいか、1回「許可しない」を押したのか、見分けられない。両方を書き、別のタブで開くを先に出す（spec 5.3。見直し1・G2）
+      if (env.embedded && pr && pr.policy !== true && pr.perm !== 'denied') {
+        return { key: 'embedMaybe', title: 'マイクが使えませんでした（埋め込みの画面か、マイクの許可）', text: 'Google サイトなどに埋めこまれた画面では、マイクが使えないことがあります。' + (tab ? 'まず「別のタブで開く」を試してください。' : '') +
+          'それでも使えないときは、' + allow + 'してから、もう一度押してください。キーボードのマイクか、録音アプリのファイルも使えます。', next: ['E', 'C', 'D'] };
+      }
+      return { key: 'denied', title: 'マイクが『許可しない』になっています', text: allow + 'してから、もう一度押してください。', next: ['C', 'D', 'E'] };
     }
     if (/NotFound|audio-capture|DevicesNotFound/.test(n)) return { key: 'nomic', title: 'マイクが見つかりません', text: 'マイクのついた端末で開くか、キーボードのマイクを使ってください。', next: ['C', 'D'] };
     if (/NotReadable|Abort|TrackStart/.test(n)) return { key: 'busy', title: 'ほかのアプリがマイクを使っています', text: '通話や録音を終えてから、もう一度押してください。', next: ['C', 'D'] };
@@ -596,7 +628,7 @@ const Voice = {
     el.className = 'notice warn voice-coach';
     el.setAttribute('role', 'status');
     el.innerHTML = `${icon('alert')}<div class="grow"><b>${esc(info.title)}</b><div class="small">${esc(info.text)}</div>
-      <div class="btn-row" style="margin-top:8px">${next.map(k => k === 'E' ? `<a class="btn btn-sm" href="${esc(pr.appUrl)}" target="_blank" rel="noopener">${icon('external')}別のタブで開く</a>` : `<button type="button" class="btn btn-sm" data-vc="${k}">${label[k][0]}${label[k][1]}</button>`).join('')}
+      <div class="btn-row" style="margin-top:8px">${next.map((k, i) => k === 'E' ? `<a class="btn btn-sm ${i === 0 ? 'btn-primary' : ''}" data-vc-tab href="${esc(pr.appUrl)}" target="_blank" rel="noopener">${icon('external')}別のタブで開く</a>` : `<button type="button" class="btn btn-sm" data-vc="${k}">${label[k][0]}${label[k][1]}</button>`).join('')}
       <button type="button" class="btn btn-sm btn-ghost" data-vc="x">閉じる</button></div></div>`;
     const anchor = target.closest('.composer') || target.closest('.fbox') || target;
     anchor.insertAdjacentElement('afterend', el);
@@ -613,14 +645,29 @@ const Voice = {
   /** 前の名前（どの画面からも、使えないときはシートを出す） */
   help() { const t = document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName) ? document.activeElement : $('#mk-input') || $('#cs-text'); if (t) Voice.open(t); },
 
+  /**
+   * 文字にした文を入力欄に足す → 入力欄に入ったか。
+   * 入力欄がもう画面にないとき（シートを閉じた・ほかの画面へ移った）は、「文字にしました」と言わずに、文とコピーのボタンをシートで出す
+   * （どこにも入らないのに入ったと思わせない。見直し1・G2）
+   */
   insert(target, text, onChange) {
-    if (!text) return;
+    if (!text) return true;
+    if (!target || !document.contains(target)) { Voice.orphan(text); return false; }
     const v = target.value;
     const sep = v && !/\s$/.test(v) ? '\n' : '';
     target.value = v + sep + text;
     autosize(target);
     target.dispatchEvent(new Event('input', { bubbles: true }));
     onChange && onChange();
+    return true;
+  },
+  /** 入れる先がなくなった文（コピーして使う。うっかり外を押して消えないように、外を押しても閉じない） */
+  orphan(text) {
+    const m = UI.modal('文字にした内容', `<p class="small" style="margin-top:0">入力欄が閉じられていたので、まだどこにも入っていません。「コピー」を押して、使う欄にはりつけてください。</p>
+      <textarea class="input voice-orphan" rows="6" readonly aria-label="文字にした内容">${esc(text)}</textarea>
+      <div class="btn-row end" style="margin-top:10px"><button type="button" class="btn" data-close>とじる</button><button type="button" class="btn btn-primary" data-copy>${icon('copy')}コピー</button></div>`, { sticky: true });
+    $('[data-copy]', m.el).onclick = () => UI.copy(text);
+    return m;
   },
   /** 画面を消さない（録音・聞き取りのあいだ。使えないブラウザ・埋め込みでは何もしない） */
   async lock() {
@@ -672,6 +719,7 @@ const Voice = {
     const base = target.value;
     const segs = [];
     const state = { rec, stopping: false, mode: 'live', target, onChange, started: false, restarts: [], done: false };
+    state.ended = new Promise(res => { state.settle = res; });
     Voice.cur = state;
     /** interim が前の確定した文を頭に含むとき（Android）は、その文のかわりに出す（同じ文を2回出さない） */
     const render = (interim) => {
@@ -731,6 +779,7 @@ const Voice = {
     if (!Voice.cur) { Voice.hideBar(); Voice.unlock(); } // 次の録音がはじまっていたら、その帯は消さない
     state.target.dispatchEvent(new Event('input', { bubbles: true }));
     state.onChange && state.onChange();
+    if (state.settle) state.settle({ ok: true });
   },
   /** B：録音して文字にする（この端末ではじめてのときはお知らせ。10分まで。画面が消えたら、そこまでを文字にする） */
   async startRecord(target, onChange, pr) {
@@ -750,6 +799,8 @@ const Voice = {
     catch (e) { stream.getTracks().forEach(t => t.stop()); Voice._broken.record = true; Voice.fail('record', (e && e.name) || 'NotSupportedError', pr, target, onChange); return; }
     const chunks = [];
     const state = { mr, mode: 'record', target, onChange, t0: Date.now(), why: '' };
+    // 止めてから文字が入るまで（Voice.stop・Voice.settle が待つ）。{ ok }：ok が false なら、文字にできなかった（録音を残すシートが出ている）
+    state.ended = new Promise(res => { state.settle = res; });
     Voice.cur = state;
     state.onVis = () => { if (document.hidden && Voice.cur === state) { state.why = 'partial'; Voice.stop(); } };
     document.addEventListener('visibilitychange', state.onVis);
@@ -759,13 +810,23 @@ const Voice = {
       clearTimeout(state.cap);
       stream.getTracks().forEach(t => t.stop());
       if (Voice.cur === state) Voice.cur = null;
+      Voice._busy = state.ended; // 文字にしているあいだも、保存は待つ（Voice.stop）
       Voice.hideBar();
       Voice.unlock();
-      // 'audio/webm;codecs=opus' のような付け足しは外して送る（サーバー・AIの会社が読みやすい形に）
-      const blob = new Blob(chunks, { type: String(mr.mimeType || mime || 'audio/webm').split(';')[0] });
-      if (blob.size < 2000) { UI.toast('音声が短すぎました。もう一度お試しください。', true); return; }
-      if (blob.size > Voice.MAX_MB * 1024 * 1024) { UI.toast('録音が大きすぎます（20MBまで）。長い録音は分けて読み込んでください。', true); return; }
-      await Voice.transcribeBlob(blob, (Date.now() - state.t0) / 1000, target, onChange, state.why);
+      let ok = true;
+      try {
+        // 'audio/webm;codecs=opus' のような付け足しは外して送る（サーバー・AIの会社が読みやすい形に）
+        const blob = new Blob(chunks, { type: String(mr.mimeType || mime || 'audio/webm').split(';')[0] });
+        if (blob.size < 2000) UI.toast('音声が短すぎました。もう一度お試しください。', true);
+        else if (blob.size > Voice.MAX_MB * 1024 * 1024) {
+          ok = false;
+          Voice.keep(blob, '録音が大きすぎます（20MBまで）', '長い録音は分けて読み込んでください。', null);
+        } else ok = await Voice.transcribeBlob(blob, (Date.now() - state.t0) / 1000, target, onChange, state.why);
+      } catch (e) { ok = false; }
+      finally {
+        if (Voice._busy === state.ended) Voice._busy = null;
+        state.settle({ ok });
+      }
     };
     try { mr.start(1000); }
     catch (e) { document.removeEventListener('visibilitychange', state.onVis); stream.getTracks().forEach(t => t.stop()); Voice.cur = null; Voice.fail('record', (e && e.name) || 'Error', pr, target, onChange); return; }
@@ -781,37 +842,88 @@ const Voice = {
     const on = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', on); UI.toast(msg); };
     document.addEventListener('visibilitychange', on);
   },
+  /** 録音を文字にする → 入力欄に入ったか（入らなかったときは、録音を残すシートか、文のシートが出ている） */
   async transcribeBlob(blob, seconds, target, onChange, why) {
     let dataUrl;
-    try { dataUrl = await readAsDataUrl(blob); } catch (e) { UI.toast('録音を読み込めませんでした。', true); return; }
+    try { dataUrl = await readAsDataUrl(blob); } catch (e) { Voice.keep(blob, '録音を読み込めませんでした', '', null); return false; }
     const send = async () => {
       try {
         const res = await run('ai.transcribe', { dataUrl, seconds, consent: true, facilityId: user().facilityId }, '音声を文字にしています…');
-        Voice.insert(target, res.text, onChange);
+        if (!Voice.insert(target, res.text, onChange)) return false;
         Voice.notify(why === 'partial' ? '画面が消えたので、そこまでを文字にしました'
           : why === 'cap' ? '10分になったので、そこまでを文字にしました。続きは、もう一度録音してください。'
           : '文字にしました。内容を確かめてください。');
+        return true;
       } catch (e) {
-        if (e && e.code === 'AUDIO_OFF') { S.boot.settings.useAudioAI = false; showError(e); return; }
-        if (e && (e.code === 'NEEDS_CONSENT' || e.shown)) { showError(e); return; }
+        // 利用が止められた（画面を空にする）・録音の文字起こしを法人が止めた：録音は残さない
+        if (e && e.code === 'STOPPED') { if (!e.shown) showError(e); return false; }
+        if (e && e.code === 'AUDIO_OFF') { S.boot.settings.useAudioAI = false; showError(e); return false; }
         // うまくいかなかったときは、録音を捨てずにもう一度送れるようにする（この画面を開いているあいだだけ）。
-        // 通信のほか、AIの会社が混んでいる・時間切れ（AI_BUSY・AI_TIMEOUT・AI_ERROR など）も、少し待てば送れることがある（WS-C の見直し）
+        // 通信のほか、AIの会社が混んでいる・時間切れ（AI_BUSY・AI_TIMEOUT・AI_ERROR など）も、少し待てば送れることがある（WS-C の見直し）。
+        // ログインが切れた（AUTH）ときも捨てない：『開き直す』の前に録音をこの端末に保存できる（開き直すと、画面の中の録音は消えるため。見直し1・G2）
         const net = e && (e.code === 'NETWORK' || e.code === 'TIMEOUT');
-        UI.alert('録音を文字にできませんでした', esc((e && e.message) || '') + '<br><br>録音は、この画面を開いているあいだ残っています。' +
-          (net ? '電波のよい場所で、もう一度送ってください。' : '少し待ってから、もう一度送ってください。'),
-          [{ label: 'やめる' }, { label: 'もう一度送る', primary: true, fn: send }]);
+        const auth = e && e.code === 'AUTH';
+        Voice.keep(blob, '録音を文字にできませんでした',
+          auth ? 'ログインが切れたため、録音を文字にできませんでした。『開き直す』を押すと、この画面の録音は消えます。先に「録音をこの端末に保存する」で残してください。開き直したあと「録音ファイルを読み込む」で文字にできます。'
+            : esc((e && e.message) || '') + '<br><br>録音は、この画面を開いているあいだ残っています。' + (net ? '電波のよい場所で、もう一度送ってください。' : '少し待ってから、もう一度送ってください。'),
+          send);
+        return false;
       }
     };
-    await send();
+    return send();
   },
+  /** 録音のファイルの名前（録音_1405.webm） */
+  fileName(blob) {
+    const t = String((blob && blob.type) || '');
+    const ext = /mp4|m4a|aac/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /wav/.test(t) ? 'wav' : 'webm';
+    const d = new Date();
+    return '録音_' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0') + '.' + ext;
+  },
+  /**
+   * 文字にできなかった録音を残すシート：「録音をこの端末に保存する」（ファイルにする。あとで「録音ファイルを読み込む」で文字にできる）と、
+   * retry があれば「もう一度送る」。html は、わけ（そのまま HTML として出す。呼ぶ側で esc 済み）
+   */
+  keep(blob, title, html, retry) {
+    let url = '';
+    try { url = URL.createObjectURL(blob); } catch (e) { url = ''; }
+    const name = Voice.fileName(blob);
+    const m = UI.modal(title, `<div class="stack voice-keep"><div>${html || ''}</div>
+      ${url ? `<a class="btn btn-block" data-vk="save" href="${esc(url)}" download="${esc(name)}">${icon('download')}録音をこの端末に保存する</a>
+      <p class="tiny" style="margin:2px 0 0">${esc(name)} として保存します。保存したファイルは「声で入力する」→「録音アプリのファイルを読み込む」で文字にできます。</p>` : ''}
+      <div class="btn-row end"><button type="button" class="btn" data-vk="close">${retry ? 'やめる' : 'とじる'}</button>${retry ? `<button type="button" class="btn btn-primary" data-vk="retry">${icon('undo')}もう一度送る</button>` : ''}</div></div>`, { sticky: true });
+    const free = () => { if (url) setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* もう消えている */ } }, 60000); };
+    $('[data-vk="close"]', m.el).onclick = () => { m.close(); free(); };
+    const r = $('[data-vk="retry"]', m.el);
+    if (r) r.onclick = () => { m.close(); free(); retry(); };
+    return m;
+  },
+  /**
+   * 録音・聞き取りを止める → 止めて、文字が入力欄に入るまで待つ Promise（{ ok }。動いていなければすぐ ok）。
+   * 保存のボタンは Voice.settle で待ってから入力欄を読む（話している途中で「残す」を押しても、話した分まで保存する。見直し1・G2）
+   */
   stop() {
     const c = Voice.cur;
-    if (!c) return;
+    if (!c) return Voice._busy || Promise.resolve({ ok: true });
     if (c.mode === 'live') {
       c.stopping = true;
-      try { c.rec.stop(); } catch (e) { Voice.finishLive(c); return; }
+      try { c.rec.stop(); } catch (e) { Voice.finishLive(c); return c.ended; }
       setTimeout(() => Voice.finishLive(c), 2000); // 止まった知らせが来ないブラウザでも、帯は消す
-    } else if (c.mode === 'record') { try { c.mr.stop(); } catch (e) { /* 止まっている */ } }
+    } else if (c.mode === 'record') {
+      try { c.mr.stop(); }
+      catch (e) { if (Voice.cur === c) Voice.cur = null; Voice.hideBar(); Voice.unlock(); c.settle({ ok: true }); } // もう止まっている
+    }
+    return c.ended || Promise.resolve({ ok: true });
+  },
+  /**
+   * 保存する前に：録音・聞き取りを止めて、話した分が入力欄に入るまで待つ → 保存を続けてよいか。
+   * 文字にできなかったとき（録音を残すシートが出ている）は false：保存せず、書いた文はそのまま
+   */
+  async settle() {
+    if (!Voice.cur && !Voice._busy) return true;
+    const p = Voice.stop();
+    UI.loading('録音を文字にしています…');
+    try { const r = await p; return !r || r.ok !== false; }
+    finally { UI.loading(false); }
   },
   /** D：録音ファイル（スマホの録音アプリなど）から。20MBまで */
   async fromFile(target, onChange) {
@@ -821,8 +933,7 @@ const Voice = {
     if (!f) return;
     try {
       const res = await run('ai.transcribe', { dataUrl: f.dataUrl, name: f.name, consent: true, facilityId: user().facilityId }, '録音を文字にしています…\n長い録音は1〜2分かかります');
-      Voice.insert(target, res.text, onChange);
-      UI.toast('文字にしました。内容を確かめてください。');
+      if (Voice.insert(target, res.text, onChange)) UI.toast('文字にしました。内容を確かめてください。');
     } catch (e) {
       if (e && e.code === 'AUDIO_OFF') S.boot.settings.useAudioAI = false;
       showError(e);
@@ -984,7 +1095,7 @@ const EditorInput = {
 
   async draft() {
     if (!S.boot.settings.aiReady) { showError(new AppErr('AIの設定がまだ終わっていません。管理者に「アプリの設定」でAPIキーを登録してもらってください。', 'NO_KEY')); return; }
-    Voice.stop();
+    if (!(await Voice.settle())) return; // 話している途中の分まで入れてから送る（文字にできなかったときは、まだ送らない）
     const inp = $('#mk-input');
     if (inp) E.input = inp.value;
     const refs = E.refs.filter(r => r.checked).map(r => ({ kind: r.kind, ids: r.ids, text: r.text, title: r.title, label: r.label }));

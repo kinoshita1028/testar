@@ -1515,6 +1515,10 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
   color: var(--warn); background: var(--warn-soft); border: 1.5px solid var(--warn); border-radius: 8px; padding: 1px 6px; margin-top: 2px;
 }
 .item.has-mask-tag .mask-off-tag { text-align: left; align-self: flex-start; flex-basis: auto; margin-left: 56px; }
+/* 選ぶとAIに送る選択肢（「翻訳する…」）：札は選択肢の下に */
+.ai-select { display: inline-flex; flex-direction: column; align-items: stretch; max-width: 100%; }
+.ai-select.has-mask-tag { flex-wrap: nowrap; row-gap: 0; }
+.ai-select > select { max-width: 100%; }
 /* 欄の「整える」など小さなボタン：札も小さく、ボタンの幅をふやさない（見出しの行に並んだまま） */
 /* 折り返す flex だと幅が「絵＋文＋札」の合計になるので、grid で札だけ下の段に */
 .ftools .btn.has-mask-tag, .btn-sm.has-mask-tag { display: inline-grid; grid-template-columns: 1fr 1fr; align-items: center; column-gap: 4px; row-gap: 0; padding-top: 2px; padding-bottom: 2px; }

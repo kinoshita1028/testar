@@ -20,6 +20,12 @@
  *    法人が「AIで読む」を止めているときは、うまく読めなくても『AIで読む』をすすめない（phone_extract_weak_ai_off）。
  *    長いPDF（40ページ）は、はじめのほうだけ読めていることがあると知らせる（phone_extract_long_pdf）
  *  3 の続き：AIの会社が混んでいる（AI_BUSY）ときも録音を捨てずに「もう一度送る」（phone_record_retry_busy）
+ *  1b 埋めこまれた画面で、マイクが許されているか調べられない（iPhone・iPad の Safari）：「別のタブで開く」を先に、
+ *     失敗したら「埋め込みの画面か、マイクの許可」（「許可しない」だけにしない。phone_voice_sites_unknown）
+ *  3b 録音の途中で「残す」（引き継ぎ）・「保存する」（資料）を押しても、話した分まで保存する。録音の途中でシートを閉じたら、
+ *     文字にした文をコピーできるシートで出す（phone_voice_orphan）。ログインが切れて文字にできなかった録音は、
+ *     この端末に保存でき、もう一度送れる（phone_record_keep_auth）
+ *  9 の続き：「翻訳する…」の選択肢にも「名前の置き換え：オフ」（phone_mask_off_translate）
  */
 'use strict';
 const path = require('path');
@@ -114,6 +120,35 @@ module.exports = async function (t) {
     const tab = await frame.locator('.modal a[data-v="E"]').getAttribute('href').catch(() => '');
     if (opts.join() !== 'C,D,E' || !/\/exec/.test(tab || '')) err('sites：埋めこまれた画面で「別のタブで開く」が出ない: ' + opts.join() + ' ' + tab);
     await t.shot(page, 'phone_voice_sites_frame', { widths: [390] });
+    await ctx.close();
+  }
+
+  /* ---------- 1b. 埋めこまれた画面で、マイクが許されているか調べられない（iPhone・iPad の Safari。見直し1・G2） ---------- */
+  {
+    const { ctx, page, frame } = await t.openFrame('staff', phone, { mode: 'sites', hash: '/make/diary' });
+    await frame.waitForSelector('#mk-input', { timeout: 15000 });
+    await frame.evaluate(() => {
+      Voice._policy = null; // WebKit には featurePolicy・permissionsPolicy がない
+      if (navigator.permissions) navigator.permissions.query = () => Promise.resolve({ state: 'prompt' });
+      // iPhone の Safari と同じく、許されていない iframe のマイクは NotAllowedError（Chromium の「Permissions policy violation」のログは出さない）
+      navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+      store.set('hoiku-audio-notice', '1');
+    });
+    await frame.click('#mk-mic');
+    await frame.waitForSelector('.modal .voice-opts');
+    const opts = await frame.$$eval('.modal [data-v]', xs => xs.map(x => x.dataset.v));
+    const sheet = await frame.locator('.modal').innerText();
+    if (opts[0] !== 'E' || opts.indexOf('B') < 0) err('埋めこまれていて調べられないとき、「別のタブで開く」が先に出ない: ' + opts.join());
+    if (!/この埋めこまれた画面では使えないことがあります/.test(sheet)) err('埋めこまれていて調べられないとき、録音・この画面で話すに「使えないことがあります」がない');
+    await t.shot(page, 'phone_voice_sites_unknown', { widths: [390] });
+    await frame.click('.modal [data-v="B"]');
+    await frame.waitForSelector('.voice-coach', { timeout: 8000 }).catch(() => null);
+    const coach = (await frame.locator('.voice-coach').count()) ? await frame.locator('.voice-coach').innerText() : '';
+    if (!/埋め込みの画面か、マイクの許可/.test(coach) || /『許可しない』になっています/.test(coach)) err('埋めこまれた画面でマイクが使えなかったとき、「許可しない」だけの案内になる: ' + coach.slice(0, 160));
+    const first = (await frame.locator('.voice-coach .btn-row > *').count()) ? await frame.locator('.voice-coach .btn-row > *').first().innerText() : '';
+    if (!/別のタブで開く/.test(first)) err('埋めこまれた画面の案内で「別のタブで開く」が先に出ない: ' + first);
+    await frame.locator('.voice-coach').scrollIntoViewIfNeeded();
+    await t.shot(page, 'phone_voice_sites_unknown_coach', { widths: [390] });
     await ctx.close();
   }
 
@@ -321,6 +356,98 @@ module.exports = async function (t) {
     if (calls.filter(c => c.action === 'ai.transcribe').length !== n3 + 1) err('「もう一度送る」で録音を送り直していない');
     const after3 = await page.inputValue('#mk-input');
     if (after3 === before3 || !/園庭で砂遊び/.test(after3.slice(before3.length - 5))) err('「もう一度送る」で録音が文字にならない: ' + after3.slice(-60));
+    await ctx.close();
+  }
+
+  /* ---------- 3b. 録音の途中で保存・閉じる・ログイン切れ（見直し1・G2） ---------- */
+  {
+    const { ctx, page } = await t.open('staff', phone);
+    await t.media.grant(ctx);
+    await page.evaluate(() => { store.set('hoiku-audio-notice', '1'); store.set('hoiku-voice-ok', 'record'); });
+    const calls = watchApi(page);
+    // 引き継ぎ：書いて、録音して、「止める」を押さずに「残す」→ 話した分まで残る
+    await t.nav(page, '/handover');
+    await page.waitForSelector('#hv-write');
+    await page.click('#hv-write');
+    await page.waitForSelector('.modal #hv-text');
+    await page.fill('#hv-text', 'うさぎ組：');
+    await page.click('#hv-mic');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(2600);
+    await page.click('#hv-save');
+    await t.waitIdle(page);
+    await page.waitForTimeout(500);
+    const add = calls.filter(c => c.action === 'handover.add').map(c => c.payload.text);
+    if (add.length !== 1 || !/^うさぎ組：/.test(add[0] || '') || !/園庭で砂遊び/.test(add[0] || '')) err('録音の途中で「残す」を押すと、話した分が引き継ぎに入らない: ' + JSON.stringify(add));
+    if (await page.locator('.modal #hv-text').count()) err('引き継ぎを残したのにシートが閉じない');
+    if (!/引き継ぎを残しました/.test(await toastText(page))) err('引き継ぎを残した知らせがない: ' + (await toastText(page)));
+    // 録音の途中でシートを閉じた：文字にした文はどこにも入らないので、「文字にしました」と言わずにコピーできるシートで出す
+    await hideToast(page);
+    await page.click('#hv-write');
+    await page.waitForSelector('.modal #hv-text');
+    await page.click('#hv-mic');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(2600);
+    await page.click('.modal .modal-head [data-close]');
+    await page.waitForSelector('.modal:has-text("文字にした内容")', { timeout: 15000 }).catch(() => null);
+    const orphan = (await page.locator('.modal:has-text("文字にした内容")').count()) ? await page.locator('.modal:has-text("文字にした内容")').innerText() : '';
+    if (!/まだどこにも入っていません/.test(orphan) || !(await page.locator('.modal [data-copy]').count())) err('録音の途中でシートを閉じたとき、文字にした文をコピーできるシートが出ない: ' + orphan.slice(0, 120));
+    if (!/園庭で砂遊び/.test(await page.locator('.modal .voice-orphan').inputValue().catch(() => ''))) err('閉じたあとに文字にした文がシートにない');
+    if (/文字にしました/.test(await toastText(page))) err('どこにも入っていないのに「文字にしました」と出た');
+    if (calls.filter(c => c.action === 'handover.add').length !== 1) err('閉じたのに引き継ぎを残した');
+    await vshot(page, 'phone_voice_orphan', [390, 360]);
+    await closeModals(page);
+    // 資料：録音の途中で「保存する」→ 話した分まで本文に入れて保存（シートを閉じても録音が続かない）
+    await t.nav(page, '/materials');
+    await page.click('#mt-add');
+    await page.waitForSelector('.modal #me-ok');
+    await page.fill('#me-title', '録音の資料（テスト）');
+    await page.fill('#me-text', '散歩のきまり：');
+    await page.click('#me-mic');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(2600);
+    await page.click('#me-ok');
+    await t.waitIdle(page);
+    await page.waitForTimeout(500);
+    const ms = calls.filter(c => c.action === 'materials.save').pop();
+    const mtext = ms ? String(ms.payload.item.text || '') : '';
+    if (!/^散歩のきまり：/.test(mtext) || !/園庭で砂遊び/.test(mtext)) err('録音の途中で「保存する」を押すと、話した分が資料に入らない: ' + mtext.slice(0, 80));
+    if (await page.locator('#recbar').count()) err('資料を保存したあとも録音が続いている');
+    // ログインが切れて文字にできなかった（AUTH）：録音を捨てずに、この端末に保存できる・もう一度送れる
+    await t.nav(page, '/make/diary');
+    await page.waitForSelector('#mk-mic');
+    let authOnce = true;
+    await page.route('**/__run', async (route) => {
+      let b = null;
+      try { b = route.request().postDataJSON(); } catch (e) { b = null; }
+      if (authOnce && b && b.args && b.args[0] === 'ai.transcribe') {
+        authOnce = false;
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ error: 'Authorization is required to perform that action.' }) });
+      }
+      return route.continue();
+    });
+    await page.click('#mk-mic');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(2600);
+    await page.click('#rec-stop');
+    await page.waitForSelector('.modal .voice-keep', { timeout: 15000 }).catch(() => null);
+    const keepBox = page.locator('.modal:has(.voice-keep)');
+    const keep = (await keepBox.count()) ? await keepBox.innerText() : '';
+    if (!/ログインが切れたため/.test(keep) || !/録音をこの端末に保存する/.test(keep) || !/もう一度送る/.test(keep)) err('ログインが切れたとき、録音を残すシートが出ない: ' + keep.slice(0, 160));
+    if (!(await page.locator('.modal:has-text("ログインが切れました") .auth-msg').count())) err('ログインが切れたお知らせ（開き直す）が出ない');
+    await vshot(page, 'phone_record_keep_auth', [390, 360]);
+    const dl = await Promise.all([page.waitForEvent('download', { timeout: 8000 }), page.click('.modal [data-vk="save"]')]).then(x => x[0]).catch(() => null);
+    if (!dl || !/^録音_\d{4}\.(webm|m4a|ogg|wav)$/.test(dl.suggestedFilename())) err('録音をこの端末に保存できない: ' + (dl ? dl.suggestedFilename() : 'ダウンロードなし'));
+    if (!(await keepBox.count())) err('録音を保存したら、録音を残すシートが閉じた（もう一度送れない）');
+    const before = await page.inputValue('#mk-input');
+    const tr0 = calls.filter(c => c.action === 'ai.transcribe').length;
+    if (await keepBox.count()) await page.click('.modal [data-vk="retry"]');
+    await t.waitIdle(page);
+    await page.waitForTimeout(400);
+    if (calls.filter(c => c.action === 'ai.transcribe').length !== tr0 + 1) err('「もう一度送る」で録音を送り直していない');
+    const after = await page.inputValue('#mk-input');
+    if (after === before || !/園庭で砂遊び/.test(after)) err('ログインが切れたあと「もう一度送る」で録音が文字にならない: ' + after.slice(-60));
+    await page.unroute('**/__run');
     await ctx.close();
   }
 
@@ -655,6 +782,13 @@ module.exports = async function (t) {
     await t.nav(page, '/consult/new');
     await page.waitForSelector('#cs-text');
     if (!(await page.locator('.mask-off-line').count())) err('相談の入力欄の近くに「名前の置き換え：オフ」がない');
+    // 「翻訳する…」（選ぶと、お知らせの文をAIに送る）にも札（見直し1・G2）
+    await t.nav(page, '/make/notice');
+    await page.waitForSelector('#nx-lang');
+    await page.waitForTimeout(200);
+    if (!(await page.locator('.ai-select .mask-off-tag:has-text("名前の置き換え：オフ")').count())) err('名前の置き換えがオフなのに「翻訳する…」に「名前の置き換え：オフ」がない');
+    await page.locator('#nx-lang').scrollIntoViewIfNeeded();
+    await vshot(page, 'phone_mask_off_translate', [390, 360]);
     await ctx.close();
   }
 };

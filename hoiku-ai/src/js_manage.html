@@ -1359,7 +1359,7 @@ const Master = {
       if (!f) return;
       // 名簿の写真・PDF は、読み取るときに（毎回確かめてから）そのまま送る。Excel・CSV・テキストは、ドライブで文字にする（AIには送らない）
       if (FileChoice.isMedia(f)) { files = [{ dataUrl: f.dataUrl, name: f.name }]; $('#ai-fn', m.el).textContent = f.name; }
-      else { try { const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, mode: 'drive' }, '読み込んでいます…'); $('#ai-src', m.el).value = r.text; autosize($('#ai-src', m.el)); } catch (e) { showError(e); } }
+      else { try { const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, mode: 'drive' }, '読み込んでいます…'); $('#ai-src', m.el).value = r.text; autosize($('#ai-src', m.el)); FileChoice.sheetNote(r); } catch (e) { showError(e); } }
     };
     $('#ai-run', m.el).onclick = async () => {
       if (!S.boot.settings.aiRoster) { UI.toast('名簿をAIで読み取ることは、法人の設定で止められています。「' + label + 'を足す」から登録してください。', true); return; }
@@ -1446,7 +1446,7 @@ const Materials = {
       <div class="save-choice"><button class="btn" data-close>やめる</button>
         ${canAi ? `<div class="ai-col"><button class="btn" id="me-ai">${icon('sparkle')}AIで要約して保存</button><p class="tiny">本文をAIの会社に送って要約を作ります（${MaskOff.on() ? '名前の置き換えはオフです。名前もそのまま送られます' : '登録した名前は記号に置き換えます'}）。</p></div>`
           : (st.aiSummary ? '' : '<p class="tiny" style="flex-basis:100%;text-align:right;margin:0">AIで要約することは、法人の設定で止められています。</p>')}
-        <button class="btn btn-primary" id="me-ok">${icon('check')}保存する</button></div>`, { wide: true });
+        <button class="btn btn-primary" id="me-ok">${icon('check')}保存する</button></div>`, { wide: true, onClose: () => Voice.stop() });
     const ta = $('#me-text', m.el);
     const sumEl = $('#me-sum', m.el);
     $('#me-file', m.el).onclick = async () => {
@@ -1457,6 +1457,8 @@ const Materials = {
     };
     $('#me-mic', m.el).onclick = () => Voice.toggle(ta, null, $('#me-mic', m.el));
     const save = async (useAi) => {
+      // 話している途中で押しても、話した分まで本文に入れてから保存する（録音は文字になるまで待つ。見直し1・G2）
+      if (!(await Voice.settle())) return;
       const payload = Object.assign({}, it, { title: $('#me-title', m.el).value, category: $('#me-cat', m.el).value, facilityId: $('#me-fac', m.el).value, text: ta.value, tags: $('#me-tags', m.el).value, summary: sumEl.value.trim() });
       delete payload.canEdit;
       // AIの要約のまま本文だけ変えたとき：要約も直すか聞く（要約を自分で書きかえたときは聞かない）

@@ -15,6 +15,8 @@
  *  - Drive.Files.list（q：'ID' in parents・trashed・mimeType・name・'メール' in readers/writers・日時・かっこの中の or。fields・pageSize・pageToken）、
  *    Drive.Files.update（名前・説明・ゴミ箱・親）、Drive.Files.remove（完全に消す）と setTrashed（ゴミ箱。共有は残る）のちがい
  *  - 写真・PDF をドキュメントに変換すると OCR の文字（g.state.driveOcrText で変えられる。HEIC は変換できない）
+ *  - Excel をスプレッドシートに変換：g.state.driveSheets（[{ name, rows }] か、(名前) → その形）があれば、そのシートを持つスプレッドシートになり、
+ *    SpreadsheetApp.openById で開ける。CSV の書き出しは本物と同じく、はじめのシートだけ
  *  - g.state.driveLog：ドライブを呼んだ記録（ロックの中で呼んだかは inLock）。g.state.driveCallMs：1回にかかる時間（モックの時計）
  */
 'use strict';
@@ -692,6 +694,18 @@ function createDriveDocs(state, opts) {
         const src = blob ? String(blob.getContentType() || '') : '';
         // 写真・PDF → ドキュメントは OCR。本物の OCR が読めるのは JPEG・PNG・GIF・PDF だけ（HEIC は変換できない）
         if (blob && target === DOC_MIME && /^image\/(heic|heif)$/i.test(src)) throw apiError('files.create', 400, 'Conversion of the uploaded content to the requested output type is not supported.');
+        const sheetsOf = state.driveSheets;
+        if (blob && target === SHEET_MIME && sheetsOf && opts.newSpreadsheet) {
+          const list = typeof sheetsOf === 'function' ? sheetsOf(res.name) : sheetsOf;
+          const ss = opts.newSpreadsheet(res.name || 'Untitled');
+          ss.sheets = [];
+          (list || []).forEach(x => { const sh = ss.insertSheet(String(x.name)); sh.data = (x.rows || []).map(r => r.slice()); sh.maxRows = Math.max(1000, sh.data.length); });
+          if (!ss.sheets.length) ss.insertSheet('シート1');
+          const sf = files[ss.id];
+          sf.parents = [parent];
+          sf.blob = newBlob(blob.getBytes(), blob.getContentType(), res.name);
+          return pick(fileResource(sf), null, ['kind', 'id', 'name', 'mimeType']);
+        }
         const f = mkRecord(res.name || 'Untitled', target, parent, { blob: blob ? newBlob(blob.getBytes(), blob.getContentType(), res.name) : null, description: res.description || '' });
         if (/google-apps/.test(f.mime) && blob) {
           f.ocr = target === DOC_MIME && /^(image\/|application\/pdf)/.test(src);

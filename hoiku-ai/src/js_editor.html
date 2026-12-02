@@ -458,7 +458,7 @@ const Editor = {
       h = `<div class="card"><h2>${icon('mail')}保護者に配る</h2>
         <div class="btn-row"><button class="btn btn-primary" id="nx-copy">${icon('copy')}連絡アプリ用にコピー</button>
         <button class="btn" id="nx-easy">${icon('sparkle')}やさしい日本語にする</button>
-        <select class="input" id="nx-lang" style="width:auto;min-height:44px"><option value="">翻訳する…</option>${['英語', '中国語（簡体字）', '韓国語', 'ポルトガル語', 'スペイン語', 'ベトナム語', 'タガログ語', 'ネパール語', 'インドネシア語'].map(l => `<option>${l}</option>`).join('')}</select></div>
+        <span class="ai-select"><select class="input" id="nx-lang" aria-label="翻訳する（文をAIの会社に送ります）" style="width:auto;min-height:44px"><option value="">翻訳する…</option>${['英語', '中国語（簡体字）', '韓国語', 'ポルトガル語', 'スペイン語', 'ベトナム語', 'タガログ語', 'ネパール語', 'インドネシア語'].map(l => `<option>${l}</option>`).join('')}</select></span></div>
         <p class="tiny" style="margin:8px 0 0">プリントで配るときは下の「印刷」から。園長の確認が必要なときは「提出する」を押します。</p></div>`;
     } else if (t === 'event' && E.rec) {
       h = `<div class="card"><h2>${icon('mail')}保護者への案内</h2><p class="small muted">この計画書から、保護者向けのお知らせ文を作ります。</p><button class="btn btn-primary" id="ev-notice">${icon('sparkle')}保護者向けのお知らせを作る</button></div>`;
@@ -515,7 +515,8 @@ const Editor = {
 
   async save(submit, quiet) {
     const V = editorPart(() => Voice);
-    if (V) V.stop();
+    // 話している途中で保存しても、話した分まで欄に入れてから読む（録音は文字になるまで待つ。文字にできなかったときは保存しない。見直し1・G2）
+    if (V && typeof V.settle === 'function' && !(await V.settle())) return null;
     const content = Editor.read();
     if (!Editor.writerReady()) return null;
     try {

@@ -291,7 +291,8 @@ const Handover = {
     // 声の入力（WS-C の Voice）：押したボタンを3つ目に渡す。録音中の印（.rec）は Voice が付け外しする（使えなかったときも消える）
     if (mic) mic.onclick = () => Voice.toggle(ta, () => { autosize(ta); }, mic);
     $('#hv-save', m.el).onclick = async () => {
-      if (typeof Voice !== 'undefined') Voice.stop(); // 話している途中の分まで文に入れてから
+      // 話している途中の分まで文に入れてから読む（録音は文字になるまで待つ。文字にできなかったときは、まだ残さない。見直し1・G2）
+      if (typeof Voice !== 'undefined' && !(await Voice.settle())) return;
       const text = ta.value.trim();
       if (!text) { UI.toast('引き継ぐことを書いてください。', true); ta.focus(); return; }
       const w = $('#hv-writer', m.el);

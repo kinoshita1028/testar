@@ -1218,6 +1218,49 @@ module.exports = function (t) {
     assert(/res\.data\.tokensLeft\) TokensLeft\.warn\(\)/.test(core) && /記号のまま残ったところがあります/.test(core), '画面で知らせていない');
   });
 
+  test('Excel は、すべてのシートを読む（ドライブの CSV の書き出しは、はじめのシートだけ）：「【シート名】」ごとに入り、sheets・sheetsRead を返す。長すぎるときは sheetsCut', () => {
+    fresh();
+    as('staff');
+    const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const url = 'data:' + XLSX + ';base64,' + Buffer.from('PK\u0003\u0004 年間指導計画（テスト）').toString('base64');
+    g.state.driveSheets = [
+      { name: '4月', rows: [['ねらい', '内容'], ['新しい環境に慣れる', '園庭で遊ぶ']] },
+      { name: '5月', rows: [['ねらい', '内容'], ['友だちと遊ぶ', 'こいのぼり, 製作']] },
+      { name: '6月', rows: [[''], ['ねらい', '内容'], ['水に親しむ', '"どろんこ"あそび']] }
+    ];
+    try {
+      const n = aiMark();
+      const r = g.api('ai.extract', { dataUrl: url, name: '年間指導計画.xlsx', facilityId: f1 });
+      assert.strictEqual(aiBodiesSince(n).length, 0, 'Excel を読むのにAIに送った');
+      assert.strictEqual(r.method, 'ドライブで変換');
+      assert.strictEqual(r.sheets, 3, JSON.stringify(r));
+      assert.strictEqual(r.sheetsRead, 3);
+      assert(!r.sheetsCut);
+      ['【4月】', '園庭で遊ぶ', '【5月】', '"こいのぼり, 製作"', '【6月】', '水に親しむ,"' + '""どろんこ""あそび"'].forEach(w =>
+        assert(r.text.indexOf(w) >= 0, '「' + w + '」が読めていない：' + r.text));
+      assert(r.text.indexOf('\n\n【5月】') > 0, 'シートの間があいていない');
+      // 作業用のスプレッドシートはゴミ箱へ
+      assert(g.drive.find(f => /^tmp_年間指導計画/.test(f.name)).every(f => f.trashed), '作業用のファイルが残った');
+      // 1枚だけのときは「【シート名】」を書かない
+      g.state.driveSheets = [{ name: 'シート1', rows: [['名前', 'クラス'], ['山田 はな', 'うさぎ組']] }];
+      const one = g.api('ai.extract', { dataUrl: url, name: '名簿.xlsx', facilityId: f1 });
+      assert.strictEqual(one.text, '名前,クラス\n山田 はな,うさぎ組');
+      assert.strictEqual(one.sheets, 1);
+      // 長すぎる：上限で止めて sheetsCut（何枚めまで読んだか）
+      g.state.driveSheets = [{ name: 'A', rows: [['あ'.repeat(30)], ['い'.repeat(30)]] }, { name: 'B', rows: [['う'.repeat(30)]] }];
+      const keep = X().Files.SHEET_MAX_CHARS;
+      X().Files.SHEET_MAX_CHARS = 70;
+      try {
+        const cut = g.api('ai.extract', { dataUrl: url, name: '長い.xlsx', facilityId: f1 });
+        assert(cut.sheetsCut === true && cut.sheets === 2 && cut.sheetsRead === 1, JSON.stringify(cut));
+        assert(cut.text.indexOf('あああ') >= 0 && cut.text.indexOf('ううう') < 0, cut.text);
+      } finally { X().Files.SHEET_MAX_CHARS = keep; }
+    } finally { delete g.state.driveSheets; }
+    // 画面：何枚のシートを読んだか・読み切れなかったことを知らせる
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
+    assert(/sheetNote\(res\)/.test(src) && /枚のシートを、すべて読みました/.test(src) && /長いExcelです/.test(src), '画面がシートの数を知らせない');
+  });
+
   test('共有アカウント（「うさぎ組 iPad」）は人ではない：「うさぎ組さん」を職員の記号にせず、クラスの名前のまま送る', () => {
     fresh();
     as('staff');
