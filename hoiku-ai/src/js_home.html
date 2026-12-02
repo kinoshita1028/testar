@@ -254,7 +254,7 @@ const Handover = {
   },
   item(it) {
     return `<div class="item hv-item" data-kind="${esc(it.kind || '')}">
-      <span class="ti" style="background:${it.kind === 'memo' ? 'var(--c-yellow)' : 'var(--c-green)'}">${icon(it.kind === 'memo' ? 'edit' : 'book')}</span>
+      <span class="ti" style="background:${it.kind === 'memo' ? 'var(--c-orange)' : 'var(--c-green)'}">${icon(it.kind === 'memo' ? 'edit' : 'book')}</span>
       <div class="body"><div class="t hv-who">${esc(Handover.who(it))} <span class="chip">${it.kind === 'memo' ? '引き継ぎのメモ' : '日誌から'}</span></div>
       <div class="hv-text">${nl2br(it.text || '')}</div>
       ${it.recordId || (it.memoId && it.mine) ? `<div class="btn-row hv-acts">${it.recordId ? `<button type="button" class="btn btn-sm" data-hv-open="${esc(it.recordId)}">${icon('file')}日誌を開く</button>` : ''}${it.memoId && it.mine ? `<button type="button" class="btn btn-sm btn-ghost" data-hv-del="${esc(it.memoId)}">${icon('trash')}消す</button>` : ''}</div>` : ''}</div></div>`;
