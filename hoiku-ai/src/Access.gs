@@ -99,36 +99,45 @@ var Access = {
       if (byId[rec.conflictOf] === undefined) byId[rec.conflictOf] = Db.get('records', rec.conflictOf) || null;
       return byId[rec.conflictOf];
     }
-    function can(rec, depth) {
-      if (!rec || !rec.facilityId || read.indexOf(rec.facilityId) < 0) return false;
+    /**
+     * 見られる理由（見られなければ ''）。上の 1〜9 の決まりを、この順に確かめる。
+     * 理由の名前は「この人に見える範囲」（preview）の札にそのまま出す
+     */
+    function why(rec, depth) {
+      if (!rec || !rec.facilityId || read.indexOf(rec.facilityId) < 0) return '';
       if (rec.facilityId === 'ALL') {
         // 本部の書類：本部を範囲に持つ本部・管理者（read に ALL がある）、園の主任・園長。保育者はお知らせだけ
-        if (role === 'hq' || role === 'admin') return scope.indexOf('ALL') >= 0;
-        if (role === 'leader' || role === 'director') return true;
-        return rec.docType === 'notice' || rec.createdBy === ctx.email;
+        if (role === 'hq' || role === 'admin') return scope.indexOf('ALL') >= 0 ? '本部の書類' : '';
+        if (role === 'leader' || role === 'director') return '本部の書類';
+        if (rec.docType === 'notice') return '本部のお知らせ';
+        return rec.createdBy === ctx.email ? '自分で作った' : '';
       }
-      if (role !== 'staff') return true;            // 1・2：主任・園長は自分の園、本部・管理者は範囲の園（read＝範囲）
-      if (staffSeesAll()) return true;               // 3
-      if (viewOf(rec) === 'facility') return true;   // 4
-      if (rec.createdBy === ctx.email) return true;  // 5
+      if (role === 'leader' || role === 'director') return '自分の園';   // 1
+      if (role !== 'staff') return '担当する園';                         // 2：本部・管理者は範囲の園（read＝範囲）
+      if (staffSeesAll()) return '園のすべての記録（設定）';            // 3
+      if (viewOf(rec) === 'facility') return '園全体の書類';            // 4
+      // 札は、自分で作った（5）より、クラスの決まり（6〜8）を先に出す（担当クラスの記録を「自分で作った」と出さないように。見られるかは同じ）
       var cid = U.str(rec.classId);
       var date = U.str(rec.date);
       if (cid) {
-        if (anyClass || classIds.indexOf(cid) >= 0) return true;  // 6
-        if (date && past.some(function (pc) {                     // 7
-          if (date > U.str(pc.until) || (pc.from && date < U.str(pc.from))) return false;
-          if (pc.classId === '*') return !pc.facilityId || pc.facilityId === rec.facilityId;
-          return pc.classId === cid;
-        })) return true;
-        if (date && lastFiscalYear(date) && promotes(cid)) return true;  // 8
+        if (anyClass) return 'すべてのクラス';                          // 6
+        if (classIds.indexOf(cid) >= 0) return '担当クラス';
+        var pc = date ? past.filter(function (x) {                       // 7
+          if (date > U.str(x.until) || (x.from && date < U.str(x.from))) return false;
+          if (x.classId === '*') return !x.facilityId || x.facilityId === rec.facilityId;
+          return x.classId === cid;
+        })[0] : null;
+        if (pc) return '前のクラス（' + U.md(pc.until) + 'まで）';
+        if (date && lastFiscalYear(date) && promotes(cid)) return '進級（前の年度）';  // 8
       }
+      if (rec.createdBy === ctx.email) return '自分で作った';           // 5
       if (rec.conflictOf && !depth) {                // 9
         var o = original(rec);
-        return !!o && o.facilityId === rec.facilityId && can(o, 1);
+        return !!o && o.facilityId === rec.facilityId && why(o, 1) ? '別保存（元の記録が見られる）' : '';
       }
-      return false;
+      return '';
     }
-    return { can: function (rec) { return can(rec, 0); } };
+    return { can: function (rec) { return !!why(rec, 0); }, why: function (rec) { return why(rec, 0); } };
   },
 
   /** 記録を見られるか */
@@ -317,7 +326,7 @@ var Access = {
   /**
    * 「この人に見える範囲」（access.preview。spec 1.2・V7）。管理者はだれでも、園長は自分の園の保育者・主任だけ。確かめたことは操作記録に残す。
    * ログインしたときと同じ Auth.build と、同じ Access の関数で数える（records.list と同じ数になる）。
-   * → { user, rows: [{ facilityId, facilityName, docType, docLabel, classId, className, view, edit, approve }], total, hidden: [最大3件] }
+   * → { user, rows: [{ facilityId, facilityName, docType, docLabel, classId, className, view, edit, approve, reasons: [見られる理由] }], total, hidden: [最大3件] }
    *   hidden は、確かめている人（自分）に見えて、その人には見えない記録の例（自分の範囲の園の中から）
    */
   preview: function (p, ctx) {
@@ -335,6 +344,7 @@ var Access = {
     var t = Auth.build(u);
     var all = Db.all('records').filter(function (r) { return !r.deleted; });
     var mine = Access.filter(t, all);
+    var tv = Access.viewer(t, all);
     var facName = {}, clsName = {};
     Db.all('facilities').forEach(function (f) { facName[f.id] = f.name; });
     facName.ALL = '本部';
@@ -348,11 +358,14 @@ var Access = {
         g = groups[k] = {
           facilityId: r.facilityId, facilityName: facName[r.facilityId] || r.facilityId, docType: r.docType,
           docLabel: (DOC_TYPES[r.docType] || {}).label || r.docType, classId: U.str(r.classId), className: clsName[r.classId] || '',
-          view: 0, edit: 0, approve: 0
+          view: 0, edit: 0, approve: 0, reasons: []
         };
         order.push(k);
       }
       g.view++; total.view++;
+      // 見られる理由（担当クラス・園全体の書類・自分で作った・前のクラス・進級 など。records.list と同じ決まり）
+      var rs = tv.why(r);
+      if (rs && g.reasons.indexOf(rs) < 0) g.reasons.push(rs);
       if (!Access.editRefusal(t, r)) { g.edit++; total.edit++; }
       if (Approval.canApprove(t, r)) { g.approve++; total.approve++; }
     });
@@ -363,7 +376,6 @@ var Access = {
       return a.className < b.className ? -1 : (a.className > b.className ? 1 : 0);
     });
     // 見られない記録の例：自分に見えて、その人には見えないもの（新しい順に3件まで）
-    var tv = Access.viewer(t, all);
     var hidden = Access.filter(ctx, all).filter(function (r) { return !tv.can(r); })
       .sort(function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); })
       .slice(0, 3).map(function (r) {

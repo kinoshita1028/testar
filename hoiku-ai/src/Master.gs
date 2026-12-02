@@ -281,11 +281,14 @@ var Master = (function () {
     if (u.leftAt !== undefined) {
       item.leftAt = /^\d{4}-\d{2}-\d{2}$/.test(U.str(u.leftAt).trim()) ? U.str(u.leftAt).trim() : '';
       var leftBefore = live ? U.str(live.leftAt).trim().slice(0, 10) : '';
-      if (live && item.leftAt !== leftBefore) {
+      if (item.leftAt !== leftBefore) {
         // 自分の契約の終わりの日は変えない（過去の日にすると、すぐに自分が使えなくなる。手続きと同じく、ほかの人に頼む）
-        if (self) throw new AppError('自分の契約の終わりの日は変えられません。変えるときは本部・管理者に頼んでください。', 'FORBIDDEN');
+        if (live && self) throw new AppError('自分の契約の終わりの日は変えられません。変えるときは本部・管理者に頼んでください。', 'FORBIDDEN');
         // 契約の終わりの日を過ぎた人の日を先にのばす・消すのは、再開と同じ（管理者だけ）
-        if (ctx.role !== 'admin' && Auth.leftOver(live) && !Auth.leftOver(item)) throw new AppError(ERROR_TEXT.RESUME_ADMIN, 'FORBIDDEN');
+        if (ctx.role !== 'admin' && live && Auth.leftOver(live) && !Auth.leftOver(item)) throw new AppError(ERROR_TEXT.RESUME_ADMIN, 'FORBIDDEN');
+        // 園長・本部は、過ぎた日を入れない（保存したとたんに使えなくなり、共有も外れるのに、確かめる画面がなく、
+        // 入れまちがえても自分では戻せない（再開は管理者だけ））。今日で辞める人・もう辞めた人は「退職する」（何が変わるかを先に見られる）
+        if (ctx.role !== 'admin' && item.leftAt && item.leftAt < U.today()) throw new AppError(ERROR_TEXT.LEFT_PAST, 'LEFT_PAST');
       }
     }
     // 管理者が状態を「利用中」に戻した：再開（master.transition resume）と同じく、過ぎた契約の終わりの日は消す（毎晩また止まらないように）

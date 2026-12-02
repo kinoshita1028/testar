@@ -103,10 +103,10 @@ var Auth = (function () {
     // v6 の画面で「担当する園なし」にした管理者は「なし」と書くので、ここには当たらない（Master.saveUser）
     var legacyAll = role === 'admin' && !U.str(u.scope).trim() && !Setup.migrated();
     if (legacyAll) recordScope = allIds.concat(['ALL']);
-    else if (role === 'admin' || role === 'hq') {
-      recordScope = parseRecordScope(u.scope, allIds);
-      if (role === 'hq' && u.facilityId && recordScope.indexOf(u.facilityId) < 0 && allIds.indexOf(u.facilityId) >= 0) recordScope.unshift(u.facilityId);
-    } else recordScope = facilities.slice();
+    // 本部の「所属する園」は、記録を扱う範囲には入れない（「担当する園なし」の本部は、所属する園があっても記録を扱わない。spec 1.2）。
+    // 所属する園は、職員・クラスの管理（facilities）と、ホームの園の初めの選びのため
+    else if (role === 'admin' || role === 'hq') recordScope = parseRecordScope(u.scope, allIds);
+    else recordScope = facilities.slice();
     // 読める園：記録を扱う範囲＋本部の書類（園の職員は本部の書類も読める。保育者はお知らせだけ。Access.canView）
     var readFacilities = recordScope.slice();
     if (role !== 'admin' && role !== 'hq' && recordScope.length) readFacilities.push('ALL');

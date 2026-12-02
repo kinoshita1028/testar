@@ -238,14 +238,29 @@ var RecordRead = (function () {
     return m ? '20' + m[1] + '-' + m[2] : '';
   }
 
-  /** その園の、その日たちの引き継ぎメモ（消したものは除く） */
-  function memosFor(facilityId, days) {
-    var months = {};
-    days.forEach(function (d) { months[d.slice(0, 7)] = true; });
+  /** d が from〜to（両はしをふくむ。'yyyy-MM-dd'）の日か */
+  function inRange(d, from, to) {
+    d = U.str(d).slice(0, 10);
+    return !!d && d >= from && d <= to;
+  }
+
+  /**
+   * その園の、from〜to の日の引き継ぎメモ（消したものは除く）。
+   * ボードは「前の保育日〜今日」のあいだの日をすべてふくむ（日曜・祝日に書いたメモ、土曜保育のメモも月曜のボードに出す）
+   */
+  function memosFor(facilityId, from, to) {
+    var months = [];
+    var y = Number(from.slice(0, 4)), mo = Number(from.slice(5, 7));
+    for (var i = 0; i < 24; i++) {
+      var key = y + '-' + (mo < 10 ? '0' : '') + mo;
+      if (key > to.slice(0, 7)) break;
+      months.push(key);
+      if (++mo > 12) { mo = 1; y++; }
+    }
     var out = [];
-    Object.keys(months).forEach(function (mo) {
-      Db.all('memos', Db.partName('memos', mo)).forEach(function (m) {
-        if (!m.deleted && m.kind === 'handover' && m.facilityId === facilityId && days.indexOf(U.str(m.date)) >= 0) out.push(m);
+    months.forEach(function (key) {
+      Db.all('memos', Db.partName('memos', key)).forEach(function (m) {
+        if (!m.deleted && m.kind === 'handover' && m.facilityId === facilityId && inRange(m.date, from, to)) out.push(m);
       });
     });
     return out;
@@ -259,21 +274,24 @@ var RecordRead = (function () {
     return fid && fid !== 'ALL' && read.indexOf(fid) >= 0 ? fid : '';
   }
 
-  /** ホームの「今日の引き継ぎ n件」（記録の内容は読まない：日誌の facets.handover と引き継ぎメモで数える） */
+  /**
+   * ホームの「今日の引き継ぎ n件」（記録の内容は読まない：日誌の facets.handover と引き継ぎメモで数える）。
+   * 数えるのはボードと同じ「前の保育日〜今日」（あいだの土曜・日曜・祝日の分もふくむ）
+   */
   function handoverCount(ctx, today) {
     if (['staff', 'leader', 'director'].indexOf(ctx.role) < 0) return 0;
     var fid = handoverFacility({}, ctx);
     if (!fid) return 0;
-    var days = [today, prevOpenDay(fid, today)];
+    var from = prevOpenDay(fid, today);
     var keys = handoverKeys();
     var all = Db.all('records');
     var orig = {};
     all.forEach(function (r) { if (!r.deleted && !r.conflictOf && r.facilityId === fid) orig[r.id] = true; });
     var n = all.filter(function (r) {
-      return !r.deleted && r.facilityId === fid && keys[r.docType] && days.indexOf(r.date) >= 0 &&
+      return !r.deleted && r.facilityId === fid && keys[r.docType] && inRange(r.date, from, today) &&
         (!r.conflictOf || !orig[r.conflictOf]) && (r.facets || {}).handover;
     }).length;
-    return n + memosFor(fid, days).length;
+    return n + memosFor(fid, from, today).length;
   }
 
   /** 'yyyy-MM-dd' の形で、ほんとうにある日か（2026-13-45・2026-02-30 は false） */
@@ -285,9 +303,11 @@ var RecordRead = (function () {
   }
 
   /**
-   * 今日の引き継ぎ（handover.list）：その園の、今日と前の保育日の日誌の「連絡・引き継ぎ」と、引き継ぎメモ。
+   * 今日の引き継ぎ（handover.list）：その園の、前の保育日から今日まで（あいだの土曜・日曜・祝日・休園日もふくむ）の
+   * 日誌の「連絡・引き継ぎ」と、引き継ぎメモ。月曜のボードには、金曜の分に加えて、土曜保育の日誌・日曜や祝日に書いたメモも出る。
+   * prevDay は見出し（「前の保育日（12/4 金）からの引き継ぎ」）のための日。
    * 引き継ぎの文は、延長保育やフリーの先生が困らないように、同じ園の人にはクラスに関係なく見せる（spec 1.2・V2）。
-   * ただし、クラスに関係なく見せるのは「いまのボード」（今日と、今日の前の保育日）の分だけ。p.date でほかの日を指定したときは、
+   * ただし、クラスに関係なく見せるのは「いまのボード」（今日の前の保育日〜今日）の分だけ。p.date でほかの日を指定したときは、
    * その記録を見られる人にだけ文を出す（設定 staffView=class を、引き継ぎの欄からさかのぼって崩さないように）。
    * 引き継ぎメモも同じ（ほかの日のメモは、そのクラスを見られる人・書いた人・クラスを決めないメモだけ）。
    * 記録を開くための recordId は、その記録を見られる人にだけ付ける（Access.canView）。日付の形でない・ない日の p.date は断る
@@ -301,13 +321,12 @@ var RecordRead = (function () {
     var fid = handoverFacility(p, ctx);
     if (!fid) return { date: date, prevDay: U.addDays(date, -1), facilityId: '', items: [] };
     var prevDay = prevOpenDay(fid, date);
-    var days = [date, prevDay];
-    var board = date === today ? days : [today, prevOpenDay(fid, today)];
-    var onBoard = function (d) { return board.indexOf(U.str(d)) >= 0; };
+    var boardFrom = date === today ? prevDay : prevOpenDay(fid, today);
+    var onBoard = function (d) { return inRange(d, boardFrom, today); };
     var keys = handoverKeys();
     var all = Db.all('records');
     var v = Access.viewer(ctx, all);
-    var rows = all.filter(function (r) { return !r.deleted && r.facilityId === fid && keys[r.docType] && days.indexOf(r.date) >= 0; });
+    var rows = all.filter(function (r) { return !r.deleted && r.facilityId === fid && keys[r.docType] && inRange(r.date, prevDay, date); });
     // 別保存は、元の記録があれば出さない（同じクラス・同じ日が2つ並ばないように）
     var orig = {};
     rows.forEach(function (r) { if (!r.conflictOf) orig[r.id] = true; });
@@ -336,7 +355,7 @@ var RecordRead = (function () {
       if (onBoard(m.date) || ctx.role !== 'staff' || m.email === ctx.email || !U.str(m.classId)) return true;
       return Access.staffView() === 'facility' || myCls.indexOf('*') >= 0 || myCls.indexOf(U.str(m.classId)) >= 0;
     };
-    memosFor(fid, days).filter(memoOk).forEach(function (m) {
+    memosFor(fid, prevDay, date).filter(memoOk).forEach(function (m) {
       items.push({
         kind: 'memo', classId: U.str(m.classId), className: cls[m.classId] ? cls[m.classId].name : '', date: m.date, text: U.str(m.text),
         by: m.name || '', at: m.at || '', memoId: m.id, mine: m.email === ctx.email
@@ -378,15 +397,19 @@ var RecordRead = (function () {
     return { kind: 'memo', classId: classId, className: className(classId), date: m.date, text: text, by: m.name, at: m.at, memoId: m.id, mine: true };
   }
 
-  /** 引き継ぎメモを消す（handover.delete）。書いた人だけ。ほかの園のメモ・ないメモは同じ「見つからない」 */
+  /**
+   * 引き継ぎメモを消す（handover.delete）。書いた人だけ。ほかの園のメモ・ないメモは同じ「見つからない」。
+   * 書いた人は、ほかの園へ異動したあとでも、前の園で書いた自分のメモを消せる（README のとおり「書いた人が消せる」）
+   */
   function handoverDelete(p, ctx) {
     var id = U.str(p.memoId || p.id);
     var part = memoPart(id);
     var m = part ? Db.get('memos', id, Db.partName('memos', part)) : null;
-    if (!m || m.deleted || Access.readFacilities(ctx).indexOf(m.facilityId) < 0 || m.facilityId === 'ALL') {
+    var mine = !!m && U.str(m.email).toLowerCase() === ctx.email;
+    if (!m || m.deleted || m.facilityId === 'ALL' || (!mine && Access.readFacilities(ctx).indexOf(m.facilityId) < 0)) {
       throw new AppError('引き継ぎのメモが見つかりません。', 'NOT_FOUND');
     }
-    if (m.email !== ctx.email) throw new AppError('引き継ぎのメモを消せるのは、書いた人だけです。', 'FORBIDDEN');
+    if (!mine) throw new AppError('引き継ぎのメモを消せるのは、書いた人だけです。', 'FORBIDDEN');
     Db.update('memos', id, { deleted: true }, Db.partName('memos', part));
     Logs.op(ctx, '引き継ぎのメモを消す', id, className(m.classId) || 'クラスなし', m.facilityId);
     return true;

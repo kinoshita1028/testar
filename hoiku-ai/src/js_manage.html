@@ -476,7 +476,7 @@ function userFieldsBase(it, f) {
       read: (m, p) => { if (f.approving) p.status = 'active'; } },
     { id: 'scope', group: 'admin', order: 10, show: f.isAdmin,
       html: () => `<div class="field" id="mu-scope-field"><div class="label" id="mu-scope-l">担当する園（記録を扱う範囲）</div>${scopePickHtml('mu-scope', f.item ? it.scope : '*', '担当する園なし', 'mu-scope-l')}
-        <div class="tiny">本部・経営の人と管理者が、記録を見られる園です。「すべての園」には本部の書類も入ります。「担当する園なし」は記録を扱わない人（IT担当の管理者など）です。</div></div>`,
+        <div class="tiny">本部・経営の人と管理者が、記録を見られる園です。「すべての園」には本部の書類も入ります。「担当する園なし」は記録を扱わない人（IT担当の管理者など）です。本部の人の「所属する園」は、ここに入れないと記録を見られません。</div></div>`,
       bind: (m) => { const sync = () => { $('#mu-scope-field', m.el).hidden = ['hq', 'admin'].indexOf(roleOf(m)) < 0; }; $('#mu-role', m.el).addEventListener('change', sync); sync(); },
       read: (m, p) => { if (['hq', 'admin'].indexOf(p.role) < 0) return; const sc = scopePickValue($('#mu-scope', m.el)); if (sc === null) return scopeToast(); p.scope = sc; } },
     { id: 'auditor', group: 'admin', order: 20, show: f.isAdmin,
@@ -570,10 +570,21 @@ function userFieldsB(it, f) {
         if (p.shared && p.role !== 'staff') { UI.toast('共有アカウント（クラスのiPadなど）は「保育者」の役割だけにできます。', true); return false; }
       } },
     // 自分の契約の終わりの日は変えられない（過去の日にすると自分が使えなくなる。サーバーも断る）。
-    // 契約の終わりの日を過ぎた人の日をのばす・消すのは、再開と同じく管理者だけ（サーバーが断る）
-    { id: 'leftAt', order: 64, html: () => `<div class="field"><label for="mu-left">契約の終わりの日（パート・派遣）</label><input class="input" type="date" id="mu-left" value="${esc(String(it.leftAt || '').slice(0, 10))}" aria-describedby="mu-left-h" ${f.self ? 'disabled' : ''}>
-        <div class="tiny" id="mu-left-h">${f.self ? '自分の契約の終わりの日は変えられません。変えるときは本部・管理者に頼んでください。' : 'この日まで使えます。次の日の朝に、毎晩の自動処理が利用を止めて、ドライブの共有を外します。今日で辞める人は「退職する」を使ってください。'}</div></div>`,
-      read: (m, p) => { if (!f.self) p.leftAt = $('#mu-left', m.el).value; } },
+    // 契約の終わりの日を過ぎた人の日をのばす・消すのは、再開と同じく管理者だけ（サーバーが断る）。
+    // 園長・本部は過ぎた日を入れられない（保存したとたんに使えなくなり、自分では戻せない。サーバーも LEFT_PAST で断る）。
+    // 管理者が過ぎた日を入れるときは、保存の前に確かめる（Master.editUser の保存）
+    { id: 'leftAt', order: 64, html: () => `<div class="field"><label for="mu-left">契約の終わりの日（パート・派遣）</label><input class="input" type="date" id="mu-left" value="${esc(String(it.leftAt || '').slice(0, 10))}" aria-describedby="mu-left-h" ${f.self ? 'disabled' : ''} ${!f.self && !f.isAdmin ? `min="${esc(todayIso())}"` : ''}>
+        <div class="tiny" id="mu-left-h">${f.self ? '自分の契約の終わりの日は変えられません。変えるときは本部・管理者に頼んでください。' : 'この日まで使えます。次の日の朝に、毎晩の自動処理が利用を止めて、ドライブの共有を外します。今日で辞める人・もう辞めた人は「退職する」を使ってください。'}</div></div>`,
+      read: (m, p) => {
+        if (f.self) return;
+        p.leftAt = $('#mu-left', m.el).value;
+        const changed = p.leftAt !== String(it.leftAt || '').slice(0, 10);
+        if (!f.isAdmin && changed && p.leftAt && p.leftAt < todayIso()) {
+          UI.toast('契約の終わりの日に、過ぎた日は入れられません。もう辞めた人は「退職する」を使ってください。', true);
+          $('#mu-left', m.el).focus();
+          return false;
+        }
+      } },
     { id: 'away', order: 66, show: awayOk,
       html: () => `<div class="field" id="mu-away-field"><div class="label" id="mu-away-l">不在のあいだ確認を任せる</div>${AwayEditor.html(it, S.master.users || [])}</div>`,
       bind: (m) => {
@@ -835,6 +846,8 @@ const Transition = {
 const AccessPreview = {
   range(r) { return esc(r.facilityName) + (r.className ? '・' + esc(r.className) : r.classId ? '' : '<span class="tiny">（園全体）</span>'); },
   counts(r) { return `見る <b>${r.view}</b>${r.edit ? '・直す <b>' + r.edit + '</b>' : ''}${r.approve ? '・確認 <b>' + r.approve + '</b>' : ''}`; },
+  /** 見られる理由の札（担当クラス・園全体の書類・自分で作った・前のクラス（12/1まで）・進級（前の年度）など。サーバーの Access と同じ決まり） */
+  why(r) { return (r.reasons || []).length ? `<span class="ap-why-list">${r.reasons.map(x => `<span class="ap-why">${esc(x)}</span>`).join('')}</span>` : ''; },
   async open(email) {
     try {
       const d = await run('access.preview', { email }, '見える範囲を調べています…');
@@ -851,8 +864,9 @@ const AccessPreview = {
         </div>
         ${d.stoppedNote ? `<div class="notice warn small" style="margin:10px 0">${icon('alert')}<div>${esc(d.stoppedNote)}</div></div>` : ''}
         <ul class="stat-line ap-total"><li>見られる <b>${d.total.view}件</b></li><li>直せる <b>${d.total.edit}件</b></li><li>確認できる <b>${d.total.approve}件</b></li></ul>
-        ${rows.length ? `<div class="table-wrap ap-wide"><table class="tbl ap-tbl"><thead><tr><th>書類の種類</th><th>見られる範囲</th><th>件数</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.docLabel)}</b></td><td>${AccessPreview.range(r)}</td><td class="nw">${AccessPreview.counts(r)}</td></tr>`).join('')}</tbody></table></div>
-          <ul class="ap-cards" aria-label="書類の種類ごとの件数">${rows.map(r => `<li><div class="ap-c-main"><b>${esc(r.docLabel)}</b><div class="tiny">${AccessPreview.range(r)}</div></div><div class="ap-c-n">${AccessPreview.counts(r)}</div></li>`).join('')}</ul>`
+        ${rows.length ? `<div class="table-wrap ap-wide"><table class="tbl ap-tbl"><thead><tr><th>書類の種類</th><th>見られる範囲</th><th>件数</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.docLabel)}</b></td><td>${AccessPreview.range(r)}${AccessPreview.why(r)}</td><td class="nw">${AccessPreview.counts(r)}</td></tr>`).join('')}</tbody></table></div>
+          <ul class="ap-cards" aria-label="書類の種類ごとの件数">${rows.map(r => `<li><div class="ap-c-main"><b>${esc(r.docLabel)}</b><div class="tiny">${AccessPreview.range(r)}</div>${AccessPreview.why(r)}</div><div class="ap-c-n">${AccessPreview.counts(r)}</div></li>`).join('')}</ul>
+          <p class="tiny">札は、見られるわけです（担当クラス・園全体の書類・自分で作った・前のクラス・進級 など）。</p>`
           : '<div class="empty small">見られる記録はありません。</div>'}
         <h3>見られない記録の例</h3>
         ${(d.hidden || []).length ? `<ul class="small ap-hidden">${d.hidden.map(h => `<li>${esc(fmtDate(h.date))}・${esc(h.facilityName)}・${esc(h.docLabel)}${h.className ? '・' + esc(h.className) : ''}：${esc(h.title)}</li>`).join('')}</ul>`
@@ -1033,6 +1047,11 @@ const Master = {
       // 役割と園は先に入れる（ほかの項目が、役割で送るかどうかを決めるため。管理者の項目は order の順で先に読まれる）
       const payload = { role: $('#mu-role', m.el).value, facilityId: $('#mu-fac', m.el).value };
       for (const x of fields) { if (x.read && x.read(m, payload, f) === false) return; }
+      // 契約の終わりの日に過ぎた日（入れられるのは管理者だけ）：保存したとたんに使えなくなり、ドライブの共有も外れるので確かめる
+      if (payload.leftAt && payload.leftAt < todayIso() && payload.leftAt !== String(it.leftAt || '').slice(0, 10)) {
+        const go = await UI.confirm('過ぎた日を入れようとしています', '保存すると、この人はすぐにアプリを使えなくなり、ドライブの共有も外れます。日付をまちがえていないか確かめてください。もう辞めた人は「退職する」を使うと、何が変わるかを先に見られます。', '過ぎた日で保存する', true);
+        if (!go) return;
+      }
       try {
         const r = await run('master.user', { item: payload }, '保存しています…');
         m.close(); UI.toast(approving ? '承認しました。' : '保存しました。');

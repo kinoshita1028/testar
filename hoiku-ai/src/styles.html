@@ -1289,6 +1289,9 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
 .ap-c-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .ap-c-n { flex: none; white-space: nowrap; text-align: right; font-size: 15px; }
 @media (max-width: 599px) { .ap-wide { display: none; } .ap-cards { display: block; } }
+/* 見られるわけの札（担当クラス・前のクラス・進級 など）。長い札も折り返す */
+.ap-why-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.ap-why { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1.5px solid var(--line-strong); background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 700; line-height: 1.5; overflow-wrap: anywhere; }
 /* 職員の一覧の「1人1アカウントにする」の案内（スマホでは、ボタンの文を折り返す） */
 #ms-accounts > div { flex: 1 1 auto; min-width: 0; }
 #ms-accounts .btn { white-space: normal; text-align: left; max-width: 100%; }
@@ -1331,6 +1334,8 @@ body:has(.recbar) .toast { bottom: calc(var(--nav-h) + 150px + env(safe-area-ins
 .trial-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (min-width: 900px) { .trial-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .trial-grid .stat .v { font-size: 26px; }
+/* 試行のようすの棒グラフ：書類の種類・AIの機能の名前は「…」で切らずに折り返す（スマホで「ヒヤリハット…」にならないように） */
+.trial-bars .bar-row .lbl { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.35; }
 .tr-range { display: flex; align-items: center; gap: 8px; flex: 2 1 300px; min-width: 0; }
 .tr-range .input { flex: 1 1 0; min-width: 0; }
 .stat-link { all: unset; display: block; cursor: pointer; width: 100%; min-height: 44px; }

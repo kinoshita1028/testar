@@ -448,6 +448,57 @@ module.exports = function (t) {
     t.fresh();
   });
 
+  test('今日の引き継ぎ：月曜のボードは「前の保育日〜今日」。土曜保育の日誌・日曜に書いたメモも出て、ホームの件数にも入る（月〜金の園）', () => {
+    t.fresh();
+    try {
+      // 土曜（月〜金の園でも土曜保育はある）：日誌と引き継ぎメモ
+      g.state.now = '2026-12-05T10:00:00+09:00';
+      as('staff');
+      g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-12-05', contact: '土曜：Cちゃん転んだ' }) });
+      as('staffAll');
+      g.api('handover.add', { classId: usagi, text: '土曜保育メモ：Bちゃん咳' });
+      // 日曜に園長が書いたメモ
+      g.state.now = '2026-12-06T18:00:00+09:00';
+      as('director');
+      g.api('handover.add', { classId: usagi, text: '日曜メモ：月曜はAちゃんお休み' });
+      // 木曜の分は、月曜のボードには出ない（前の保育日は金曜）
+      g.state.now = '2026-12-03T17:00:00+09:00';
+      as('staff');
+      g.api('handover.add', { text: '木曜のメモ' });
+      g.state.now = '2026-12-07T08:00:00+09:00';
+      as('staff');
+      const h = g.api('handover.list', {});
+      assert.strictEqual(h.prevDay, '2026-12-04', '見出しの前の保育日は金曜のまま');
+      const texts = h.items.map(x => x.date + ' ' + x.text);
+      assert(texts.indexOf('2026-12-05 土曜：Cちゃん転んだ') >= 0, '土曜保育の日誌が出ない: ' + JSON.stringify(texts));
+      assert(texts.indexOf('2026-12-05 土曜保育メモ：Bちゃん咳') >= 0, '土曜のメモが出ない: ' + JSON.stringify(texts));
+      assert(texts.indexOf('2026-12-06 日曜メモ：月曜はAちゃんお休み') >= 0, '日曜のメモが出ない: ' + JSON.stringify(texts));
+      assert(!texts.some(x => /木曜のメモ/.test(x)), '前の保育日より前のメモが出た');
+      // 新しい日が上
+      assert.deepStrictEqual(h.items.map(x => x.date), h.items.map(x => x.date).slice().sort().reverse());
+      assert.strictEqual(g.api('home.counts', {}).handover, h.items.length, 'ホームの件数とボードの数がちがう');
+      assert(h.items.length >= 3, 'ホームの件数に土曜・日曜の分が入らない');
+      // ほかのクラスの先生にも（今のボードの分は、クラスに関係なく文を見せる）
+      as('leader');
+      assert(g.api('handover.list', {}).items.some(x => x.text === '日曜メモ：月曜はAちゃんお休み'));
+      // 日付を指定したときも同じ範囲（12/7 を指定すると、12/4〜12/7）
+      as('staff');
+      assert(g.api('handover.list', { date: '2026-12-07' }).items.some(x => x.text === '日曜メモ：月曜はAちゃんお休み'));
+      // 年末年始：12/29〜1/3 が休園日なら、1/4 のボードは 12/28 から（休みのあいだに書いたメモも出る）
+      setting({ closedDates: '2026-12-29 年末\n2026-12-30\n2026-12-31\n2027-01-02\n2027-01-03' });
+      g.state.now = '2026-12-31T11:00:00+09:00';
+      as('director');
+      g.api('handover.add', { text: '大みそか：水道の点検あり' });
+      g.state.now = '2027-01-04T08:00:00+09:00';
+      as('staff');
+      const ny = g.api('handover.list', {});
+      assert.strictEqual(ny.prevDay, '2026-12-28');
+      assert(ny.items.some(x => x.text === '大みそか：水道の点検あり'), '年末に書いたメモが年明けのボードに出ない');
+      assert.strictEqual(g.api('home.counts', {}).handover, ny.items.length);
+    } finally { g.state.now = null; }
+    t.fresh();
+  });
+
   test('引き継ぎメモ：その園のボードにだけ出る。消せるのは書いた人だけ。ほかの園のメモ・ないメモは同じ「見つからない」', () => {
     t.fresh();
     as('staff');
@@ -640,9 +691,10 @@ module.exports = function (t) {
         const res = sweepHandlers(USERS[who], payloadsFor(k), [MARK[k], R[k]]);
         runs += res.length;
         res.filter(r => r.leaks.length).forEach(r => {
-          // 今日の引き継ぎの文は、同じ園の人には、今のボード（今日と前の保育日）の分だけクラスに関係なく見せる（spec 1.2・V2）。記録のIDは出さない
-          const board = [C().U.today(), C().RecordRead.prevOpenDay(info[k].rec.facilityId, C().U.today())];
-          if (r.action === 'handover.list' && r.leaks.join() === 'response' && myFac === info[k].rec.facilityId && board.indexOf(info[k].rec.date) >= 0) {
+          // 今日の引き継ぎの文は、同じ園の人には、今のボード（前の保育日〜今日）の分だけクラスに関係なく見せる（spec 1.2・V2）。記録のIDは出さない
+          const today = C().U.today(), from = C().RecordRead.prevOpenDay(info[k].rec.facilityId, today);
+          const onBoard = info[k].rec.date >= from && info[k].rec.date <= today;
+          if (r.action === 'handover.list' && r.leaks.join() === 'response' && myFac === info[k].rec.facilityId && onBoard) {
             const snap = t.snapshotState();
             as(who);
             const out = JSON.stringify(g.api('handover.list', r.payload));
@@ -1019,6 +1071,51 @@ module.exports = function (t) {
     as('staff');
     assert.strictEqual(g.api('handover.list', { date: '2027-01-12' }).prevDay, '2027-01-08');
     setting({ closedDates: '' });
+    t.fresh();
+  });
+
+  /* ===== 3回目の指摘の直し（WS-B fix3） ===== */
+
+  test('本部の「所属する園」は記録を扱う範囲に入らない：担当する園なしなら、所属する園があっても記録を見ない・直さない', () => {
+    t.fresh();
+    const hq9 = 'hq9@example-hoiku.jp';
+    as('admin');
+    g.api('master.user', { item: { email: hq9, name: '本部 九', role: 'hq', facilityId: f1, scope: '' } });
+    setting({ hqEdit: 'TRUE' });
+    as(hq9);
+    assert.strictEqual(g.api('records.list', { limit: 999 }).items.length, 0, '担当する園なしの本部に記録が見えた');
+    throwsCode(() => g.api('records.get', { id: R.R1 }), 'NOT_FOUND');
+    assert.strictEqual(g.api('boot', {}).user.access.noScope, true);
+    throwsCode(() => g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-10-05' }) }), 'FORBIDDEN');
+    // 担当する園に f1 を入れれば見える（所属する園と同じでも）
+    as('admin');
+    g.api('master.user', { item: { email: hq9, name: '本部 九', role: 'hq', facilityId: f1, scope: f1 } });
+    as(hq9);
+    assert(g.api('records.list', { limit: 999 }).items.some(x => x.id === R.R1));
+    // この人に見える範囲（管理者の画面）も同じ答え
+    as('admin');
+    g.api('master.user', { item: { email: hq9, name: '本部 九', role: 'hq', facilityId: f1, scope: '' } });
+    assert.strictEqual(g.api('access.preview', { email: hq9 }).total.view, 0);
+    setting({ hqEdit: 'FALSE' });
+    t.fresh();
+  });
+
+  test('引き継ぎメモ：書いた人は、ほかの園へ異動したあとでも前の園で書いた自分のメモを消せる（ほかの人には「見つからない」のまま）', () => {
+    t.fresh();
+    as('staff');
+    const m = g.api('handover.add', { classId: usagi, text: '異動前のメモ' });
+    as('admin');
+    g.api('master.transition', { email: USERS.staff, kind: 'move', facilityId: f2, classIds: '' });
+    // f2 の人（書いていない）には、前と同じ「見つからない」
+    as('staff2');
+    const a = errOf(() => g.api('handover.delete', { memoId: m.memoId }));
+    const b = errOf(() => g.api('handover.delete', { memoId: 'H-261201-00000000' }));
+    assert.strictEqual(a.code, 'NOT_FOUND');
+    assert.deepStrictEqual(a, b);
+    as('staff');
+    assert.strictEqual(g.api('handover.delete', { memoId: m.memoId }), true);
+    as('leader');
+    assert(!g.api('handover.list', {}).items.some(x => x.memoId === m.memoId), '消したメモが前の園のボードに残った');
     t.fresh();
   });
 };

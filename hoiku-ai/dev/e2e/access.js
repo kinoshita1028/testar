@@ -246,6 +246,9 @@ module.exports = async function (t) {
     if (!/書類の種類/.test(ap) || !/見られる範囲/.test(ap) || !/件数/.test(ap)) err('見える範囲の表の見出しがない');
     if (!/見られない記録の例/.test(ap)) err('「見られない記録の例」がない');
     if (!/りす組/.test(ap)) err('見られない記録の例に、りす組の記録が出ない: ' + ap.slice(0, 300));
+    // 見られるわけの札（担当クラス・園全体の書類・進級 など）
+    const whys = await page.$$eval('.modal .ap-wide .ap-why', xs => xs.map(x => x.textContent));
+    ['担当クラス', '園全体の書類', '進級（前の年度）'].forEach(w => { if (whys.indexOf(w) < 0) err('見える範囲に「' + w + '」の札がない: ' + whys.join(',')); });
     await t.shot(page, 'pc_access_preview');
     await ctx.close();
   }
@@ -278,6 +281,7 @@ module.exports = async function (t) {
       const nb = await n.boundingBox();
       if (!/見る \d+/.test(await n.textContent())) err('見える範囲のカードに「見る n」がない');
       if (!nb || nb.x + nb.width > 390) err('見える範囲のカードの件数が画面の外にある: ' + JSON.stringify(nb));
+      if (!(await page.locator('.modal .ap-cards .ap-why').count())) err('スマホの見える範囲のカードに、見られるわけの札がない');
       await t.shot(page, 'phone_access_preview', { widths: [390, 360] });
     } catch (e) { err('スマホの「この人に見える範囲」がカードで出ない: ' + e.message); }
     await topModal(page).locator('[data-close]').last().click();
@@ -286,6 +290,16 @@ module.exports = async function (t) {
     await page.click(`#ms-body [data-e="${U.director}"]`);
     await page.waitForSelector('.modal #mu-left');
     if (!(await page.isDisabled('.modal #mu-left'))) err('園長が自分の契約の終わりの日を変えられる');
+    await topModal(page).locator('[data-close]').last().click();
+    // ほかの人の契約の終わりの日にも、過ぎた日は入れられない（保存せずに知らせる。もう辞めた人は「退職する」）
+    await page.click(`#ms-body [data-e="${U.leader}"]`);
+    await page.waitForSelector('.modal #mu-left');
+    if (!(await page.getAttribute('.modal #mu-left', 'min'))) err('園長の画面の契約の終わりの日に、今日より前を選べないしるし（min）がない');
+    await page.fill('.modal #mu-left', '2020-01-01');
+    await page.click('.modal #mu-ok');
+    await toast(page, /過ぎた日は入れられません/, '過ぎた契約の終わりの日');
+    const lrow = ((await api(page, 'master.load', {})).users || []).find(u => u.email === U.leader);
+    if (!lrow || String(lrow.leftAt || '')) err('過ぎた契約の終わりの日が保存された: ' + (lrow && lrow.leftAt));
     await topModal(page).locator('[data-close]').last().click();
     // 不在のあいだ確認を任せる（自分の分）
     await t.nav(page, '/master');
@@ -476,6 +490,9 @@ module.exports = async function (t) {
     const { ctx, page } = await t.open('hqF1', phone);
     await t.nav(page, '/trial');
     await page.waitForSelector('.trial-grid .stat', { timeout: 10000 });
+    // 書類の種類の名前は「…」で切らずに折り返す
+    const cut = await page.$$eval('.trial-bars .bar-row .lbl', xs => xs.filter(x => x.scrollWidth > x.clientWidth + 1).map(x => x.textContent));
+    if (cut.length) err('試行のようすの棒グラフの名前が切れている: ' + cut.join(','));
     await t.shot(page, 'phone_trial_measures_hq', { widths: [390, 360] });
     await ctx.close();
   }

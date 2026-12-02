@@ -30,9 +30,20 @@ var Shares = {
   LIVE: ['active', 'revoking'],
   /** ドライブに共有が残っている状態（LIVE と、残す共有 kept）。止めた人の共有・管理者が外す操作・記録の削除は、これを見る */
   HELD: ['active', 'revoking', 'kept'],
-  /** 1回のロックで台帳に書きかえる行の数（続いている行はまとめて書く）と、足す行の数（1行ずつ書くので少なめ）。どちらもロックは3秒まで */
+  /**
+   * 1回のロックで台帳に書きかえる行の数（続いている行はまとめて書く）と、足す行の数（1回の setValues でまとめて書く。Db.insertMany）。
+   * どちらもロックは3秒まで
+   */
   BATCH: 40,
-  ADD_BATCH: 20,
+  ADD_BATCH: 100,
+  /**
+   * スクリプトのプロパティに分けて書く大きな文字の、いちばん多い数（1つ 8000 バイト）。プロパティはぜんぶで 500KB ほどまでなので、
+   * 調べた結果の外す予定（管理者ごと。24時間で使わなくなり、ほかの管理者が調べるときに消す）は 6つ（48KB）、
+   * 毎晩の点検の続き（SHARE_WALK）は 10（80KB）まで。入りきらないときは、外す予定は数をへらし（外さなかった分は次に調べたときに出る）、
+   * 毎晩の点検は次の晩にはじめから
+   */
+  SCAN_SET_PARTS: 6,
+  WALK_PARTS: 10,
   /** 画面の操作の中で外す時間（のこりは shares.step と毎晩の自動処理。spec 1.4） */
   STEP_MS: 20000,
   /** 一時ファイル（ダウンロード用）の日数（決まった値） */
@@ -355,12 +366,9 @@ var Shares = {
     }
   },
 
-  /** 台帳に行を足す（短いロック。1回に ADD_BATCH 行まで） */
+  /** 台帳に行を足す（短いロック。1回に ADD_BATCH 行まで、1回の setValues でまとめて書く） */
   addLedger: function (rows) {
-    for (var i = 0; i < rows.length; i += Shares.ADD_BATCH) {
-      var part = rows.slice(i, i + Shares.ADD_BATCH);
-      Db.withLock(function () { part.forEach(function (r) { Db.insert('shares', r); }); }, ['shares']);
-    }
+    for (var i = 0; i < rows.length; i += Shares.ADD_BATCH) Db.insertMany('shares', rows.slice(i, i + Shares.ADD_BATCH));
   },
 
   /**
@@ -895,11 +903,16 @@ var Shares = {
 
   /**
    * 分けた結果を、台帳とドライブに当てる（ロックの外でドライブ、台帳は短いロックで）。
-   * 報告・残す共有で、もう台帳にあるものは足さない → { revoked, kept, reported, reset, failed, remaining }
+   * 1件ずつ、リンクの共有を止め（ドライブ）、台帳の行は ADD_BATCH 行ずつまとめて足す。budgetMs（既定 20 秒）を過ぎたら、のこりの件は当てずに
+   * left に返す（呼んだ側が次の呼び出しに回す。少なくとも1件は当てる）。外す共有は「外す順番待ち」の行を足してから、のこりの時間で外す
+   * （外しきれなかった分は shares.step と毎晩の自動処理）。
+   * 報告・残す共有で、もう台帳にあるものは足さない → { revoked, kept, reported, reset, failed, remaining, left: [当てなかった件] }
    */
   apply: function (items, ctx, budgetMs) {
     var started = Date.now();
-    var out = { revoked: 0, kept: 0, reported: 0, reset: 0, failed: 0, remaining: 0 };
+    var budget = budgetMs === undefined ? Shares.STEP_MS : Math.max(0, Number(budgetMs) || 0);
+    var timeLeft = function () { return Math.max(0, budget - (Date.now() - started)); };
+    var out = { revoked: 0, kept: 0, reported: 0, reset: 0, failed: 0, remaining: 0, left: [] };
     var by = ctx ? ctx.email : Shares.sysCtx().email;
     var mk = function (x, state, extra) {
       return Object.assign({
@@ -908,8 +921,13 @@ var Shares = {
         expiresAt: U.str(x.expiresAt), driveExpiry: false, lastUsedAt: U.now(), state: state, revokedAt: '', revokedBy: '', revokeReason: '', error: ''
       }, extra || {});
     };
-    var adds = [], toRevoke = [];
-    items.forEach(function (x) {
+    var toRevoke = [], adds = [];
+    var flush = function () { if (adds.length) { Shares.addLedger(adds); adds = []; } };
+    var i = 0;
+    for (; i < items.length; i++) {
+      // 時間は1件ごとに見る（リンクを止めるのはドライブを1回呼ぶ）。少なくとも1件は当てる
+      if (i > 0 && !timeLeft()) break;
+      var x = items[i];
       if (x.action === 'keep') { adds.push(mk(x, 'active')); out.kept++; }
       else if (x.action === 'kept') { adds.push(mk(x, 'kept')); out.kept++; }
       else if (x.action === 'report') { adds.push(mk(x, 'reported')); out.reported++; }
@@ -919,12 +937,57 @@ var Shares = {
         adds.push(mk(x, ok ? 'revoked' : 'error', { revokedAt: U.now(), revokedBy: by, revokeReason: 'リンク・組織全体への共有を止めた', error: ok ? '' : '止められませんでした' }));
         if (ok) out.reset++; else out.failed++;
       }
-    });
-    Shares.addLedger(adds);
-    var left = budgetMs === undefined ? Shares.STEP_MS : Math.max(0, budgetMs - (Date.now() - started));
-    var r = Shares.revokeRows(toRevoke, { by: by, budgetMs: left });
+      if (adds.length >= Shares.ADD_BATCH) flush();
+    }
+    flush();
+    out.left = items.slice(i);
+    var r = Shares.revokeRows(toRevoke, { by: by, budgetMs: timeLeft() });
     out.revoked = r.done; out.failed += r.failed; out.remaining = r.remaining;
     return out;
+  },
+
+  /**
+   * 調べる途中の続き（scan の cursor）を、スクリプトのキャッシュに置く（1つ 100KB までなので、当てなかった件は分けて置く）。
+   * 置けないほど多いとき（ふつうはない）は false
+   */
+  putWalk: function (key, body, pending) {
+    var cache = CacheService.getScriptCache();
+    var chunks = [], cur = [], size = 0;
+    (pending || []).forEach(function (x) {
+      var j = JSON.stringify(x);
+      if (size + j.length > 30000 && cur.length) { chunks.push(cur); cur = []; size = 0; }
+      cur.push(x); size += j.length;
+    });
+    if (cur.length) chunks.push(cur);
+    if (chunks.length > 40) return false;
+    var vals = {};
+    body.pendingParts = chunks.length;
+    vals[key] = JSON.stringify(body);
+    chunks.forEach(function (c, n) { vals[key + ':p' + n] = JSON.stringify(c); });
+    try { cache.putAll(vals, 3600); return true; } catch (e) { return false; }
+  },
+  /** putWalk で置いた続き → { body, pending } / null（ない・欠けている） */
+  getWalk: function (key) {
+    var cache = CacheService.getScriptCache();
+    var body = U.parseJson(cache.get(key), null);
+    if (!body) return null;
+    var n = Number(body.pendingParts) || 0, keys = [];
+    for (var i = 0; i < n; i++) keys.push(key + ':p' + i);
+    var got = n ? cache.getAll(keys) : {};
+    var pending = [];
+    for (var j = 0; j < n; j++) {
+      var part = U.parseJson(got[key + ':p' + j], null);
+      if (!part) return null;
+      pending = pending.concat(part);
+    }
+    return { body: body, pending: pending };
+  },
+  delWalk: function (key) {
+    var cache = CacheService.getScriptCache();
+    var body = U.parseJson(cache.get(key), null);
+    var keys = [key];
+    for (var i = 0; body && i < (Number(body.pendingParts) || 0); i++) keys.push(key + ':p' + i);
+    cache.removeAll(keys);
   },
 
   /** 今までの共有を調べた結果（スクリプトのプロパティ SHARE_SCAN）→ { dryAt, confirmedAt, toRevoke, toKeep, reported, revoked } / null */
@@ -967,55 +1030,81 @@ var Shares = {
     }
     // 続き（cursor）は、この人が始めた同じ種類の歩きのときだけ
     var walkKey = 'share-scan:' + (dry ? 'dry' : 'go') + ':' + U.sha256Hex(Shares.lower(ctx.email)).slice(0, 16);
-    var cache = CacheService.getScriptCache();
     var st = null, first = !p.cursor;
     var env = Shares.env();
     var items = [];
     var scanned = 0;
+    // 前の呼び出しで、時間が足りず当てなかった件（外す予定と照らし合わせたあとのもの）。この呼び出しで先に当てる
+    var carried = [], walked = false;
     if (!first) {
-      var c = U.parseJson(cache.get(walkKey), null);
-      if (!c || c.cursor !== p.cursor || c.by !== ctx.email) throw new AppError('調べる途中の情報が古くなりました。もう一度はじめから押してください。', 'SCAN_FIRST');
-      st = c.state;
+      var c = Shares.getWalk(walkKey);
+      if (!c || c.body.cursor !== p.cursor || c.body.by !== ctx.email) throw new AppError('調べる途中の情報が古くなりました。もう一度はじめから押してください。', 'SCAN_FIRST');
+      st = c.body.state;
+      carried = c.pending;
+      walked = !!c.body.walked;
     } else {
       var w = Shares.walkStart();
       st = w.state;
       w.first.forEach(function (f) { scanned++; items = items.concat(Shares.classify(f, { inh: [], top: '' }, env)); });
     }
-    var done = Shares.walk(st, Shares.STEP_MS, function (f, cur) { scanned++; items = items.concat(Shares.classify(f, cur, env)); });
+    var done = walked || Shares.walk(st, Shares.STEP_MS, function (f, cur) { scanned++; items = items.concat(Shares.classify(f, cur, env)); });
     var pick = function (a) { return items.filter(function (x) { return a.indexOf(x.action) >= 0; }); };
     var view = function (x) { return { fileName: x.fileName, email: x.email, role: x.role === 'writer' ? '直す' : '見る', why: x.why, kind: x.kind || '', folder: !!x.folder }; };
     var toRevoke = pick(['revoke', 'reset']), toKeep = pick(['keep', 'kept']), reported = pick(['report']);
     var res = { dryRun: dry, done: done, scanned: scanned, toRevoke: toRevoke.map(view), toKeep: toKeep.map(view), reported: reported.map(view),
       counts: { toRevoke: toRevoke.length, toKeep: toKeep.length, reported: reported.length }, cursor: '' };
+    var leftover = [];
     if (!dry) {
       // 外すのは、調べた結果の「外す予定」にあったものだけ（spec 6.4.8：confirm は toRevoke をそのまま外す）。
       // 報告・残す共有で、もう台帳にあるものは足さない（何回押しても同じ）
       var skipped = 0;
-      res.result = Shares.apply(items.filter(function (x) {
+      res.result = Shares.apply(carried.concat(items.filter(function (x) {
         if (x.action === 'revoke' || x.action === 'reset') {
           if (approved[Shares.itemKey(x)]) return true;
           skipped++;
           return false;
         }
         return !((x.action === 'report' || x.action === 'kept') && env.tracked[x.fileId + '|' + x.email]);
-      }), ctx);
+      })), ctx);
+      // 時間内に当てきれなかった件は、続き（cursor）で次の呼び出しが先に当てる（1回の呼び出しを長くしない）
+      leftover = res.result.left;
+      delete res.result.left;
       res.skipped = skipped;
     }
-    if (!done) {
+    if (!done || leftover.length) {
       res.cursor = Utilities.getUuid();
-      cache.put(walkKey, JSON.stringify({ cursor: res.cursor, by: ctx.email, state: st }), 3600);
-    } else cache.remove(walkKey);
+      if (!Shares.putWalk(walkKey, { cursor: res.cursor, by: ctx.email, state: st, walked: done }, leftover)) {
+        // 続きを置けないほど多い（ふつうはない）：のこりをここで当てる（時間はかかるが、なくさない）
+        var more = Shares.apply(leftover, ctx, 4 * 60 * 1000);
+        ['revoked', 'kept', 'reported', 'reset', 'failed', 'remaining'].forEach(function (k) { res.result[k] += more[k]; });
+        leftover = [];
+        if (done) { res.cursor = ''; Shares.delWalk(walkKey); }
+        else Shares.putWalk(walkKey, { cursor: res.cursor, by: ctx.email, state: st, walked: false }, []);
+      }
+    } else Shares.delWalk(walkKey);
+    // 当てていない件が残っているあいだは、終わっていない（画面は cursor を付けて続けて呼ぶ）
+    res.done = done && !leftover.length;
     // 外す予定の印を、調べた管理者ごとに覚える（はじめの呼び出しで0から。入りきらない分は外さない＝次に調べたときに出る）
     if (dry) {
       var prevSet = first ? null : U.parseJson(Shares.getBig(setKey), null);
       var keys = (prevSet && prevSet.keys ? U.str(prevSet.keys).split(',').filter(String) : []).concat(toRevoke.map(Shares.itemKey));
       var body = { at: U.now(), by: ctx.email, done: done, keys: keys.join(',') };
-      while (!Shares.putBig(setKey, JSON.stringify(body), 20) && keys.length) {
+      while (!Shares.putBig(setKey, JSON.stringify(body), Shares.SCAN_SET_PARTS) && keys.length) {
         keys = keys.slice(0, Math.floor(keys.length * 0.8));
         body.keys = keys.join(',');
         body.cut = true;
       }
-    } else if (done) Shares.delBig(setKey);
+      // ほかの管理者の、使わなくなった（24時間を過ぎた）外す予定は消す（スクリプトのプロパティをふくらませない）
+      var sets = saved.sets && typeof saved.sets === 'object' ? saved.sets : {};
+      sets[setKey] = body.at;
+      Object.keys(sets).forEach(function (k) {
+        if (k !== setKey && Date.now() - Shares.msOf(sets[k]) > 24 * 3600 * 1000) { Shares.delBig(k); delete sets[k]; }
+      });
+      saved.sets = sets;
+    } else if (res.done) {
+      Shares.delBig(setKey);
+      if (saved.sets) delete saved.sets[setKey];
+    }
     // 合計は呼び出しごとに足していく（はじめの呼び出しで0から）
     var sum = function (k, n) { saved[k] = (first ? 0 : Number(saved[k]) || 0) + n; };
     if (dry) {
@@ -1023,10 +1112,10 @@ var Shares = {
       if (done) { saved.dryAt = U.now(); saved.dryBy = ctx.email; saved.toRevoke = saved.dryRevoke; saved.toKeep = saved.dryKeep; saved.reported = saved.dryReported; }
     } else {
       sum('goRevoked', res.result.revoked + res.result.reset);
-      if (done) { saved.confirmedAt = U.now(); saved.revoked = saved.goRevoked; }
+      if (res.done) { saved.confirmedAt = U.now(); saved.revoked = saved.goRevoked; }
     }
     Props.set('SHARE_SCAN', JSON.stringify(saved));
-    if (done) {
+    if (res.done) {
       Logs.op(ctx, dry ? '今までの共有を調べた（まだ外さない）' : '今までの共有を外した', '共有',
         dry ? '外す予定 ' + saved.toRevoke + '件・残す ' + saved.toKeep + '件・報告 ' + saved.reported + '件' : '外した ' + saved.revoked + '件');
     }
@@ -1035,7 +1124,7 @@ var Shares = {
 
   /**
    * 毎晩の点検：リンク・組織全体への共有を止め、フォルダとデータのスプレッドシートの人への共有を報告（外さない）。
-   * 歩き終わったら、もう見つからない報告は gone にする。続きは SHARE_WALK（スクリプトのプロパティに分けて書く。200KB をこえるときは次の晩にはじめから）
+   * 歩き終わったら、もう見つからない報告は gone にする。続きは SHARE_WALK（スクリプトのプロパティに分けて書く。WALK_PARTS（80KB）をこえるときは次の晩にはじめから）
    * → { scanned, reset, reported, done }
    */
   inspect: function (budgetMs) {
@@ -1048,11 +1137,13 @@ var Shares = {
       st.seen = [];
       w.first.forEach(function (f) { scanned++; items = items.concat(Shares.classify(f, { inh: [], top: '' }, env)); });
     }
-    var done = Shares.walk(st, budgetMs === undefined ? 60000 : budgetMs, function (f, cur) { scanned++; items = items.concat(Shares.classify(f, cur, env)); });
+    var budget = budgetMs === undefined ? 60000 : budgetMs;
+    var done = Shares.walk(st, budget, function (f, cur) { scanned++; items = items.concat(Shares.classify(f, cur, env)); });
     // 毎晩は、リンクの共有を止めることと、報告・残す共有を台帳に書くことだけ（ファイルの人への共有は、台帳の期限と見直しで扱う）
     var act = items.filter(function (x) { return x.action === 'reset' || x.action === 'report' || (x.action === 'kept' && (x.folder || x.kind === 'folder')); });
     st.seen = (st.seen || []).concat(items.filter(function (x) { return x.action === 'report' || x.action === 'kept'; }).map(function (x) { return x.fileId + '|' + x.email; }));
-    var res = Shares.apply(act.filter(function (x) { return x.action === 'reset' || !env.tracked[x.fileId + '|' + x.email]; }), null, 0);
+    // 当てる時間は、歩く時間と同じだけ（ここには外す共有はない）。当てきれなかった件は、次に歩きなおしたときにまた見つかる
+    var res = Shares.apply(act.filter(function (x) { return x.action === 'reset' || !env.tracked[x.fileId + '|' + x.email]; }), null, budget);
     if (done) {
       Shares.delBig('SHARE_WALK');
       var seen = {};
@@ -1060,12 +1151,12 @@ var Shares = {
       var goneRows = Db.all('shares').filter(function (r) { return r.state === 'reported' && !seen[r.fileId + '|' + Shares.lower(r.email)]; });
       Shares.writeLedger(goneRows.map(function (r) { return { id: r.id, patch: { state: 'gone', revokeReason: 'もう共有されていない' } }; }));
       try { CacheService.getScriptCache().remove('db-sharing'); } catch (e) { /* なし */ }
-    } else if (!Shares.putBig('SHARE_WALK', JSON.stringify(st), 25)) {
+    } else if (!Shares.putBig('SHARE_WALK', JSON.stringify(st), Shares.WALK_PARTS)) {
       // 大きすぎて覚えられない（とても大きなフォルダ）：次の晩にはじめから。操作記録に残す
       Shares.delBig('SHARE_WALK');
       Logs.op(Shares.sysCtx(), '毎晩の点検：フォルダが大きすぎて続きを覚えられませんでした', '共有', '見たファイル ' + scanned + '件');
     }
-    return { scanned: scanned, reset: res.reset, reported: act.filter(function (x) { return x.action === 'report'; }).length, done: done };
+    return { scanned: scanned, reset: res.reset, reported: act.filter(function (x) { return x.action === 'report'; }).length, done: done, remaining: res.left.length };
   },
 
   /* ---------- 動作の点検 ---------- */

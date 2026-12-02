@@ -816,8 +816,8 @@ route('/trial', '試行のようす', async (el) => {
           <div class="stat">${fbLink ? `<button class="stat-link" data-path="/feedback">` : '<div>'}<div class="v">${d.feedback.count}<span class="small">件</span></div><div class="k">職員からの声 ${d.feedback.count}件${d.feedback['new'] ? `（新しい ${d.feedback['new']}件）` : ''}${fbLink ? ' ' + icon('next') : ''}</div>${fbLink ? '</button>' : '</div>'}</div>
         </div></div>
         <div class="grid2" style="margin-top:16px">
-          <div class="card"><h3 style="margin-top:0">AIの使われ方（機能ごと）</h3>${barChart(d.ai.features.map(x => ({ label: x.feature, value: x.count })), '回')}</div>
-          <div class="card"><h3 style="margin-top:0">書類の数（種類ごと）</h3>${barChart(d.records.byType.slice().sort((a, b) => b.count - a.count).map(x => ({ label: x.label, value: x.count })))}</div>
+          <div class="card trial-bars"><h3 style="margin-top:0">AIの使われ方（機能ごと）</h3>${barChart(d.ai.features.map(x => ({ label: x.feature, value: x.count })), '回')}</div>
+          <div class="card trial-bars"><h3 style="margin-top:0">書類の数（種類ごと）</h3>${barChart(d.records.byType.slice().sort((a, b) => b.count - a.count).map(x => ({ label: x.label, value: x.count })))}</div>
         </div>
         <p class="tiny">中央値は、真ん中の人の時間です（とても長くかかった1件に引っぱられません）。確認の時間は、確認済みになった書類だけで数えます。</p>`;
       $$('[data-path]', out).forEach(b => b.onclick = () => go(b.dataset.path));
