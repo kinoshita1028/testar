@@ -628,9 +628,11 @@ var RecordLife = (function () {
     // 確認できる人がいないわけ（'edited'：確認する人が直したため。'none'：登録が足りない）。画面の文を分ける（見直し2・G1）
     out.noApproverWhy = waiting && plan.noApprover && !r.deleted ? Approval.noApproverWhy(r) : '';
     out.candidates = Approval.candidates(r, plan);
-    // 直した人は確認できない設定で、いま確認できる人：直して保存したら、だれが確認するか（「保存して確認する」の前に知らせる）
-    out.afterEdit = waiting && strict && out.canApprove && !edited ? Approval.afterEdit(r, ctx.email) : null;
     var modes = reopenModes(ctx, r, body);
+    // 直した人は確認できない設定で、いま確認できる人：直して保存したら、だれが確認するか（「保存して確認する」「保存して差し戻す」の前に知らせる）。
+    // 確認済みの書類（確認済みの計画も）は、「自分で直す（再確認待ちにする）」で開き直して直したら、だれが確認するか（開き直しの画面で知らせる。見直し3・G1）
+    out.afterEdit = waiting && strict && out.canApprove && !edited ? Approval.afterEdit(r, ctx.email)
+      : strict && !waiting && !r.deleted && modes.indexOf('self') >= 0 ? Approval.afterEdit(r, ctx.email, { reopen: true }) : null;
     out.canReopen = modes.length > 0;
     out.reopenModes = modes;
     out.reopenKind = reopenable(r, body);

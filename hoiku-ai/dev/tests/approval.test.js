@@ -2331,6 +2331,63 @@ module.exports = function (t) {
     assert.strictEqual(approve('admin', s2.id).status, 'approved');
   });
 
+  test('直した人は確認できない設定：確認済みの書類を「自分で直す」で直したら、だれが確認するかを開き直す前に返す（afterEdit。ただ1人の園長なら確認できる人がいなくなる・ほかにいればその人。見直し3・G1）', () => {
+    t.fresh();
+    const staff3 = 'staff3@example-hoiku.jp';
+    as('admin');
+    g.api('master.user', { item: { email: staff3, name: '山本 さき', role: 'staff', facilityId: f3, classIds: t.hoshi } });
+    // strict でないとき：確認済みの書類に afterEdit はない（今までどおり）
+    g.as(staff3);
+    const s0 = g.api('records.save', { docType: 'diary', facilityId: f3, classId: t.hoshi, content: fullDiary({ date: uniqDate() }), submit: true });
+    assert.strictEqual(approve('director3', s0.id).status, 'approved');
+    as('director3');
+    assert.strictEqual(get(s0.id).afterEdit, null);
+    setting({ approverEdit: 'strict' });
+    // こすもす保育園（園長1人だけ）：開き直す前から「直すと確認できる人がいなくなる」と分かる
+    const v0 = get(s0.id);
+    assert.deepStrictEqual(v0.reopenModes, ['self', 'return']);
+    assert.deepStrictEqual(v0.afterEdit, { candidates: [], noApprover: true }, JSON.stringify(v0.afterEdit));
+    // 作った人（保育者）には出さない（自分で直す、がない）
+    g.as(staff3);
+    assert.strictEqual(get(s0.id).afterEdit, null);
+    // 知らせたとおりになる：自分で直す → 再確認待ち（まだ直していないので確認できる。直したら…の知らせは同じ）→ 直して保存すると確認できる人がいない
+    as('director3');
+    const ro = g.api('records.reopen', { id: s0.id, reason: '欠席の人数のまちがい', mode: 'self' }).record;
+    assert.strictEqual(ro.status, 'recheck');
+    assert.strictEqual(ro.canApprove, true);
+    assert.deepStrictEqual(ro.afterEdit, { candidates: [], noApprover: true }, '再確認待ちにしたあとの知らせ：' + JSON.stringify(ro.afterEdit));
+    const w = g.api('records.save', { id: s0.id, docType: 'diary', facilityId: f3, baseVersion: ro.version, content: Object.assign({}, ro.content, { attendance: '在籍9名／欠席2名' }) });
+    assert.strictEqual(w.status, 'recheck');
+    assert.strictEqual(w.noApprover, true);
+    assert.strictEqual(w.noApproverWhy, 'edited');
+    // 「作成した人に直してもらう」（差し戻す）なら、今回直した人は空のまま：出し直したら園長が確認できる
+    g.as(staff3);
+    const s1 = g.api('records.save', { docType: 'diary', facilityId: f3, classId: t.hoshi, content: fullDiary({ date: uniqDate() }), submit: true });
+    approve('director3', s1.id);
+    as('director3');
+    const back = g.api('records.reopen', { id: s1.id, reason: '欠席の理由を足して', mode: 'return' }).record;
+    assert.strictEqual(back.status, 'returned');
+    g.as(staff3);
+    const v1 = get(s1.id);
+    g.api('records.save', { id: s1.id, docType: 'diary', facilityId: f3, baseVersion: v1.version, content: Object.assign({}, v1.content, { attendance: '在籍9名／欠席1名（発熱）' }), submit: true });
+    as('director3');
+    assert.strictEqual(get(s1.id).canApprove, true, '差し戻して出し直した書類を、直していない園長が確認できない');
+    // さくら（主任と園長）：主任が確認した日誌を主任が「自分で直す」と、直したあとの確認は園長
+    const s2 = submitNew('staff', 'diary');
+    approve('leader', s2.id);
+    as('leader');
+    const v2 = get(s2.id);
+    assert(v2.reopenModes.indexOf('self') >= 0, JSON.stringify(v2.reopenModes));
+    assert.strictEqual(v2.afterEdit.noApprover, false);
+    assert(v2.afterEdit.candidates.length >= 1 && v2.afterEdit.candidates.indexOf('主任 美香') < 0, JSON.stringify(v2.afterEdit));
+    assert(!/@/.test(JSON.stringify(v2.afterEdit)), 'afterEdit にメールアドレス');
+    const ro2 = g.api('records.reopen', { id: s2.id, reason: '天気のまちがい', mode: 'self' }).record;
+    const w2 = g.api('records.save', { id: s2.id, docType: 'diary', baseVersion: ro2.version, content: Object.assign({}, ro2.content, { weather: '雨' }) });
+    assert.strictEqual(w2.approveBlock, 'edited');
+    assert.deepStrictEqual(w2.candidates, v2.afterEdit.candidates, '開き直す前の知らせと、直したあとの確認する人がちがう');
+    setting({ approverEdit: 'notice' });
+  });
+
   test('「自分で直す」で主任が直し、園長が確認：作った人に直されたことを知らせる（editedUnseen・メール）', () => {
     t.fresh();
     const s = submitNew('staff', 'diary');

@@ -278,7 +278,7 @@ function settingsCardsA(s, v) {
         ${radio('st-ddc', 'hq', ddcNow, '本部の担当者（いないときは主任）', '本部の人に「確認できる園」を設定しておきます（クラス・職員 → 職員）。')}</fieldset>
       <fieldset class="rt-set"><legend>確認する人が内容を直したとき</legend>
         ${radio('st-aedit', 'notice', aeNow, 'そのまま確認できる（おすすめ）', '印は「修正して確認」になり、作成した人に知らせます。')}
-        ${radio('st-aedit', 'strict', aeNow, 'ほかの確認する人の確認が要る', '直した人は、その版を確認できません。')}</fieldset>
+        ${radio('st-aedit', 'strict', aeNow, 'ほかの確認する人の確認が要る', '直した人は、その版を確認できません。確認する人が1人だけの園では、その人が直すと確認できる人がいなくなります（直す前に画面で知らせ、直したら管理者にも知らせます）。')}</fieldset>
       <div class="rt-cov ${groups.length ? 'warn' : 'ok'}" role="status"><h3 class="rt-h">${icon(groups.length ? 'alert' : 'check')}確認する人がいない園・書類</h3>
         ${groups.length ? `<ul>${groups.map(g => `<li><b>${esc(g.fac)}</b>：${esc(g.who)}が作った ${esc(g.labels.join('・'))}</li>`).join('')}</ul>
           <p class="tiny" style="margin:6px 0 0">この書類が提出されても、確認する人がいません（提出はできます）。主任・園長を登録するか、本部の人に「確認できる園」を設定してください。保存すると、この一覧も新しくなります。</p>

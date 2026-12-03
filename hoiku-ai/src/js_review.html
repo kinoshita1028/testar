@@ -57,6 +57,21 @@ const Review = {
         : '管理者のホームに「確認する人がいない書類」として出ています。';
     return why + tell;
   },
+  /**
+   * 直した人は確認できない設定（approverEdit=strict）で、この人が直したら、だれが確認するか（records.get の afterEdit。
+   * 確認待ちは「いま直したら」、確認済みは「自分で直す（再確認待ちにする）で開き直して直したら」）。
+   * → null（strict でない）/ { known（サーバーが答えた）, stuck（確認できる人がいなくなる）, next（「〇〇さん・〇〇さん」。分からなければ ''） }（見直し3・G1）
+   */
+  strictAfter(r) {
+    if (!r || !r.editStrict) return null;
+    const ae = r.afterEdit || null;
+    return { known: !!ae, stuck: !!(ae && ae.noApprover), next: ((ae && ae.candidates) || []).filter(Boolean).map(n => n + 'さん').join('・') };
+  },
+  /** strictAfter の「直したあと、だれが確認するか」の文（分からないときは、自分が確認できなくなることだけ言う） */
+  strictNext(sa) {
+    return sa.next ? `直したあとの確認は ${sa.next}にお願いします（あなたは確認できません）。` : 'あなたが直すと、あなたはこの書類を確認できなくなります。';
+  },
+  STRICT_RULE: 'この法人の設定では、直した人はその書類を確認できません。',
   status(st) { return ((S.boot.statuses || {})[st] || {}).label || st; },
   twoStage() { return (((S.boot.docTypes || {})[E.docType] || {}).stages || []).length > 0; },
   /** いま書いている段階（計画が確認済みなら、書けるのは振り返り） */
@@ -598,9 +613,7 @@ const Review = {
     Review.wrapSend();
     Review.panelBox();
     if (Review._checksAdd && E.rec && !S.dirty) Review.flushChecks();
-    Review.lockPlan();
-    Review.orphans();
-    Review.highlight();
+    // 計画の鍵・今の書式にない項目・直された項目の色は、項目を描くたびに Review.fields（Editor.hooks.fields）が付ける
     Review.refreshMarks();
     const box = $('#mk-fields');
     if (box && !box.dataset.rvMarks) {
@@ -632,13 +645,23 @@ const Review = {
     if (f && f.failed) Review.mailFailed();
   },
 
-  /** 計画が確認済み：計画の項目・列は書けない（振り返りの項目と「実際・変更」などの列だけ） */
+  /**
+   * 項目を描いたあと（Editor.hooks.fields：Editor.renderFields のたび。画面を開いたとき・行を足したとき・AIの下書きを入れたときも）。
+   * 前は画面を開いたときだけ付けていたので、振り返りでAIの下書きを入れると計画の項目が書けるようになっていた（見直し3・G1）
+   */
+  fields() {
+    Review.lockPlan();
+    Review.orphans();
+    Review.highlight();
+  },
+  /** 計画が確認済み：計画の項目・列は書けない（振り返りの項目と「実際・変更」などの列だけ）。何度呼んでも札・説明は1つ */
   lockPlan() {
     const r = E.rec;
     if (!r || !r.planLocked || !r.canEdit) return;
     const parts = r.reviewParts || { fields: [], cols: {} };
     const box = $('#mk-fields');
     if (!box) return;
+    $$('.rv-lockchip, .rv-hint[data-rvlock]', box).forEach(x => x.remove());
     (E.template.fields || []).forEach(f => {
       const fb = box.querySelector(`[data-fbox="${f.key}"]`);
       if (!fb) return;
@@ -654,7 +677,7 @@ const Review = {
       fb.classList.add(cols.length ? 'rv-mixed' : 'rv-plan-locked');
       if (cols.length) {
         const labels = cols.map(k => ((f.columns || []).find(c => c.key === k) || {}).label || k);
-        fb.insertAdjacentHTML('beforeend', `<p class="rv-hint">${icon('bulb')}<span>雨や体調で変えたことは、「${esc(labels.join('」「'))}」に書けば計画の確認印はそのままです</span></p>`);
+        fb.insertAdjacentHTML('beforeend', `<p class="rv-hint" data-rvlock>${icon('bulb')}<span>雨や体調で変えたことは、「${esc(labels.join('」「'))}」に書けば計画の確認印はそのままです</span></p>`);
         Review.lockNotPlanned(f, fb, cols);
       }
     });
@@ -682,7 +705,7 @@ const Review = {
     });
     if (!off.length) return;
     const can = E.rec && E.rec.reopenKind === 'plan' && E.rec.canReopen;
-    fb.insertAdjacentHTML('beforeend', `<p class="rv-hint rv-notplan-hint">${icon('alert')}<span>「${esc(off.join('」「'))}」の行は、確認した計画にありません（計画を確認したあとに書式に足した行です）。${can ? 'この行に振り返りを書くときは、上の「計画を直す」で計画に足してください。' : 'この行に振り返りを書くときは、計画を直してもらってください。'}</span></p>`);
+    fb.insertAdjacentHTML('beforeend', `<p class="rv-hint rv-notplan-hint" data-rvlock>${icon('alert')}<span>「${esc(off.join('」「'))}」の行は、確認した計画にありません（計画を確認したあとに書式に足した行です）。${can ? 'この行に振り返りを書くときは、上の「計画を直す」で計画に足してください。' : 'この行に振り返りを書くときは、計画を直してもらってください。'}</span></p>`);
   },
   /**
    * 今の書式にない項目（確認したときの内容は消さずに見せる。書きかえはできない）。
@@ -766,8 +789,10 @@ const Review = {
     if (changed && (res.status === 'submitted' || res.status === 'recheck') && !payload.submit) {
       // 直したことで確認できる人がいなくなった（直した人は確認できない設定）：「確認する人は…確認します」とは言わない。
       // 管理者に知らせたかは本当のとおりに（noApproverTold）。確認の欄から保存したとき（_deciding）は、このあとのお知らせで言う（見直し2・G1）
-      if (res.noApprover) { if (!Review._deciding) notes.push('提出中の書類を直しました。' + Review.noApproverText(res, res.noApproverTold)); }
-      else notes.push('提出中の書類を直しました。確認する人は、直したあとの内容を確認します。');
+      // 再確認待ちの書類は「再確認待ちの書類を直しました」（「提出中」ではない。見直し3・G1）
+      const what = res.status === 'recheck' ? '再確認待ちの書類を直しました。' : '提出中の書類を直しました。';
+      if (res.noApprover) { if (!Review._deciding) notes.push(what + Review.noApproverText(res, res.noApproverTold)); }
+      else notes.push(what + '確認する人は、直したあとの内容を確認します。');
     }
     if (res.stageMoved) notes.push('振り返りの下書きにしました。計画の確認印はそのままです。');
     // 受診が必要なけがの第一報を送れなかった（送信の上限・メールの不具合・宛先がいない）：口頭で伝えてもらう
@@ -787,21 +812,31 @@ const Review = {
     return new Promise((resolve, reject) => {
       const d = e.detail || {};
       const who = d.approvedByName ? d.approvedByName + 'さん' : '確認する人';
+      const plan = d.stage === 'plan';
+      // 開いたときにもう確認済みだった（計画が確認済みの週案で、計画の部分やクラスを変えた など）：
+      // 「開いているあいだに確認されました」とは言わない（見直し3・G1。前は、開く前に確認された計画でもそう出ていた）
+      const r0 = E.rec && E.rec.id === payload.id ? E.rec : null;
+      const before = !!r0 && (plan ? !!r0.planLocked : r0.status === 'approved') && String(r0.approvedAt || '') === String(d.approvedAt || '');
       // 確認した人が内容も直していた（修正して確認）：あなたの内容は別保存になり、確認した人の直しは上書きしない（見直し1・G4）
       const editor = d.contentChanged ? (d.contentByName && d.contentByName !== d.approvedByName ? d.contentByName + 'さんが内容も直しています。' : '') : '';
-      const lead = `開いているあいだに ${who}が${d.contentChanged && !editor ? '内容も直して' : ''}確認しました。${editor}直すと確認印が外れ、もう一度確認が必要になります。`;
+      const lead = before
+        ? (plan ? `計画は ${who}が確認済みです。ねらい・内容など計画の部分（クラスも）を変えると、計画の確認印が外れ、もう一度確認が必要になります。振り返りの項目（評価・反省など）だけなら、そのまま保存できます。`
+          : `この書類は ${who}が確認済みです。直すと確認印が外れ、もう一度確認が必要になります。`)
+        : `開いているあいだに ${who}が${d.contentChanged && !editor ? '内容も直して' : ''}確認しました。${editor}直すと確認印が外れ、もう一度確認が必要になります。`;
+      const title = before ? (plan ? '計画は確認済みです' : '確認済みの書類です') : '開いているあいだに確認されました';
       const kept = d.contentChanged ? '書いた内容は、この画面に残っています。直して保存すると、あなたの内容は「別保存」になり、見くらべて反映できます。' : '書いた内容は、この画面に残っています。';
       call('records.get', { id: payload.id }).catch(() => null).then(fresh => {
         const modes = (fresh && fresh.reopenModes) || [];
         if (!modes.length) {
           const why = (d.reopenBy || (fresh && fresh.reopenBy)) === 'approver' ? 'この書類を直すには、園長・主任に『直す』を押してもらってください。' : 'この書類を直す権限がありません。';
-          UI.alert('開いているあいだに確認されました', `<p style="margin-top:0">${esc(lead)}</p><p>${esc(why)}書いた内容は、この画面に残っています。</p>`,
+          UI.alert(title, `<p style="margin-top:0">${esc(lead)}</p><p>${esc(why)}書いた内容は、この画面に残っています。</p>`,
             [{ label: '書いた内容をコピー', fn: () => UI.copy(Editor.plainText()) }, { label: 'とじる', primary: true }]);
           reject(e);
           return;
         }
         Review.reopenDialog({
-          record: fresh, modes: [modes.indexOf('creator') >= 0 ? 'creator' : 'self'], single: true, title: '開いているあいだに確認されました', lead: lead + kept,
+          record: fresh, modes: [modes.indexOf('creator') >= 0 ? 'creator' : 'self'], single: true, title, lead: lead + kept,
+          okLabel: plan ? '計画を直す' : '',
           onCancel: () => reject(e),
           after: async (res) => {
             // 画面の内容（書いた文）はそのままにして、開いたときの版（baseVersion）のまま保存し直す。
@@ -1039,8 +1074,14 @@ const Review = {
       const strict = !ret && r.editStrict;
       const ae = r.afterEdit || null;
       const next = ae ? (ae.candidates || []).filter(Boolean).map(n => n + 'さん').join('・') : '';
+      // 差し戻しでも「今回直した人」は消さないので、作成した人が出し直したあとも、直した人は確認できない（見直し3・G1）
+      const retStrict = ret && r.editStrict && ae
+        ? Review.STRICT_RULE + (ae.noApprover
+          ? `保存して差し戻すと、${maker}が出し直したあと、この書類を確認できる人がいなくなります（確認待ちのまま止まります）。直さずに差し戻すときは「直したところを消す」を押してください。`
+          : next ? `保存して差し戻すと、${maker}が出し直したあとの確認は ${next}にお願いします（あなたは確認できません）。` : `保存して差し戻すと、${maker}が出し直したあとも、あなたはこの書類を確認できません。`)
+        : '';
       const lead = ret
-        ? '直したところが、まだ保存されていません。保存してから差し戻すと、直した内容のまま作成した人に戻ります。'
+        ? '直したところが、まだ保存されていません。保存してから差し戻すと、直した内容のまま作成した人に戻ります。' + retStrict
         : strict
           ? '直したところが、まだ保存されていません。この法人の設定では、直した人はその書類を確認できません。'
             + (ae && ae.noApprover ? '保存すると、この書類を確認できる人がいなくなります（確認待ちのまま止まります）。管理者に知らせますが、急ぐときは「直したところを消す」で、保存されている内容を確認してください。'
@@ -1072,11 +1113,19 @@ const Review = {
       : plan ? '計画の確認印が外れて、計画の下書きに戻ります。直したら、もう一度「提出する」を押してください。前に確認された計画は「確認した版」として残ります。'
         : approver ? '直す理由を書いて、直し方を選んでください。前に確認された内容は「確認した版」として残ります。'
           : '直すと確認印が外れて「下書き」に戻ります。直したら、もう一度「提出する」を押してください。前に確認された内容は「確認した版」として残ります。';
+    // 直した人は確認できない設定（strict）の「自分で直す」：直したあと、だれが確認するか（いなくなるか）を選ぶ前に言う。
+    // いなくなるときは「作成した人に直してもらう」をすすめる（差し戻しなら「今回直した人」は空のまま。見直し3・G1）
+    const sa = modes.indexOf('self') >= 0 ? Review.strictAfter(r) : null;
+    const stuck = !!(sa && sa.stuck);
+    const selfWarn = sa ? Review.STRICT_RULE + (stuck ? 'あなたが直すと、この書類を確認できる人がいなくなります（再確認待ちのまま止まります）。作成した人に直してもらうことをおすすめします。'
+      : Review.strictNext(sa)) : '';
+    const warn = selfWarn ? `<p class="ro-warn" role="note">${icon('alert')}<span>${esc(selfWarn)}</span></p>` : '';
+    const selfBox = `<div class="ro-choice"><button class="btn ${stuck ? '' : 'btn-primary '}btn-block btn-wrap" data-mode="self">${icon('edit')}自分で直す（再確認待ちにする）</button><p class="tiny">直すと確認印が外れて「再確認待ち」になります。作成した${esc(maker)}に、直したところが知らされます。</p>${warn}</div>`;
+    const retBox = `<div class="ro-choice${stuck ? ' ro-rec' : ''}"><button class="btn ${stuck ? 'btn-primary ' : ''}btn-block btn-wrap" data-mode="return">${icon('undo')}作成した人に直してもらう（差し戻す）</button><p class="tiny">${stuck ? '<span class="chip ok">おすすめ</span> ' : ''}理由が差し戻しのコメントになり、${esc(maker)}に知らせます。</p></div>`;
     const btns = approver
-      ? `<div class="ro-choice"><button class="btn btn-primary btn-block btn-wrap" data-mode="self">${icon('edit')}自分で直す（再確認待ちにする）</button><p class="tiny">直すと確認印が外れて「再確認待ち」になります。作成した${esc(maker)}に、直したところが知らされます。</p></div>
-         <div class="ro-choice"><button class="btn btn-block btn-wrap" data-mode="return">${icon('undo')}作成した人に直してもらう（差し戻す）</button><p class="tiny">理由が差し戻しのコメントになり、${esc(maker)}に知らせます。</p></div>
+      ? `${stuck ? retBox + selfBox : selfBox + retBox}
          <div class="btn-row end"><button class="btn" data-close>やめる</button></div>`
-      : `<div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" data-mode="${esc(modes[0])}">${icon('edit')}直す</button></div>`;
+      : `${modes[0] === 'self' ? warn : ''}<div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" data-mode="${esc(modes[0])}">${icon('edit')}${esc(o.okLabel || '直す')}</button></div>`;
     let acted = false;
     const m = UI.modal(title, `<div class="stack reopen-sheet"><p style="margin:0">${esc(lead)}</p>
       <div class="field"><label for="ro-reason">直す理由（4文字以上・必ず書きます）</label><textarea class="input" id="ro-reason" rows="2" placeholder="例：欠席の人数のまちがい" aria-describedby="ro-err"></textarea>
@@ -1104,12 +1153,23 @@ const Review = {
         // 保存できない画面で書いていた文（確認済みのまま書いていたなど）は、開き直したあとの画面に戻す（保存は「保存」で）
         if (typed && res.record.canEdit) Review.keepTyped(typed);
         UI.toast(b.dataset.mode === 'return' ? `作成した人に差し戻しました。${maker}に知らせます。`
-          : b.dataset.mode === 'self' ? '「再確認待ち」にしました。直したら「保存」を押し、内容を確かめてから確認してください。'
+          : b.dataset.mode === 'self' ? Review.selfReopenText(res.record)
             : '直せるようになりました。直したら、もう一度「提出する」を押してください。');
         Shell.refreshCounts();
       } catch (e) { if (o.onCancel) o.onCancel(); showError(e); }
     });
     return m;
+  },
+
+  /**
+   * 「自分で直す」で再確認待ちにしたあとの知らせ。直した人は確認できない設定（strict）では「確認してください」と言わず、
+   * だれが確認するか（いなくなるか）を言う（見直し3・G1）
+   */
+  selfReopenText(rec) {
+    const sa = Review.strictAfter(rec);
+    if (!sa) return '「再確認待ち」にしました。直したら「保存」を押し、内容を確かめてから確認してください。';
+    if (sa.stuck) return '「再確認待ち」にしました。' + Review.STRICT_RULE + '直して保存すると、この書類を確認できる人がいなくなります（管理者に知らせます）。';
+    return '「再確認待ち」にしました。直したら「保存」を押してください。' + Review.STRICT_RULE + Review.strictNext(sa);
   },
 
   /** 画面で書いていた内容を、かき直した画面に戻す（まだ保存していない印をつける） */

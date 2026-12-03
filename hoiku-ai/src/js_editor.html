@@ -178,7 +178,7 @@ route('/record/:id', '', async (el, p) => {
 const Editor = {
   /**
    * ほかのファイルの部品への入口。どれも使うときに探します（読み込みの順や、ファイルの欠けに左右されないように）。
-   * head・actions・gate … js_review（WS-A）／input … js_input（WS-C）／send … js_savepath（WS-D）／init … 描いたあとの各ファイルの準備
+   * head・actions・gate・fields … js_review（WS-A）／input … js_input（WS-C）／send … js_savepath（WS-D）／init … 描いたあとの各ファイルの準備
    */
   /* ほかのファイルが欠けていても（貼り付けの失敗など）、「下書き保存」だけはこのファイルとサーバーで動くように、
      どの入口も、その部品がないときの代わりを持っています（WS-E） */
@@ -188,6 +188,8 @@ const Editor = {
     gate: (submit) => { const R = editorPart(() => Review); return R ? R.gate(submit) : true; },
     input: (isNew) => { const I = editorPart(() => EditorInput); return I ? I.panel(isNew) : ''; },
     send: (payload, message) => { const P = editorPart(() => SavePath); return P ? P.send(payload, message) : run('records.save', payload, message); },
+    // 項目を描いたあと（Editor.renderFields のたび）：記録の状態の飾りを付け直す（js_review の Review.fields）
+    fields: (box) => { const R = editorPart(() => Review); if (R && R.fields && E.rec) { try { R.fields(box); } catch (e) { console.warn(e); } } },
     init: (el) => {
       const parts = [editorPart(() => Review), editorPart(() => EditorInput), editorPart(() => SavePath)];
       parts.forEach(x => { if (x && x.init) { try { x.init(el); } catch (e) { console.warn(e); } } });
@@ -335,9 +337,9 @@ const Editor = {
     const dk = S.boot.docTypes[E.docType].dateKey;
     const dateInput = $(`[data-key="${dk}"]`, box);
     if (dateInput) dateInput.addEventListener('change', debounce(() => Editor.inputPart('loadRefs'), 300));
-    // 今の書式にない項目（js_review）は、項目を描き直すたびに出し直す（行を足したあとなどにも消えないように）
-    const R = editorPart(() => Review);
-    if (R && R.orphans && E.rec) { try { R.orphans(); } catch (e) { console.warn(e); } }
+    // 記録の状態の飾り（js_review：計画の鍵・確認した計画にない行・今の書式にない項目・直された項目の色）は、項目を描き直すたびに付け直す
+    // （行を足したあと・AIの下書きを入れたあとにも、計画の項目が書けるようにならないように。見直し3・G1）
+    Editor.hooks.fields(box);
     App.observe($('#view'));
   },
   /**

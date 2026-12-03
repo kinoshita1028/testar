@@ -741,6 +741,37 @@ module.exports = async function (t) {
     if (!/「日」の行は、確認した計画にありません/.test(np.hint) || !/計画を直/.test(np.hint)) err('確認した計画にない行のわけが出ない: ' + np.hint);
     await page.locator('[data-fbox="days"] .rv-notplan-hint').scrollIntoViewIfNeeded().catch(() => {});
     await t.shot(page, 'phone_weekly_row_not_in_plan', { widths: [390, 360] });
+    // 見直し3・G1：振り返りで「AIで下書きを作る」を押しても、計画の鍵は外れない（ねらい・活動は書けないまま・「計画（確認済み）」の札と説明もそのまま）。
+    // 確認した計画にない行（日）の振り返りの欄には、AIの答えを入れない（前は画面を描き直したときに鍵が外れ、AIが「日」の実際を書いて保存で PLAN_ROW になった）
+    const lockOf = () => page.evaluate(() => {
+      const fb = document.querySelector('[data-fbox="days"]');
+      const row = h => [...fb.querySelectorAll('tbody tr')].find(tr => ((tr.querySelector('.rowh') || {}).textContent || '') === h);
+      const cell = (h, c) => { const x = row(h) && row(h).querySelector(`[data-col="${c}"]`); return x ? { dis: x.disabled, v: x.value } : null; };
+      return { aim: !!(document.querySelector('[data-key="aim"]') || {}).disabled, chips: document.querySelectorAll('#mk-fields .rv-lockchip').length,
+        hints: document.querySelectorAll('#mk-fields .rv-hint').length, notplanHint: !!fb.querySelector('.rv-notplan-hint'),
+        monAct: cell('月', 'activity'), mon: cell('月', 'actual'), sun: cell('日', 'actual'), sunOff: !!(row('日') && row('日').classList.contains('rv-notplan')) };
+    });
+    const lk0 = await lockOf();
+    if (!(await page.locator('#mk-input').isVisible())) await page.click('.ai-more > summary');
+    await page.fill('#mk-input', '月曜は雨で室内あそびにした。日曜は合同で絵本を読んだ。');
+    await page.click('#mk-draft');
+    await t.waitIdle(page);
+    await page.waitForSelector('.filled-ai', { timeout: 8000 }).catch(() => err('計画が確認済みの週案で、AIの下書きが入らない'));
+    await page.waitForTimeout(300);
+    const lk1 = await lockOf();
+    if (!lk1.aim || !lk1.monAct || !lk1.monAct.dis) err('AIの下書きを入れたら、計画の項目（ねらい・活動・行事）が書けるようになった: ' + JSON.stringify(lk1));
+    if (lk1.chips !== lk0.chips || lk1.chips < 1 || lk1.hints !== lk0.hints || !lk1.notplanHint) err('AIの下書きを入れたら「計画（確認済み）」の札・説明が消えた（または増えた）: ' + JSON.stringify({ lk0, lk1 }));
+    if (!lk1.sun || !lk1.sun.dis || lk1.sun.v || !lk1.sunOff) err('確認した計画にない行（日）の振り返りの欄に、AIの答えが入った・書けるようになった: ' + JSON.stringify(lk1.sun));
+    if (!lk1.mon || lk1.mon.dis || !lk1.mon.v) err('計画にある行（月）の「実際・変更」にAIの答えが入らない: ' + JSON.stringify(lk1.mon));
+    await page.locator('[data-fbox="days"]').scrollIntoViewIfNeeded().catch(() => {});
+    await t.shot(page, 'phone_weekly_ai_review_locked', { widths: [390, 360] });
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    await page.waitForTimeout(300);
+    const sv = await page.evaluate((id) => call('records.get', { id }).then(r => ({ v: r.version, stage: r.stage, plan: !!((r.stamps.rows || [])[0] || {}).done, refl: r.content.reflection || '',
+      mon: (r.content.days.find(d => d.row === '月') || {}).actual || '', sun: (r.content.days.find(d => d.row === '日') || {}).actual || '' })), p5.id);
+    if (sv.stage !== 'review' || !sv.plan || !sv.refl || !sv.mon || sv.sun) err('AIの下書きを入れた振り返りが保存されない、または計画の確認印が外れた: ' + JSON.stringify(sv));
+    if (await page.locator('.modal .reopen-sheet').count()) err('AIの下書きを入れて保存したら、計画を直す理由を聞かれた');
 
     // 開いているあいだに、書式からその項目が外された（見直し1・G4）：書いた文は消えずに「今の書式にない項目」（外した項目の名前）に残り、保存のあとに知らせる
     const p2 = await page.evaluate(async () => {

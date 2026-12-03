@@ -349,6 +349,39 @@ module.exports = function (t) {
     assert.strictEqual(D.label('time', '10:30'), '10:30');
   });
 
+  test('計画が確認済みの記録にAIの下書きを入れる（DraftMerge の plan・見直し3・G1）：計画の項目・列と、確認した計画にない行（あとで書式に足した「土」）には入れない', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
+    const i = src.indexOf('const DraftMerge = {');
+    const j = src.indexOf('\n};\n', i);
+    const D = new Function(src.slice(i, j + 3) + '\nreturn DraftMerge;')();
+    const day = (r, a, act) => ({ row: r, activity: a, note: '準備', actual: act });
+    const cur = { weekStart: '2026-11-16', aim: '計画のねらい', reflection: '', days: ['月', '火', '水', '木', '金', '土'].map(r => day(r, r + '曜：劇', '')) };
+    // AIの答え：振り返りの列と評価・反省のほかに、計画の項目（ねらい）・計画の列（活動・行事）・計画にない「土」の行の実際も返した
+    const ai = { aim: 'AIが書きかえたねらい', reflection: 'AIの評価・反省', days: ['月', '火', '水', '木', '金', '土'].map(r => day(r, 'AIの活動' + r, r === '土' ? '土曜保育は合同で絵本を読んだ' : 'AIの実際' + r)) };
+    const plan = { fields: ['reflection'], cols: { days: ['actual'] }, rows: { days: ['月', '火', '水', '木', '金'] }, rowKey: s => String(s).replace(/曜日?$/, '') };
+    let r = D.merge(cur, ai, { fillMode: 'all', stage: 'review', typed: {}, rawTyped: {}, plan });
+    assert.strictEqual(r.next.aim, '計画のねらい', '計画の項目（ねらい）にAIの答えを入れた');
+    assert(!('aim' in r.applied), '計画の項目を「AIが入れた」にした');
+    assert.strictEqual(r.next.reflection, 'AIの評価・反省');
+    assert.deepStrictEqual(r.next.days.map(x => x.activity), cur.days.map(x => x.activity), '計画の列（活動・行事）を書きかえた');
+    assert.deepStrictEqual(r.next.days.map(x => x.row + ':' + x.actual), ['月:AIの実際月', '火:AIの実際火', '水:AIの実際水', '木:AIの実際木', '金:AIの実際金', '土:'], '確認した計画にない「土」の行に入れた、または振り返りの列が入らない');
+    // 見出しのくらべ方（「土曜」→「土」）でも、計画にない行と分かる
+    r = D.merge(cur, { days: [day('土曜', '', '書いた')] }, { fillMode: 'all', stage: 'review', plan });
+    assert(!('days' in r.applied), '「土曜」の見出しの答えを計画にない行に入れた');
+    // 月案（表のない計画）：計画の項目はどれも入れず、振り返りの項目だけ
+    const m = D.merge({ month: '2026-11', aim: 'ねらい', events: '行事', reflection: '' }, { month: '2026-12', aim: 'AIのねらい', events: 'AIの行事', reflection: 'AIの反省' },
+      { fillMode: 'all', dk: 'month', stage: 'review', typed: { month: true }, rawTyped: { month: '来月' }, plan: { fields: ['reflection'], cols: {}, rows: {} } });
+    assert.deepStrictEqual([m.next.month, m.next.aim, m.next.events, m.next.reflection], ['2026-11', 'ねらい', '行事', 'AIの反省'], JSON.stringify(m.next));
+    assert.deepStrictEqual(m.raw, {}, '計画の項目（年月）に「要確認」の印をつけた');
+    // 計画の段階（plan があっても stage が review でない）・計画がまだ確認されていない記録（plan なし）は、今までどおり
+    r = D.merge(cur, ai, { fillMode: 'all', stage: 'plan', plan });
+    assert.strictEqual(r.next.aim, 'AIが書きかえたねらい');
+    r = D.merge(cur, ai, { fillMode: 'all', stage: 'review' });
+    assert.strictEqual(r.next.days[5].actual, '土曜保育は合同で絵本を読んだ');
+    // 画面で使う：振り返りの段階でAIの下書きを入れるときに、計画が確認済みなら plan を渡す（Review.lockPlan と同じ決まり）
+    assert(/plan = rec \? \{ fields: parts\.fields \|\| \[\], cols: parts\.cols \|\| \{\}, rows: rec\.planRows \|\| \{\}, rowKey: rowKeyOf \}/.test(src) && /DraftMerge\.merge\(current, res\.fields, \{[^}]*plan \}\)/.test(src), 'EditorInput.draft が計画の決まりを渡していない');
+  });
+
   test('声の入力のわけ（Voice.explain・js_input）：service-not-allowed は「Siriと音声入力」、not-allowed は「許可しない」、埋め込みは「この開き方」', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
     const i = src.indexOf('  explain(err, pr) {');

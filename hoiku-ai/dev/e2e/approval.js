@@ -246,7 +246,8 @@ module.exports = async function (t) {
     await L.page.click('#ac-save');
     await idle(L.page);
     const t2 = await toast(L.page);
-    if (!/提出中の書類を直しました/.test(t2)) err('再確認待ちの書類を直したお知らせが出ない: ' + t2);
+    // 見直し3・G1：再確認待ちの書類は「再確認待ちの書類を直しました」（前は「提出中の書類を直しました」と出ていた）
+    if (!/再確認待ちの書類を直しました/.test(t2) || /提出中の書類/.test(t2)) err('再確認待ちの書類を直したお知らせが出ない: ' + t2);
     recheckId = R.R1;
     const rec = await api(L.page, 'records.get', { id: R.R1 });
     approvedVersion = rec.approvedVersion;
@@ -435,6 +436,19 @@ module.exports = async function (t) {
     await S1.page.keyboard.press('Escape');
     await S1.page.waitForTimeout(300);
     if (!/評価・反省[^』]*』がまだ書かれていません/.test(await text(S1.page, '#rv-checks'))) err('『振り返りを提出する』のあと、評価・反省が「確かめること」に出ない');
+    // 見直し3・G1：開いたときにもう計画が確認済みだった週案で、計画の部分（ねらい）を変えて保存した（画面の鍵を外したつもりで試す）：
+    // 「開いているあいだに確認されました」とは言わず、計画が確認済みであることと「計画を直す」を出す
+    await S1.page.evaluate(() => { const a = document.querySelector('[data-key="aim"]'); if (a) a.disabled = false; });
+    await S1.page.fill('[data-key="aim"]', 'ねらいを変えた（計画の部分）');
+    await S1.page.click('#ac-save');
+    await S1.page.waitForSelector('.modal:has-text("計画")', { timeout: 8000 }).catch(() => err('計画の部分を変えて保存しても、何も聞かれない'));
+    const pm = await text(S1.page, '.modal');
+    if (/開いているあいだに/.test(pm) || !/計画は確認済みです/.test(pm) || !/計画は .*確認済みです。ねらい・内容など計画の部分/.test(pm)) err('開く前に確認された計画なのに「開いているあいだに確認されました」と出る: ' + pm.slice(0, 200));
+    if (await S1.page.locator('.modal .reopen-sheet').count() && !(await S1.page.locator('.modal .reopen-sheet [data-mode]:has-text("計画を直す")').count())) err('計画が確認済みのときのボタンが「計画を直す」になっていない');
+    await t.shot(S1.page, 'phone_weekly_plan_change_asked', { widths: [390, 360] });
+    await S1.page.locator('.modal button:has-text("やめる"), .modal button:has-text("とじる")').last().click();
+    await S1.page.waitForTimeout(300);
+    if ((await api(S1.page, 'records.get', { id: R.R6 })).content.aim === 'ねらいを変えた（計画の部分）') err('やめたのに計画の部分が保存された');
     await S1.ctx.close();
   }
 
@@ -785,7 +799,8 @@ module.exports = async function (t) {
 
   /* ---------- 12. 直した人は確認できない設定（見直し2・G1）：ただ1人の確認する人（こすもす保育園の園長）が提出のあとに直す ----------
    * 保存の前に「保存すると確認できる人がいなくなります」と言う（phone_strict_edit_dirty）。保存のあとは、管理者に知らせたことを本当のとおりに言う。
-   * 管理者のホームと「確認する人がいない書類」の一覧に出る（phone_admin_noapprover_home・phone_admin_noapprover_list）。設定の「確認の流れ」にも件数 */
+   * 管理者のホームと「確認する人がいない書類」の一覧に出る（phone_admin_noapprover_home・phone_admin_noapprover_list）。設定の「確認の流れ」にも件数。
+   * 見直し3・G1：確認済みの書類の「自分で直す」（phone_strict_reopen_self）と「保存して差し戻す」（phone_strict_return_dirty）でも、先に知らせる */
   {
     const A = await t.open('admin', phone);
     await api(A.page, 'settings.save', { values: { approverEdit: 'strict' } });
@@ -826,6 +841,45 @@ module.exports = async function (t) {
     await D3.page.waitForFunction(() => { const x = document.getElementById('toast'); return x && !x.hidden && /提出中の書類を直しました/.test(x.textContent); }, null, { timeout: 6000 }).catch(() => null);
     const ts = await toast(D3.page);
     if (!/確認できる人がいません/.test(ts) || /直したあとの内容を確認します/.test(ts)) err('確認する人がいない書類を保存したときのお知らせがちがう: ' + ts);
+    // 見直し3・G1：確認済みの書類を「直す」：ただ1人の園長には、自分で直すと確認できる人がいなくなることを選ぶ前に言い、
+    // 「作成した人に直してもらう」をすすめる（前は何も言わず、再確認待ちにしたあと「内容を確かめてから確認してください」と出た）
+    const S3b = await t.open(staff3, phone);
+    const mkK = (d) => api(S3b.page, 'records.save', { docType: 'diary', facilityId: st.seed.f3, classId: st.seed.hoshi, submit: true,
+      content: { date: addDays(today, d), weather: '晴れ', attendance: '在籍9名／欠席1名', aim: 'ねらい', activities: '活動', children: '園庭で鬼ごっこ', support: '見守った', health: '特になし', reflection: 'よく遊んだ' } });
+    const rec2 = await mkK(-63);
+    const rec3 = await mkK(-64);
+    await S3b.ctx.close();
+    const v2 = await api(D3.page, 'records.get', { id: rec2.id });
+    await api(D3.page, 'records.status', { id: rec2.id, action: 'approve', version: v2.version, comment: '' });
+    await t.nav(D3.page, '/record/' + rec2.id);
+    await D3.page.waitForSelector('#ac-reopen');
+    await D3.page.click('#ac-reopen');
+    await D3.page.waitForSelector('.reopen-sheet [data-mode="self"]');
+    const rsh = await text(D3.page, '.reopen-sheet');
+    if (!/直した人はその書類を確認できません/.test(rsh) || !/あなたが直すと、この書類を確認できる人がいなくなります/.test(rsh) || !/おすすめ/.test(rsh)) err('直した人は確認できない設定で、ただ1人の園長の「自分で直す」に知らせがない: ' + rsh.slice(0, 260));
+    const order = await D3.page.evaluate(() => [...document.querySelectorAll('.reopen-sheet [data-mode]')].map(b => b.dataset.mode + (b.classList.contains('btn-primary') ? '*' : '')).join(','));
+    if (order !== 'return*,self') err('確認できる人がいなくなるのに「作成した人に直してもらう」をすすめていない: ' + order);
+    await t.shot(D3.page, 'phone_strict_reopen_self', { widths: [390, 360] });
+    await D3.page.fill('#ro-reason', '欠席の人数のまちがい');
+    await D3.page.click('.reopen-sheet [data-mode="self"]');
+    await idle(D3.page);
+    await D3.page.waitForSelector('.chip.recheck', { timeout: 8000 }).catch(() => err('自分で直すで再確認待ちにならない'));
+    await D3.page.waitForFunction(() => { const x = document.getElementById('toast'); return x && !x.hidden && /再確認待ち/.test(x.textContent); }, null, { timeout: 6000 }).catch(() => null);
+    const tr = await toast(D3.page);
+    if (/内容を確かめてから確認してください/.test(tr) || !/確認できる人がいなくなります/.test(tr)) err('自分で直したあとのお知らせが「確認してください」のまま: ' + tr);
+    // 保存して差し戻す：確認待ちの書類を直して差し戻すと、出し直したあとも直した人は確認できない。それを先に言う
+    await t.nav(D3.page, '/record/' + rec3.id);
+    await D3.page.waitForSelector('#ap-ret');
+    await D3.page.fill('[data-key="children"]', '園庭で鬼ごっこ（園長が直した）');
+    await D3.page.fill('#ap-comment', '欠席の理由を足してください');
+    await D3.page.click('#ap-ret');
+    await D3.page.waitForSelector('.modal .dirty-choice', { timeout: 6000 });
+    const rd = await text(D3.page, '.modal');
+    if (!/直した人はその書類を確認できません/.test(rd) || !/出し直したあと、この書類を確認できる人がいなくなります/.test(rd)) err('直した人は確認できない設定で、「保存して差し戻す」の前の文に知らせがない: ' + rd.slice(0, 260));
+    await t.shot(D3.page, 'phone_strict_return_dirty', { widths: [390, 360] });
+    await D3.page.click('.modal .dirty-choice [data-close]');
+    await D3.page.waitForTimeout(200);
+    if ((await api(D3.page, 'records.get', { id: rec3.id })).status !== 'submitted') err('「やめる」で差し戻された');
     await D3.ctx.close();
     // 管理者：ホーム → 一覧 → 設定の「確認の流れ」
     await t.nav(A.page, '/');

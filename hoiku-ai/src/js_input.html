@@ -376,6 +376,9 @@ const DraftMerge = {
    *    ただし「空いている項目だけ」で値のある項目（日付の項目は除く）は、AIの答えをもともと使わないので、値も印もそのまま（skipped）
    *  ・振り返りの段階の表：計画の列は、いまの内容のまま（サーバーもいまの内容を返す）。振り返りの列は、空いているマスに入れる
    *    （「全体を書き直す」なら、AIが書いたマスは書きかえる）。どちらの書き方でも、AIが空で返したマスで、いまの文を消さない
+   *  ・o.plan（計画が確認済みの記録：{ fields: 振り返りで書く項目, cols: { 表: 振り返りの列 }, rows: { 表: 確認した計画の行の見出し }, rowKey }）：
+   *    振り返りの段階では、計画の項目・列と、確認した計画にない行（計画を確認したあとに書式に足した「土」など）には入れない。
+   *    画面ではどれも書けない欄で、入れると保存で断られる（PLAN_ROW・計画を直す）ため（見直し3・G1）
    */
   merge(current, fields, o) {
     o = o || {};
@@ -385,7 +388,17 @@ const DraftMerge = {
     const raw = o.rawTyped || {}, typed = o.typed || {};
     const keep = k => o.fillMode === 'empty' && DraftMerge.has(current[k]) && k !== o.dk;
     const str = v => String(v == null ? '' : v);
-    const keys = Object.keys(fields).concat(Object.keys(raw).filter(k => !(k in fields)));
+    const pl = o.stage === 'review' && o.plan ? o.plan : null;
+    const rk = pl && typeof pl.rowKey === 'function' ? pl.rowKey : (x => str(x).trim());
+    const planCols = k => (pl && pl.cols && pl.cols[k]) || [];
+    // 計画の項目（振り返りで書く項目でも、振り返りの列のある表でもない）：入れない
+    const planOnly = k => !!pl && (pl.fields || []).indexOf(k) < 0 && !planCols(k).length;
+    // 確認した計画にない行（表ごとの見出しの一覧があるときだけ）
+    const offPlan = (k, row) => {
+      const list = pl && pl.rows && pl.rows[k];
+      return !!(list && row !== undefined && list.map(rk).indexOf(rk(row)) < 0);
+    };
+    const keys = Object.keys(fields).concat(Object.keys(raw).filter(k => !(k in fields))).filter(k => !planOnly(k));
     keys.forEach(k => {
       const v = fields[k];
       if (typed[k] && str(raw[k]).trim()) {
@@ -398,12 +411,15 @@ const DraftMerge = {
       if (Array.isArray(v) && o.stage === 'review') {
         const cur = Array.isArray(current[k]) ? current[k] : [];
         let changed = false;
+        const only = (pl && (pl.fields || []).indexOf(k) < 0) ? planCols(k) : null;
         const rows = v.map((r, i) => {
           r = r || {};
           const c = (r.row !== undefined ? cur.find(x => x && x.row === r.row) : null) || cur[i] || {};
           const out = Object.assign({}, c);
+          if (offPlan(k, r.row)) { if (r.row !== undefined) out.row = r.row; return out; }
           Object.keys(r).forEach(x => {
             if (x === 'row') { out.row = r.row; return; }
+            if (only && only.indexOf(x) < 0) return;
             const put = str(r[x]);
             if (!put.trim() || put === str(c[x])) return;
             if (o.fillMode === 'empty' && str(c[x]).trim()) return;
@@ -1258,7 +1274,11 @@ const EditorInput = {
       }, 'AIが下書きを作っています…\n30秒ほどかかることがあります');
       const typed = {};
       E.template.fields.forEach(f => { if (EditorInput.TYPED[f.type]) typed[f.key] = true; });
-      const mg = DraftMerge.merge(current, res.fields, { fillMode, dk, stage: res.stage || '', rawTyped: res.rawTyped, typed });
+      // 計画が確認済み：計画の項目・列と、確認した計画にない行には入れない（画面で書けない欄。Review.lockPlan と同じ決まり。見直し3・G1）
+      const rec = E.rec && E.rec.planLocked ? E.rec : null;
+      const parts = rec ? (rec.reviewParts || { fields: [], cols: {} }) : null;
+      const plan = rec ? { fields: parts.fields || [], cols: parts.cols || {}, rows: rec.planRows || {}, rowKey: rowKeyOf } : null;
+      const mg = DraftMerge.merge(current, res.fields, { fillMode, dk, stage: res.stage || '', rawTyped: res.rawTyped, typed, plan });
       const applied = mg.applied;
       E.aiFilled = {};
       Object.keys(applied).forEach(k => { E.aiFilled[k] = true; });

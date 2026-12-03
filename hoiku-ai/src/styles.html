@@ -1367,6 +1367,10 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 /* 直す（確認をやり直す） */
 .ro-choice { padding: 10px 12px; border-radius: 14px; background: var(--surface-2); }
 .ro-choice p { margin: 6px 0 0; }
+/* 直した人は確認できない設定の「自分で直す」の知らせ・すすめる直し方（見直し3・G1） */
+.reopen-sheet .ro-warn { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); border: 2px solid var(--nb-warn); color: var(--text); font-size: 14px; font-weight: 700; line-height: 1.6; overflow-wrap: anywhere; }
+.reopen-sheet .ro-warn .icon { flex: none; width: 20px; height: 20px; margin-top: 2px; }
+.ro-choice.ro-rec { box-shadow: inset 0 0 0 2px var(--ok); }
 /* 確認待ちの一覧 */
 .rv-count { margin: 0 0 10px; }
 .rv-row .rv-preview { -webkit-line-clamp: 2; }

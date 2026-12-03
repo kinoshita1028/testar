@@ -326,10 +326,17 @@ var Approval = {
   /**
    * 直した人は確認できない設定（approverEdit=strict）で、この人がいま内容を直して保存したら、だれが確認するか
    * （確認する人の「直したところがまだ保存されていません」の知らせ。保存すると版が上がるので、今の版の確認は数えない）
+   * opts.reopen：確認済みの書類を「自分で直す（再確認待ちにする）」で開き直して直したら（開き直しは新しい提出の回で、
+   * 「今回直した人」は空から数え直す：RecordLife.reopen）。開き直しの画面で、先に知らせるため（見直し3・G1）
    * → { candidates（名前）, noApprover }
    */
-  afterEdit: function (rec, email) {
+  afterEdit: function (rec, email, opts) {
     var probe = Object.assign({}, rec, { version: (Number(rec.version) || 1) + 1 });
+    if (opts && opts.reopen) {
+      probe.status = 'recheck';
+      probe.cycle = (Number(rec.cycle) || 0) + 1;
+      probe.facets = Object.assign({}, rec.facets && typeof rec.facets === 'object' ? rec.facets : {}, { ed: [] });
+    }
     var plan = Approval.progress(probe, Approval.plan(probe, { addEd: email }));
     return { candidates: Approval.candidates(probe, plan), noApprover: !!plan.noApprover };
   },
