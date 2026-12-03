@@ -3,6 +3,8 @@
 この文書は、要望 3（個人のチャットと、管理者による相談履歴の閲覧）と要望 4（法人の資料を読んでから答える AI）の設計を決める。
 `01-principles.md`（以下「方針」。10 章は 10-core より後の決定で、食い違うときは 10 章が優先）と `10-core.md`（以下「土台」）に従う。担当は土台 11.2 の **S1**。
 
+> **統合のあと（60-build-plan.md）**：表と列の定義は土台 3 章（この文書の分は 3.6）、ほかの担当と呼び合う関数の形は土台 9.8、P1 は土台 13 章、言葉は土台 15 章が正。この文書が決めるのは、6.9 の表でこの文書のものとされた API（`/materials`・`/consult`・`/consult-audit`）と、頭が `MAT_`・`CONSULT_` のエラーコード、相談と資料の中身。
+
 - 識別子・表・列・API のパスは英語。説明は日本語。
 - 例に出す法人・園・人はすべて架空（法人「みほん福祉会（デモ）」、園「みほん第一保育園」「みほん第二保育園」、職員「山田 はな」）。土台のデモのキー `hana` `sora` `encho1` は第一、`tsubasa` `encho2` は第二の園の人として読む。
 - AI のモデル名はこの文書にもコードにも書かない（設定 `AI_MODEL_CHAT`／`AI_MODEL_FAST`／`AI_MODEL_EMBED`）。
@@ -38,7 +40,7 @@
 | AI の会社との HTTP・にせの AI | OpenAI・Gemini の送り方、`fake` の約束 | 9 |
 | 評価・テスト | `npm run eval` の 15 例、必ず要るテスト | 10・11 |
 | API の一覧・画面 | 全部の入口と形 | 12・13 |
-| エラーコード・定数／確かめたこと／P1／土台への依頼／未決 | | 14〜18 |
+| エラーコード・定数／確かめたこと／P1（土台 13 章へ）／土台への依頼（反映済み）／気になる点 | | 14〜18 |
 
 ### 1.2 ファイル（S1 が書くところ。土台 11.2 のとおり）
 
@@ -57,11 +59,11 @@ server/src/materials/
     blocks.ts         Block の型・cleanText()・cellText()
     pdf.ts  xlsx.ts  docx.ts  textfiles.ts
   chunk.ts            chunkBlocks()・indexText()
-  bigram.ts           indexTokens()・queryTokens()・toTsQuery()   （土台の lib/ に移す依頼は 17 章）
+  （二文字の組 indexTokens()・queryTokens()・toTsQuery() は server/src/lib/bigram.ts。土台のファイルだが、中身は S1 が書いて F0 に渡す。4.6）
   search.ts           VEC_SQL・KW_SQL・LOAD_SQL・fuse()・searchMaterials()
   limits.ts           上限の数（14.5）
 server/src/consult/
-  index.ts            AppModule と、recentConversations()（S3 のホーム用）
+  index.ts            AppModule と、recentConversations()・conversationRefs()（S3 のホーム用。形は土台 9.8）
   routes.ts           /api/v1/consult/*
   audit-routes.ts     /api/v1/consult-audit/*
   conversations.ts    一覧・作る・読む・名前・しまう（SQL）
@@ -95,37 +97,7 @@ tests/unit/materials/** tests/unit/consult/** tests/unit/ai/** tests/api/materia
 
 ### 2.2 足す列（`server/migrations/0100_consult_materials.sql`）
 
-```sql
--- 0100_consult_materials.sql  20-consult-rag.md の分（列を足すだけ。表は足さない）
--- 資料の種類
-alter table materials add column category text not null default 'other'
-  check (category in ('policy','plan','manual','duty','letter','training','other'));
-
--- 版ごとの取り込みの状態（materials.status は「いま使っている版」の状態。入れかえ中の新しい版の状態はここ）
-alter table material_versions
-  add column status      text not null default 'processing'
-    check (status in ('processing','ready','unreadable','failed','superseded')),
-  add column status_code text,                               -- unreadable / failed のわけ（MAT_* / AI_*）
-  add column file_kind   text check (file_kind in ('pdf','docx','xlsx','txt','md','csv')),
-  add column warnings    jsonb not null default '[]'::jsonb,  -- MAT_WARN_* の配列（コードだけ。文は入れない）
-  add column scan_pages  integer,                            -- 文字が読めなかった（絵だけの）ページの数
-  add column chunk_count integer,
-  add column ingested_at timestamptz,
-  add constraint material_versions_status_pair
-    check ((status in ('unreadable','failed')) = (status_code is not null));
-
--- 答えの発言に付ける情報
-alter table messages
-  add column answer_kind  text check (answer_kind in ('fact','idea')),      -- 問いの整理の結果（6.1）
-  add column search_query text check (char_length(search_query) <= 200),    -- 検索に使った問い（会話の一部として保存。ログには書かない）
-  add column fiscal_year  integer check (fiscal_year between 2000 and 2100), -- 検索に使った年度
-  add column notice_code  text check (notice_code in ('URGENT'));           -- 画面の上に出す決まった知らせ（6.7）
-
-create index messages_streaming on messages (org_id, created_at) where status = 'streaming';
-```
-
-- `hoiku_app` の権限は表ごとなので、足した列にもそのまま効く（確かめる対象：`tests/api/core/rls.test.ts` の表の検査は列を足しても通る）。
-- 表は足さない。RLS の policy も足さない。
+**SQL は土台 3.6 にある（そこが正。ここには書かない）**。S1 は、土台 3.6 の SQL を 1 字も変えずにこのファイルにする。足すのは列だけで、表も RLS の policy も足さない（`hoiku_app` の権限は表ごとなので、足した列にもそのまま効く）。列を足す・直すときは、土台 3.6 とこのファイルを同じ PR で直す。
 
 ### 2.3 列の使い方（土台が「中身は 20」としたもの）
 
@@ -288,27 +260,17 @@ PDF を選んだとき、欄の下に 1 行出す：「表（年間計画・担�
 - 消した次の検索から、答えに出ない。過去の答えの出典は、題・場所・引用の文が `message_citations` に残る（押すと「この資料は、いまは見られません」）。
 - 元にもどす操作は P1。
 
-### 3.9 ほかの担当に出す関数（土台 11.3 の 5）
+### 3.9 ほかの担当に出す関数
 
-```ts
-// materials/index.ts
-export interface RegisterMaterialInput {
-  fileId: string;                              // files の行（purpose='material' に付けかえ済み）。ZIP・外部ドライブから取り出したファイル
-  title: string; category?: MaterialCategory;  // 既定 'other'
-  fiscalYear: number | null;
-  scope: 'org' | 'nursery'; nurseryId: string | null; audience: Audience;
-  source: 'zip' | 'gdrive' | 'onedrive';
-  externalRef?: string; driveConnectionId?: string;     // 外部ドライブのファイルの ID・つなぎ先
-  clientKey?: string;
-}
-export interface RegisterMaterialResult { materialId: string; versionId: string; jobId: string | null; outcome: 'created' | 'replaced' | 'unchanged' }
-/** 資料を 1 つ登録して取り込みのジョブを入れる。呼ぶ側のトランザクション（sql）の中で動く。権限は呼ぶ前に assertCan(auth, 'material.manage', …) 済みであること。
- *  (driveConnectionId, externalRef) が同じ消していない資料があれば、ファイルの SHA-256 が違うときだけ新しい版を作る（replaced）。同じなら unchanged。 */
-export function registerMaterialFromFile(sql: Sql, auth: AuthContext, input: RegisterMaterialInput): Promise<RegisterMaterialResult>;
+**形（引数・返すもの）は土台 9.8 が正**。`materials/index.ts` が出すのは、`registerMaterialFromFile(sql, actor, input)`（S2 の ZIP・外部ドライブの取り込みが呼ぶ）・`searchMaterials(sql, a)`（`consult/` が呼ぶ。5 章）・`materialCounts(sql, auth)`（S3 のハブ用。本人に見える資料のうち `ready` と `unreadable` の数）。
 
-/** 相談（consult/）が使う検索。5 章。 */
-export function searchMaterials(sql: Sql, a: SearchArgs): Promise<SearchResult>;
-```
+`registerMaterialFromFile` の中身（土台 9.8 の約束どおり）：
+
+1. `actor` は `{ orgId, userId }`（ジョブから呼ばれるので `AuthContext` ではない。`userId` は取り込みを頼んだ人。`created_by` に入れる）。権限は、ジョブを入れた API（30 7.2・8.6）が `material.manage` と範囲で確かめ済み。ここでは、範囲と対象の組み合わせ（`scope = 'nursery'` なら `nurseryId` が要る・`audience` は `all`／`leaders`）だけを 3.2 と同じ検査にかける。
+2. `input.fileId` は、呼ぶ側が FileStore に入れて `files/registry.ts` の `newFile()`（`purpose = 'material'`）で登録した行。ここでは中身を読まず、`files.sha256` だけを見る。
+3. `(driveConnectionId, externalRef)` が同じ「消していない資料」があれば、`sha256` がいまの版とちがうときだけ新しい版を作って `material.ingest` を入れる（`replaced`。題・範囲・対象は変えない）。同じなら何もしない（`unchanged`。`jobId = null`）。
+4. `source = 'zip'` で同じ `externalRef` の資料がもうあれば `unchanged`（ジョブがやり直されても 2 つにならない）。
+5. それ以外は、3.3 と同じ登録（`created`）。`counters.bump('material.registered')` は `created` のときだけ（`actor.userId` が無ければ数えない）。
 
 `POST /api/v1/materials` も中で同じ登録の関数を呼ぶ（別の道を作らない）。
 
@@ -325,7 +287,7 @@ export function searchMaterials(sql: Sql, a: SearchArgs): Promise<SearchResult>;
 | txt・md・csv | 自前（`TextDecoder`） | UTF-8（BOM あり・なし）→ だめなら `shift_jis`（Node の `TextDecoder('shift_jis')` は windows-31j。「①」「～」も読めた） |
 | pptx | **P0 では受け付けない** | 土台 6.6 の受け付ける種類に無い。保育の資料で多いのは Word・Excel・PDF。PowerPoint は PDF にして登録してもらう（3.3 の 1 で案内） |
 
-- `package.json` の dependencies に `pdfjs-dist` を足す（土台 1.3 の「候補」の行を確定にする。17 章）。足すのはこれ 1 つ。
+- `package.json` の dependencies に `pdfjs-dist` を足す（土台 1.3 に確定で入っている）。足すのはこれ 1 つ。
 - `pdfjs-dist` は任意の依存 `@napi-rs/canvas`（絵を描くための部品。約 35 MB）を持つ。**文字の取り出しには要らない**（外して動かして確かめた。読み込みのとき警告が 3 行出るだけ）。本番のイメージに入れるかは S4 が決める（入れたままが無難）。
 - 検討して選ばなかったもの：`pdf-parse`（中身は古い pdf.js。1 年以上更新なし）、`unpdf`（pdf.js を包んだもの。包みが 1 枚ふえるだけ）。
 
@@ -509,7 +471,7 @@ getDocument({
 
 理由：表の行には「年間計画」「2026年度」という言葉が無い。題と年度を足すと、「今年度の年間計画の避難訓練」という問いに当たる。
 
-### 4.6 二文字の組（`bigram.ts`。確かめた）
+### 4.6 二文字の組（`server/src/lib/bigram.ts`。確かめた）
 
 取り込み（索引）と質問（検索）で**同じ関数**を使う。
 
@@ -1119,7 +1081,7 @@ data: {"code":"AI_BUSY","message":"AI が混み合っています。少し待っ
 
 - 定期：法人ごと・1 日 1 回（`schedule()` に `{ kind: 'consult.retention', everyMinutes: 1440, perOrg: true }`）。
 - 消すもの：①`coalesce(last_message_at, created_at)` が「いま − `orgs.consult_retention_days` 日」より古い会話（設定が NULL なら消さない）②発言が 0 のまま 24 時間たった会話。しまってあるかどうかは関係ない。
-- `hoiku_app` には `DELETE` の権限が無いので、`db.system()` で、法人を明示して消す（`consult/retention.ts`。使ってよい場所に足す依頼は 17 章）。1 回 500 会話まで。残りがあれば、次の日でなく 10 分後にもう一度入れる。
+- `hoiku_app` には `DELETE` の権限が無いので、`db.system()` で、法人を明示して消す（`consult/retention.ts`。土台 2.1 の「使ってよい場所」に入っている）。1 回 500 会話まで。残りがあれば、次の日でなく 10 分後にもう一度入れる。
 
   ```sql
   -- $1 法人 $2 uuid[]（消す会話。先に select … limit 500 で決める）
@@ -1128,7 +1090,7 @@ data: {"code":"AI_BUSY","message":"AI が混み合っています。少し待っ
   delete from conversations where org_id = $1 and id = any($2::uuid[]);
   ```
 - 監査：`consult.retention`（`actor_kind = 'system'`、`detail: { count }`。0 件のときは書かない）。
-- 画面：相談の一覧の下に 1 行「相談は、最後のやり取りから 3 年たつと消えます。」（日数は `GET /me` の `consultNotice.retentionDays`。足す依頼は 17 章。365 で割り切れるときは「{n} 年」、そうでなければ「{n} 日」。NULL＝消さない設定のときは、この行を出さない）。
+- 画面：相談の一覧の下に 1 行「相談は、最後のやり取りから 3 年たつと消えます。」（日数は `GET /me` の `consultNotice.retentionDays`。土台 6.9。365 で割り切れるときは「{n} 年」、そうでなければ「{n} 日」。NULL＝消さない設定のときは、この行を出さない）。
 
 ### 7.10 2 つのタブ・2 つの端末
 
@@ -1350,7 +1312,7 @@ export function l2normalize(v: number[]): number[];
 
 ### 9.4 にせの AI（`fake`）との約束
 
-`ai/providers/fake.ts` は土台（F0）のもの。相談と資料が頼る約束を、ここで決める（F0 への依頼は 17 章）。
+`ai/providers/fake.ts` は土台（F0）のもの。相談と資料が頼る約束を、ここで決める（土台 9.3 に同じことが入っている）。
 
 1. **埋め込み**（確かめた。`probe-consult/src/fake-embed.ts`）：`texts` の 1 つごとに、`indexTokens()`（4.6）の語をそれぞれ SHA-256 にかけ、先頭の 4 バイトから場所（0〜1535）を、5 バイトめの最下位のビットから符号（＋／−）を決めて、重み（ひらがなだけの語は 0.2、ほかは 1）を足す。長さを 1 にして、小数 6 けたに丸める。語が 0 個なら、場所 0 だけが 1 のベクトル。`purpose` は見ない。→ 同じ語を多く持つ文どうしは近い。同じ入力には、いつも同じ答え。
 2. **どの答えを返すかは、`system` の 1 行目の札で決める**：`[[hoiku:<名前>]]`。札ごとの答えを作る関数は、使う側のモジュールが登録する（`registerFakeResponder(name, fn)`）。相談の分は S1 が `server/src/consult/fake-responders.ts` に書く。本物の AI は、この 1 行をただの文として読む（害は無い）。
@@ -1546,6 +1508,8 @@ export function l2normalize(v: number[]): number[];
 
 ### 11.7 画面の通し（`tests/e2e/consult.e2e.ts`。`npm run e2e`。にせの AI）
 
+撮る絵の名前（`requiredShots`。12 枚）は 60-build-plan 3.3 が正。
+
 1. 保育士でログイン → 相談 → 「今年度の4月の避難訓練はいつ？ 担当は誰？」→ 文字が流れる → 見出し 2 つ → 出典の札を押すと、該当の行が出る。
 2. 「とめる」→ 途中の文が残り「もう一度きく」→ 答えが出る。
 3. ログアウト → 別の保育士でログイン → 一覧に前の人の会話が無い（共用の端末）。
@@ -1626,7 +1590,8 @@ export function l2normalize(v: number[]): number[];
 ```
 
 - `search_query`・`retrieval`・`model` は、API で返さない（調べるときは DB を見る。提供元の作業）。
-- ほかの担当に出す関数：`recentConversations(sql, auth, limit): Promise<{ id: string; title: string; lastMessageAt: Date }[]>`（本人の、しまっていない、発言のある会話を新しい順。S3 のホーム用）。
+- ほかの担当に出す関数（形は土台 9.8）：`recentConversations(sql, auth, limit)`（本人の、しまっていない、発言のある会話を新しい順。S3 のホーム用）・`conversationRefs(sql, auth, ids)`（本人の、しまっていない会話の `{ id, title }`。S3 のピン用。見えない ID は答えに入れない）。
+- 相談の一覧の行の「…」に、S3 の `pinToggle('conversation', id)`（`web/js/screens/home/extras.js`。土台 9.8）を置く。`null` なら何も置かない。
 
 ### 12.3 相談履歴の閲覧（`/api/v1/consult-audit`。8.1）
 
@@ -1652,12 +1617,12 @@ export function l2normalize(v: number[]): number[];
 
 ### 13.1 相談（`web/js/screens/consult/`）
 
-- **スマホ（〜719px）**：一覧と会話は別の画面（`#/consult` と `#/consult/<id>`）。ホームの「AI に相談する」は、**新しい相談の入力欄がすぐ出る画面**（`#/consult/new`）に入る（一覧を先に見せない。急いでいる人が 1 タップで打ちはじめられる）。左上に「これまでの相談」。
+- **スマホ（〜719px）**：一覧と会話は別の画面（`/o/:code/consult` と `/o/:code/consult/:id`。画面のパスは 40 2.1 の表が正）。ホームの「AI に相談する」は、**新しい相談の入力欄がすぐ出る画面**（`/o/:code/consult/new`。`?starter=play` が付いていたら、入力欄に 40 3.3 の文を入れておく。送りはしない）に入る（一覧を先に見せない。急いでいる人が 1 タップで打ちはじめられる）。左上に「これまでの相談」。
 - **1024px〜**：左に一覧（幅 320px）、右に会話。
 - **入力欄**（下に固定）：文字の欄（1〜5 行で伸びる。4,000 字。3,600 字から残りの字数）・「おくる」（44px 以上）・答えを書いているあいだは「とめる」に変わる。Enter は改行、送るのはボタン（スマホの変換の確定とぶつからないように。PC は Ctrl/⌘＋Enter でも送る）。使える端末には「話して入力」（方針 10。土台の部品）。
 - **入力欄の上**：前提のクラスの 1 行（6.6）と、知らせ（8.4）。
 - **新しい相談の画面のまん中**：例の質問を 3 つ（押すと入力欄に入る。送りはしない）。役割で変える：保育士「雨の日に、クラスでできる室内あそびを考えて」「今年度の避難訓練はいつ？ 担当は誰？」「けがをしたときの連絡の手順は？」／園長・主任「来月の行事の準備で、決まっていることを教えて」ほか／本部「法人の保育方針で、午睡について書いてあることは？」ほか。
-- **答えの表示**：`【…】` の行は小見出し、`・` の行は箇条書き、ほかは段落（`textContent` で入れる）。`[n]` は小さな番号の札にし、押すと出典の紙（下から出るシート）：資料の題・場所・引用・「前後を見る」（`chunks?around=`）・「資料をひらく」（資料のくわしい画面へ）。答えの下に、出典の一覧（番号・題・場所）。
+- **答えの表示**：`【…】` の行は小見出し、`・` の行は箇条書き、ほかは段落。**描くのは土台の `web/js/lib/ai-text.js` の `renderAiText()` だけ**（HTML を通さない。土台 7 章・50 7.3。この画面は自分で AI の文を DOM に入れない）。`[n]` は小さな番号の札にし、押すと出典の紙（下から出るシート）：資料の題・場所・引用・「前後を見る」（`chunks?around=`）・「資料をひらく」（資料のくわしい画面へ）。答えの下に、出典の一覧（番号・題・場所）。
 - **流れているあいだ**：段階の文（7.5）→ 文字。流れている文の中の `[n]` は、まだ札にしない（`done` のあとで札にする。番号が変わることがあるため）。
 - **答えの下の小さな行**：fact で出典 0「登録されている資料からは、確認できませんでした」／idea で出典 0「一般的な考え方です（園の資料は使っていません）」／`shape = 'no_sections'` のときの文（6.3）。
 - **失敗・止めた答え**：そこまでの文＋わけの文（`errorMessage`）＋「もう一度きく」。`AI_SAFETY`・`AI_TOO_LONG` のときは「もう一度きく」を出さず、入力欄に元の質問をもどす。
@@ -1695,7 +1660,7 @@ export function l2normalize(v: number[]): number[];
 
 ### 14.3 数えるもの（`usage_counters.metric`）と、`AiCaller.feature`
 
-- `counters.bump()`：`consult.turns`（答えが `complete` になった回数）／`material.registered`（登録した数）。
+- `counters.bump()`（土台 9.8 の表）：`consult.turns`（答えが `complete` になった回数）／`material.registered`（新しく登録した数。画面・ZIP・外部ドライブのどれでも）。失敗しても本体の仕事を止めない。
 - `feature`：`consult.query`（問いの整理）／`consult.embed`（問いの埋め込み）／`consult.answer`（答え）／`material.embed`（資料の埋め込み。`userId: null`）。
 
 ### 14.4 ログの出来事（本文・題・問いの言葉を入れない）
@@ -1715,7 +1680,7 @@ export function l2normalize(v: number[]): number[];
 | 履歴 | 16 個・16,000 字 | 答えの出力の上限 | 2,400 トークン |
 | `streaming` の期限 | 180 秒 | 同時の答え | 1 人 2・コンテナ 40 |
 
-設定（環境変数）にするのは `RAG_MIN_SIM` だけ（17 章）。
+設定（環境変数）にするのは `RAG_MIN_SIM` だけ（土台 8 章）。
 
 ---
 
@@ -1762,38 +1727,13 @@ export function l2normalize(v: number[]): number[];
 
 ## 16. P1（あとで）
 
-- スキャンの PDF・写真の文字の読み取り（OCR）。pptx・古い形式（.doc／.xls）。
-- PDF の表の列の見分け、2 段組みの読み順、ヘッダー・フッター・脚注・コメント・テキストボックスの中の文（docx）。
-- 近似の索引（HNSW）。`VEC_SQL` が遅くなったら、S1 の番号のマイグレーションで足す（絞り込みで件数が足りなくなる問題の手当てと一緒に）。
-- 検索の並べ直し（リランク）、問いを複数に広げる検索、表の列を理解した検索。
-- 資料の古い版にもどす・消した資料をもどす・資料のダウンロードの記録。
-- 流れている途中の文を少しずつ保存する（コンテナが落ちても途中まで残す）。切れても裏で答えを最後まで作る（18 章 2）。
-- ほかのタブ・端末から止める。答えへの「役に立った／ちがう」の印。答えの写し（コピー）ボタンは P0 の画面の小さな追加でよい。
-- 「上限が近い」の知らせ（`Ai` に残りを聞く口）。
-- 相談履歴の閲覧：言葉での検索、書き出し、「自分の相談がいつ見られたか」を本人に見せる。
-- 会話の本文の全文検索の索引（いまは本人の分をなめるだけ）。
-- 相談から書類の下書きへ送る（30 との橋わたし）。
-- モデルの切りかえ先（`AI_MODEL_CHAT_FALLBACK`）の使い方は土台の gateway の話（ここでは決めない）。
+土台 13 章にまとめた（P1 の一覧は 1 つ）。この文書には設計を置かない。
 
 ---
 
 ## 17. 10-core への変更依頼
 
-`10-core.md` は書きかえていない。次を F0 に頼む。
-
-| # | 頼むこと | 理由 |
-|---|---|---|
-| 1 | `db.system()` を呼んでよい場所（2.1 の表・`tests/static/db-system.test.ts`）に `consult/retention.ts` を足す | 土台 3.5 は「保存期間の掃除は `hoiku_system` で動く」と決めているが、ジョブの処理が受け取る `ctx.scope` は `hoiku_app`（`conversations`・`messages` に `DELETE` の権限が無い）。7.9 |
-| 2 | 1.3 の外部パッケージの表で、`pdfjs-dist` を「候補」から確定（版 6.5.438）にする。本番のイメージで任意の依存（絵を描く部品）を入れるかどうかを S4 と決める | 4.1。文字の取り出しには要らないことは確かめた |
-| 3 | 9.4 の `JobError` の見本を、引数プロパティ（`constructor(readonly code …)`）を使わない形に直す | Node の型の取りのぞきは引数プロパティを通さない（`erasableSyntaxOnly`）。試作で同じ形のクラスが実行時エラーになった |
-| 4 | 設定（8 章）に `RAG_MIN_SIM`（0〜1 の数。任意。既定は `fake` のとき 0.05・ほかは 0.30）を足す | 5.4。本物の埋め込みで合わせる値なので、コードの直書きにしない |
-| 5 | `Ai`（9.3）に `readonly embedModel: string`（設定 `AI_MODEL_EMBED` の値。`fake` のときは `'fake'`）を足す | `material_chunks.embed_model` に入れる値と、検索の条件の値を、必ず同じ文字にするため（4.7） |
-| 6 | `providers/fake.ts`：①埋め込みは 9.4 の 1 の式 ②`system` の 1 行目の `[[hoiku:<名前>]]` で答えを選び、`registerFakeResponder(name, fn)` で各モジュールが答えの関数を登録できる ③`fake.calls` に `embed` の `texts` もふくめる ④`fake.script(名前, …)`・`fake.failNext({ afterDeltas })`・`fake.hold()`／`release()` | 9.4。相談の答えの形を知っているのは S1 なので、にせの答えも S1 のフォルダに置きたい |
-| 7 | 二文字の組の関数（4.6）を `server/src/lib/bigram.ts` に置く（中身は S1 が書いて渡す） | `fake.ts`（F0）と `materials/`（S1）が同じ切り方を使う。`ai/` から `materials/` を読むのは向きが逆 |
-| 8 | 5.2 の 8 行目・P9（保育士は担当クラスだけ見える）を、方針 10（保育士は自園のクラスの一覧を見られる）に合わせる。`getClassContext(sql, classId)` は、自分の園のクラスなら担当でなくても返し、`{ name, ageLabel, headcount, staffCount, nurseryName }` をふくむ（範囲の外・消されたクラスは `null`） | 6.6 の前提のクラスの選び方。この文書は方針 10 に従った |
-| 9 | 6.8 の表の `start` に、相談では `conversationId`・`notices` も入ること、`error` に `assistantMessageId` が入ることを書き足す | 7.5（形を足しただけで、土台の約束は変えていない） |
-| 10 | `Me.consultNotice` に `retentionDays: number \| null`（`orgs.consult_retention_days`）を足す | 7.9 の「相談は、最後のやり取りから 3 年たつと消えます。」を、保育士の画面にも出すため（`GET /api/v1/settings` は本部だけ） |
-| 11 | README の「人の手で確かめること」に足す：本物の AI での `npm run eval`（10.1 の合格の条件）／`AI_MODEL_EMBED` は次元を 1536 に指定できるモデルであること／本物の Excel・Word・複合機のスキャンのファイルでの取り込み | 15.2 |
+反映済み（11 個とも土台に入った。README に入れる「人の手で確かめること」は 60-build-plan.md）。
 
 ---
 
@@ -1808,4 +1748,4 @@ export function l2normalize(v: number[]): number[];
 7. **相談履歴の閲覧に、言葉での検索を入れなかった**（8.3）。要望は「一覧で確認し、個々の会話を開ける」までなので満たしているが、法人から「〇〇について相談した人をさがしたい」と言われる可能性がある。入れるなら、検索したこと自体を監査に残す（言葉は残さない）形を、別に決める必要がある。
 8. **急ぎの言葉の知らせは、多めに出る**（「誤飲のマニュアルは？」でも出る）。うるさいと言われたら、言葉をへらすか、出し方を小さくする。
 9. **問いの整理を毎回 AI に頼む**ので、答えの前に 1〜2 秒かかり、量も少しふえる。最初の発言で、短くて、年度や「それ」が無いときは省く、という近道もあるが、`kind`・`asks`（6.4 のかなめ）も同じ呼び出しで作るので、P0 は毎回呼ぶ。
-10. **デモの名前**：方針 10 は「みほん第一保育園・みほん第二保育園」、土台のテスト用の種は別の園の名前を使っている。この文書と評価の見本は方針 10 の名前にした。土台の種も合わせるかは F0 が決める。
+10. （解決）デモの名前は、土台 10 章を方針 10 に合わせた。

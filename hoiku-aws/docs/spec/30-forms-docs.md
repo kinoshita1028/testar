@@ -4,11 +4,13 @@
 
 1. **書式**：園がいつも使っている Excel／Word の用紙を登録し、「どこに何を書くか」を決める。
 2. **書類**：メモから AI が下書きし、人が確かめ、**元の用紙にそのまま記入したファイル**を受け取る（要望 5）。
-3. **基本データの取り込み**：園・クラス・職員を CSV／Excel／貼り付けからまとめて入れる（要望 6）。
-4. **外部ドライブ・ZIP**：Google ドライブ／OneDrive のフォルダ、または ZIP から資料・書式を取り込む。
+3. **基本データの取り込み**：園・クラス・職員を CSV／Excel／貼り付けからまとめて入れる（要望 5 の「基本データを登録」「既存のスプレッドシートから取り込む」）。
+4. **外部ドライブ・ZIP**：Google ドライブ／OneDrive のフォルダ、または ZIP から資料・書式を取り込む（要望 5 の「指定した保存先から取り込める連携」）。
 
 前提：`00-requirements.md`、`01-principles.md`（とくに 10 章。10-core と食い違うところは 10 章が勝つ）、`10-core.md`。
-表・API・権限・エラーの形は 10-core の約束にそのまま従う。10-core に足りないものは、最後の「14. 10-core への変更依頼」にまとめた（10-core は書きかえていない）。
+表・API・権限・エラーの形は 10-core の約束にそのまま従う。
+
+> **統合のあと（60-build-plan.md）**：表と列の定義は 10-core 3 章（この文書の分は 3.7）、ほかの担当と呼び合う関数の形は 10-core 9.8、P1 は 10-core 13 章、言葉は 10-core 15 章が正。この文書が決めるのは、10-core 6.9 の表でこの文書のものとされた API（`/templates`・`/documents`・`/imports`・`/drive`）と、頭が `TPL_`・`DOC_`・`IMPORT_`・`DRIVE_` のエラーコード、書式・書類・取り込みの中身。10-core への依頼（14 章）は全部入った。
 
 例に出てくる名前はすべて架空（法人「みほん福祉会（デモ）」、園「みほん第一保育園」、職員「山田 はな」）。
 
@@ -58,7 +60,7 @@ server/src/
     starter.ts（見本の書式を入れる）  starter/hoiku-nisshi.xlsx  errors.ts  index.ts
   documents/
     routes.ts  service.ts  save.ts（保存の判定）  review.ts  output.ts  draft.ts（AI の下書き）  prompt.ts
-    ground.ts（照らし合わせ）  ground-job.ts  list.ts  errors.ts  index.ts（recentDocuments・reviewWaitingCount も出す）
+    ground.ts（照らし合わせ）  ground-job.ts  list.ts  errors.ts  index.ts（recentDocuments・reviewWaitingCount も出す。形は 10-core 9.8）
   imports/
     routes.ts  parse.ts（CSV・xlsx・貼り付け）  columns.ts（見出しの辞書）  master.ts（下見・取り込み）
     zip.ts（ZIP の下見・取り込みジョブ）  handout.ts  errors.ts  index.ts
@@ -74,19 +76,11 @@ tools/demo/seed-templates.ts   tools/demo/files/templates/
 tests/unit/forms/  tests/api/forms/  tests/pg/forms/  tests/e2e/docs.e2e.ts  tests/e2e/import.e2e.ts
 ```
 
-画面のパス（`web/js/routes.js` に F0 が足す）：`/o/:code/docs`（一覧）、`/o/:code/docs/new`、`/o/:code/docs/:id`、`/o/:code/templates`、`/o/:code/templates/:id`、`/o/:code/admin/import`、`/o/:code/admin/drive`。
+画面のパス（表は 40 2.1 が正。`web/js/routes.js` は F0 が全部の行を書く）：`/o/:code/docs`（一覧）、`/o/:code/docs/new`、`/o/:code/docs/:id`、`/o/:code/templates`、`/o/:code/templates/:id`、`/o/:code/admin/import`（`?kind=nurseries|classes|users|zip`）、`/o/:code/admin/drive`。`/o/:code/docs/new?templateId=<id>` で来たら、その書式が選ばれた状態（②）から始める（見えない ID なら①のまま）。「書類をつくる」の書式のカードに、S3 の `pinToggle('template', id)`（10-core 9.8。`null` なら何も置かない）を置く。**AI の文（下書き・印の引用）は、土台の `web/js/lib/ai-text.js` の `renderAiText()` だけで描く**。
 
 ### 1.3 P1（あとで。設計しない）
 
-- PDF での出力、LibreOffice を使った正確な見た目のプレビュー
-- `.xls` `.doc`、マクロつき、パスワードつきの用紙
-- 図形・テキストボックス・ヘッダー／フッターの中の目印、画像の差しこみ、1 つの欄の中の太字など
-- 行が増える表（子どもごとの行を足す）、1 冊に何日分も書きためる用紙、複数ページの個人別の記録
-- 自動の欄を手で直す、書類の版の一覧と「前の版に戻す」、書類の複製、月案・週案などの見本の書式
-- 書式の範囲（法人共通／園）をあとから変える、書式の複製
-- 年度の切りかえの手続き（進級・卒園・異動の下見）、園児の名簿
-- 外部ドライブの定期の取り込み、差分 API（Drive の changes・Graph の delta）、SharePoint のライブラリ、共有ドライブを選ぶ画面、Google Picker
-- 取り込みの「元に戻す」、確認済みのファイル名に印を付ける、確認の知らせ（メール）
+10-core 13 章にまとめた（P1 の一覧は 1 つ）。この文書には設計を置かない。
 
 ---
 
@@ -106,70 +100,7 @@ tests/unit/forms/  tests/api/forms/  tests/pg/forms/  tests/e2e/docs.e2e.ts  tes
 
 ### 2.2 `server/migrations/0200_forms.sql`
 
-```sql
--- 0200_forms.sql（S2）。10-core 3.1 の決まりに従う。表の形を変えるだけ（データは直さないので set local role は要らない。10-core 2.4）。
-
--- 欄：入力の形と選択肢。{ "input": "area"|"line"|"number", "choices": ["晴れ","くもり"] }
-alter table template_fields add column options jsonb not null default '{}'::jsonb;
-
--- 書類：自動の欄の値・欄ごとのメモ・印の数・見直しの状態・記入済みファイル
-alter table documents add column auto_values       jsonb not null default '{}'::jsonb;   -- { 欄キー: 文字列 }。作ったとき・日付やクラスを変えたときに計算して固定
-alter table documents add column field_notes       jsonb not null default '{}'::jsonb;   -- { 欄キー: 文字列 }。欄ごとのメモ（AI に渡すもと）
-alter table documents add column open_checks       integer not null default 0 check (open_checks >= 0);
-alter table documents add column ground_state      text not null default 'none'
-  check (ground_state in ('none','pending','done','skipped'));
-alter table documents add column ground_started_at timestamptz;
-alter table documents add column ground_version    integer;                               -- 見直しを頼んだときの version
-alter table documents add column output_file_id    uuid;
-alter table documents add column output_version    integer;
-alter table documents add column output_at         timestamptz;
-alter table documents add column output_by         uuid;
-alter table documents add constraint documents_output_file_fk
-  foreign key (org_id, output_file_id) references files (org_id, id);
-alter table documents add constraint documents_output_pair
-  check ((output_file_id is null) = (output_version is null));
-alter table documents add constraint documents_field_notes_size check (pg_column_size(field_notes) <= 65536);
-
--- 取り込み：ZIP の一時ファイル（基本データの取り込みでは NULL）
-alter table import_runs add column file_id uuid;
-alter table import_runs add column target text check (target in ('materials','templates'));
-alter table import_runs add column audience text check (audience in ('all','leaders','hq'));
-alter table import_runs add constraint import_runs_file_fk foreign key (org_id, file_id) references files (org_id, id);
-
--- 外部ドライブ：向こうのファイル 1 つ ＝ 1 行（「前に取り込んだときの姿」を覚える）
-create table drive_items (
-  id                  uuid primary key default new_id(),
-  org_id              uuid not null references orgs (id),
-  connection_id       uuid not null,
-  external_id         text not null check (char_length(external_id) between 1 and 400),
-  path                text not null default '' check (char_length(path) <= 1000),   -- フォルダの中での位置（表示用）
-  name                text not null check (char_length(name) between 1 and 255),
-  mime                text not null default '' check (char_length(mime) <= 200),
-  size_bytes          bigint,
-  remote_rev          text not null default '' check (char_length(remote_rev) <= 200),   -- 変わったかを見る値（8.5）
-  remote_modified_at  timestamptz,
-  kind                text not null check (kind in ('material','template','skipped')),
-  target_id           uuid,                                -- materials.id か templates.id
-  status              text not null check (status in ('imported','skipped','failed')),
-  last_error_code     text,
-  last_seen_at        timestamptz not null default now(),
-  imported_at         timestamptz,
-  constraint drive_items_org_id_key unique (org_id, id),
-  constraint drive_items_key unique (connection_id, external_id),
-  constraint drive_items_connection_fk foreign key (org_id, connection_id) references drive_connections (org_id, id)
-);
-create index drive_items_list on drive_items (org_id, connection_id, status, path, id);
-
-alter table drive_items enable row level security;
-alter table drive_items force row level security;
-create policy sys_all on drive_items for all to hoiku_system using (true) with check (true);
-create policy app_org on drive_items for all to hoiku_app using (org_id = app_org_id()) with check (org_id = app_org_id());
-grant select, insert, update on drive_items to hoiku_app;
-grant select, insert, update, delete on drive_items to hoiku_system;
-```
-
-- `documents` に足した列は、表全体への `GRANT`（10-core 3.3 の 12）がそのまま効く。`documents` の RLS は変えない。
-- `tests/api/core/rls.test.ts`（全部の表に `FORCE` と policy があること）に `drive_items` が自動で入る。
+**SQL は 10-core 3.7 にある（そこが正。ここには書かない）**。S2 は、10-core 3.7 の SQL を 1 字も変えずにこのファイルにする。中身は、`documents` に足す列（照らし合わせの状態 `ground_state` `ground_started_at` `ground_version`、開いている印の数 `open_checks`、出力の控え など）、`import_runs` に足す列、新しい表 `drive_items`（外部ドライブの 1 ファイルごとの控え）。列の使い方は 2.1 と各章。表・列を足す・直すときは、10-core 3.7 とこのファイルを同じ PR で直す。
 
 ### 2.3 JSON の形（DB に入れるもの）
 
@@ -436,7 +367,7 @@ sz = そのセルの文字の大きさ（pt）   d = ブックの標準の文字
 | 登録・欄を決める・公開・やめる・消す・元ファイル | 全部（法人共通も、どの園の分も） | **自分の園の書式だけ**（法人共通は見るだけ） | できない |
 
 - 保育士は `upload.create` を持たないので、①の時点で断られる。
-- 管理の画面（`/o/:code/templates`）は `me.can` に `template.manage` がある人にだけ出す。
+- 管理の画面（`/o/:code/templates`）は `me.can.templateManage`（10-core 5.5 の `UiCan`）が true の人にだけ出す。
 
 ### 3.9 版（ファイルを入れかえたとき・欄を直したいとき）
 
@@ -456,7 +387,7 @@ sz = そのセルの文字の大きさ（pt）   d = ブックの標準の文字
 ### 3.10 最初から入っている見本
 
 - 「保育日誌（xlsx）」1 つ。ファイルは `server/src/templates/starter/hoiku-nisshi.xlsx`（4.9 の見本と同じ作り：A4 縦・1 枚、日付／天気／記入者／クラス／担任／出席・欠席・在籍〈式〉／ねらい／主な活動／子どもの姿／保育者の援助・配慮／健康・安全／評価・反省／連絡・引き継ぎ）。実在の園・人の名前を入れない。
-- `templates/index.ts` の `installStarter(sql, orgId)`：その法人に `source = 'starter'` の書式が無ければ、法人共通・`published`・欄つきで入れる（あれば何もしない）。呼ぶところ：提供元の CLI が法人を作るとき（14 章の依頼 8）、`tools/demo/seed-templates.ts`、`POST /api/v1/templates/starter`（本部が消したあとに入れ直す道）。
+- `templates/index.ts` の `installStarter(sql, orgId)`：その法人に `source = 'starter'` の書式が無ければ、法人共通・`published`・欄つきで入れる（あれば何もしない）。呼ぶところ：提供元の CLI が法人を作るとき（10-core 4.9 の `org:create`）、`tools/demo/seed-templates.ts`、`POST /api/v1/templates/starter`（本部が消したあとに入れ直す道）。
 - 利用者は、見本をふつうの書式と同じように直せる・公開をやめられる・消せる。
 
 ### 3.11 API（書式）
@@ -1034,7 +965,7 @@ DB の `status` は 5 つ。画面の呼び名：
 | 確認した | `POST …/approve { version }` | 下の「確認できる人」 | `submitted` `recheck` → `approved`（`approved_version = version`、`approved_by`、`approved_at`） | `version` がちがう → 409 `CHANGED`（`detail` に直した人・時刻）。自分の書類 → 403 `DOC_SELF_REVIEW`。もう `approved` で同じ版なら `{ already: true }` |
 | 差し戻す | `POST …/return { version, comment }` | 同じ | `submitted` `recheck` → `returned` | `comment` は、文字と数字だけ数えて 4 字以上・1,000 字まで（記号だけは 400）。ほかは「確認した」と同じ |
 
-- **確認できる人**（方針 10 章。10-core 5.2 の 33 を変える。14 章の依頼 1）：その書類の `created_by` でも `content_by` でもない人のうち、**同じ園の園長・主任**、または**本部**。
+- **確認できる人**（方針 10 章。10-core 5.2 の 33・P8）：その書類の `created_by` でも `content_by` でもない人のうち、**同じ園の園長・主任**、または**本部**。
 - どの操作も `document_reviews` に 1 行（`type`・`version`・`by_user_id`・`comment`）。差し戻しのコメントは、ここにだけ入れる（監査・ログには入れない）。
 - 差し戻された書類を開くと、上に「差し戻し：<コメント>（小川 さくらさん・12/3 15:10）」を出す。
 - 確認は任意。頼まなくても出力できる（要望 5 の主目的は、記入済みファイルを受け取ること）。
@@ -1110,7 +1041,8 @@ interface DocDetail extends DocSummary {
 S3（ホーム）に出す関数（`documents/index.ts`）：
 
 ```ts
-export function recentDocuments(sql: Sql, auth: AuthContext, limit: number): Promise<{ id: string; title: string; at: string }[]>;   // 自分が作った・消していない・updated_at の新しい順
+// 形は 10-core 9.8 が正（S3 のホームが使う）
+export function recentDocuments(sql: Sql, auth: AuthContext, limit: number): Promise<{ id: string; title: string; status: DocumentStatus; at: string }[]>;   // 自分が作った・消していない・updated_at の新しい順
 export function reviewWaitingCount(sql: Sql, auth: AuthContext): Promise<number>;                                                    // scope=review と同じ条件の数（保育士は 0）
 ```
 
@@ -1256,7 +1188,7 @@ interface ImportPreview {
 ```
 start   { requestId, total }
 status  { phase: 'preparing', done, total }     ← 新しい職員の初期パスワードを作る（トランザクションの外。2 人ずつ。1 人 0.3 秒ほど）
-status  { phase: 'writing' }                    ← 1 つのトランザクション：import_runs を FOR UPDATE → 行をファイルの順に save*() → committed と数 → 監査
+status  { phase: 'writing' }                    ← 1 つのトランザクション：import_runs を FOR UPDATE → 行をファイルの順に save*() → committed と数 → 監査 import.commit（{ kind, add, update } の数だけ。氏名・ログイン ID は入れない）
 done    { summary: { add, update, unchanged, skipped }, accounts: Account[] }
 error   { code: 'IMPORT_FAILED', message, detail: { line, rowCode } }      ← 1 行でも失敗したら全部を巻き戻す。import_runs は failed
 ```
@@ -1425,7 +1357,7 @@ export type DriveErrorKind = 'auth' | 'consent' | 'not_found' | 'forbidden' | 'r
 export class DriveError extends Error { constructor(readonly kind: DriveErrorKind, readonly retryAfterMs?: number) { super(kind); } }
 ```
 
-- 実装：`drive/google.ts`、`drive/onedrive.ts`、`drive/fake.ts`。`deps.drive.get(provider)` で取り出す（14 章の依頼 6）。クライアント ID と秘密の値が入っている会社だけが有効（10-core 8 章）。
+- 実装：`drive/google.ts`、`drive/onedrive.ts`、`drive/fake.ts`。`deps.drive.get(provider)` で取り出す（10-core 9 章の `Deps`）。クライアント ID と秘密の値が入っている会社だけが有効（10-core 8 章）。
 - どの呼び出しも `fetch`＋`AbortSignal.timeout`（一覧・トークン 20 秒、ダウンロード 120 秒）。リダイレクトは自分で扱う（`redirect: 'manual'`）。
 - ログに書くのは、会社の名前・HTTP の状態・`DriveErrorKind`・件数・バイト数だけ（**トークン・ファイル名・フォルダ名・アカウントの名前は書かない**）。
 
@@ -1465,7 +1397,7 @@ export class DriveError extends Error { constructor(readonly kind: DriveErrorKin
 | だれか | `GET {GRAPH}/v1.0/me/drive?$select=id,driveType,owner` → `label` は `owner.user.displayName`（無ければ「OneDrive」） |
 | フォルダの一覧 | `GET {GRAPH}/v1.0/me/drive/root/children?$select=id,name,folder&$top=200`、または `…/me/drive/items/<id>/children?…`。`folder` のあるものだけ |
 | 中身の一覧 | `GET {GRAPH}/v1.0/me/drive/items/<id>/children?$select=id,name,folder,file,package,size,eTag,cTag,lastModifiedDateTime&$top=200`。続きは `@odata.nextLink`（**`{GRAPH}` で始まる URL だけ**たどる） |
-| 落とす | `GET {GRAPH}/v1.0/me/drive/items/<id>/content`（`redirect: 'manual'`）。**302** → `Location` を、**`Authorization` を付けずに** `GET`（`https:` だけ。ホストが IP アドレスの直書きなら断る。たどるのは 1 回）。**200** → そのまま中身（2027 年 4 月からの形） |
+| 落とす | `GET {GRAPH}/v1.0/me/drive/items/<id>/content`（`redirect: 'manual'`）。**302** → `Location` を、**`Authorization` を付けずに** `GET`（`https:` だけ。ホストが IP アドレスの直書きなら断る。**名前を引いた結果が内側のアドレス**（ループバック・リンクローカル `169.254.0.0/16`・プライベート・`fc00::/7` など。一覧は 50 7.2 の T13）**でも断る**。引いたアドレスにそのままつなぐ（引き直させない）。たどるのは 1 回。断ったときは、そのファイルを `failed`・`DRIVE_BAD_REDIRECT` にして続ける）。**200** → そのまま中身（2027 年 4 月からの形） |
 
 - `rev`：`cTag`（中身が変わると変わる）。無ければ `eTag`。`package`（OneNote など）は飛ばす。
 - 取り消しの API は使わない（こちらのトークンを消すだけ）。画面に「Microsoft のアカウントの「アプリのアクセス許可」からも外せます」と書く。
@@ -1485,7 +1417,7 @@ export class DriveError extends Error { constructor(readonly kind: DriveErrorKin
    - `error=access_denied` などが付いていたら → `?error=DRIVE_DENIED`。
    - コードを交換（トランザクションの外）→ `whoAmI()` → 短いトランザクションで `token_enc`・`account_label` を入れ、監査 `drive.connect`。
    - Cookie を消し、`/o/<code>/admin/drive?connected=<connectionId>` へ 302。失敗は `?error=<コード>`（8.8）。
-   - この 2 つのパスは、よそのサイトから**画面の移動で**来る `GET`。10-core 4.6 の 2（`Sec-Fetch-Site`）の例外にしてもらう（14 章の依頼 2）。守りは `state` と Cookie。
+   - この 2 つのパスは、よそのサイトから**画面の移動で**来る `GET`。10-core 4.6 の 2（`Sec-Fetch-Site`）の例外（10-core 4.6 に入っている。セッションが無いときは `/` へ 302）。守りは `state` と Cookie。
 4. 1 時間たっても終わらなかったつながり（`token_enc` が NULL）は、一覧に出さず、次に `POST` が来たときに消した印を付ける。
 
 **トークンの保存**
@@ -1518,7 +1450,7 @@ export class DriveError extends Error { constructor(readonly kind: DriveErrorKin
 | 前に失敗 | `status = 'failed'` | もう一度ためす |
 
 4. 登録：
-   - 資料：S1 の `registerMaterialFromFile(sql, actor, { bytes, fileName, title, nurseryId, audience, source, externalRef, driveConnectionId })`。題はファイル名から拡張子を取ったもの。同じ `(driveConnectionId, externalRef)` があれば、その資料の新しい版にする（S1 との約束。14 章の依頼 9）。題・範囲は、2 回目からは変えない（こちらで直した題を上書きしない）。
+   - 資料：落としたバイト列を FileStore に入れ、`files/registry.ts` の `newFile()`（`purpose = 'material'`）で登録してから、S1 の `registerMaterialFromFile(sql, actor, { fileId, title, fiscalYear: null, scope, nurseryId, audience, source, externalRef, driveConnectionId })`（形は 10-core 9.8。`actor = { orgId, userId: つないだ人 }`。`scope` は、つながりの `nursery_id` があれば `'nursery'`、無ければ `'org'`）。題はファイル名から拡張子を取ったもの。同じ `(driveConnectionId, externalRef)` があれば、中身（SHA-256）が変わったときだけ、その資料の新しい版になる（`replaced`。変わっていなければ `unchanged`）。題・範囲は、2 回目からは変えない（こちらで直した題を上書きしない）。
    - 書式：3.3 と同じ読み取りで、`draft` の書式を作る（`source`・`external_ref`・`drive_connection_id` つき。範囲は、つながりの `nursery_id`）。**自動では公開しない**（欄を人が確かめてから）。変わったときも、新しい下書きの版を作るだけ（公開中の版はそのまま）。
 5. 向こうの一覧に**もう無い**ファイル：何もしない（資料・書式は残す）。`drive_items.last_seen_at` が古いままになるので、画面は「フォルダにはもう無い」と出す。こちらの資料を消すかどうかは、人が資料の画面で決める。
 6. 1 つのファイルの失敗（`not_found`・`forbidden`・こわれたファイル）は、その行を `failed` にして続ける。`rate` は `Retry-After`（60 秒まで）待って 3 回まで、だめならジョブを失敗にして、土台のやり直しに任せる（次は「変わっていない」を飛ばすので、続きから進む）。
@@ -1587,7 +1519,7 @@ interface DriveItem {
 
 | 項目 | 決まり | こえたとき |
 |---|---|---|
-| ZIP の大きさ | **100 MB** まで（10-core の上限は 200 MB。全部をメモリに読むので、半分にする） | 413 `IMPORT_ZIP_TOO_LARGE` |
+| ZIP の大きさ | **100 MB** まで（10-core 6.6 のアップロードの種類 `zip` の上限と同じ。全部をメモリに読むので、ほかの種類より小さくしてある） | 413 `IMPORT_ZIP_TOO_LARGE` |
 | ファイルの数 | **500** まで（フォルダ・下の「ごみ」を除いた数） | 400 `IMPORT_ZIP_TOO_MANY` |
 | 開いた大きさの合計 | **300 MB** まで（目次に書かれた大きさで数える） | 400 `IMPORT_ZIP_TOO_LARGE` |
 | 1 つの大きさ | 資料 30 MB／書式 10 MB | その項目を飛ばす（`SIZE`） |
@@ -1602,7 +1534,7 @@ interface DriveItem {
 - **ファイルは、ZIP の中の名前でディスクに書かない**。1 つずつメモリに開き、`FileStore` に、土台が作るキー（`o/<法人>/<年>/<id>`）で入れる。ZIP の中の名前は、資料の題と `files.original_name` にだけ使う。だから、あぶない名前で場所をずらされることは、もともと起きない（それでも、あぶない名前の ZIP は断る）。
 - **日本語のファイル名**：ZIP の「名前は UTF-8」の印（ビット 11）が無いとき、`fflate` は名前を 1 バイト 1 文字で返す。そのときは、バイト列に戻して、(1) UTF-8 として厳密に読む、(2) だめなら Shift_JIS として厳密に読む、(3) だめならそのまま、の順で直す（Windows の標準の圧縮で作った「書式/保育日誌.xlsx」「園だより ①.pdf」を、この方法で正しく読めることを確かめた）。直したあと NFC にそろえる（Mac の濁点の分かれた名前のため）。
 - 下見は、ZIP の目次だけを読む（`unzipSync(bytes, { filter: () => false })`。中身は開かない）。`import_runs` に 1 行（`kind = 'zip'`、`file_id`、`target`、`nursery_id`、`audience`、`payload_hash` = ZIP の SHA-256、`row_count` = 取り込む数）。
-- 取り込みのジョブ（同時に 1 つ、時間切れ 15 分）：取り込む項目を 1 つずつ、`unzipSync(bytes, { filter: (f) => f.name === その名前 })` で開く → 中身で種類を確かめる → 資料は `registerMaterialFromFile()`（`source = 'zip'`、`externalRef = 'zip:<runId>:<index>'`）、書式は 3.3 の読み取りで `draft` の書式（同じ `external_ref`）。**同じ `externalRef` がもうあれば作らない**（ジョブがやり直されても 2 つにならない）。
+- 取り込みのジョブ（同時に 1 つ、時間切れ 15 分）：取り込む項目を 1 つずつ、`unzipSync(bytes, { filter: (f) => f.name === その名前 })` で開く → 中身で種類を確かめる → 資料は FileStore に入れて `newFile()` で登録 → `registerMaterialFromFile()`（`fileId`、`source = 'zip'`、`externalRef = 'zip:<runId>:<index>'`。形は 10-core 9.8）、書式は 3.3 の読み取りで `draft` の書式（同じ `external_ref`）。**同じ `externalRef` がもうあれば作らない**（ジョブがやり直されても 2 つにならない）。
 - 終わったら `import_runs` を `committed`（数）にし、ZIP の一時ファイルを `markDeleted()`。監査 `import.zip_commit`（`{ target, added, failed }`）。結果：`{ added, skipped, failed, failures: { index, code }[] }`（ファイル名は入れない。画面が、下見で持っている一覧と `index` で合わせる）。
 - 24 時間たっても取り込まれなかった下見は使えない（409 `IMPORT_EXPIRED`）。一時ファイルは `files.cleanup` が消す。
 - ZIP の取り込みは、いつも**足す**（前に取り込んだ ZIP と同じファイルでも、もう 1 つできる）。画面に「同じ ZIP を 2 回取り込むと、同じものが 2 つできます」と書く。
@@ -1672,7 +1604,7 @@ interface DriveItem {
 | `TOO_LONG_CELL` | 1 つの欄が長すぎます（32,767 字まで）。 |
 | `OUTPUT_CHECK_FAILED` | 作ったファイルの確かめに通りませんでした。提供元に知らせてください。（ログに `check` が残る） |
 
-ジョブの中だけで使うコード（`drive_items.last_error_code`・ジョブの `errorCode`。画面は決まった文に直す）：`DRIVE_SKIP_TYPE` `DRIVE_SKIP_SIZE` `DRIVE_BAD_FILE` `DRIVE_GONE` `DRIVE_FORBIDDEN`、ZIP の `SIZE` `DEPTH` `TYPE` `TYPE_MISMATCH` `DUPLICATE` `UNREADABLE`。
+ジョブの中だけで使うコード（`drive_items.last_error_code`・ジョブの `errorCode`。画面は決まった文に直す）：`DRIVE_SKIP_TYPE` `DRIVE_SKIP_SIZE` `DRIVE_BAD_FILE` `DRIVE_BAD_REDIRECT` `DRIVE_GONE` `DRIVE_FORBIDDEN`、ZIP の `SIZE` `DEPTH` `TYPE` `TYPE_MISMATCH` `DUPLICATE` `UNREADABLE`。
 
 ### 9.2 ジョブ（`index.ts` の `jobs()` で登録）
 
@@ -1690,7 +1622,7 @@ interface DriveItem {
 
 ### 9.4 設定
 
-10-core 8 章のもの（`DATA_KEY`、`GOOGLE_OAUTH_CLIENT_ID`／`_SECRET`、`MS_OAUTH_CLIENT_ID`／`_SECRET`、`AI_*`）に加えて、14 章の依頼 6 の `GOOGLE_OAUTH_BASE_URL` `GOOGLE_TOKEN_BASE_URL` `GOOGLE_API_BASE_URL` `MS_LOGIN_BASE_URL` `MS_GRAPH_BASE_URL`（テスト用。本番では入れない）と `DRIVE_FAKE`（開発用）。
+10-core 8 章のもの（`DATA_KEY`、`GOOGLE_OAUTH_CLIENT_ID`／`_SECRET`、`MS_OAUTH_CLIENT_ID`／`_SECRET`、`AI_*`）に加えて、`GOOGLE_OAUTH_BASE_URL` `GOOGLE_TOKEN_BASE_URL` `GOOGLE_API_BASE_URL` `MS_LOGIN_BASE_URL` `MS_GRAPH_BASE_URL`（テスト用）と `DRIVE_FAKE`（開発用）。どれも 10-core 8 章に入っていて、`NODE_ENV=production` で入っていると起動しない。
 
 ---
 
@@ -1748,13 +1680,15 @@ interface DriveItem {
 | `zip-names.test.ts` | `shift_jis names are decoded` `utf-8 flag names` `names are NFC` `zip slip is refused` `junk entries are dropped` `depth, count and size limits` | 8.7 |
 | `imports-zip.test.ts` | `preview lists entries without inflating` `commit registers materials` `templates arrive as drafts` `job retry makes no duplicates` `zip file is deleted afterwards` | 8.7 |
 | `drive.test.ts`（`FakeDrive`） | `connect with state cookie` `wrong state is refused` `another user's callback is refused` `token is encrypted at rest and never returned` `folder browse` `sync: new, changed, unchanged` `remote deletion is not propagated` `rename does not download again` `templates are never auto-published` `invalid_grant marks revoked` `disconnect keeps imported materials` `non-hq is 403` `another org is 404` | 8.5・8.6 |
-| `drive-google.test.ts` `drive-graph.test.ts`（HTTP のにせ物） | `token exchange sends PKCE verifier` `rotated refresh token is saved` `list follows pages` `native docs are exported` `export over 10 MB is skipped` `download follows 302 without Authorization` `download accepts a direct 200` `nextLink to another host is refused` `429 waits for Retry-After` | 8.4・8.8 |
+| `drive-google.test.ts` `drive-graph.test.ts`（HTTP のにせ物） | `token exchange sends PKCE verifier` `rotated refresh token is saved` `list follows pages` `native docs are exported` `export over 10 MB is skipped` `download follows 302 without Authorization` `download accepts a direct 200` `nextLink to another host is refused` `429 waits for Retry-After` | 8.4・8.8 `redirect to http is refused` `redirect to 169.254.170.2 is refused` `redirect to a name that resolves to an internal address is refused`（50 7.2 の T13） |
 
 `tests/pg/forms/`（本物の PostgreSQL 16。`npm run test:pg`）：`save-concurrency.pg.test.ts`（2 本の接続で同時に保存 → `FOR UPDATE` と一意索引で、版が 1 つずつ進む・別保存が 1 つ）、`migration-0200.pg.test.ts`（0200 が 16 で流れる・`drive_items` に `FORCE` と policy）、`rls-forms.pg.test.ts`（別法人の `drive_items`・書類が見えない）。
 
 10-core の総当たりのテスト（`access-sweep`）と正解表のテストには、`defineRoute()` と正解表の行を足すだけで自動で入る。
 
 ### 11.4 E2E（`tests/e2e/`。幅 390・820・1440）
+
+撮る絵の名前（`requiredShots`。16 枚）は 60-build-plan 4.3 が正。
 
 `docs.e2e.ts`
 
@@ -1809,23 +1743,7 @@ interface DriveItem {
 
 ## 14. 10-core への変更依頼
 
-10-core は書きかえていない。この文書は、下が入ったものとして書いた。
-
-| # | 依頼 | 理由・使うところ |
-|---|---|---|
-| 1 | 権限表 33 `document.review`：**本部を「○（全部の園）」に**。P8 から「確認しない」を外す。`policy.ts` と正解表も | 方針 10 章「確認できるのは、書いた本人以外の同じ園の園長・主任と本部」。6.4 |
-| 2 | `middleware/origin.ts`：`GET /api/v1/drive/oauth/gdrive/callback` と `…/onedrive/callback` を、4.6 の 2（`Sec-Fetch-Site`）の例外に。できれば、この 2 つは、セッションが無いとき 401 の JSON ではなく `/` へ 302 | よそのサイトからの画面の移動で戻ってくる。8.5 |
-| 3 | 権限表 8 `class.list` と P9：**保育士は自分の園のクラスを全部見られる**（`mine` で担当かどうかを返す）。直せないのはそのまま | 方針 10 章。5.1 のクラス選び |
-| 4 | `files/registry.ts` に、サーバーが作ったバイト列を登録する道：`newFile(sql, auth, { id, purpose, originalName, mime, sizeBytes, sha256, storageKey })`（FileStore に書いたあとで呼ぶ）。`http/download.ts` に、保存していないバイト列を同じヘッダーで返す `sendBytes(c, { bytes, fileName, contentType })` | 記入済みファイル（6.6）、外部ドライブ・ZIP から来たファイル（8 章）、ためし書き（3.7） |
-| 5 | `master/users.ts`：初期パスワードのハッシュを**トランザクションの外で**作れるように、`prepareInitialPassword(): Promise<PreparedCredential>` と、`saveUser(sql, auth, input, { credential })`・出し直しの関数にも同じ引数。下見のための「にせの値」も作れること。答えに `initialExpiresAt` | scrypt はトランザクションの中で回さない決まり。取り込みは 1 トランザクションで何百人も入れる（7.2） |
-| 6 | `Deps` に `drive: { get(provider): DriveConnector \| null }`。設定に `GOOGLE_OAUTH_BASE_URL` `GOOGLE_TOKEN_BASE_URL` `GOOGLE_API_BASE_URL` `MS_LOGIN_BASE_URL` `MS_GRAPH_BASE_URL`（既定は各社の本物）と `DRIVE_FAKE`（`production` では無視） | にせのコネクタと HTTP のにせ物（8.8）。`OPENAI_BASE_URL` と同じ考え方 |
-| 7 | `lib/crypto.ts` の `seal(key, plain, aad)`／`open(key, sealed, aad)`：**追加の認証データ（AAD）**を受け取る形に | トークンを行の ID に結びつける（8.5） |
-| 8 | 提供元の CLI が法人を作るとき、`templates/index.ts` の `installStarter(sql, orgId)` を呼ぶ | 方針 10 章「最初から入っている見本の書式」。3.10 |
-| 9 | S1 との約束 `registerMaterialFromFile(sql, actor, input)`：`actor = { orgId, userId: string \| null }`（ジョブから呼ぶので `AuthContext` ではない）、`input = { bytes, fileName, title, nurseryId, audience, source, externalRef, driveConnectionId? }`。`(driveConnectionId, externalRef)` が同じなら新しい版に。`source = 'zip'` で同じ `externalRef` ならもう作らない | 8.5・8.7。10-core 11.3 の 5 の中身 |
-| 10 | `lib/zip.ts`：`unzipSafe()`（全部を開く）のほかに、**目次だけ読む** `listZip(bytes)` と **1 つだけ開く** `unzipOne(bytes, rawName, maxBytes)`、名前の読み直し（8.7）。または、`ooxml/zip.ts`・`imports/zip.ts` が `fflate` を直接使うことを認める | 4.2（順番を保って読む）・8.7（1 つずつ開く） |
-| 11 | `getClassContext()` が返す担当者は**利用中の人だけ**・`class_staff` の並び順で。年齢（`ageMin` `ageMax`）と人数も返す | 3.1 の「担任」、5.4 の AI への依頼 |
-| 12 | `Me.can`（`UiCan`）に `template.manage` `document.create` `document.review` `import.master` `import.files` `drive.manage` が入ること。`web/js/routes.js` に 1.2 の画面のパス | 画面の出し分け |
-| 13 | デモの名前：10-core 10 章の園の名前（ひまわり保育園 など）を、方針 10 章の「みほん第一保育園」「みほん第二保育園」に | 方針 10 章が優先。この文書の例は方針のほうに合わせた |
+反映済み（13 個とも 10-core に入った。`registerMaterialFromFile` の形は、S1 の案と合わせて 10-core 9.8 の 1 つにした＝バイト列ではなく、登録済みの `fileId` を渡す）。
 
 ---
 
@@ -1845,7 +1763,7 @@ interface DriveItem {
 12. **園を移った保育士は、前の園で書いた自分の書類を直せる**（10-core の権限表「自」のとおり）。前の園の園長からは、その書類は見える。止めるなら権限表を変える。
 13. **確認済みの書類は消せない**（消す道を作っていない）。まちがって確認したものを片づけたい、という求めが出たら考える。
 14. **LibreOffice のテストは、`soffice` のある環境でだけ動く**。CI に LibreOffice を入れるか（入れることを勧める。`LO_TESTS=1`）。
-15. **ZIP は 100 MB まで**にした（メモリに全部読むため）。10-core のアップロードの上限（200 MB）より小さい。大きなフォルダは分けてもらう。
+15. **ZIP は 100 MB まで**にした（メモリに全部読むため。10-core 6.6 も同じ値にそろえた）。大きなフォルダは分けてもらう。
 16. **書式の見本は「保育日誌（xlsx）」だけ**（方針どおり）。デモの法人にだけ docx の書式を 1 つ入れた（docx の道を開発とテストで通すため）。
 
 ---
