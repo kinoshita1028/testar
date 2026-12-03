@@ -846,7 +846,7 @@ v6 の新しい機能は、5つの流れ（WS-A〜E）に分けて作ってい�
 
 **今日の引き継ぎ（画面）**
 - ホームの「今日の引き継ぎ 3件」（メニューの「さがす・確認する」にも）から開きます。入口が出るのは、記録を見られる園がある人だけです（`boot.user.access.readFacilities`。IT担当だけの管理者・担当する園のない本部には出ません。本部・管理者は見られる園を選んで見ます）。今日と前の保育日（月曜は「前の保育日（12/4 金）からの引き継ぎ」）の、日誌の「連絡・引き継ぎ」と引き継ぎのメモが「うさぎ組（先生 一郎・14:05）」の形で並びます。見られる日誌は［日誌を開く］、自分のメモは［消す］。
-- ［引き継ぎを書く］：クラス（はじめは自分のクラス。「クラスを決めない（園全体）」も）・大きな［話して入力］（いつもの声の入力。WS-C の `Voice.toggle(欄, 変わったとき, ボタン)` にボタンを渡し、`data-mic` を付ける）・文 →［残す］で「引き継ぎを残しました。」。共有アカウントは「書いた人」も書けます。引き継ぎがないときは「今日の引き継ぎはまだありません」。
+- ［引き継ぎを書く］：クラス（はじめは自分のクラス。「クラスを決めない（園全体）」も）・大きな［話して入力］（いつもの声の入力。WS-C の `Voice.toggle(欄, 変わったとき, ボタン)` にボタンを渡し、`data-mic` を付ける）・文 →［残す］で「引き継ぎを残しました。」。共有アカウント（クラスのiPadなど）は、書類の画面と同じ「記入者（だれが書きましたか）」の欄（必須の印・この園の職員・この端末で前に書いた名前・ほかの人（名前を書く））が出て、選ばずに［残す］を押すと、その欄が赤い枠になり「記入者（だれが書きましたか）を選んでください。書いた引き継ぎは、このシートに残っています。」と出ます（送る前に止める。サーバーも書類の保存と同じ `WRITER_REQUIRED` のことばで断る。見直し2・G3）。引き継ぎがないときは「今日の引き継ぎはまだありません」。
 - 「直された書類 1件」：確認する人が直して確認した自分の書類があるとき、ホームに出ます（数は WS-A の home.counts.edited）。
 
 **作る人向け（2回目）**
@@ -1018,7 +1018,7 @@ F0 からの申し送りは済みました（週案の「実際・変更」の�
 **作る人へ**
 - 書きかけ：`SavePath.send()` が保存できたら `E.spInput0` を送った時点の `#mk-input` にする（js_savepath。`touched()` が送った内容を「さわった」と見ないように）。保存のあとに書き足した「話した内容」は書きかけに残す（offerDraft で内容が同じ書きかけを捨てることはしない）。
 - ホーム：`Shell.refreshCounts()` が `S.boot.counts` と、返ってきたら `S.boot.banners`・`S.boot.setup` を入れかえ、`Shell.homeSig()`（`nowMs` をのぞいた件数・お知らせ・準備）が変わったときだけ `Shell.redrawHome()`（ホームにいて、シートが開いていないとき。`render` を通らず `match('/').r.view(main, { quiet: true })` なので、js_review・js_admin がホームに足すものもそのまま描き直す。`quiet` のときは件数を読み直さない）。サーバーの `home.counts` は管理者に `setup`（`AppSettings.checklistAll`）と `banners`（`AppSettings.banners`）も返す。js_admin の毎晩の自動処理を始める・止める・ドライブの共有の点検のあとも `Shell.refreshCounts()`。
-- シート：`UI.modal(…, { sticky: true, confirmClose: () => 聞く文 })`。`confirmClose` が文を返すときは、×・Esc・暗いところで `UI.alert` で聞く（空なら閉じる）。引き継ぎ（js_home の `Handover.write`）とこまったこと（js_core の `Feedback.open`）。
+- シート：`UI.modal(…, { sticky: true, confirmClose: () => 聞く文 })`。`confirmClose` が文を返すときは、×・Esc・暗いところで `UI.alert` で聞く（空なら閉じる）。引き継ぎ（js_home の `Handover.write`）とこまったこと（js_core の `Feedback.open`）。見直し2からは、渡さないシートも書く欄があれば同じに守ります（11-N）。
 - クラス：`Editor.classChoices(keep)`（保育者で `access.classIds` に `'*'` がないとき、担当クラス＋開いた記録のクラス。ほかは null＝今までどおり全部）→ `classOptions(fid, selected, blank, only)`。`/make/:type` は、選べるクラスがないときに `.mk-noclass` のお知らせだけを出す（`Make.why` の理由）。
 - メール：`Notify.returned` のボタンの名前は `Approval.stageOf(rec) === 'review'` で分ける。確かめることのカード：js_review の `checksHtml` の `.rv-pend-head`。
 - 使い方：js_home の `guideWide()`（`user().access.staffView === 'facility'`）で `GUIDE.scope` の題・文・見本を分ける（getter。/help と /guide/staff の両方）。
@@ -1090,6 +1090,20 @@ F0 からの申し送りは済みました（週案の「実際・変更」の�
 - 名前：`Mask` の `staffVariants` は下の名前を `any: given.length >= 3`（ひらがなの名前はカタカナ書きも）。画面は js_manage の `unsplitText(names, staff)`（職員の画面の `#ms-unsplit`・「AIでまとめて登録」の `#ai-unsplit`。共有アカウントは数えない）。
 - モック：`g.state.driveRemoveFail`（次の n 回の `Drive.Permissions.remove` をエラーに。文は `driveRemoveFailMsg`）。dev/server.js の `/__state` でも変えられます。
 - テスト：`access.test.js` の「見えない ID と、ない ID は同じ答え」（書式の8つの操作と試し印刷を足した）・「書式の複製：元にできるのは見られる書式だけ」、`shares.test.js` の「止めたときに外しきれなかった共有を shares.step で外すあいだに外せなかったもの」、`ai-send.test.js` の「職員の名前（下の名前）も子どもと同じ」「職員の名前も、姓と名の間に空白がないと…」「実機の確かめの表（README 11-F）」。e2e `access.js` の 7（pc_users_unsplit）と 8b（phone_user_stop_failed：手続きの20秒で1件も外せず、続けて外す1回めでドライブが外せなかった）。
+
+### 11-N. 見直し2：使いやすさ（G3）
+
+**使う人へ**
+- **書く欄のあるシートは、どれも書いた文を守ります**：引き継ぎ・こまったことと同じく、「資料を登録」「資料の変更」「職員を足す」「職員の変更」「AIでまとめて登録」、クラス・園児・園の追加と変更、書式の項目、メモ・名前を変えるなど、文字を書く欄のあるシートは、シートの外（暗いところ）をさわっても閉じません（スマホでキーボードを閉じようとしてさわっても消えません）。書いたあとに ×・やめる・Esc で閉じようとすると「書いた内容を消しますか？」（前に保存したものを書きかえたときは「書きかえた内容を消しますか？」と「閉じると、書きかえたところは残りません（前に保存した内容は、そのままです）。」）と聞きます（［書きつづける］［消して閉じる］）。何も書いていなければ、× ですぐ閉じます。
+- **AIでまとめて登録**：AIが読み取った表が出ているときに閉じようとすると「読み取った表を消しますか？」「閉じると、読み取った表は残りません。もう一度読み取るときは、名簿をまたAIに送ります。」と聞きます。貼り付けた文・選んだ写真だけのときも聞きます。
+- **文を選ぶとき**：シートの中の文をなぞって選び、シートの外で指・マウスを離しても、シートは閉じません（外側を押して閉じるのは、押しはじめも外側のときだけ。書く欄のない「資料を見る」などは、今までどおり外側を押すと閉じます）。
+- **共有のiPadの引き継ぎ**：「引き継ぎを書く」に、書類の画面と同じ「記入者（だれが書きましたか）」の欄（必須の印・この園の職員・この端末で前に書いた名前・ほかの人（名前を書く））が出ます。選ばずに［残す］を押すと、送る前に欄が赤い枠になり「記入者（だれが書きましたか）を選んでください。書いた引き継ぎは、このシートに残っています。」と出ます。書いた名前は、次から「この端末で前に書いた名前」で選べます（書類の画面と同じ）。使い方の「共有のiPadで書くとき」も「書類を保存するときも、引き継ぎを残すときも」にしました。
+
+**作る人へ**
+- シート：js_core の `UI.modal` は、`opts.sticky`・`opts.confirmClose` を渡さないとき、シートの中を見て決めます。書く欄（`textarea` と `input` の text・email・tel・url。読むだけ・使えない欄、検索・数・日付・チェック・ファイルは数えない）があれば外側で閉じない（`isSticky()`）。開いたあと（`setTimeout 0`。同じ処理の中で入れた値まで）の値を覚え、人が書いた（欄の `input`・`change`。声の入力・ファイルの読み込みも `input` を出す）あとに、覚えた値（あとから足した欄は `defaultValue`）とちがう欄があれば聞く。`false` を渡すと守りません。`confirmClose` は文か `{ q, body }` を返せます。外側の `click` は、`pointerdown` もシートの外（または `pointerdown` がない合成のクリック）のときだけ。
+- js_manage：「資料を登録」のファイルの読み込み・「AIでまとめて登録」のドライブで文字にした文は、欄に入れたあと `input` を出す。`Master.aiImport` は `confirmClose`（`#ai-prev [data-r]`・`#ai-src`・選んだファイル）。
+- 記入者：js_editor の `WriterPick`（`html(p, cur, missing, foot)`・`value(root, p)`・`bind(root, p, onChange)`。id は `p-sel`・`p-name`・`p-unknown`）を、書類の画面（`Editor.renderWriter`、`mk-writer`）と引き継ぎ（js_home の `Handover.drawWriter`・`writerOf`・`askWriter`、`hv-writer`）が使う。`Editor.loadWriters(onLoad)` は読み込み中に開いた欄も描き直す。js_editor が読み込めていないときの引き継ぎは、名前を書く欄だけ（`Handover.part`）。サーバーの `handover.add` は `ERROR_TEXT.WRITER_REQUIRED`（書類の保存と同じことば）。画面が共有と知らなかったときに `WRITER_REQUIRED` が返ったら、欄を出して選んでもらう。
+- テスト：`access.test.js` の「引き継ぎメモ：共有の端末（クラスのiPad）は「記入者」が要る（WRITER_REQUIRED・書類の保存と同じことば）…」（前は「書いた人」のことばを確かめていました）。e2e `nav.js` の 19（資料を登録・資料の変更・資料を見るシートで文を選ぶ・AIでまとめて登録の表・職員を足す・共有のiPadの引き継ぎの記入者。phone_material_close_ask・phone_handover_writer_missing・phone_handover_writer）。
 
 ### 11-F. 実際の端末・本物のアカウントでの確かめ（WS-E がまとめます）
 自動の確かめ（`npm test`・e2e）では分からないことです。**試行の前に**、練習用のコピー（「3-8」）か本番で確かめ、「確かめた人・日付」と結果を書きこみます（この表を印刷して使ってもかまいません）。うまくいかなかったときは、その欄に様子を書いて管理者に知らせます。

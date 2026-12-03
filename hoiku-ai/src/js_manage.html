@@ -1380,14 +1380,20 @@ const Master = {
       <div class="btn-row" style="margin-top:8px"><button class="btn" id="ai-f">${icon('camera')}写真・ファイルを選ぶ</button><span class="small muted" id="ai-fn"></span></div>
       ${kind === 'classes' ? '' : `<p class="pii-note">${icon('shield')}<span>AIで名簿を読み取るときは、名前やメールアドレスがそのままAIに送られます。気になる場合は「${esc(label)}を足す」から1人ずつ登録してください。<button type="button" class="pii-link" data-policy>AIの利用ルール</button></span></p>`}
       <div class="btn-row end" style="margin-top:12px"><button class="btn btn-primary" id="ai-run">${icon('sparkle')}AIで表にする</button></div>
-      <div id="ai-prev"></div>`, { wide: true });
+      <div id="ai-prev"></div>`, {
+      wide: true,
+      // 外側を押しても閉じない（書く欄があるので UI.modal が決める）。読み取った表・貼り付けた文・選んだ写真があるときは、閉じる前に聞く
+      // （表は、もう一度AIに名簿を送らないと戻らない。見直し2・G3）
+      confirmClose: () => $('#ai-prev [data-r]', m.el) ? { q: '読み取った表を消しますか？', body: '閉じると、読み取った表は残りません。もう一度読み取るときは、名簿をまたAIに送ります。' }
+        : $('#ai-src', m.el).value.trim() ? '貼り付けた内容を消しますか？' : files.length ? '選んだ写真・ファイルを外しますか？' : ''
+    });
     let files = [];
     $('#ai-f', m.el).onclick = async () => {
       const f = await pickFile('image/*,application/pdf,.heic,.heif,.csv,.txt,.xlsx,.xls', { maxMb: 10 });
       if (!f) return;
       // 名簿の写真・PDF は、読み取るときに（毎回確かめてから）そのまま送る。Excel・CSV・テキストは、ドライブで文字にする（AIには送らない）
       if (FileChoice.isMedia(f)) { files = [{ dataUrl: f.dataUrl, name: f.name }]; $('#ai-fn', m.el).textContent = f.name; }
-      else { try { const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, mode: 'drive' }, '読み込んでいます…'); $('#ai-src', m.el).value = r.text; autosize($('#ai-src', m.el)); FileChoice.sheetNote(r); } catch (e) { showError(e); } }
+      else { try { const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, mode: 'drive' }, '読み込んでいます…'); const src = $('#ai-src', m.el); src.value = r.text; autosize(src); src.dispatchEvent(new Event('input', { bubbles: true })); FileChoice.sheetNote(r); } catch (e) { showError(e); } }
     };
     $('#ai-run', m.el).onclick = async () => {
       if (!S.boot.settings.aiRoster) { UI.toast('名簿をAIで読み取ることは、法人の設定で止められています。「' + label + 'を足す」から登録してください。', true); return; }
@@ -1483,6 +1489,8 @@ const Materials = {
       if (!r) return;
       ta.value = (ta.value ? ta.value + '\n\n' : '') + r.text; autosize(ta);
       if (!$('#me-title', m.el).value) $('#me-title', m.el).value = r.name.replace(/\.[^.]+$/, '');
+      // 読み込んだ文も、書いたのと同じに扱う（閉じる前に聞く。見直し2・G3）
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
     };
     $('#me-mic', m.el).onclick = () => Voice.toggle(ta, null, $('#me-mic', m.el));
     const save = async (useAi) => {

@@ -449,9 +449,10 @@ var RecordRead = (function () {
       var c = Db.all('classes').filter(function (x) { return x.id === classId; })[0];
       if (!c || c.deleted || c.facilityId !== fid) throw new AppError('クラスは、この園のクラスから選んでください。');
     }
-    // 共有の端末（クラスのiPadなど）は、だれが書いたか（記入者）が要る（spec 1.2。記録の保存と同じ決まり）
+    // 共有の端末（クラスのiPadなど）は、だれが書いたか（記入者）が要る（spec 1.2。記録の保存と同じ決まり・同じことば。
+    // 画面も書類と同じ「記入者（だれが書きましたか）」の欄。見直し2・G3）
     var writer = U.truncate(U.str(p.writerName).replace(/\s+/g, ' ').trim(), 40);
-    if (ctx.shared && !writer) throw new AppError('共有の端末で書くときは「書いた人」を入れてください。', 'WRITER_REQUIRED');
+    if (ctx.shared && !writer) throw new AppError(ERROR_TEXT.WRITER_REQUIRED, 'WRITER_REQUIRED');
     var m = {
       id: U.id('H'), facilityId: fid, classId: classId, date: U.today(), at: U.now(), email: ctx.email,
       name: ctx.shared ? writer : ctx.name, text: text, kind: 'handover', deleted: false

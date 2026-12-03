@@ -275,14 +275,56 @@ const Handover = {
       <div class="hv-text">${nl2br(it.text || '')}</div>
       ${it.recordId || (it.memoId && it.mine) ? `<div class="btn-row hv-acts">${it.recordId ? `<button type="button" class="btn btn-sm" data-hv-open="${esc(it.recordId)}">${icon('file')}${it.copy ? '別保存を開く' : '日誌を開く'}</button>` : ''}${it.memoId && it.mine ? `<button type="button" class="btn btn-sm btn-ghost" data-hv-del="${esc(it.memoId)}">${icon('trash')}消す</button>` : ''}</div>` : ''}</div></div>`;
   },
-  /** 「引き継ぎを書く」のシート：クラス・大きなマイク・文。「残す」で保存 */
+  /** ほかのファイルの部品を、使うときに探す（読み込めていないときは null。js_editor の editorPart と同じ） */
+  part(get) { try { const x = get(); return x === undefined ? null : x; } catch (e) { return null; } },
+  /**
+   * 共有の端末（クラスのiPadなど）の記入者の欄：書類の画面と同じ「記入者（だれが書きましたか）」（必須・この園の職員・この端末で前に書いた名前・
+   * ほかの人）。見直し2・G3：前はこのシートだけ、必須の印も名前の一覧もない「書いた人」の欄で、「残す」を押してから断られた。
+   * 書類の画面の部品（js_editor の WriterPick）が読み込めていないときは、名前を書く欄だけ（引き継ぎは残せる）
+   */
+  writerHtml(missing) {
+    const foot = 'みんなで使う端末なので、残すたびに書いた人を選びます。名前は引き継ぎに残ります。';
+    const wp = Handover.part(() => WriterPick);
+    if (wp) return wp.html('hv-writer', '', missing, foot);
+    return `<div class="fbox writer-box ${missing ? 'missing' : ''}" data-fbox="__writer"><div class="fhead"><label for="hv-writer-name">記入者（だれが書きましたか）</label><span class="chip req">必須</span></div>
+      <input class="input" id="hv-writer-name" maxlength="40" autocomplete="off" placeholder="名前（例：山田 花子）"><p class="tiny" style="margin:8px 0 0">${foot}</p></div>`;
+  },
+  /** 選んだ記入者（欄がないときは ''） */
+  writerOf(root) {
+    const wp = Handover.part(() => WriterPick);
+    if (wp && $('#hv-writer-sel', root)) return wp.value(root, 'hv-writer');
+    const inp = $('#hv-writer-name', root);
+    return inp ? inp.value.trim() : '';
+  },
+  /** 記入者の欄を描く（共有の端末だけ）。missing：選ばずに「残す」を押した */
+  drawWriter(root, missing) {
+    const box = $('#hv-writer', root);
+    if (!box) return;
+    if (!(user().shared || S.sharedAccount)) { box.innerHTML = ''; return; }
+    box.innerHTML = Handover.writerHtml(missing);
+    const wp = Handover.part(() => WriterPick);
+    if (wp) wp.bind(box, 'hv-writer');
+    // この端末で前に書いた名前がまだないとき：この共有のアカウントの記録の記入者を候補に足す（書類の画面と同じ。読み込めたら描き直す）
+    const ed = Handover.part(() => Editor);
+    if (ed && ed.loadWriters) ed.loadWriters(() => { const sel = $('#hv-writer-sel', root); if (sel && !sel.value && document.contains(sel)) Handover.drawWriter(root, !!$('#hv-writer .missing', root)); });
+  },
+  /** 記入者を選んでいないとき：赤い枠にして選ぶ欄へ・知らせる */
+  askWriter(root, message) {
+    const sel = $('#hv-writer-sel', root), inp = $('#hv-writer-name', root);
+    if (!sel && !inp) Handover.drawWriter(root, true);
+    const box = $('#hv-writer [data-fbox="__writer"]', root);
+    if (box) { box.classList.add('missing'); box.scrollIntoView({ block: 'center' }); }
+    setTimeout(() => { const s2 = $('#hv-writer-sel', root), i2 = $('#hv-writer-name', root); const f = i2 && !i2.hidden ? i2 : s2; if (f) f.focus(); }, 60);
+    UI.toast(message, true);
+  },
+  /** 「引き継ぎを書く」のシート：クラス・（共有の端末は記入者）・大きなマイク・文。「残す」で保存 */
   write(fid, after) {
     const classes = classesOf(fid);
     const mine = (user().classIds || []).find(id => classes.some(c => c.id === id)) || '';
     const hasVoice = typeof Voice !== 'undefined';
     const m = UI.modal('引き継ぎを書く', `
       <div class="field"><label for="hv-class">クラス</label><select class="input" id="hv-class"><option value="">クラスを決めない（園全体）</option>${classes.map(c => `<option value="${esc(c.id)}" ${c.id === mine ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
-      ${user().shared ? '<div class="field"><label for="hv-writer">書いた人</label><input class="input" id="hv-writer" maxlength="40" autocomplete="off" placeholder="例：先生 一郎"></div>' : ''}
+      <div id="hv-writer" class="hv-writer"></div>
       ${hasVoice ? `<button type="button" class="btn btn-lg btn-block hv-mic" id="hv-mic" data-mic>${icon('mic')}<span>話して入力</span></button>` : ''}
       <div class="field"><label for="hv-text">引き継ぐこと</label><textarea class="input" id="hv-text" rows="5" maxlength="1000" placeholder="例：はなちゃん、午後から少し鼻水。お迎えのときに伝えてください"></textarea></div>
       <p class="tiny" style="margin-top:-4px">この園の職員が、今日と次の保育日に見られます。</p>
@@ -294,6 +336,7 @@ const Handover = {
       onClose: () => { if (typeof Voice !== 'undefined') Voice.stop(); }
     });
     const ta = $('#hv-text', m.el), mic = $('#hv-mic', m.el);
+    Handover.drawWriter(m.el, false);
     // 声の入力（WS-C の Voice）：押したボタンを3つ目に渡す。録音中の印（.rec）は Voice が付け外しする（使えなかったときも消える）
     if (mic) mic.onclick = () => Voice.toggle(ta, () => { autosize(ta); }, mic);
     $('#hv-save', m.el).onclick = async () => {
@@ -301,16 +344,22 @@ const Handover = {
       if (typeof Voice !== 'undefined' && !(await Voice.settle())) return;
       const text = ta.value.trim();
       if (!text) { UI.toast('引き継ぐことを書いてください。', true); ta.focus(); return; }
-      const w = $('#hv-writer', m.el);
+      // 共有の端末：記入者を選んでいなければ、送る前に欄を示す（書類の画面と同じことば）
+      const writerName = Handover.writerOf(m.el);
+      if ($('#hv-writer [data-fbox]', m.el) && !writerName) { Handover.askWriter(m.el, '記入者（だれが書きましたか）を選んでください。書いた引き継ぎは、このシートに残っています。'); return; }
       try {
-        await run('handover.add', { facilityId: fid, classId: $('#hv-class', m.el).value, text, writerName: w ? w.value.trim() : '' }, '残しています…');
+        await run('handover.add', { facilityId: fid, classId: $('#hv-class', m.el).value, text, writerName }, '残しています…');
+        const ed = Handover.part(() => Editor);
+        if (writerName && ed && ed.rememberWriter) ed.rememberWriter(writerName);
         m.close();
         UI.toast('引き継ぎを残しました。');
         Shell.refreshCounts();
         if (after) after();
       } catch (e) {
         // 残せなかったときは、書いた文はシートに残したまま
-        if (e && e.code === 'NOT_READY') UI.toast('いまはまだ残せません（準備中です）。あとでもう一度お試しください。', true);
+        // 共有のアカウント（画面がまだ知らなかったとき）：記入者の欄を出して選んでもらう
+        if (e && e.code === 'WRITER_REQUIRED') { S.sharedAccount = true; Handover.askWriter(m.el, e.message); }
+        else if (e && e.code === 'NOT_READY') UI.toast('いまはまだ残せません（準備中です）。あとでもう一度お試しください。', true);
         // 更新中：引き継ぎはこの端末には残らない（書類の画面とちがう）。シートを閉じずに、終わってから押してもらう（見直し1・G4）
         else if (e && e.code === 'MAINTENANCE') UI.toast('アプリを更新しています（数分）。この引き継ぎは、まだ残っていません。シートを閉じずに、更新が終わったら、もう一度「残す」を押してください。', true);
         else showError(e);
@@ -547,7 +596,7 @@ const GUIDE = {
   },
   shared: {
     title: '共有のiPadで書くとき（記入者）', icon: 'users',
-    text: 'クラスのiPadなどの共有アカウントでは、保存するたびに「記入者（だれが書きましたか）」を選びます。共有アカウントでは確認（承認）はできません。使い終わったら、メニューの「この端末の書きかけを消す」を押してください。',
+    text: 'クラスのiPadなどの共有アカウントでは、書類を保存するときも、引き継ぎを残すときも、そのたびに「記入者（だれが書きましたか）」を選びます。共有アカウントでは確認（承認）はできません。使い終わったら、メニューの「この端末の書きかけを消す」を押してください。',
     art: () => `<span class="ga-lbl">記入者（だれが書きましたか）</span><span class="ga-in ga-sel">先生 一郎</span>`
   },
   draft: {

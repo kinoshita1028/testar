@@ -1046,11 +1046,14 @@ module.exports = function (t) {
     t.fresh();
   });
 
-  test('引き継ぎメモ：共有の端末（クラスのiPad）は「書いた人」が要る（WRITER_REQUIRED）。入れたら、その名前で残る', () => {
+  test('引き継ぎメモ：共有の端末（クラスのiPad）は「記入者」が要る（WRITER_REQUIRED・書類の保存と同じことば）。入れたら、その名前で残る', () => {
     t.fresh();
     as('ipadUsagi');
     const e = throwsCode(() => g.api('handover.add', { classId: usagi, text: 'お迎えは祖母' }), 'WRITER_REQUIRED');
-    assert(/書いた人/.test(e.message));
+    // 書類の保存・エラーの表・使い方と同じ「記入者（だれが書きましたか）」を選ぶことば（見直し2・G3：前は引き継ぎだけ「書いた人」を入れる）
+    const e2 = throwsCode(() => g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-09-15' }) }), 'WRITER_REQUIRED');
+    assert.strictEqual(e.message, e2.message);
+    assert(/記入者（だれが書きましたか）/.test(e.message), e.message);
     throwsCode(() => g.api('handover.add', { classId: usagi, text: 'お迎えは祖母', writerName: '   ' }), 'WRITER_REQUIRED');
     const m = g.api('handover.add', { classId: usagi, text: 'お迎えは祖母', writerName: '先生 一郎' });
     assert.strictEqual(m.by, '先生 一郎');

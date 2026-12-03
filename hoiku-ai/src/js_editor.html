@@ -9,6 +9,56 @@ const E = {}; // いま開いている書類の状態
 const LONG_FIELD_CHARS = 20000;
 /** 記入者の「ほかの人（名前を書く）」の値 */
 const WRITER_OTHER = '__other__';
+/**
+ * 記入者（だれが書きましたか）を選ぶ欄。共有の端末（クラスのiPadなど）だけ。書類の画面と「引き継ぎを書く」のシートで同じ欄を使う
+ * （見直し2・G3：前は引き継ぎのシートだけ、必須の印も名前の一覧もない「書いた人」の欄で、「残す」を押してから断られた）。
+ * 選べる名前：この園の職員（サーバーの登録の名前。確認のときに「書いた人が確認していないか」を見分けられる）と、この端末で前に書いた名前。
+ * p は id の頭（'mk-writer' → #mk-writer-sel・#mk-writer-name・#mk-writer-unknown）
+ */
+const WriterPick = {
+  lists() {
+    const staff = (S.boot.writers || []).filter(n => typeof n === 'string' && n.trim());
+    const names = Editor.writerNames().filter(n => staff.indexOf(n) < 0);
+    return { staff, names };
+  },
+  /** 欄の HTML。cur：いまの名前・missing：選ばずに保存しようとした（赤い枠）・foot：下の説明（HTML） */
+  html(p, cur, missing, foot) {
+    const { staff, names } = WriterPick.lists();
+    cur = cur || '';
+    const other = !!cur && names.indexOf(cur) < 0 && staff.indexOf(cur) < 0;
+    const opt = n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`;
+    return `<div class="fbox writer-box ${missing && !cur ? 'missing' : ''}" data-fbox="__writer">
+      <div class="fhead"><label for="${p}-sel">記入者（だれが書きましたか）</label><span class="chip req">必須</span></div>
+      <select class="input" id="${p}-sel" aria-required="true"><option value="">選んでください</option>${staff.length ? `<optgroup label="この園の職員">${staff.map(opt).join('')}</optgroup>` : ''}${names.length ? (staff.length ? `<optgroup label="この端末で前に書いた名前">${names.map(opt).join('')}</optgroup>` : names.map(opt).join('')) : ''}<option value="${WRITER_OTHER}" ${other ? 'selected' : ''}>${staff.length || names.length ? 'ほかの人（名前を書く）' : '名前を書く'}</option></select>
+      <input class="input" id="${p}-name" value="${other ? esc(cur) : ''}" maxlength="40" placeholder="名前（例：山田 花子）" autocomplete="off" aria-label="記入者の名前" ${other ? '' : 'hidden'} style="margin-top:8px">
+      <p class="tiny writer-unknown" id="${p}-unknown" hidden>${icon('alert')}登録されていない名前です。職員の名前は上の一覧から選んでください（書いた人が自分で確認しないように、確認のときに見分けるためです）。</p>
+      ${foot ? `<p class="tiny" style="margin:8px 0 0">${foot}</p>` : ''}
+    </div>`;
+  },
+  /** 選んだ名前（「ほかの人」のときは書いた名前）。欄がないときは '' */
+  value(root, p) {
+    const sel = $('#' + p + '-sel', root), inp = $('#' + p + '-name', root);
+    if (!sel) return '';
+    return sel.value === WRITER_OTHER ? (inp ? inp.value.trim() : '') : sel.value;
+  },
+  /** 選ぶ・書くたびに onChange(名前)。選んだら赤い枠を消し、登録されていない名前なら注意を出す */
+  bind(root, p, onChange) {
+    const sel = $('#' + p + '-sel', root), inp = $('#' + p + '-name', root), unk = $('#' + p + '-unknown', root);
+    if (!sel || !inp) return;
+    const { staff } = WriterPick.lists();
+    const squash = v => String(v || '').replace(/[\s\u3000]+/g, '');
+    const update = () => {
+      const v = WriterPick.value(root, p);
+      const box = sel.closest('[data-fbox="__writer"]');
+      if (v && box) box.classList.remove('missing');
+      if (unk) unk.hidden = !(staff.length && v && !staff.some(n => squash(n) === squash(v)));
+      if (onChange) onChange(v);
+    };
+    sel.onchange = () => { inp.hidden = sel.value !== WRITER_OTHER; if (!inp.hidden) inp.focus(); update(); };
+    inp.oninput = update;
+    update();
+  }
+};
 
 /**
  * ほかのファイルの部品（Review・EditorInput・SavePath・Voice）を、使うときに探す。ないときは null。
@@ -661,49 +711,31 @@ const Editor = {
    * はじめて使う端末（この端末で選んだ名前がまだない）：この共有のアカウントで前に保存した記録の記入者を、選ぶ欄に足す
    * （1回だけ・画面を止めずに。名前だけで、メールアドレスは使わない）。何も選んでいなければ、欄を描き直す
    */
-  loadWriters() {
-    if (S.writerFetched || Editor.writerNames().length) return;
+  loadWriters(onLoad) {
+    if (Editor.writerNames().length || S.writerFetched === 'done') return;
+    // 読み込んでいるあいだに開いた欄（書類の画面・引き継ぎのシート）も、読み込めたら描き直す（見直し2・G3）
+    if (onLoad) (Editor._writerWait = Editor._writerWait || []).push(onLoad);
+    if (S.writerFetched) return;
     S.writerFetched = true;
+    const done = () => { const w = Editor._writerWait || []; Editor._writerWait = []; S.writerFetched = 'done'; return w; };
     call('records.list', { mine: true, limit: 60 }).then(res => {
+      const wait = done();
       const seen = [];
       ((res && res.items) || []).forEach(r => { const n = String(r.writerName || '').trim(); if (n && seen.indexOf(n) < 0) seen.push(n); });
       if (!seen.length || Editor.writerNames().length) return;
       store.set(Editor.writerStoreKey(), JSON.stringify(seen.slice(0, 12)));
-      const sel = $('#mk-writer-sel');
-      if (sel && !sel.value) Editor.renderWriter();
-    }).catch(() => { /* 名前の候補がなくても、名前を書けば保存できる */ });
+      wait.forEach(fn => { try { fn(); } catch (e) { /* 描き直せなくても、名前を書けば保存できる */ } });
+    }).catch(() => { done(); /* 名前の候補がなくても、名前を書けば保存できる */ });
   },
   renderWriter() {
     const box = $('#mk-writer');
     if (!box) return;
     if (!Editor.isShared() || (E.rec && !E.rec.canEdit)) { box.innerHTML = ''; return; }
-    Editor.loadWriters();
-    // 見直し1：この園の職員（サーバーの登録の名前）を先に出す。登録の名前で選ぶと、確認のときに「書いた人が確認していないか」を見分けられる
-    const staff = (S.boot.writers || []).filter(n => typeof n === 'string' && n.trim());
-    const names = Editor.writerNames().filter(n => staff.indexOf(n) < 0);
+    Editor.loadWriters(() => { const sel = $('#mk-writer-sel'); if (sel && !sel.value) Editor.renderWriter(); });
     const cur = E.writerName || '';
-    const other = !!cur && names.indexOf(cur) < 0 && staff.indexOf(cur) < 0;
     const before = E.rec && E.rec.writerName ? `この記録を前に書いた人：${esc(E.rec.writerName)}。` : '';
-    const opt = n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`;
-    box.innerHTML = `<div class="fbox writer-box ${E.writerAsk && !cur ? 'missing' : ''}" data-fbox="__writer">
-      <div class="fhead"><label for="mk-writer-sel">記入者（だれが書きましたか）</label><span class="chip req">必須</span></div>
-      <select class="input" id="mk-writer-sel"><option value="">選んでください</option>${staff.length ? `<optgroup label="この園の職員">${staff.map(opt).join('')}</optgroup>` : ''}${names.length ? (staff.length ? `<optgroup label="この端末で前に書いた名前">${names.map(opt).join('')}</optgroup>` : names.map(opt).join('')) : ''}<option value="${WRITER_OTHER}" ${other ? 'selected' : ''}>${staff.length || names.length ? 'ほかの人（名前を書く）' : '名前を書く'}</option></select>
-      <input class="input" id="mk-writer-name" value="${other ? esc(cur) : ''}" placeholder="名前（例：山田 花子）" autocomplete="off" aria-label="記入者の名前" ${other ? '' : 'hidden'} style="margin-top:8px">
-      <p class="tiny writer-unknown" id="mk-writer-unknown" hidden>${icon('alert')}登録されていない名前です。職員の名前は上の一覧から選んでください（書いた人が自分で確認しないように、確認のときに見分けるためです）。</p>
-      <p class="tiny" style="margin:8px 0 0">みんなで使う端末なので、保存のたびに書いた人を選びます。名前は記録と印刷（記入：…）に残ります。${before}</p>
-    </div>`;
-    const sel = $('#mk-writer-sel'), inp = $('#mk-writer-name'), unk = $('#mk-writer-unknown');
-    const squash = v => String(v || '').replace(/[\s\u3000]+/g, '');
-    const note = () => { if (unk) unk.hidden = !(staff.length && E.writerName && !staff.some(n => squash(n) === squash(E.writerName))); };
-    sel.onchange = () => {
-      inp.hidden = sel.value !== WRITER_OTHER;
-      E.writerName = sel.value === WRITER_OTHER ? inp.value.trim() : sel.value;
-      if (!inp.hidden) inp.focus();
-      if (E.writerName) $('[data-fbox="__writer"]').classList.remove('missing');
-      note();
-    };
-    inp.oninput = () => { E.writerName = inp.value.trim(); if (E.writerName) $('[data-fbox="__writer"]').classList.remove('missing'); note(); };
-    note();
+    box.innerHTML = WriterPick.html('mk-writer', cur, E.writerAsk, `みんなで使う端末なので、保存のたびに書いた人を選びます。名前は記録と印刷（記入：…）に残ります。${before}`);
+    WriterPick.bind(box, 'mk-writer', v => { E.writerName = v; });
   },
   /** 記入者が選ばれているか（共有の端末でないときは、いつも true） */
   writerReady() {

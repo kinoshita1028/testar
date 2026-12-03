@@ -690,12 +690,34 @@ const UI = {
       if ((!ae || ae === document.body) && opener && opener !== document.body && opener.focus && document.contains(opener) && !$('.modal')) { try { opener.focus({ preventScroll: true }); } catch (e) { opener.focus(); } }
     };
     const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); opts.onClose && opts.onClose(); setTimeout(restore, 0); };
-    // 人が閉じるとき（×・やめる・Esc・外側）。書いた文が消えるシート（引き継ぎ・こまったこと）は、opts.confirmClose が
+    /*
+     * 書く欄のあるシートは、どれも同じに守る（見直し2・G3：資料を登録・職員を足す・AIでまとめて登録などは、外側を押す・×で、
+     * 書いた文が聞かれずに消えていた。引き継ぎ・こまったことだけ守っていた）。
+     *  ・書く欄（文字の入力欄・テキストエリア。検索の欄・数・日付・チェック・ファイルは数えない）があれば、外側（暗いところ）を押しても閉じない
+     *  ・人が書いた（入力・はりつけ・声の入力）あとに、開いたときとちがう文が残っていれば、×・やめる・Esc で閉じる前に聞く
+     * opts.sticky・opts.confirmClose を渡したシートは、それにしたがう（false で、守らない）
+     */
+    const writable = x => !!x && !x.disabled && !x.readOnly && (x.tagName === 'TEXTAREA' || (x.tagName === 'INPUT' && /^(text|email|tel|url)$/.test(x.type || 'text')));
+    const fields = () => $$('input, textarea', wrap).filter(writable);
+    const start = new Map(); // 開いたときの文（同じ処理の中で入れた値まで）。あとから足した欄は、描いたときの値とくらべる
+    setTimeout(() => fields().forEach(x => start.set(x, x.value)), 0);
+    let typed = false; // 人が書いたか（あとから読み込んで入れた値だけでは聞かない）
+    const onType = e => { if (writable(e.target)) typed = true; };
+    wrap.addEventListener('input', onType);
+    wrap.addEventListener('change', onType);
+    const dirty = () => typed && fields().some(x => x.value !== (start.has(x) ? start.get(x) : x.defaultValue));
+    const isSticky = () => opts.sticky !== undefined ? !!opts.sticky : fields().length > 0;
+    const confirmClose = opts.confirmClose !== undefined ? opts.confirmClose
+      : () => dirty() ? (fields().some(x => start.get(x) && x.value !== start.get(x)) ? '書きかえた内容を消しますか？' : '書いた内容を消しますか？') : '';
+    // 人が閉じるとき（×・やめる・Esc・外側）。書いた文が消えるシートは、confirmClose が
     // 聞く文を返したら、閉じる前に聞く（m.close() で閉じる保存のあとは聞かない。見直し1・G3）
+    // confirmClose は、聞く文か { q: 聞く文, body: 説明 } を返す
     const ask = () => {
-      const q = opts.confirmClose ? opts.confirmClose() : '';
+      const a = confirmClose ? confirmClose() : '';
+      const q = a && typeof a === 'object' ? a.q : a;
       if (!q) { close(); return; }
-      UI.alert(q, '閉じると、書いた内容は残りません。', [
+      const body = a && a.body ? a.body : /書きかえた/.test(q) ? '閉じると、書きかえたところは残りません（前に保存した内容は、そのままです）。' : '閉じると、書いた内容は残りません。';
+      UI.alert(q, esc(body), [
         { label: '書きつづける', primary: true },
         { label: '消して閉じる', danger: true, fn: () => { if (document.contains(wrap)) close(); } }
       ]);
@@ -715,8 +737,15 @@ const UI = {
       }
     };
     document.addEventListener('keydown', onKey);
-    // 外側（暗いところ）を押して閉じるのは、sticky でないシートだけ（書く欄のあるシートは、キーボードを閉じようとして押しても消えない）
-    wrap.addEventListener('click', e => { if (e.target === wrap && !opts.sticky) ask(); else if (e.target.closest('[data-close]')) ask(); });
+    // 外側（暗いところ）を押して閉じるのは、sticky でないシートだけ（書く欄のあるシートは、キーボードを閉じようとして押しても消えない）。
+    // 押しはじめも外側のときだけ（文を選ぼうとして、シートの外で指・ボタンを離しただけで閉じない。見直し2・G3）
+    let downAt = null;
+    wrap.addEventListener('pointerdown', e => { downAt = e.target; });
+    wrap.addEventListener('click', e => {
+      const from = downAt; downAt = null;
+      if (e.target === wrap) { if ((from === null || from === wrap) && !isSticky()) ask(); }
+      else if (e.target.closest('[data-close]')) ask();
+    });
     $$('textarea', wrap).forEach(autosize);
     const first = $('input, textarea, select', wrap);
     if (opts.focus !== false) {

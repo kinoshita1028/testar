@@ -1206,6 +1206,217 @@ module.exports = async function (t) {
     if (!/同じ園のすべての記録/.test(sheet)) err('1枚ガイドの見える範囲が設定とちがう');
     await St.ctx.close();
   }
+
+  /* ---------- 19. 使いやすさの見直し（見直し2・G3） ----------
+   * G3-r2-2 書く欄のあるシートは、どれも外側（暗いところ）を押しても閉じず、書いたあとは ×・やめる・Esc で閉じる前に聞く：
+   *         資料を登録・資料の変更（園長・スマホ）、職員を足す（管理者・PC）、AIでまとめて登録（読み取った表）。
+   *         文を選ぼうとしてシートの外で離しても閉じない（資料を見るシート）。書く欄のないシートは今までどおり外側で閉じる
+   * G3-r2-1 共有のiPadの「引き継ぎを書く」：書類の画面と同じ「記入者（だれが書きましたか）」（必須・職員の名前・ほかの人）。
+   *         選ばずに「残す」→ 送らずに欄を赤くして知らせる。選んだ名前で残り、書いた名前は次から選べる */
+  {
+    await t.server.reset();
+    const sheets = (page) => page.locator('.modal').count();
+    /** 暗いところ（シートの外）が、その点にあるか */
+    const onBackdrop = (page, x, y) => page.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return !!el && el.classList.contains('modal'); }, [x, y]);
+    const askTitle = async (page) => (await page.locator('.modal').count()) > 1 ? (await page.locator('.modal').last().locator('h2').innerText()) : '';
+    /** 知らせ（#toast）に re の文が出るのを待つ（前の知らせが残っていても、まちがえない） */
+    const waitToast = (page, re) => page.waitForFunction(src => { const el = document.getElementById('toast'); return !!el && !el.hidden && new RegExp(src).test(el.innerText); }, re.source, { timeout: 6000 }).then(() => true, () => false);
+    // 園長（スマホ 390）：資料を登録
+    const D = await t.open('director', phone);
+    let page = D.page;
+    await nav(page, '/materials');
+    await page.click('#mt-add');
+    await page.waitForSelector('.modal #me-title');
+    if (!(await onBackdrop(page, 195, 30))) err('資料を登録：シートの上に暗いところがない（たしかめられない）');
+    // 書く前：外側を押しても閉じない（書く欄のあるシート）。× はすぐ閉じる（聞かない）
+    await page.touchscreen.tap(195, 30);
+    await page.waitForTimeout(250);
+    if ((await sheets(page)) !== 1) err('資料を登録：書く前に外側を押すと閉じる（書く欄のあるシートは閉じない）');
+    else {
+      await page.click('.modal .modal-head [data-close]');
+      await page.waitForTimeout(250);
+      if (await sheets(page)) err('資料を登録：何も書いていないのに、× で閉じるときに聞く: ' + (await askTitle(page)));
+    }
+    // 書いたあと：外側をさわっても閉じず、文が残る
+    await page.click('#mt-add');
+    await page.waitForSelector('.modal #me-title');
+    await page.fill('.modal #me-title', '散歩のきまり（見直し2）');
+    await page.fill('.modal #me-text', '公園では、帽子をかぶる。道路では2列で歩く。保育者は前と後ろにつく。');
+    await page.touchscreen.tap(195, 30);
+    await page.waitForTimeout(300);
+    const kept = (await sheets(page)) === 1 ? await page.inputValue('.modal #me-text').catch(() => '') : '';
+    if (!/2列で歩く/.test(kept)) err('資料を登録：書いたあとに外側をさわると、シートが閉じて書いた文が消える');
+    if (!(await sheets(page))) { await page.click('#mt-add'); await page.waitForSelector('.modal #me-text'); await page.fill('.modal #me-text', '公園では、帽子をかぶる。道路では2列で歩く。'); }
+    // × → 聞く →「書きつづける」で文が残る → Esc → 聞く →「消して閉じる」で閉じる
+    await page.click('.modal .modal-head [data-close]');
+    const asked = await page.waitForSelector('.modal:has-text("書いた内容を消しますか？")', { timeout: 3000 }).then(() => true, () => false);
+    if (!asked) err('資料を登録：書いたあとに × で閉じるとき、聞かない');
+    else {
+      await shot(page, 'phone_material_close_ask', { widths: [390, 360] });
+      await page.click('.modal button:has-text("書きつづける")');
+      await page.waitForTimeout(200);
+      if (!/2列で歩く/.test(await page.inputValue('.modal #me-text').catch(() => ''))) err('資料を登録：「書きつづける」で文が消えた');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.modal:has-text("書いた内容を消しますか？")', { timeout: 3000 }).catch(() => err('資料を登録：Esc で閉じるとき、聞かない'));
+      await page.click('.modal button:has-text("消して閉じる")');
+      await page.waitForTimeout(300);
+      if (await sheets(page)) err('資料を登録：「消して閉じる」で閉じない');
+    }
+    // 保存する（AIは呼ばない）→ 資料の変更で書き足して Esc →「書きかえた内容を消しますか？」（前に保存した内容はそのまま）
+    await page.click('#mt-add');
+    await page.waitForSelector('.modal #me-title');
+    await page.fill('.modal #me-title', '散歩のきまり（見直し2）');
+    await page.fill('.modal #me-text', '公園では、帽子をかぶる。道路では2列で歩く。');
+    await page.click('.modal #me-ok');
+    await waitIdle(page);
+    await page.waitForSelector('#mt-list [data-id]');
+    await page.locator('#mt-list [data-id]').filter({ hasText: '散歩のきまり（見直し2）' }).first().click();
+    await page.waitForSelector('.modal #mo-edit');
+    await page.click('.modal #mo-edit');
+    await page.waitForSelector('.modal #me-text');
+    await page.focus('.modal #me-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('雨の日は室内。');
+    await page.touchscreen.tap(195, 30);
+    await page.waitForTimeout(250);
+    if ((await sheets(page)) !== 1) err('資料の変更：書き足したあとに外側をさわると閉じる');
+    if (await sheets(page)) await page.keyboard.press('Escape');
+    const ask2 = await page.waitForSelector('.modal:has-text("書きかえた内容を消しますか？")', { timeout: 3000 }).then(() => true, () => false);
+    if (!ask2) err('資料の変更：書き足したあとに Esc で閉じるとき「書きかえた内容を消しますか？」と聞かない');
+    else {
+      const body = await page.locator('.modal').last().innerText();
+      if (!/前に保存した内容は、そのままです/.test(body)) err('資料の変更の聞き方に「前に保存した内容は、そのまま」がない: ' + body.slice(0, 120));
+      await page.click('.modal button:has-text("消して閉じる")');
+      await page.waitForTimeout(300);
+    }
+    await D.ctx.close();
+
+    // 園長（PC）：資料を見るシート（書く欄なし）で、文を選ぼうとしてシートの外で離しても閉じない。外側を押せば今までどおり閉じる
+    const DP = await t.open('director', pc);
+    page = DP.page;
+    await nav(page, '/materials');
+    await page.waitForSelector('#mt-list [data-id]');
+    await page.locator('#mt-list [data-id]').filter({ hasText: '散歩のきまり（見直し2）' }).first().click();
+    await page.waitForSelector('.modal .prewrap');
+    const tb = await page.locator('.modal .prewrap').boundingBox();
+    if (!(await onBackdrop(page, 8, 8))) err('資料を見る：左上が暗いところでない（たしかめられない）');
+    await page.mouse.move(tb.x + 20, tb.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(tb.x + tb.width / 2, tb.y + 12, { steps: 4 });
+    await page.mouse.move(8, 8, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    if ((await sheets(page)) !== 1) err('資料を見る：文を選んでシートの外で離すと、シートが閉じる');
+    if (!(await sheets(page))) { await page.locator('#mt-list [data-id]').filter({ hasText: '散歩のきまり（見直し2）' }).first().click(); await page.waitForSelector('.modal .prewrap'); }
+    await page.mouse.click(8, 8);
+    await page.waitForTimeout(250);
+    if (await sheets(page)) err('資料を見る（書く欄なし）：外側を押しても閉じない');
+    // 資料を登録（PC）：本文を選んで外で離しても閉じない
+    await page.click('#mt-add');
+    await page.waitForSelector('.modal #me-text');
+    await page.fill('.modal #me-text', 'プールの前に、体温と体調を確かめる。');
+    const ab = await page.locator('.modal #me-text').boundingBox();
+    await page.mouse.move(ab.x + 10, ab.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(8, 8, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    if ((await sheets(page)) !== 1 || !/体温/.test(await page.inputValue('.modal #me-text').catch(() => ''))) err('資料を登録：本文を選んでシートの外で離すと、書いた文が消える');
+    await page.evaluate(() => { document.querySelectorAll('.modal').forEach(m => m.remove()); });
+    // AIでまとめて登録（園児）：読み取った表があるときは、外側で閉じず、× で「読み取った表を消しますか？」
+    await nav(page, '/master/children');
+    await page.click('#ms-ai');
+    await page.waitForSelector('.modal #ai-src');
+    await page.fill('.modal #ai-src', '山田 はな はなちゃん うさぎ組');
+    await page.click('.modal #ai-run');
+    await page.waitForSelector('.modal button:has-text("送って読み取る")');
+    await page.click('.modal button:has-text("送って読み取る")');
+    await waitIdle(page);
+    const gotTable = await page.waitForSelector('.modal #ai-prev table', { timeout: 15000 }).then(() => true, () => false);
+    if (!gotTable) err('AIでまとめて登録：読み取った表が出ない');
+    else {
+      await page.mouse.click(8, 8);
+      await page.waitForTimeout(250);
+      if (!(await page.locator('.modal #ai-prev table').count())) err('AIでまとめて登録：外側を押すと、読み取った表が消える（もう一度AIに送らないと戻らない）');
+      if (await sheets(page)) await page.click('.modal .modal-head [data-close]');
+      const ask3 = await page.waitForSelector('.modal:has-text("読み取った表を消しますか？")', { timeout: 3000 }).then(() => true, () => false);
+      if (!ask3) err('AIでまとめて登録：読み取った表があるのに、× で閉じるとき聞かない');
+      else {
+        if (!/名簿をまたAIに送ります/.test(await page.locator('.modal').last().innerText())) err('AIでまとめて登録：閉じると名簿をまたAIに送ることを言わない');
+        await page.click('.modal button:has-text("書きつづける")');
+        await page.waitForTimeout(200);
+        if (!(await page.locator('.modal #ai-prev table').count())) err('AIでまとめて登録：「書きつづける」で表が消えた');
+      }
+    }
+    await DP.ctx.close();
+
+    // 管理者（PC）：職員を足す。2つ書いて外側を押しても閉じない。× で聞く
+    const A = await t.open('admin', pc);
+    page = A.page;
+    await nav(page, '/master/users');
+    await page.click('#ms-add');
+    await page.waitForSelector('.modal #mu-ok');
+    await page.fill('.modal #mu-name', '新人 さくら');
+    await page.fill('.modal #mu-email', 'sakura-new@example-hoiku.jp');
+    await page.mouse.click(8, 8);
+    await page.waitForTimeout(250);
+    if ((await sheets(page)) !== 1 || (await page.inputValue('.modal #mu-name').catch(() => '')) !== '新人 さくら') err('職員を足す：書いたあとに外側を押すと、シートが閉じて書いた内容が消える');
+    if (!(await sheets(page))) { await page.click('#ms-add'); await page.waitForSelector('.modal #mu-ok'); await page.fill('.modal #mu-name', '新人 さくら'); }
+    await page.click('.modal .modal-head [data-close]');
+    if (!(await page.waitForSelector('.modal:has-text("書いた内容を消しますか？")', { timeout: 3000 }).then(() => true, () => false))) err('職員を足す：書いたあとに × で閉じるとき、聞かない');
+    else { await page.click('.modal button:has-text("消して閉じる")'); await page.waitForTimeout(250); if (await sheets(page)) err('職員を足す：「消して閉じる」で閉じない'); }
+    await A.ctx.close();
+
+    // 共有のiPad（うさぎ組）：引き継ぎの記入者
+    const I = await t.open('ipadUsagi', phone);
+    page = I.page;
+    await nav(page, '/handover');
+    await page.waitForSelector('#hv-write');
+    await page.click('#hv-write');
+    await page.waitForSelector('.modal #hv-text');
+    const wf = await page.evaluate(() => {
+      const box = document.querySelector('.modal [data-fbox="__writer"]');
+      const sel = document.getElementById('hv-writer-sel');
+      return { box: !!box, label: box ? box.querySelector('label').textContent.trim() : '', req: !!(box && box.querySelector('.chip.req')), opts: sel ? Array.from(sel.options).map(o => o.textContent.trim()) : [] };
+    });
+    if (!wf.box || wf.label !== '記入者（だれが書きましたか）' || !wf.req) err('共有のiPadの引き継ぎに、書類の画面と同じ「記入者（だれが書きましたか）」（必須）がない: ' + JSON.stringify(wf));
+    if (wf.opts.indexOf('先生 一郎') < 0 || !/ほかの人（名前を書く）/.test(wf.opts.join('|'))) err('引き継ぎの記入者に、職員の名前・ほかの人がない: ' + wf.opts.join('|'));
+    const sent = [];
+    await page.route('**/__run', r => { const a = argsOf(r); if (a && a[0] === 'handover.add') sent.push(a[1]); return r.fallback(); });
+    await page.fill('.modal #hv-text', 'うさぎ組：はなちゃん、午後から少し鼻水。お迎えのときに伝えてください');
+    await page.click('.modal #hv-save');
+    const told = await waitToast(page, /記入者（だれが書きましたか）を選んでください/);
+    await page.waitForTimeout(200);
+    if (sent.length) err('記入者を選ばずに「残す」を押すと、サーバーに送って断られる（送る前に止めない）');
+    if (!told) err('記入者を選ばずに「残す」の知らせ: ' + (await page.locator('#toast').innerText().catch(() => '')));
+    if (!(await page.locator('.modal [data-fbox="__writer"].missing').count())) err('記入者を選ばずに「残す」を押しても、記入者の欄に印が付かない');
+    if (!/鼻水/.test(await page.inputValue('.modal #hv-text').catch(() => ''))) err('記入者を選ばずに「残す」を押すと、書いた引き継ぎが消える');
+    await shot(page, 'phone_handover_writer_missing', { widths: [390, 360] });
+    await page.selectOption('.modal #hv-writer-sel', '先生 一郎');
+    if (await page.locator('.modal [data-fbox="__writer"].missing').count()) err('記入者を選んでも、赤い枠が消えない');
+    await page.click('.modal #hv-save');
+    const done1 = await waitToast(page, /引き継ぎを残しました/);
+    await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 }).catch(() => {});
+    if (!done1 || (sent[0] || {}).writerName !== '先生 一郎') err('記入者を選んで「残す」で残らない: ' + JSON.stringify(sent[0] || {}));
+    await page.waitForFunction(() => /うさぎ組（先生 一郎・/.test((document.getElementById('hv-list') || {}).innerText || ''), null, { timeout: 5000 })
+      .catch(() => err('残した引き継ぎが「うさぎ組（先生 一郎・…）」で並ばない'));
+    // ほかの人（名前を書く）→ 次に開いたときは「この端末で前に書いた名前」から選べる
+    await page.click('#hv-write');
+    await page.waitForSelector('.modal #hv-writer-sel');
+    await page.fill('.modal #hv-text', '園全体：午後の避難訓練は15時から');
+    await page.selectOption('.modal #hv-writer-sel', '__other__');
+    await page.fill('.modal #hv-writer-name', '応援 みどり');
+    await page.click('.modal #hv-save');
+    await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 }).catch(() => err('「ほかの人（名前を書く）」で残すと、シートが閉じない'));
+    if ((sent[1] || {}).writerName !== '応援 みどり') err('「ほかの人（名前を書く）」の名前で残らない: ' + JSON.stringify(sent[1] || {}));
+    await page.click('#hv-write');
+    await page.waitForSelector('.modal #hv-writer-sel');
+    const remembered = await page.$$eval('.modal #hv-writer-sel optgroup', gs => gs.map(g => g.label + ':' + Array.from(g.querySelectorAll('option')).map(o => o.value).join(',')));
+    if (!remembered.some(x => /^この端末で前に書いた名前:.*応援 みどり/.test(x))) err('書いた名前が、次の引き継ぎの記入者で選べない: ' + remembered.join(' / '));
+    await shot(page, 'phone_handover_writer', { widths: [390, 360] });
+    await page.click('.modal .modal-head [data-close]');
+    await I.ctx.close();
+  }
   return finish();
 
   /** この端末の書きかけのキー（hoiku-draft:*） */
