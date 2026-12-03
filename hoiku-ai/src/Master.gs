@@ -887,14 +887,13 @@ var Master = (function () {
     else if (kind === 'move') toast = facName(patch.facilityId) + 'に異動しました。' + (r.revoked ? '共有していたファイル ' + r.revoked + '件の共有を外しました。' : '');
     else toast = '利用を再開しました。';
     if (r.remaining) toast += 'のこり ' + r.remaining + '件は、このあと外します。';
-    if (r.failed) toast += SHARE_FAILED_TEXT.replace('{n}', String(r.failed));
+    // 外せなかった共有の知らせ（画面は、のこりを shares.step で外したあと、この文を最後の数の文に置きかえる。見直し2・G2）
+    var failedText = Shares.failedText(r.failed);
+    toast += failedText;
     // 手続きのあとに、確認する人がいない書類（職員の画面の保存と同じ coverageWarnings。画面が知らせる）
-    return { kind: kind, revoked: r.revoked, remaining: r.remaining, failed: r.failed, preview: preview, toast: toast, status: Auth.statusKey(patch.status || u.status),
+    return { kind: kind, revoked: r.revoked, remaining: r.remaining, failed: r.failed, failedText: failedText, preview: preview, toast: toast, status: Auth.statusKey(patch.status || u.status),
       coverageWarnings: coverageFor(allFids).filter(function (g) { return gaps0.indexOf(g) < 0; }) };
   }
-
-  /** 外せなかった共有の知らせ（手続きの結果。画面はこの文があるとシートで出す） */
-  var SHARE_FAILED_TEXT = 'ドライブの共有を外せなかったものが {n}件あります（このあと毎晩の自動処理がもう一度外します。外せないときは、アプリの設定の「ドライブの共有」に「外せなかった共有」として出ます）。';
 
   return {
     load: load, saveFacility: saveFacility, saveClass: saveClass, saveChild: saveChild, saveUser: saveUser, restorePatch: restorePatch, afterRestore: afterRestore,

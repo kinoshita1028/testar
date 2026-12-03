@@ -692,7 +692,7 @@ function userFieldsBase(it, f) {
   return [
     { id: 'email', order: 10, html: () => `<div class="field"><label for="mu-email">メールアドレス（Googleアカウント）</label><input class="input" id="mu-email" type="email" autocomplete="off" value="${esc(it.email || '')}" ${f.item ? 'readonly' : ''} placeholder="example@your-corp.jp"></div>`,
       read: (m, p) => { p.email = $('#mu-email', m.el).value; } },
-    { id: 'name', order: 20, html: () => `<div class="field"><label for="mu-name">氏名</label><input class="input" id="mu-name" value="${esc(it.name || '')}"></div>`,
+    { id: 'name', order: 20, html: () => `<div class="field"><label for="mu-name">氏名（姓と名の間に空白）</label><input class="input" id="mu-name" value="${esc(it.name || '')}" placeholder="例：田中 美香"></div>`,
       read: (m, p) => { p.name = $('#mu-name', m.el).value; } },
     { id: 'roleFac', order: 30, html: () => `<div class="row"><div class="field"><label for="mu-role">役割</label><select class="input" id="mu-role" ${f.roleFixed ? 'disabled aria-describedby="mu-role-note"' : ''}>${f.roles.map(r => `<option value="${r}" ${r === it.role ? 'selected' : ''}>${esc(S.boot.roles[r].label)}</option>`).join('')}</select>${f.roleFixed ? `<div class="tiny" id="mu-role-note">${f.self ? '自分の役割は変えられません。' : 'この役割は本部・管理者が変えます。'}</div>` : ''}</div>
       <div class="field"><label for="mu-fac">所属する園</label><select class="input" id="mu-fac" ${(f.self && !f.isAdmin) || f.moveOnly ? 'disabled aria-describedby="mu-fac-note"' : ''}>${S.master.facilities.map(x => `<option value="${esc(x.id)}" ${x.id === it.facilityId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}${f.isAdmin ? `<option value="" ${!it.facilityId ? 'selected' : ''}>（本部・どの園にも所属しない）</option>` : ''}</select>${f.moveOnly ? '<div class="tiny" id="mu-fac-note">ほかの園へは、下の「異動する」で移ります（前の園の共有を外すため）。</div>' : ''}</div></div>`,
@@ -1059,40 +1059,63 @@ const Transition = {
         const r = await run('master.transition', p, T0.ok === '止める' ? '利用を止めています…' : '手続きをしています…');
         m.close();
         let toast = r.toast || '手続きをしました。';
+        let failed = r.failed || 0;
         if (r.remaining > 0) {
-          const s = await Transition.finishShares(u.email, r.revoked, r.remaining);
-          toast = toast.replace(/共有していたファイル \d+件の共有を外しました。/, '').replace(/のこり \d+件は、このあと外します。/, '') +
-            '共有していたファイル ' + s.done + '件の共有を外しました。' + (s.left ? 'のこり ' + s.left + '件は、毎晩の自動処理が外します。' : '');
+          // のこりを shares.step で外しきる。そのあいだに外せなかった共有も数えて、知らせの文を最後の数にする（見直し2・G2）
+          const s = await ShareSteps.run(r.revoked, r.remaining, { email: u.email }, r.failed);
+          toast = toast.replace(/共有していたファイル \d+件の共有を外しました。/, '').replace(/のこり \d+件は、このあと外します。/, '');
+          if (s.failedText !== null) { if (r.failedText) toast = toast.replace(r.failedText, ''); failed = s.failed; }
+          toast += (s.done ? '共有していたファイル ' + s.done + '件の共有を外しました。' : '') + (s.left ? 'のこり ' + s.left + '件は、毎晩の自動処理が外します。' : '') + (s.failedText || '');
         }
-        // 外せなかった共有があるときは、消える知らせではなくシートで（止めた人がファイルを開けるままかもしれないため。見直し1・G2）
-        if (r.failed > 0) {
-          UI.alert('ドライブの共有を外せなかったものがあります', `<p class="tr-failed" style="margin:0">${esc(toast)}</p>`,
-            can('settings') ? [{ label: 'とじる' }, { label: 'ドライブの共有を開く', primary: true, fn: () => go('/shares') }] : [{ label: 'わかりました', primary: true }]);
-        } else UI.toast(toast);
+        // 外せなかった共有があるときは、消える知らせではなくシートで（止めた人がファイルを開けるままかもしれないため。見直し1・2・G2）
+        ShareSteps.tell(toast, failed);
         done && done(r);
         // 手続きで、確認する人がいない書類ができた（職員の情報の保存と同じ知らせ。spec 1.1-4。見直し1）
         coverageAlert(r.coverageWarnings);
       } catch (e) { showError(e); }
     };
     preview();
-  },
-  /** のこった共有を shares.step で外しきる（「ドライブの共有を外しています（12件中 8件）」）→ { done, left } */
-  async finishShares(email, revoked, remaining) {
-    const total = revoked + remaining;
-    let done = revoked, left = remaining, idle = 0;
-    const msg = () => `ドライブの共有を外しています（${total}件中 ${done}件）`;
+  }
+};
+
+/**
+ * のこった共有を shares.step で外しきる（職員の手続き・/shares の「この人の共有をすべて外す」・設定の見える範囲・今までの共有を調べる）
+ * と、その結果の知らせ。外せなかった共有があれば、消える知らせではなくシートで出す（見直し1・2・G2）
+ */
+const ShareSteps = {
+  /**
+   * 「ドライブの共有を外しています（12件中 8件）」→ { done（外した数）, left（のこり）, failed（外せなかった数）, failedText }。
+   * revoked・remaining・failed0 は、先に呼んだ操作（手続き・shares.revoke など）の結果。外せなかった共有は次の shares.step がもう一度外すので、
+   * shares.step の failed は足さずに、どれかで外せなかったら最後の stuck（外せなかったまま残っている数）と failedText を返す。
+   * shares.step が1回も答えなかったとき failedText は null（先の操作の知らせのまま）
+   */
+  async run(revoked, remaining, p, failed0) {
+    const total = (revoked || 0) + (remaining || 0) + (failed0 || 0);
+    let done = revoked || 0, left = remaining || 0, idle = 0, seen = failed0 || 0, last = null;
+    const msg = () => `ドライブの共有を外しています（${total}件中 ${Math.min(done, total)}件）`;
     UI.loading(msg());
     try {
       while (left > 0 && idle < 2) {
-        const r = await call('shares.step', { email });
+        const r = await call('shares.step', p || {});
         done += r.done || 0;
         left = r.remaining || 0;
+        seen += r.failed || 0;
+        last = r;
         idle = r.done ? 0 : idle + 1;
         const el = $('#overlay-msg'); if (el) el.textContent = msg();
       }
     } catch (e) { console.error(e); }
     finally { UI.loading(false); }
-    return { done: Math.min(done, total), left };
+    const known = !!last && typeof last.stuck === 'number';
+    const failed = !seen ? 0 : known ? last.stuck : seen;
+    return { done: Math.min(done, total), left, failed, failedText: known ? (failed ? last.failedText || '' : '') : null };
+  },
+  /** 知らせる：外せなかった共有があればシート（/shares へのボタンつき）、なければ消える知らせ */
+  tell(text, failed) {
+    if (!(failed > 0)) { UI.toast(text); return; }
+    const toShares = can('settings') && S.route !== '/shares';
+    UI.alert('ドライブの共有を外せなかったものがあります', `<p class="tr-failed" style="margin:0">${esc(text)}</p>`,
+      toShares ? [{ label: 'とじる' }, { label: 'ドライブの共有を開く', primary: true, fn: () => go('/shares') }] : [{ label: 'わかりました', primary: true }]);
   }
 };
 
@@ -1194,9 +1217,11 @@ function nameUnsplit(name) {
   if (s.length < 3 || /[\s\u3000\u30FB\uFF65]/.test(s)) return false;
   return !/^[\u3400-\u9FFF\u3005]+([\u3041-\u3096\u30FC]+|[\u30A1-\u30FA\u30FC]+)$/.test(s);
 }
-function unsplitText(names) {
+/** staff：職員の名前（例を「田中先生」「田中 美香」にする。職員の画面・「AIでまとめて登録」でも知らせる。見直し2・G2） */
+function unsplitText(names, staff) {
   const list = names.slice(0, 5).map(n => esc(n)).join('、') + (names.length > 5 ? ` ほか${names.length - 5}人` : '');
-  return `<b>姓と名の間に空白がない名前があります（${names.length}人：${list}）。</b>このままでは、名前だけ・名字だけの書き方（「ゆうとくん」など）はAIに送る前に置き換えられず、フルネームだけが置き換わります。姓と名の間に空白を入れてください（例：田村 悠斗）。`;
+  const eg = staff ? ['「田中先生」「美香先生」', '田中 美香'] : ['「ゆうとくん」', '田村 悠斗'];
+  return `<b>姓と名の間に空白がない名前があります（${names.length}人：${list}）。</b>このままでは、名前だけ・名字だけの書き方（${eg[0]}など）はAIに送る前に置き換えられず、フルネームだけが置き換わります。姓と名の間に空白を入れてください（例：${eg[1]}）。`;
 }
 const Master = {
   draw(tab, fid) {
@@ -1217,10 +1242,13 @@ const Master = {
       // 導入の準備「1人1アカウントにする」：管理者が一覧を見て確かめたら押す（settings.save { confirm: 'accounts' }。WS-B）
       const accTodo = user().role === 'admin' && (S.boot.setup || []).some(x => x.key === 'accounts' && !x.done);
       const sharedN = d.users.filter(u => isOn(u.shared) && u.status !== 'stopped').length;
+      // 姓と名の間に空白がない職員の名前（共有アカウントは人ではないので置き換えない・知らせない。見直し2・G2）
+      const flat = rows.filter(u => !isOn(u.shared) && nameUnsplit(u.name));
       body.innerHTML = `${accTodo ? `<div class="notice" id="ms-accounts" style="margin-bottom:14px">${icon('user')}<div class="grow"><b>導入の準備：1人1アカウントにする</b>
           <div class="small">職員は、1人ずつ自分のGoogleアカウントで使います（だれが書いた・確認したかを残すため）。クラスのiPadなどで使うアカウントは「共有アカウント」にします（役割は保育者だけ・確認はできません）。いま共有アカウントは ${sharedN}件です。</div>
           <div class="small">下の一覧がそうなっていれば、押してください。</div>
           <div class="btn-row" style="margin-top:8px"><button class="btn" id="ms-acc-ok">${icon('check')}確かめた（1人1アカウントになっている）</button></div></div></div>` : ''}${pend.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--accent)"><h2>${icon('user')}利用の申請（${pend.length}件）</h2>${pend.map(u => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(u.name)}</div><div class="m">${esc(u.email)}・${esc(roleLabel(u.role))}${u.note ? '・' + esc(u.note) : ''}</div></div><button class="btn btn-primary btn-sm" data-ok="${esc(u.email)}">確かめて承認</button></div>`).join('')}</div>` : ''}
+        ${flat.length ? `<div class="notice warn" id="ms-unsplit" style="margin-bottom:12px">${icon('alert')}<div class="small">${unsplitText(flat.map(u => u.name), true)}</div></div>` : ''}
         <div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}職員を足す</button>${aiBtn}</div>
         ${phoneList ? userCardsHtml(rows.filter(u => u.status !== 'pending'), roleLabel) : `<div class="table-wrap mu-table"><table class="tbl"><thead><tr><th>氏名</th><th>役割</th><th>担当クラス</th><th>状態</th>${user().role === 'admin' ? '<th>利用記録の確認</th>' : ''}<th></th></tr></thead><tbody>${rows.filter(u => u.status !== 'pending').map(u => `<tr><td><b>${esc(u.name)}</b><div class="tiny">${esc(u.email)}</div></td><td>${esc(roleLabel(u.role))}${u.title ? `<div class="tiny">${esc(u.title)}</div>` : ''}${isOn(u.shared) ? '<div><span class="chip">共有アカウント</span></div>' : ''}</td><td>${esc(userClassText(u))}</td><td>${userStateHtml(u)}</td>${user().role === 'admin' ? `<td>${u.auditor ? '✅ ' + esc(u.auditScope === '*' ? 'すべての園' : String(u.auditScope || '').split(',').map(facName).join('、')) : ''}</td>` : ''}<td><button class="btn btn-sm" data-e="${esc(u.email)}">${icon('edit')}変更</button></td></tr>`).join('')}</tbody></table></div>`}
         ${user().role === 'admin' ? '<p class="tiny">「利用記録の確認」は、AIへの指示や相談の内容を確認できる人です。法人が指名する経営層に、担当する園の範囲で設定してください。</p>' : ''}`;
@@ -1368,9 +1396,10 @@ const Master = {
       try {
         const res = await run('master.ai', { kind, text: $('#ai-src', m.el).value, files, facilityId: fid, consent: true }, 'AIが表にまとめています…');
         const rows = res.rows;
-        const flatNames = kind === 'children' ? rows.map(r => r.name).filter(nameUnsplit) : [];
+        // 園児も職員も、姓と名の間に空白がない名前を知らせる（見直し2・G2：前は園児だけ）
+        const flatNames = kind === 'children' || kind === 'users' ? rows.map(r => r.name).filter(nameUnsplit) : [];
         $('#ai-prev', m.el).innerHTML = `<h3>読み取った${label}（${rows.length}件）</h3>${res.notes ? `<p class="tiny">${esc(res.notes)}</p>` : ''}
-          ${flatNames.length ? `<div class="notice warn" id="ai-unsplit" style="margin:8px 0">${icon('alert')}<div class="small">${unsplitText(flatNames)}登録する前に、下の表で直せます。</div></div>` : ''}
+          ${flatNames.length ? `<div class="notice warn" id="ai-unsplit" style="margin:8px 0">${icon('alert')}<div class="small">${unsplitText(flatNames, kind === 'users')}登録する前に、下の表で直せます。</div></div>` : ''}
           <div class="table-wrap"><table class="tbl"><thead><tr><th></th>${cols.map(c => `<th>${esc(c[1])}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr><td><input type="checkbox" data-row="${i}" checked></td>${cols.map(c => `<td><input class="input" style="min-height:36px;padding:4px 8px;font-size:14px" data-r="${i}" data-c="${c[0]}" value="${esc(r[c[0]] || '')}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
           <div class="btn-row end" style="margin-top:10px"><button class="btn btn-primary" id="ai-save">${icon('check')}チェックした${label}を登録する</button></div>`;
         $('#ai-save', m.el).onclick = async () => {

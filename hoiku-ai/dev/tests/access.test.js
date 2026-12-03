@@ -744,13 +744,19 @@ module.exports = function (t) {
     t.fresh();
   });
 
-  test('見えない ID と、ない ID は同じ答え（コードと文）：記録・書き出し・変更の記録・ゴミ箱・職員の削除・相談・資料・引き継ぎメモ・印刷', () => {
+  test('見えない ID と、ない ID は同じ答え（コードと文）：記録・書き出し・変更の記録・ゴミ箱・職員の削除・相談・資料・引き継ぎメモ・書式・印刷', () => {
     t.fresh();
     const FAKE = 'R-261201-00000000';
     as('admin');
     const r2hist = g.api('history.list', { entity: 'records', id: R.R2 })[0];
     const f2class = g.api('master.load', {}).classes.find(c => c.facilityId === f2);
     const f2mat = g.api('materials.save', { item: { facilityId: f2, title: 'f2 の資料', text: '本文', summary: 'x' } });
+    // ひまわり（f2）の独自の書式：表の行に子どもの名前、選ぶ項目に職員の名前、用紙の写真（見直し2・G2）
+    const f2tpl = g.api('templates.save', { template: { docType: 'custom', facilityId: f2, name: 'f2 の個別の記録', fields: [
+      { key: 'tbl', label: '子どもごとの様子', type: 'table', rows: ['ひまわりの子ども'], columns: [{ key: 'c1', label: '様子' }] }] } });
+    const IMG = 'data:image/jpeg;base64,' + Buffer.from('f2-form').toString('base64');
+    g.api('templates.bg.save', { id: f2tpl.id, dataUrl: IMG });
+    const FAKE_T = 'T-261201-00000000';
     as('staff2');
     const thread = g.api('consult.send', { text: 'ひみつの相談' }).threadId;
     // [だれが, 操作, 見えないもののpayload, ないもののpayload]
@@ -791,6 +797,18 @@ module.exports = function (t) {
     cases.push(['staff', 'materials.delete', { id: f2mat.id }, { id: 'M-261201-00000000' }]);
     // 資料の保存：ほかの園の資料の ID も、ない ID も「資料が見つかりません」（ない ID で新しい資料を作らない。見直し1・G2）
     cases.push(['staff', 'materials.save', { item: { id: f2mat.id, facilityId: f1, title: 'x', text: 'y' } }, { item: { id: 'M-261201-00000000', facilityId: f1, title: 'x', text: 'y' } }]);
+    // 書式：ほかの園の書式の ID も、ない ID も「書式が見つかりません」（複製・写真・削除・いつも使う・印刷枠・保存。見直し2・G2）
+    const tpl = (who, action, extra) => cases.push([who, action, Object.assign({ id: f2tpl.id }, extra || {}), Object.assign({ id: FAKE_T }, extra || {})]);
+    ['director', 'staff'].forEach((who) => {
+      tpl(who, 'templates.get');
+      tpl(who, 'templates.duplicate', { facilityId: f1 });
+      tpl(who, 'templates.bg');
+      tpl(who, 'templates.bg.save', { dataUrl: IMG });
+      tpl(who, 'templates.delete');
+      tpl(who, 'templates.default');
+      tpl(who, 'templates.boxes', { boxes: {} });
+    });
+    cases.push(['director', 'templates.save', { template: { id: f2tpl.id, docType: 'custom', facilityId: f1, name: 'x' } }, { template: { id: FAKE_T, docType: 'custom', facilityId: f1, name: 'x' } }]);
     const problems = [];
     cases.forEach(([who, action, hidden, fake]) => {
       const snap = t.snapshotState();
@@ -809,7 +827,45 @@ module.exports = function (t) {
     const pa = g.call('doGet', { parameter: { page: 'print', id: R.R2 } }).getContent();
     const pb = g.call('doGet', { parameter: { page: 'print', id: FAKE } }).getContent();
     if (pa !== pb) problems.push('印刷の画面の答えがちがう');
+    as('director');
+    const ta = g.call('doGet', { parameter: { page: 'print', template: f2tpl.id } }).getContent();
+    const tb = g.call('doGet', { parameter: { page: 'print', template: FAKE_T } }).getContent();
+    if (ta !== tb) problems.push('書式の試し印刷の画面の答えがちがう');
     assert.deepStrictEqual(problems, []);
+    t.fresh();
+  });
+
+  test('書式の複製：元にできるのは見られる書式だけ（ほかの園の書式の表の行・選ぶ項目・用紙の写真を自分の園へ写せない）', () => {
+    t.fresh();
+    as('admin');
+    const f2tpl = g.api('templates.save', { template: { docType: 'custom', facilityId: f2, name: 'f2 の個別の記録', fields: [
+      { key: 'tbl', label: '子どもごとの様子', type: 'table', rows: ['佐々木 みらい'], columns: [{ key: 'c1', label: '様子' }] },
+      { key: 'who', label: '担当', type: 'select', options: ['ひまわり 太郎'] }] } });
+    g.api('templates.bg.save', { id: f2tpl.id, dataUrl: 'data:image/jpeg;base64,' + Buffer.from('f2-form').toString('base64') });
+    const corp = g.api('templates.save', { template: { docType: 'custom', facilityId: 'ALL', name: '法人共通の記録', fields: [{ key: 'a', label: 'a', type: 'text' }] } });
+    const count = () => { C().Db.reset(); return C().Db.all('templates').filter(x => !x.deleted).length; };
+    const before = count();
+    as('director');
+    const e = throwsCode(() => g.api('templates.duplicate', { id: f2tpl.id, facilityId: f1 }), 'NOT_FOUND');
+    assert.strictEqual(e.message, '書式が見つかりません。');
+    // ない ID・消した書式も同じ答え（前は中のエラー「Cannot read properties of null」）
+    assert.strictEqual(throwsCode(() => g.api('templates.duplicate', { id: 'T-261201-00000000', facilityId: f1 }), 'NOT_FOUND').message, '書式が見つかりません。');
+    assert.strictEqual(throwsCode(() => g.api('templates.duplicate', { facilityId: f1 }), 'NOT_FOUND').message, '書式が見つかりません。');
+    assert.strictEqual(count(), before, '写しを作らない');
+    // 標準・法人共通の書式は今までどおり複製できる
+    const a = g.api('templates.duplicate', { id: 'builtin-diary', facilityId: f1 });
+    const b = g.api('templates.duplicate', { id: corp.id, facilityId: f1 });
+    assert.strictEqual(a.facilityId, f1);
+    assert.strictEqual(b.facilityId, f1);
+    // 自分の園の書式の写し：消したあとは複製できない
+    as('director');
+    g.api('templates.delete', { id: b.id });
+    throwsCode(() => g.api('templates.duplicate', { id: b.id, facilityId: f1 }), 'NOT_FOUND');
+    // 両方の園を担当する人（管理者）は、ひまわりの書式をさくらへ複製できる
+    as('admin');
+    const c = g.api('templates.duplicate', { id: f2tpl.id, facilityId: f1 });
+    assert.strictEqual(c.facilityId, f1);
+    assert.deepStrictEqual(c.fields.find(f => f.key === 'tbl').rows, ['佐々木 みらい']);
     t.fresh();
   });
 

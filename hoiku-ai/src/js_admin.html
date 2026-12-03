@@ -655,10 +655,12 @@ function settingsCardsWsB(s, v) {
           const r = await run('settings.save', { values }, '保存しています…');
           v.staffView = sv; v.hqEdit = values.hqEdit;
           const rv = r.revalidated;
+          // 外せなかった共有があればシートで（見直し2・G2）
           if (rv && rv.remaining > 0) {
-            const p = await ShareSteps.run(rv.revoked, rv.remaining, {});
-            UI.toast('見える範囲を保存しました。見られなくなった人の共有を ' + p.done + '件外しました。' + (p.left ? 'のこりは毎晩の自動処理が外します。' : ''));
-          } else UI.toast('見える範囲を保存しました。' + (rv && rv.revoked ? '見られなくなった人の共有を ' + rv.revoked + '件外しました。' : ''));
+            const p = await ShareSteps.run(rv.revoked, rv.remaining, {}, rv.failed);
+            const ft = p.failedText !== null ? p.failedText : (rv.failedText || '');
+            ShareSteps.tell('見える範囲を保存しました。' + (p.done ? '見られなくなった人の共有を ' + p.done + '件外しました。' : '') + (p.left ? 'のこりは毎晩の自動処理が外します。' : '') + ft, p.failedText !== null ? p.failed : rv.failed);
+          } else ShareSteps.tell('見える範囲を保存しました。' + (rv && rv.revoked ? '見られなくなった人の共有を ' + rv.revoked + '件外しました。' : '') + ((rv && rv.failedText) || ''), rv ? rv.failed : 0);
         } catch (e) { showError(e); }
       };
     } });
@@ -693,7 +695,7 @@ function settingsCardsWsB(s, v) {
           $('#st-sharedays').value = r.values.shareDays; $('#st-docdays').value = r.values.docShareDays; $('#st-auditdays').value = r.values.auditExportDays;
           $('#st-keep').value = r.values.keepShares || ''; autosize($('#st-keep'));
           const rv = r.revalidated;
-          UI.toast('共有の設定を保存しました。' + (rv && rv.revoked ? '理由のなくなったファイルの共有を ' + rv.revoked + '件外しました。' : ''));
+          ShareSteps.tell('共有の設定を保存しました。' + (rv && rv.revoked ? '理由のなくなったファイルの共有を ' + rv.revoked + '件外しました。' : '') + ((rv && rv.failedText) || ''), rv ? rv.failed : 0);
         } catch (e) { showError(e); }
       };
       JobsCard.load();
@@ -789,26 +791,7 @@ const JobsCard = {
   }
 };
 
-/** のこった共有を shares.step で外しきる（「ドライブの共有を外しています（12件中 8件）」）→ { done, left } */
-const ShareSteps = {
-  async run(revoked, remaining, p) {
-    const total = revoked + remaining;
-    let done = revoked, left = remaining, idle = 0;
-    const msg = () => `ドライブの共有を外しています（${total}件中 ${Math.min(done, total)}件）`;
-    UI.loading(msg());
-    try {
-      while (left > 0 && idle < 2) {
-        const r = await call('shares.step', p || {});
-        done += r.done || 0;
-        left = r.remaining || 0;
-        idle = r.done ? 0 : idle + 1;
-        const el = $('#overlay-msg'); if (el) el.textContent = msg();
-      }
-    } catch (e) { console.error(e); }
-    finally { UI.loading(false); }
-    return { done: Math.min(done, total), left };
-  }
-};
+/* のこった共有を shares.step で外しきる ShareSteps（run・tell）は js_manage（職員の手続きと同じもの。見直し2・G2） */
 
 /* ---------- ドライブの共有（管理者。spec 1.4・4.3・V4・V5） ---------- */
 /** ドライブに共有が残っている状態（サーバーの Shares.HELD と同じ。外せなかった error も） */
@@ -858,14 +841,20 @@ route('/shares', 'ドライブの共有', async (el) => {
   });
   const byPerson = async (emails, title) => {
     if (!(await UI.confirm(title, emails.length > 1 ? emails.length + '人の共有をすべて外します。' : esc(emails[0]) + ' さんへの共有をすべて外します。', '外す', true))) return;
-    let done = 0, left = 0;
+    let done = 0, left = 0, failed = 0;
     try {
       for (const em of emails) {
         const r = await run('shares.revoke', { email: em }, 'ドライブの共有を外しています…');
         done += r.done; left += r.remaining;
-        if (r.remaining) { const p = await ShareSteps.run(0, r.remaining, { email: em }); done += p.done; left += p.left - r.remaining; }
+        if (r.remaining) {
+          const p = await ShareSteps.run(0, r.remaining, { email: em }, r.failed);
+          done += p.done; left += p.left - r.remaining;
+          failed += p.failedText !== null ? p.failed : (r.failed || 0);
+        } else failed += r.failed || 0;
       }
-      UI.toast('共有を ' + done + '件外しました。' + (left > 0 ? 'のこりは毎晩の自動処理が外します。' : ''));
+      // 外せなかった共有があればシートで（一覧の「外せなかった」に出る。見直し2・G2）
+      ShareSteps.tell('共有を ' + done + '件外しました。' + (left > 0 ? 'のこりは毎晩の自動処理が外します。' : '') +
+        (failed ? '外せなかった共有が ' + failed + '件あります（一覧の状態「外せなかった」「開ける」で確かめてください。毎晩の自動処理がもう一度外します）。' : ''), failed);
     } catch (e) { showError(e); }
     reload();
   };
@@ -981,9 +970,10 @@ function Shares_scanBind(el, reload) {
         unfinished(out, g, true, async () => { try { await finish(await walk(true, g)); } catch (e) { showError(e); } });
         return;
       }
-      let done = g.result.revoked + g.result.reset, left = g.result.remaining;
-      if (left > 0) { const p = await ShareSteps.run(done, left, {}); done = p.done; left = p.left; }
-      UI.toast('今までの共有を調べ終わりました。外した共有 ' + done + '件' + (g.result.failed ? '・外せなかった共有 ' + g.result.failed + '件' : '') + (left ? '・のこりは毎晩の自動処理が外します' : '') + '。');
+      let done = g.result.revoked + g.result.reset, left = g.result.remaining, failed = g.result.failed || 0;
+      if (left > 0) { const p = await ShareSteps.run(done, left, {}, failed); done = p.done; left = p.left; if (p.failedText !== null) failed = p.failed; }
+      // 外せなかった共有があればシートで（見直し2・G2）
+      ShareSteps.tell('今までの共有を調べ終わりました。外した共有 ' + done + '件' + (failed ? '・外せなかった共有 ' + failed + '件' : '') + (left ? '・のこりは毎晩の自動処理が外します' : '') + '。', failed);
       Shell.refreshCounts(); // 導入の準備・更新の準備（v6）のお知らせも新しくする
       reload();
     };

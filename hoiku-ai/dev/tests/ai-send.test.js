@@ -362,6 +362,27 @@ module.exports = function (t) {
     assert.strictEqual(ex('network', { env: {} }).fallback, 'record');
   });
 
+  test('実機の確かめの表（README 11-F）：Google サイトに埋め込んだページ（④）の話して入力は、画面のとおりの知らせ（「マイクが使えませんでした（埋め込みの画面か、マイクの許可）」「別のタブで開く」「おすすめ」）を確かめる。④を、ふつうのマイクの行（許可を聞かれて項目に入る）で確かめさせない（見直し2・G2）', () => {
+    const readme = fs.readFileSync(path.join(__dirname, '..', '..', 'README.md'), 'utf8');
+    const input = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_input.html'), 'utf8');
+    const f = readme.slice(readme.indexOf('### 11-F.'));
+    const row = (head) => (f.split('\n').find(l => l.indexOf('| ' + head + ' |') === 0) || '').split('|').map(x => x.trim());
+    // 列：['', やること, こうなればよい, ①, ②, ③, ④, ⑤, ⑥, 確かめた人, '']
+    assert.strictEqual(row('話して入力（項目のマイク）')[6], '—', '④（埋め込み）を、ふつうのマイクの行で確かめさせている');
+    assert.strictEqual(row('録音（入力パネルの「録音」）')[6], '—', '④（埋め込み）を、ふつうの録音の行で確かめさせている');
+    const emb = row('話して入力・録音（Google サイトに埋め込んだページで）');
+    assert.strictEqual(emb[6], '□', '④の埋め込みの行がない');
+    ['マイクが使えませんでした（埋め込みの画面か、マイクの許可）', '別のタブで開く'].forEach(w => {
+      assert(emb[2].indexOf(w) >= 0, '④の行に「' + w + '」がない');
+      assert(input.indexOf(w) >= 0, '画面（js_input）に「' + w + '」がない（表の文と画面がちがう）');
+    });
+    const ios = row('iPhone・iPad で、Google サイトのページから話して入力');
+    assert(ios[2] && /おすすめ/.test(ios[2]) && ios[3] === '□' && ios[8] === '□', 'iPhone・iPad の埋め込みの行がない');
+    assert(/<span class="chip">おすすめ<\/span>/.test(input), '画面に「おすすめ」の札がない');
+    const xl = row('シートが3枚の Excel を資料・名簿に読み込む');
+    assert(xl[2] && xl[2].indexOf('Excelの3枚のシートを、すべて読みました。') >= 0 && xl[7] === '□', 'Excel のすべてのシートの行がない');
+  });
+
   /* ---------- 4. 名前の置き換えオフ ---------- */
   test('名前の置き換えオフ（maskNames=FALSE）：利用記録は maskOn:false、画面に印を出すための値と、利用ルールの「いまは、名前の置き換えをしない設定です」', () => {
     fresh();
@@ -1165,6 +1186,39 @@ module.exports = function (t) {
     // 名簿の画面・まとめて登録の表に、空白のない名前の知らせがある
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_manage.html'), 'utf8');
     assert(/姓と名の間に空白がない名前/.test(src), '園児の画面に空白のない名前の知らせがない');
+  });
+
+  test('職員の名前（下の名前）も子どもと同じ：3文字以上は呼び名・役職がつかなくても置き換える（「ゆかりが見守った」「ユカリ先生」）。2文字は役職がつくときだけ、名字だけも役職がつくときだけ。利用ルールの文のとおり（見直し2・G2）', () => {
+    fresh();
+    const C = X();
+    C.Db.reset();
+    C.Db.insert('users', { email: 'mori@example-hoiku.jp', name: '森 ゆかり', facilityId: f1, role: '保育者', status: '利用中', deleted: false });
+    C.Db.insert('users', { email: 'ogawa@example-hoiku.jp', name: '小川 さくら', facilityId: f1, role: '保育者', status: '利用中', deleted: false });
+    C.Db.insert('users', { email: 'kato@example-hoiku.jp', name: '加藤 恵美', facilityId: f1, role: '保育者', status: '利用中', deleted: false });
+    C.Db.reset();
+    as('staff');
+    const text = 'ゆかりが見守った。さくらが歌った。ユカリ先生も来た。恵美先生と加藤先生が片づけた。';
+    const n = aiMark();
+    const r = g.api('ai.refine', { text, action: 'polish', facilityId: f1 });
+    const sent = sentSince(n);
+    const body = sent.slice(sent.lastIndexOf('---'));
+    noNames(body, ['ゆかり', 'さくら', 'ユカリ', '恵美', '加藤'], '整える');
+    assert.strictEqual(r.text.replace(/\n/g, '').replace(/（整えました）$/, ''), text, '戻した文が書いた文とちがう：' + r.text);
+    // 2文字の名前・名字だけは、役職がつかないときは置き換えない（ふつうの言葉と見分けがつかないため）
+    const n2 = aiMark();
+    g.api('ai.refine', { text: '恵美が来た。加藤が来た。', action: 'polish', facilityId: f1 });
+    const s2 = sentSince(n2);
+    ['恵美が来た', '加藤が来た'].forEach(w => assert(s2.indexOf(w) >= 0, '2文字の名前・名字だけを、役職がないのに置き換えた：' + s2.slice(-120)));
+    // 利用ルールの文（3文字以上の名前だけ）と同じ
+    assert(/つかないとき（「はなが」）は、3文字以上の名前だけを置き換えます/.test(C.AI_POLICY_DEFAULT));
+  });
+
+  test('職員の名前も、姓と名の間に空白がないと職員の画面と「AIでまとめて登録」で知らせる（例は「田中先生」「田中 美香」）。氏名の欄に「姓と名の間に空白」（見直し2・G2）', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'js_manage.html'), 'utf8');
+    assert(/rows\.filter\(u => !isOn\(u\.shared\) && nameUnsplit\(u\.name\)\)/.test(src), '職員の画面で空白のない名前を調べていない');
+    assert(/unsplitText\(flat\.map\(u => u\.name\), true\)/.test(src), '職員の画面に空白のない名前の知らせがない');
+    assert(/kind === 'children' \|\| kind === 'users' \? rows\.map\(r => r\.name\)\.filter\(nameUnsplit\)/.test(src), '「AIでまとめて登録」（職員）で知らせない');
+    assert(/氏名（姓と名の間に空白）/.test(src), '氏名の欄に空白の案内がない');
   });
 
   test('名前の書き方ごとに記号を分ける：名前だけ・フルネーム・呼び名は、それぞれ書いたとおりに戻る（「はなちゃん」が「山田 はなちゃん」に、「山田 はな」が「はな」にならない）。同じ子だということは決まった指示に書く', () => {

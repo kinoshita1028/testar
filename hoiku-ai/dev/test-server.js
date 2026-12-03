@@ -158,8 +158,9 @@ test('書式：法人の標準項目は消しても自動で戻り、名前の�
   ['place', 'category', 'situation', 'cause', 'prevention'].forEach(k => assert(keys.includes(k), k + ' が戻っていない'));
   assert.strictEqual(t.fields.find(f => f.key === 'occurredAt').label, 'いつ');
   assert(t.addedLocked.length >= 5);
+  // ほかの園の書式は、ない書式と同じ「書式が見つかりません」（ある ID かどうかを答えで知られない。見直し2・G2。前は FORBIDDEN）
   g.as(USERS.staff2);
-  throwsCode(() => g.api('templates.get', { id: t.id }), 'FORBIDDEN');
+  throwsCode(() => g.api('templates.get', { id: t.id }), 'NOT_FOUND');
 });
 
 // 確認したあとに直したときの決まりは dev/tests/approval.test.js（WS-A）へ移しました（spec 6.2）

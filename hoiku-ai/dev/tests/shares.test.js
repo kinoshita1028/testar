@@ -1783,9 +1783,59 @@ module.exports = function (t) {
       nightly();
       assert.strictEqual(rowsOf(USERS.staff, fid)[0].state, 'revoked', '毎晩の自動処理がもう一度外さない');
       assert(!peekShares(url).some(x => x.email === USERS.staff), 'ドライブに共有が残った');
-      // 画面：外せなかったときはシートで知らせる
+      // 画面：外せなかったときはシートで知らせる（手続きの画面も /shares・設定も同じ ShareSteps.tell。見直し2・G2 でまとめた。
+      // のこりを shares.step で外すあいだに外せなかったときも、最後の数でシートにする：e2e access.js の 8b）
       const src = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'src', 'js_manage.html'), 'utf8');
-      assert(/r\.failed > 0[\s\S]{0,80}ドライブの共有を外せなかったものがあります/.test(src), '手続きの画面が外せなかった数を出さない');
+      assert(/ShareSteps\.tell\(toast, failed\)/.test(src), '手続きの画面が外せなかった数を出さない');
+      assert(/tell\(text, failed\) \{[\s\S]{0,200}ドライブの共有を外せなかったものがあります/.test(src), '外せなかったときのシートがない');
+    } finally { g.state.driveRefuseExpiry = false; }
+  });
+
+  test('止めたときに外しきれなかった共有を shares.step で外すあいだに外せなかったもの：shares.step は stuck（外せなかったまま残っている数）と知らせの文を返す。もう一度外せたら 0（見直し2・G2）', () => {
+    t.fresh();
+    g.state.driveRefuseExpiry = true;
+    try {
+      const a = r1Pdf();
+      g.as(USERS.staff);
+      const b = g.api('export.record', { id: R.R6, format: 'drive' });
+      const fb = fileIdOf(b.url);
+      // 止める手続きの時間（20秒）が先に切れて、1件も外せなかった（200件の共有を持つ人を止めたとき）
+      const real = C().Shares.STEP_MS;
+      let res;
+      try { C().Shares.STEP_MS = 0; g.as(USERS.admin); res = g.api('master.transition', { email: USERS.staff, kind: 'stop' }); }
+      finally { C().Shares.STEP_MS = real; }
+      assert.strictEqual(res.revoked, 0, JSON.stringify(res));
+      assert(res.remaining >= 2, JSON.stringify(res));
+      assert.strictEqual(res.failed, 0);
+      assert.strictEqual(res.failedText, '');
+      // 画面が続けて呼ぶ shares.step で、ドライブが1件だけエラーを返す
+      let undo = failRemove(1);
+      let st;
+      try { st = g.api('shares.step', { email: USERS.staff }); } finally { undo(); }
+      assert.strictEqual(st.failed, 1, JSON.stringify(st));
+      assert.strictEqual(st.remaining, 0);
+      assert.strictEqual(st.stuck, 1, '外せなかったまま残っている共有を数えない：' + JSON.stringify(st));
+      assert(/ドライブの共有を外せなかったものが 1件あります/.test(st.failedText), st.failedText);
+      // 外せなかったものは「外す順番待ち」のまま（毎晩もう一度外す）。もう一度 shares.step で外せたら stuck は 0・知らせの文は空
+      const left = rowsOf(USERS.staff).filter(r => r.state === 'revoking');
+      assert.strictEqual(left.length, 1);
+      const st2 = g.api('shares.step', { email: USERS.staff });
+      assert.strictEqual(st2.done, 1);
+      assert.strictEqual(st2.stuck, 0);
+      assert.strictEqual(st2.failedText, '');
+      assert(!peekShares(a.url).some(x => x.email === USERS.staff) && !peekShares(b.url).some(x => x.email === USERS.staff));
+      // 外せないエラー（error）も、外せなかったまま残っている数に入る（その人の分だけ）
+      g.as(USERS.admin);
+      g.api('master.transition', { email: USERS.staff, kind: 'resume' });
+      const c = r1Pdf();
+      try { C().Shares.STEP_MS = 0; g.as(USERS.admin); res = g.api('master.transition', { email: USERS.staff, kind: 'stop' }); }
+      finally { C().Shares.STEP_MS = real; }
+      undo = failRemove(1, 'The permission cannot be deleted because it is inherited (cannotDeletePermission)');
+      try { st = g.api('shares.step', { email: USERS.staff }); } finally { undo(); }
+      assert.strictEqual(st.stuck, 1, JSON.stringify(st));
+      assert.strictEqual(rowsOf(USERS.staff, c.fid).find(r => r.state !== 'revoked').state, 'error');
+      assert.strictEqual(g.api('shares.step', { email: USERS.leader }).stuck, 0, 'ほかの人の外せなかった共有を数えた');
+      void fb;
     } finally { g.state.driveRefuseExpiry = false; }
   });
 

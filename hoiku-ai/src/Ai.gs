@@ -1034,13 +1034,20 @@ var Mask = (function () {
     return out;
   }
 
-  /** 職員の名前の書き方（「先生 一郎」「先生一郎」、名字・名前だけ＋役職の「森先生」「美香主任」） */
+  /**
+   * 職員の名前の書き方（「先生 一郎」「先生一郎」、名字・名前だけ＋役職の「森先生」「美香主任」）。
+   * 名前だけ（下の名前）は子どもと同じく、3文字以上なら呼び名・役職がつかなくても置き換える（「ゆかりが見守った」。
+   * AIの利用ルールの「つかないときは、3文字以上の名前だけを置き換えます」のとおり。見直し2・G2）。名字だけは呼び名・役職がつくときだけ
+   */
   function staffVariants(name) {
     var parts = splitName(name);
     var out = fullForms(name, parts);
     if (parts.length > 1) {
+      var given = parts[parts.length - 1];
       out.push({ s: parts[0], any: false });
-      out.push({ s: parts[parts.length - 1], any: false });
+      out.push({ s: given, any: given.length >= 3 });
+      // ひらがなの名前のカタカナ書き（「ユカリ先生」）
+      if (/[ぁ-ゖ]/.test(given)) out.push({ s: kata(given), any: given.length >= 3 });
     }
     return out;
   }

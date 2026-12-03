@@ -3,7 +3,7 @@
  * 始める前に、サーバーはお試しデータを入れた直後に戻っています。
  *   phone_staff_records_scope・phone_handover_monday（引き継ぎの画面は WS-D。月曜に金曜の引き継ぎと「引き継ぎを書く」）・
  *   pc_admin_home_banners・pc_admin_shares・pc_shares_inventory_dryrun・phone_shares_list・pc_user_editor_v6・pc_user_move_dialog・
- *   pc_access_preview・phone_away_editor・phone_user_stop_dialog（共有を外す進み具合も）・pc_class_promotes・pc_settings_visibility・
+ *   pc_access_preview・phone_away_editor・phone_user_stop_dialog（共有を外す進み具合も）・phone_user_stop_failed（外すあいだに外せなかった）・pc_users_unsplit（空白のない職員の名前）・pc_class_promotes・pc_settings_visibility・
  *   pc_trial_measures・pc_feedback_list・pc_shares_scan_unfinished（調べるのが1回で終わらないとき）・phone_access_preview（スマホはカード）
  */
 'use strict';
@@ -253,6 +253,28 @@ module.exports = async function (t) {
     const whys = await page.$$eval('.modal .ap-wide .ap-why', xs => xs.map(x => x.textContent));
     ['担当クラス', '園全体の書類', '進級（前の年度）'].forEach(w => { if (whys.indexOf(w) < 0) err('見える範囲に「' + w + '」の札がない: ' + whys.join(',')); });
     await t.shot(page, 'pc_access_preview');
+    await topModal(page).locator('[data-close]').last().click();
+    await topModal(page).locator('[data-close]').last().click();
+    // 姓と名の間に空白がない職員の名前（「田中美香」）：職員の画面で知らせ、氏名の欄に空白の案内（見直し2・G2。前は園児の画面だけ）
+    if (await page.$('#ms-unsplit')) err('空白のない職員の名前がないのに、知らせが出ている');
+    const tanaka = 'tanaka-e2e@example-hoiku.jp';
+    const nu = await api(page, 'master.user', { item: { email: tanaka, name: '田中美香', role: 'staff', facilityId: st.seed.f1 } });
+    if (nu.__error) err('職員を足せない: ' + nu.message);
+    else {
+      await t.nav(page, '/master/users');
+      const un = await page.waitForSelector('#ms-unsplit', { timeout: 8000 }).then(() => page.textContent('#ms-unsplit')).catch(() => '');
+      if (!/姓と名の間に空白がない名前があります（1人：田中美香）/.test(un)) err('職員の画面に、空白のない名前の知らせがない: ' + un);
+      else if (!/「田中先生」「美香先生」/.test(un) || !/例：田中 美香/.test(un)) err('職員の知らせの例が職員の名前になっていない: ' + un);
+      await page.click(`#ms-body [data-e="${tanaka}"]`);
+      await page.waitForSelector('.modal #mu-name');
+      const lab = await page.textContent('label[for="mu-name"]');
+      if (!/姓と名の間に空白/.test(lab) || (await page.getAttribute('.modal #mu-name', 'placeholder')) !== '例：田中 美香') err('氏名の欄に空白の案内がない: ' + lab);
+      await topModal(page).locator('[data-close]').last().click();
+      await page.locator('#ms-unsplit').scrollIntoViewIfNeeded();
+      await t.shot(page, 'pc_users_unsplit', { widths: [390, 360] });
+      const del = await api(page, 'master.delete', { kind: 'users', id: tanaka });
+      if (del.__error) err('足した職員を消せない: ' + del.message);
+    }
     await ctx.close();
   }
 
@@ -357,6 +379,58 @@ module.exports = async function (t) {
     const left = await api(page, 'master.load', {});
     const lr = (left.users || []).find(u => u.email === U.leader);
     if (!lr || lr.status !== 'stopped') err('主任の利用が止まっていない: ' + (lr && lr.status));
+    await ctx.close();
+  }
+
+  /* 8b. 管理者（スマホ）：利用を止めたあと、のこりの共有を外すあいだにドライブが外せなかった → 消える知らせでなく、外せなかった数のシート（見直し2・G2） */
+  {
+    // すべてのクラスの保育者が、保管したPDFを3つ開く（共有が3件）
+    const S8 = await t.open('staffAll', pc);
+    for (const id of [R.R1, R.R3, R.R4]) {
+      const o = await api(S8.page, 'export.open', { id, kind: 'pdf' });
+      if (o.__error) err('すべてのクラスの保育者が保管したPDFを開けない（' + id + '）: ' + o.message);
+    }
+    await S8.ctx.close();
+    const { ctx, page } = await t.open('admin', phone);
+    // ドライブを呼ぶたびに25秒（モックの時計）：止める手続きの20秒では1件も外せず、shares.step は1回に1件ずつ外す
+    await t.server.set({ driveCallMs: 25000 });
+    // 画面が続けて呼ぶ1回めの shares.step のときだけ、ドライブが外せないエラーを返す（受けついだ共有など）
+    let steps = 0;
+    const failFirstStep = async (route) => {
+      let b = null;
+      try { b = route.request().postDataJSON(); } catch (e) { b = null; }
+      if (b && b.fn === 'api' && b.args && b.args[0] === 'shares.step' && ++steps === 1) {
+        await t.server.set({ driveRemoveFail: 1, driveRemoveFailMsg: 'The permission cannot be deleted because it is inherited (cannotDeletePermission)' });
+      }
+      await route.continue();
+    };
+    await page.route('**/__run', failFirstStep);
+    try {
+      await t.nav(page, '/master/users');
+      await page.waitForSelector(`#ms-body [data-e="${U.staffAll}"]`);
+      await page.click(`#ms-body [data-e="${U.staffAll}"]`);
+      await page.waitForSelector('.modal [data-tr="stop"]');
+      await page.click('.modal [data-tr="stop"]');
+      await page.waitForSelector('.modal .tr-prev li', { timeout: 10000 });
+      await page.click('.modal #tr-ok');
+      const title = 'ドライブの共有を外せなかったものがあります';
+      const sheet = await page.waitForFunction(tt => [...document.querySelectorAll('.modal')].some(m => (m.textContent || '').indexOf(tt) >= 0), title, { timeout: 30000 }).then(() => true).catch(() => false);
+      if (steps < 1) err('止めたあとに、のこりの共有を shares.step で外していない（準備がちがう）');
+      if (!sheet) {
+        const now = await page.evaluate(() => { const el = document.querySelector('#toast'); return el && !el.hidden ? el.textContent : '(なし)'; });
+        err('のこりの共有を外すあいだに外せなかったのに、シートが出ない（知らせ：' + now + '）');
+      } else {
+        const txt = await page.textContent('.modal .tr-failed');
+        if (!/ドライブの共有を外せなかったものが 1件あります/.test(txt)) err('外せなかった数（1件）がシートに出ない: ' + txt);
+        if (!/利用を止めました。共有していたファイル 2件の共有を外しました。/.test(txt)) err('外せた数（2件）がシートに出ない: ' + txt);
+        if (/外せなかったものが 0件|0件の共有を外しました/.test(txt)) err('0件の知らせが出ている: ' + txt);
+        await t.shot(page, 'phone_user_stop_failed', { widths: [390, 360] });
+        if (!(await page.locator('.modal button', { hasText: 'ドライブの共有を開く' }).count())) err('外せなかったシートに「ドライブの共有を開く」がない');
+      }
+    } finally {
+      await page.unroute('**/__run', failFirstStep);
+      await t.server.set({ driveCallMs: 0, driveRemoveFail: 0, driveRemoveFailMsg: '' });
+    }
     await ctx.close();
   }
 

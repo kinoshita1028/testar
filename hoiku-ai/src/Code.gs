@@ -618,6 +618,8 @@ var AppSettings = (function () {
       try { CacheService.getScriptCache().remove('db-sharing'); } catch (e2) { /* なし */ }
       try { add(Shares.releaseKept({ ctx: ctx, by: ctx.email, budgetMs: Shares.STEP_MS })); } catch (e3) { console.error('残す共有の見直し: ' + e3); }
     }
+    // 外せなかった共有の知らせ（画面はシートで出す。見直し2・G2）
+    if (out) out.failedText = Shares.failedText(out.failed);
     if (p.confirm === 'accounts') {
       Props.set('ACCOUNTS_CHECKED', JSON.stringify({ at: U.now(), by: ctx.email }));
       Logs.op(ctx, '1人1アカウントを確かめた', '設定', '共有アカウント ' + sharedAccounts() + '件');

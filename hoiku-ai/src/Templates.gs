@@ -20,8 +20,26 @@ var Templates = (function () {
 
   function visible(ctx) {
     return Db.all('templates').filter(function (t) {
-      return !t.deleted && (t.facilityId === 'ALL' || ctx.facilities.indexOf(t.facilityId) >= 0);
+      return !t.deleted && !hiddenFrom(t, ctx);
     });
+  }
+
+  /** 担当していない園の書式か（法人共通 ALL はだれでも見られる） */
+  function hiddenFrom(t, ctx) {
+    return t.facilityId !== 'ALL' && ctx.facilities.indexOf(t.facilityId) < 0;
+  }
+
+  function notFound() { return new AppError('書式が見つかりません。', 'NOT_FOUND'); }
+
+  /**
+   * ID で書式を探す。ない・消した・担当していない園の書式は、どれも同じ「書式が見つかりません」（NOT_FOUND）。
+   * 権限の確かめ（canManage）より先に答えて、ある ID かどうかを答えのちがいで知られないようにする（資料の保存と同じ。見直し2・G2）
+   */
+  function findVisible(id, ctx) {
+    id = U.str(id);
+    var t = id ? Db.get('templates', id) : null;
+    if (!t || t.deleted || hiddenFrom(t, ctx)) throw notFound();
+    return t;
   }
 
   function slim(t) {
@@ -259,9 +277,7 @@ var Templates = (function () {
 
   function get(p, ctx) {
     if (U.str(p.id).indexOf('builtin-') === 0) return builtin(p.id.slice(8));
-    var t = Db.get('templates', p.id);
-    if (!t || t.deleted) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
-    if (t.facilityId !== 'ALL') Auth.assertFacility(ctx, t.facilityId);
+    var t = findVisible(p.id, ctx);
     var o = withDefaults(t);
     o.canEdit = canManage(ctx, t.facilityId);
     return o;
@@ -275,6 +291,8 @@ var Templates = (function () {
     Auth.assert(canManage(ctx, facilityId), facilityId === 'ALL' ? '法人共通の書式を変えられるのは本部・管理者です。' : '書式を変えられるのは主任・園長です。');
     var fixed = ensureLocked(docType, normalizeFields(t.fields || DOC_TYPES[docType].fields));
     var prior = t.id && U.str(t.id).indexOf('builtin-') !== 0 ? Db.get('templates', t.id) : null;
+    // 担当していない園の書式の ID は、ない ID と同じ答え（見直し2・G2）。消した書式は今までどおり（ゴミ箱から戻すと直した内容が残る）
+    if (prior && hiddenFrom(prior, ctx)) throw notFound();
     if (prior) retireColumns(normalizeFields(prior.fields || []), fixed.fields);
     var rec = {
       facilityId: facilityId, docType: docType, name: U.str(t.name).trim() || DOC_TYPES[docType].label,
@@ -310,7 +328,7 @@ var Templates = (function () {
   /** 今ある書式を書き換える。ほかの人が先に保存していたら「（別保存）」を作ってそれを返す（書き換えたときは null） */
   function updateExisting(id, t, rec, fixed, ctx) {
     var before = Db.get('templates', id);
-    if (!before) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
+    if (!before || hiddenFrom(before, ctx)) throw notFound();
     Auth.assert(canManage(ctx, before.facilityId));
     var cur = Number(before.version) || 1;
     var changed = History.diff(flat(before), flat(rec)).filter(function (k) {
@@ -360,8 +378,7 @@ var Templates = (function () {
   }
 
   function setDefault(p, ctx) {
-    var t = Db.get('templates', p.id);
-    if (!t) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
+    var t = findVisible(p.id, ctx);
     Auth.assert(canManage(ctx, t.facilityId));
     Db.all('templates').forEach(function (x) {
       if (x.docType === t.docType && x.facilityId === t.facilityId && !x.deleted) {
@@ -373,8 +390,13 @@ var Templates = (function () {
     return true;
   }
 
+  /**
+   * 書式を複製する。元にできるのは、見られる書式（標準・法人共通・担当する園の書式）だけ。
+   * ほかの園の書式（表の行に子どもの名前・選ぶ項目に職員の名前・用紙の写真が入っていることがある）は、ない ID と同じ「書式が見つかりません」（見直し2・G2）
+   */
   function duplicate(p, ctx) {
-    var src = p.id.indexOf('builtin-') === 0 ? builtin(p.id.slice(8)) : withDefaults(Db.get('templates', p.id));
+    var sid = U.str(p.id);
+    var src = sid.indexOf('builtin-') === 0 ? builtin(sid.slice(8)) : withDefaults(findVisible(sid, ctx));
     var facilityId = p.facilityId || ctx.facilityId;
     return save({ template: {
       docType: src.docType, facilityId: facilityId, name: (p.name || src.name.replace(/（標準）$/, '') + '（' + facilityName(facilityId) + '用）'),
@@ -389,8 +411,7 @@ var Templates = (function () {
   }
 
   function remove(p, ctx) {
-    var t = Db.get('templates', p.id);
-    if (!t || t.deleted) throw new AppError('書式が見つかりません。', 'NOT_FOUND');
+    var t = findVisible(p.id, ctx);
     Auth.assert(canManage(ctx, t.facilityId));
     Db.update('templates', p.id, { deleted: true, isDefault: false, updatedAt: U.now(), updatedBy: ctx.email });
     History.add(ctx, 'templates', p.id, t.facilityId, '削除', { deleted: false }, { deleted: true }, ['deleted']);
@@ -415,8 +436,8 @@ var Templates = (function () {
 
   /** 用紙の写真（背景）を保存 */
   function saveBackground(p, ctx) {
-    var t = Db.get('templates', p.id);
-    if (!t) throw new AppError('先に書式を保存してください。');
+    if (!U.str(p.id)) throw new AppError('先に書式を保存してください。');
+    var t = findVisible(p.id, ctx);
     Auth.assert(canManage(ctx, t.facilityId));
     var m = /^data:([^;]+);base64,(.*)$/.exec(p.dataUrl || '');
     if (!m) throw new AppError('画像を読み取れませんでした。');

@@ -18,6 +18,7 @@
  *  - Excel をスプレッドシートに変換：g.state.driveSheets（[{ name, rows }] か、(名前) → その形）があれば、そのシートを持つスプレッドシートになり、
  *    SpreadsheetApp.openById で開ける。CSV の書き出しは本物と同じく、はじめのシートだけ
  *  - g.state.driveLog：ドライブを呼んだ記録（ロックの中で呼んだかは inLock）。g.state.driveCallMs：1回にかかる時間（モックの時計）
+ *  - g.state.driveRemoveFail：次の n 回の Drive.Permissions.remove をエラーにする（g.state.driveRemoveFailMsg がエラーの文）
  */
 'use strict';
 const crypto = require('crypto');
@@ -817,6 +818,8 @@ function createDriveDocs(state, opts) {
       /** 共有を外す。持ち主は外せない。フォルダから受けついだだけの共有は、そのファイルでは外せない */
       remove(fileId, permissionId) {
         log('permissions.remove', fileId, { permissionId });
+        // e2e：次の n 回をエラーにする（state.driveRemoveFail。文は state.driveRemoveFailMsg。なければ一時的な Internal Error）
+        if (state.driveRemoveFail > 0) { state.driveRemoveFail--; throw apiError('permissions.delete', 500, state.driveRemoveFailMsg || 'Internal Error'); }
         const f = files[fileId];
         if (!f) throw apiError('permissions.delete', 404, 'File not found: ' + fileId + '.');
         const x = findPerm(f, permissionId);

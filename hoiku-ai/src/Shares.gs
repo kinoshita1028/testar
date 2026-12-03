@@ -38,6 +38,17 @@ var Shares = {
   /** 一時的なエラーで外せなかった共有を、もう一度外す回数（それをこえたら error にして /shares で知らせる） */
   MAX_TRIES: 5,
   /**
+   * 外せなかった共有の知らせ（n件）。職員の手続き・shares.step・設定の保存の結果に付け（failedText）、
+   * 画面はこの文があると、消える知らせではなくシートで出す（止めた人がファイルを開けるままかもしれないため。見直し1・2・G2）
+   */
+  FAILED_TEXT: 'ドライブの共有を外せなかったものが {n}件あります（このあと毎晩の自動処理がもう一度外します。外せないときは、アプリの設定の「ドライブの共有」に「外せなかった共有」として出ます）。',
+  failedText: function (n) { return Number(n) > 0 ? Shares.FAILED_TEXT.replace('{n}', String(n)) : ''; },
+  /**
+   * 一度外せなかったまま、まだ開ける共有か（外せなかった error と、もう一度外す順番待ち revoking のうち tries のあるもの）。
+   * 外せなかった共有は次の shares.step がもう一度外すので、画面は shares.step の failed を足さずに、最後の stuck を出す（見直し2・G2）
+   */
+  isStuck: function (r) { return r.state === 'error' || (r.state === 'revoking' && Number(r.tries) > 0); },
+  /**
    * 1回のロックで台帳に書きかえる行の数（続いている行はまとめて書く）と、足す行の数（1回の setValues でまとめて書く。Db.insertMany）。
    * どちらもロックは3秒まで
    */
@@ -695,7 +706,10 @@ var Shares = {
     }
     var rows = (em ? Shares.liveRowsFor(em) : Db.all('shares')).filter(function (r) { return r.state === 'revoking'; });
     var r = Shares.revokeRows(rows, { by: ctx.email, budgetMs: Shares.STEP_MS });
-    return { done: r.done, remaining: r.remaining, failed: r.failed, total: rows.length };
+    // stuck：外したあとに、一度外せなかったまま残っている共有（その人の分。人を決めないときはすべて）。
+    // 画面は、続けて呼んだ shares.step のどれかで外せなかったら、最後の stuck と failedText を出す（見直し2・G2）
+    var stuck = (em ? Shares.liveRowsFor(em) : Db.all('shares')).filter(Shares.isStuck).length;
+    return { done: r.done, remaining: r.remaining, failed: r.failed, total: rows.length, stuck: stuck, failedText: Shares.failedText(stuck) };
   },
 
   /**
