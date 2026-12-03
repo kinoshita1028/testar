@@ -890,7 +890,7 @@ const Review = {
   /** 記録をこの画面に入れて、かき直す */
   apply(rec) {
     E.rec = rec; E.content = rec.content || {};
-    if (rec.template) E.template = rec.template;
+    if (rec.template) { E.template = rec.template; if (rec.template.id) E.templateId = rec.template.id; }
     S.dirty = false;
     Editor.render($('#view'));
   },

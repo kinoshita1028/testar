@@ -853,4 +853,93 @@ module.exports = async function (t) {
     if (!r.id || !/保存しました/.test(r.toast)) err('部品が欠けると下書き保存ができない: ' + JSON.stringify(r));
     await c.close();
   }
+
+  /* ---------- 6. 標準の書式（builtin）で書いているあいだに、主任が園で初めての書式を、標準の項目を外して作った（見直し2・G4） ----------
+   * 書いた文は「今の書式にない項目」に残り、「消えていません」は本当のときだけ。記録に入らなかった文（サーバーが捨てた答えのまね）は、
+   * そう言って、文をコピーでき、「話した内容・メモ」に移してこの端末に残す */
+  {
+    const apiAs = async (who, action, payload) => {
+      const r = await fetch(`${t.BASE}/__run?__as=${encodeURIComponent(t.U[who])}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fn: 'api', args: [action, payload] }) });
+      const j = await r.json();
+      const o = typeof j.result === 'string' ? JSON.parse(j.result) : j.result;
+      if (!o || !o.ok) throw new Error(action + ': ' + JSON.stringify(o || j).slice(0, 200));
+      return o.data;
+    };
+    // 法人の標準の日誌の書式が消されている（本部が書式を片づけた）
+    for (const x of await apiAs('admin', 'templates.list', { docType: 'diary' })) {
+      if (String(x.id).indexOf('builtin-') !== 0) await apiAs('admin', 'templates.delete', { id: x.id });
+    }
+    const AIM = '友だちと一緒に遊ぶ楽しさを味わう（はなちゃん・そうくんの関わりを見る）';
+    const CONTACT = 'はなちゃん：午睡前に必ず水分。お迎えは祖母（14:30）';
+    const { ctx, page } = await t.open('staff', phone);
+    await page.evaluate(() => { go('/make/diary', { force: true }); });
+    await page.waitForSelector('#mk-fields [data-key="aim"]', { timeout: 15000 });
+    await t.waitIdle(page);
+    await skipFind(page, 1500);
+    const tid = await page.evaluate(() => E.templateId);
+    if (tid !== 'builtin-diary') err('標準の書式で開いていない（準備がちがう）: ' + tid);
+    // ほかの日誌のない日（同じ日の日誌の別保存にしない）
+    await page.fill('#mk-fields [data-key="date"]', '2027-01-12');
+    await skipFind(page, 800);
+    await page.fill('#mk-fields [data-key="activities"]', '園庭で砂遊び');
+    await page.fill('#mk-fields [data-key="aim"]', AIM);
+    const info = await page.evaluate(() => ({ fid: E.facilityId, base: S.boot.builtins.find(b => b.docType === 'diary') }));
+    const ft = await apiAs('leader', 'templates.save', { template: { docType: 'diary', facilityId: info.fid, name: 'さくらの日誌', isDefault: true, fields: info.base.fields.filter(x => x.key !== 'aim'), print: info.base.print } });
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    const dlg = '.modal:has-text("書式が変わっていました")';
+    await page.waitForSelector(dlg, { timeout: 8000 }).catch(() => null);
+    const m1 = (await page.locator(dlg).count()) ? await page.locator(dlg).innerText() : '';
+    if (!/「今日のねらい」が外されました/.test(m1) || !/書いた文は消えていません/.test(m1) || /記録に入りませんでした/.test(m1)) err('標準の書式から園の書式になって外された項目を、保存のあとに正しく知らせない: ' + m1.slice(0, 200));
+    const k1 = await page.evaluate(() => call('records.get', { id: E.rec.id }).then(r => ({ aim: r.content.aim || '', o: (r.orphans || []).map(f => f.label), tpl: r.template.id })));
+    if (k1.aim !== AIM) err('標準の書式で書いていた「今日のねらい」の文が、園で初めての書式ができたあとの保存で消えた: ' + JSON.stringify(k1));
+    if (!k1.o.some(l => l === '（今の書式にない項目）今日のねらい')) err('消えずに残った文が「（今の書式にない項目）今日のねらい」として出ない: ' + JSON.stringify(k1.o));
+    if (k1.tpl !== ft.id || (await page.evaluate(() => E.templateId)) !== ft.id) err('保存のあと、画面の書式が記録の書式にならない: ' + k1.tpl);
+    await page.locator(dlg + ' button').last().click();
+    if (!(await page.locator('.rv-orphan[data-ofield="aim"]').count())) err('残った今日のねらいの文が、画面の「今の書式にない項目」に出ない');
+
+    // 記録に入らなかった（サーバーが文を捨てた答えのまね）：「消えていません」と言わず、文を見せて、メモの欄に移して端末に残す
+    await page.fill('#mk-fields [data-key="contact"]', CONTACT);
+    const t2 = await apiAs('leader', 'templates.get', { id: ft.id });
+    await apiAs('leader', 'templates.save', { template: Object.assign({}, t2, { fields: t2.fields.filter(x => x.key !== 'contact') }) });
+    const dropContact = async (route) => {
+      let b = null;
+      try { b = route.request().postDataJSON(); } catch (e) { b = null; }
+      if (!b || b.fn !== 'api' || !b.args || b.args[0] !== 'records.save') { await route.continue(); return; }
+      const res = await route.fetch();
+      const j = await res.json();
+      const str = typeof j.result === 'string';
+      const o = str ? JSON.parse(j.result) : j.result;
+      if (o && o.ok && o.data && o.data.content) { delete o.data.content.contact; o.data.orphans = (o.data.orphans || []).filter(f => f.key !== 'contact'); }
+      j.result = str ? JSON.stringify(o) : o;
+      await route.fulfill({ response: res, body: JSON.stringify(j) });
+    };
+    await page.route('**/__run', dropContact);
+    try {
+      await page.click('#ac-save');
+      await t.waitIdle(page);
+      await page.waitForSelector(dlg, { timeout: 8000 }).catch(() => null);
+    } finally { await page.unroute('**/__run', dropContact); }
+    const m2 = (await page.locator(dlg).count()) ? await page.locator(dlg).innerText() : '';
+    if (/書いた文は消えていません/.test(m2) || !/「連絡・引き継ぎ」に書いた文は、記録に入りませんでした/.test(m2) || !/話した内容・メモ/.test(m2) || m2.indexOf(CONTACT) < 0) err('記録に入らなかった文を「消えていません」と言う・文を見せない: ' + m2.slice(0, 260));
+    if (!(await page.locator(dlg + ' #tpl-lost-copy').count())) err('記録に入らなかった文に「文をコピー」がない');
+    await t.shot(page, 'phone_template_field_lost', { widths: [390, 360] });
+    await page.locator(dlg + ' .btn-row.end button').last().click();
+    const kept = await page.evaluate(() => {
+      const d = Draft.read(E.rec.id);
+      const mi = $('#mk-input');
+      // たたんだ details の中は、Chrome では offsetParent が残る（content-visibility で隠す）ので、details が開いているかを見る
+      const det = mi && mi.closest('details');
+      return { memo: (mi || {}).value || '', seen: !!(mi && mi.offsetParent) && (!det || det.open), draft: d ? String(d.input || '') : '', isMemo: !!(d && d.memo) };
+    });
+    if (kept.memo.indexOf(CONTACT) < 0 || kept.memo.indexOf('【連絡・引き継ぎ】') < 0) err('記録に入らなかった文が「話した内容・メモ」に移らない: ' + kept.memo.slice(0, 120));
+    // 保存したあとの書類では、メモの欄は「AIで書き足す・書き直す」の中。たたんだままだと、移した文が見つからない
+    if (!kept.seen) err('記録に入らなかった文を移した「話した内容・メモ」の欄が、たたまれていて見えない');
+    else {
+      await page.locator('#mk-input').scrollIntoViewIfNeeded();
+      await t.shot(page, 'phone_template_field_lost_memo', { widths: [390, 360] });
+    }
+    if (!kept.isMemo || kept.draft.indexOf(CONTACT) < 0) err('記録に入らなかった文が、この端末に残っていない: ' + JSON.stringify(kept).slice(0, 200));
+    await ctx.close();
+  }
 };

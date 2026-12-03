@@ -383,17 +383,25 @@ var RecordSave = (function () {
 
   /**
    * 書式にない項目でも、書いた文を残す項目のキー（cleanContent の keep）：今の書式から外した項目（Templates の retiredFields）と、
-   * 画面が開いたときの書式（p.templateId）が、使う書式とちがう（消された・いつも使う書式が変わった）ときは、その書式の項目（見直し1・G4）
+   * 画面が開いたときの書式（p.templateId）が、使う書式とちがう（消された・いつも使う書式が変わった）ときは、その書式の項目（見直し1・G4）。
+   * 画面が標準の書式（builtin-…：園にも法人にもその種類の書式がなかった）だった・どの書式か分からないときは、標準の項目
+   * （前は builtin を見なかったので、開いているあいだに主任が園で初めての書式を標準の項目を外して作ると、その項目に書いた文を
+   * 黙って捨てていた。見直し2・G4）
    */
   function keepKeys(tpl, p) {
     var keep = {};
-    (tpl.retiredFields || []).forEach(function (x) { if (x && x.key) keep[x.key] = true; });
+    var add = function (f) { if (f && f.key) keep[U.str(f.key)] = true; };
+    (tpl.retiredFields || []).forEach(add);
     var sent = U.str(p && p.templateId);
-    if (sent && sent !== tpl.id && sent.indexOf('builtin-') !== 0) {
-      var old = Db.get('templates', sent);
-      if (old && old.docType === tpl.docType) {
-        (Array.isArray(old.fields) ? old.fields : []).concat(Array.isArray(old.retiredFields) ? old.retiredFields : []).forEach(function (f) { if (f && f.key) keep[U.str(f.key)] = true; });
-      }
+    if (!sent || sent === tpl.id) {
+      if (!sent) ((DOC_TYPES[tpl.docType] || {}).fields || []).forEach(add);
+      return keep;
+    }
+    var old = sent.indexOf('builtin-') === 0 ? null : Db.get('templates', sent);
+    if (old && old.docType === tpl.docType) {
+      (Array.isArray(old.fields) ? old.fields : []).concat(Array.isArray(old.retiredFields) ? old.retiredFields : []).forEach(add);
+    } else {
+      ((DOC_TYPES[tpl.docType] || {}).fields || []).forEach(add);
     }
     return keep;
   }

@@ -511,7 +511,17 @@ const Editor = {
     const m = UI.modal(`「${f.label}」をAIで`, `<div class="list">${opts.map(o => `<button class="item" data-act="${o[0]}"><span class="ti" style="background:var(--primary)">${icon('sparkle')}</span><div class="body"><div class="t">${esc(o[1])}</div><div class="m">${esc(o[2])}</div></div></button>`).join('')}</div>`);
     $$('[data-act]', m.el).forEach(b => b.onclick = () => { m.close(); Editor.refine(key, b.dataset.act); });
   },
+  /**
+   * 声の入力を止めて、話した分が欄に入るまで待つ → 続けてよいか（AIで書き直す前に。js_input が欠けていれば true）。
+   * 話したままAIに送ると、送ったあとに話した分は「置き換える」で消え、送った文にも入らない（見直し2・G4）
+   */
+  async voiceDone() {
+    const V = editorPart(() => Voice);
+    if (!V || typeof V.settle !== 'function' || (!V.cur && !V._busy)) return true;
+    try { return await V.settle(); } catch (e) { return true; }
+  },
   async refine(key, action, extra) {
+    if (!(await Editor.voiceDone())) return;
     const el = $(`[data-key="${key}"]`);
     const f = E.template.fields.find(x => x.key === key);
     if (!el || !el.value.trim()) { UI.toast('先に文章を入れてください。', true); return; }
@@ -561,6 +571,7 @@ const Editor = {
     };
     const wr = $('#wk-reflect');
     if (wr) wr.onclick = async () => {
+      if (!(await Editor.voiceDone())) return;
       const c = Editor.read();
       const ws = String(c.weekStart || E.rec.date);
       try {
@@ -573,6 +584,7 @@ const Editor = {
     };
   },
   async altText(action, lang) {
+    if (!(await Editor.voiceDone())) return;
     const c = Editor.read();
     const text = [c.subject ? '件名：' + c.subject : '', c.body || '', c.deadline ? '締切・期日：' + c.deadline : ''].filter(Boolean).join('\n\n');
     if (!c.body) { UI.toast('先に本文を入れてください。', true); return; }
@@ -617,11 +629,21 @@ const Editor = {
       if (E.dropOrphans && E.dropOrphans.length) payload.dropOrphans = E.dropOrphans.slice();
       const res = await Editor.send(payload, submit ? '提出しています…' : '保存しています…');
       // 開いているあいだに、書式からその項目が外された：書いた文は「今の書式にない項目」として残っている（RecordSave.cleanContent）。
-      // 黙っていると、どこに行ったか分からないので知らせる（見直し1・G4）
+      // 黙っていると、どこに行ったか分からないので知らせる（見直し1・G4）。
+      // 「残っています」と言うのは、保存した記録（res.content）にその文があるときだけ。記録に入らなかった文は、記録に入らなかったと言い、
+      // 「話した内容・メモ」に移してこの端末に残す（見直し2・G4：前は開いたときの書式と画面の内容だけで決めていたので、
+      // サーバーが文を捨てたときも「消えていません」と言い、端末の書きかけも消していた）
       const newKeys = ((res.template && res.template.fields) || []).map(f => f.key);
-      const moved = ((E.template && E.template.fields) || []).filter(f => newKeys.indexOf(f.key) < 0 && Editor.hasValue(content[f.key])).map(f => f.label);
+      const saved = res.content || {};
+      const off = ((E.template && E.template.fields) || []).filter(f => newKeys.indexOf(f.key) < 0 && Editor.hasValue(content[f.key]));
+      const moved = off.filter(f => Editor.hasValue(saved[f.key])).map(f => f.label);
+      const lost = off.filter(f => !Editor.hasValue(saved[f.key])).map(f => ({ label: f.label, text: String(Conflict.text(f, content[f.key]) || '') }));
+      const lostKept = lost.length ? Editor.keepLost(res, lost) : null;
       const wasNew = !E.rec;
       E.rec = res; E.content = res.content; E.template = res.template; E.aiFilled = {}; E.aiMissing = []; E.dropOrphans = [];
+      // 次の保存で送る「開いたときの書式」も、この記録の今の書式にする（前は開いたときの書式のまま送っていたので、標準の書式で作った記録が
+      // 園の書式になったあと、サーバーは画面の書式を知らずに、その書式の項目の文を残せなかった。見直し2・G4）
+      if (res.template && res.template.id) E.templateId = res.template.id;
       S.dirty = false;
       Editor.rememberWriter(payload.writerName);
       // 週案の週のはじめを月曜日にそろえた（サーバーの RecordSave。spec 5.1）
@@ -635,6 +657,8 @@ const Editor = {
         setTitle(res.title);
         Editor.render($('#view'));
         Conflict.show(res.conflict, { submitted: !!submit });
+        // 別保存でも、記録に入らなかった文は、そう言って見せる（見直し2・G4）
+        if (lost.length) Editor.tplMoved([], lost, lostKept);
         Shell.refreshCounts();
         return quiet ? null : res;
       }
@@ -654,15 +678,49 @@ const Editor = {
       else if (adjusted) UI.toast(adjusted, !!res.dateWarning);
       Editor.render($('#view'));
       if (res.dateWarning) Editor.markDate();
-      if (moved.length) Editor.tplMoved(moved);
+      if (moved.length || lost.length) Editor.tplMoved(moved, lost, lostKept);
       else if (submit && !quiet) UI.celebrate({ role: user().role });
       Shell.refreshCounts();
       return res;
     } catch (e) { Editor.saveError(e); return null; }
   },
-  /** 書式からその項目が外されていた（保存のあいだに主任・園長が書式を変えた）：書いた文は消えずに残ったことを知らせる（見直し1・G4） */
-  tplMoved(labels) {
-    UI.alert('書式が変わっていました', `<p style="margin-top:0">開いているあいだに、この書類の書式から「${esc(labels.join('」「'))}」が外されました。</p><p>書いた文は消えていません。下の「今の書式にない項目」に残っています（書きかえはできません）。いまの項目に写してから、「この項目を消す」で消せます。</p>`);
+  /**
+   * 書式からその項目が外されていた（保存のあいだに主任・園長が書式を変えた）：書いた文が記録に残ったこと（labels）を知らせる（見直し1・G4）。
+   * 記録に入らなかった文（lost：[{ label, text }]）は、そう言って、文を見せてコピーできるようにする。kept：「話した内容・メモ」に移して
+   * この端末に残せたか（Editor.keepLost。見直し2・G4）
+   */
+  tplMoved(labels, lost, kept) {
+    lost = lost || [];
+    let h = `<p style="margin-top:0">開いているあいだに、この書類の書式から「${esc(labels.concat(lost.map(x => x.label)).join('」「'))}」が外されました。</p>`;
+    if (labels.length) h += `<p>${lost.length ? '「' + esc(labels.join('」「')) + '」に' : ''}書いた文は消えていません。下の「今の書式にない項目」に残っています（書きかえはできません）。いまの項目に写してから、「この項目を消す」で消せます。</p>`;
+    if (lost.length) {
+      h += `<p class="tpl-lost"><b>「${esc(lost.map(x => x.label).join('」「'))}」に書いた文は、記録に入りませんでした。</b>` +
+        (kept ? '消えないように「話した内容・メモ」の欄に移して、この端末に残しました。いまの項目に写してください。' : 'この端末にも残せなかったので、この画面を閉じる前に「文をコピー」で写して、いまの項目に書き写してください。') + '</p>' +
+        `<div class="prewrap small tpl-lost-text">${esc(Editor.lostText(lost))}</div>` +
+        `<div class="btn-row" style="margin-top:8px"><button type="button" class="btn" id="tpl-lost-copy">${icon('copy')}文をコピー</button></div>`;
+    }
+    const m = UI.alert('書式が変わっていました', h, lost.length ? [{ label: 'わかりました', primary: true }] : undefined);
+    const cp = m && m.el ? $('#tpl-lost-copy', m.el) : null;
+    if (cp) cp.onclick = () => UI.copy(Editor.lostText(lost));
+  },
+  /** 記録に入らなかった文を1つの文に（「【今日のねらい】…」） */
+  lostText(lost) { return lost.map(x => '【' + x.label + '】\n' + x.text).join('\n\n'); },
+  /**
+   * 記録に入らなかった文を「話した内容・メモ」の欄の終わりに足して、この端末に残す（メモは記録に入らないが、端末に残り、開き直すと欄に戻る。
+   * SavePath.keepMemo）→ 残せたか。メモの欄がない（直せない書類）・端末に残せないときは false
+   */
+  keepLost(res, lost) {
+    const P = editorPart(() => SavePath);
+    if (!res || !res.canEdit || !P || typeof P.keepMemo !== 'function') return false;
+    const memo = String(E.input || '');
+    const next = (memo.trim() ? memo.replace(/\s+$/, '') + '\n\n' : '') + Editor.lostText(lost);
+    E.input = next;
+    // 保存したあとの書類では、メモの欄は「AIで書き足す・書き直す」の中にある。たたんだままだと移した文が見つからないので、開いておく
+    E.panelOpen = true;
+    const ok = !!P.keepMemo(res, next);
+    // この端末に残した（移動しても「保存していないメモ」とは言わない）
+    if (ok) { E.spInput0 = next; E.memoKept = true; }
+    return ok;
   },
   /** 日付（月）の欄に印をつけて見せる（日誌・週案・月案の日付が空・読めないまま保存したとき。RecordSave.annotate の dateWarning） */
   markDate() {

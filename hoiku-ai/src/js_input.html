@@ -717,15 +717,59 @@ const Voice = {
     $('#rec-stop', el).onclick = onStop;
   },
   hideBar() { clearInterval(Voice._timer); const b = $('#recbar'); if (b) b.remove(); Voice.clearRec(); },
-  /** 確定した文を足す。Android は、前の文を頭に含んだ結果がくり返し届くので、そのときは置きかえる（同じ文を2回入れない） */
-  addFinal(segs, t) {
+  /**
+   * 確定した文を足す。Android は、前の文を頭に含んだ結果がくり返し届くので、そのときは置きかえる（同じ文を2回入れない）。
+   * kept：もう欄の文になった（使う人が直した・置きかえたあとの）文の数。その文は置きかえずに、続きの分だけを新しい文として足す
+   * （pre：頭の、もう欄にある分の長さ。見直し2・G4）
+   */
+  addFinal(segs, t, kept) {
     t = String(t || '').trim();
     if (!t) return;
     const punct = s => /[。！？!?、.]$/.test(s) ? s : s + '。';
     const last = segs[segs.length - 1];
-    if (last && t.indexOf(last.raw) === 0) { last.raw = t; last.text = punct(t); return; }
+    if (last && t.indexOf(last.raw) === 0) {
+      if (segs.length > (kept || 0)) { last.raw = t; last.text = punct(t.slice(last.pre || 0).trim()); return; }
+      const rest = t.slice(last.raw.length).trim();
+      if (rest) segs.push({ raw: t, pre: last.raw.length, text: punct(rest) });
+      return;
+    }
     if (last && last.raw.indexOf(t) === 0) return;
-    segs.push({ raw: t, text: punct(t) });
+    segs.push({ raw: t, pre: 0, text: punct(t) });
+  },
+  /**
+   * 話しているあいだに、欄の文が Voice の書いた文から変わっていた（使う人がキーボードで書いた・直した、「整える」で置きかえた、など）：
+   * いまの欄の文を「話した分の前の文」（base）にする。もう欄に入れた確定の文は、使う人の文として残し（kept）、まだ入れていない
+   * 話した分だけを、そのうしろに足していく（前は、話しはじめの文＋話した文で欄を書きかえていたので、話しているあいだに書いた・
+   * 置きかえた文が、次の聞き取りの結果で消えた。見直し2・G4）。
+   * まだ確定していなかった文（shown）：欄の終わりにそのまま残っていれば外して、確定した文で置きかえる。そのうしろに書き足していたら、
+   * 書き足した文（tail）は、確定した文のうしろに残す（同じ文を2回入れない）。ほかのところを変えていたら、使う人の文として残す
+   */
+  rebase(state, value) {
+    value = String(value || '');
+    const had = state.sep === '' || state.wrote > 0 || !!state.shown || !!state.tail;
+    const tail = state.tail || '';
+    const head = state.written.slice(0, state.written.length - tail.length);
+    if (state.shown && head.slice(-state.shown.length) === state.shown && value.indexOf(head) === 0) {
+      state.base = head.slice(0, head.length - state.shown.length);
+      state.tail = value.slice(head.length);
+    } else {
+      let base = value;
+      if (state.shown && !tail && base.slice(-state.shown.length) === state.shown) base = base.slice(0, base.length - state.shown.length);
+      state.base = base;
+      state.tail = '';
+    }
+    state.kept = state.wrote;
+    state.shown = '';
+    state.written = value;
+    // 話した文のあとに書き足した・直したときは、続けて話した文をそのままつなぐ（話す前に書いたときは、今までどおり改行してから）
+    state.sep = had ? '' : null;
+  },
+  /** 聞き取りがつづけ直しになった：確定しないままの文（shown）は、いまの欄の文として残す（いまの欄の文を、話した分の前の文にする） */
+  keepShown(state) {
+    if (!state.shown) return;
+    const tg = Voice.resolve(state.target, state.anchor);
+    const v = tg ? tg.value : state.written;
+    state.base = v; state.written = v; state.kept = state.wrote; state.shown = ''; state.tail = ''; state.sep = ''; state.interim = '';
   },
   /** A：この画面で話す（ブラウザの音声認識）。止まってもつづける（10秒に3回まで） */
   startLive(target, onChange, pr) {
@@ -734,40 +778,100 @@ const Voice = {
     let rec;
     try { rec = new SR(); } catch (e) { Voice._broken.live = true; Voice.fail('live', (e && e.name) || 'other', pr, target, onChange); return; }
     rec.lang = 'ja-JP'; rec.continuous = true; rec.interimResults = true;
-    const base = target.value;
     const segs = [];
-    const state = { rec, stopping: false, mode: 'live', target, onChange, started: false, restarts: [], done: false, anchor: Voice.anchor(target) };
+    // base：話した分の前の文。written：Voice が最後に欄に書いた文。kept：欄の文になった確定の文の数。wrote：最後に書いたときの確定の文の数。
+    // shown：最後に書いた、まだ確定していない文。tail：その文のうしろに使う人が書き足した文。sep：話した分の前に入れる区切り（null は base から決める）。Voice.rebase を見る
+    const state = { rec, stopping: false, mode: 'live', target, onChange, started: false, restarts: [], done: false, anchor: Voice.anchor(target),
+      base: target.value, written: target.value, kept: 0, wrote: 0, shown: '', tail: '', sep: null, interim: '', composing: false };
     state.ended = new Promise(res => { state.settle = res; });
     Voice.cur = state;
-    /** interim が前の確定した文を頭に含むとき（Android）は、その文のかわりに出す（同じ文を2回出さない） */
-    const render = (interim) => {
-      const sep = base && !/\s$/.test(base) ? '\n' : '';
-      const parts = segs.map(x => x.text);
+    /** 欄を見つけ直し、Voice が書いたあとに欄が変わっていたら、いまの欄の文を土台にする（Voice.rebase）→ 欄 / null */
+    const sync = () => {
+      const tg = Voice.resolve(state.target, state.anchor);
+      if (!tg) return null;
+      state.target = tg;
+      if (tg.value !== state.written) Voice.rebase(state, tg.value);
+      return tg;
+    };
+    /** 欄に入れる話した分（まだ欄の文になっていない確定の文と、確定していない文）。interim が前の確定した文を頭に含むとき（Android）は、
+     *  その文のかわりに出す（同じ文を2回出さない） */
+    const parts = (interim) => {
+      const fresh = segs.slice(state.kept).map(x => x.text);
       const last = segs[segs.length - 1];
-      if (last && interim && interim.indexOf(last.raw) === 0) { parts[parts.length - 1] = interim; interim = ''; }
-      const finals = parts.join('');
-      const live = $('#rec-live'); if (live) live.textContent = (finals + interim).slice(-60);
+      if (last && interim && interim.indexOf(last.raw) === 0) {
+        if (fresh.length) { fresh[fresh.length - 1] = interim.slice(last.pre || 0).trim(); interim = ''; }
+        else interim = interim.slice(last.raw.length).trim();
+      }
+      return { fresh, interim };
+    };
+    const sepOf = () => state.sep !== null ? state.sep : (state.base && !/\s$/.test(state.base) ? '\n' : '');
+    const render = (raw, force) => {
+      let p = parts(raw);
+      const live = $('#rec-live'); if (live) live.textContent = (p.fresh.join('') + p.interim).slice(-60);
       // 欄が描き直されていたら、同じ画面の同じ欄に（ほかの画面に移っていたら、帯にだけ出す。止めたときに文のシート）
       const tg = Voice.resolve(state.target, state.anchor);
       if (!tg) return;
       state.target = tg;
-      const next = base + (finals || interim ? sep : '') + finals + interim;
-      if (tg.value === next) return;
+      // その欄で日本語を変換しているあいだは書かない（変換中の文をこわさない）。変換が終わったら書く（onCompEnd）
+      if (state.composing && !force) return;
+      // 確定していなかった文のうしろに書き足していた（tail）：確定した最初の文をその文の場所に入れ、書き足した文はそのうしろ。
+      // それからあとに話した文は、書き足した文のうしろに足す（話した順・書いた順のまま）
+      if (state.tail && p.fresh.length) {
+        state.base = state.base + sepOf() + segs[state.kept].text + state.tail;
+        state.kept += 1;
+        state.tail = '';
+        state.sep = '';
+        p = parts(raw);
+      }
+      const base = state.base;
+      const tail = state.tail || '';
+      const finals = p.fresh.join('');
+      const next = base + (finals || p.interim ? sepOf() : '') + finals + p.interim + tail;
+      state.wrote = segs.length;
+      state.shown = p.interim;
+      const before = tg.value;
+      state.written = next;
+      if (before === next) return;
+      // 使う人が欄の中で書いているときは、カーソルを同じ文のところに残す（話した分より前・書き足した文の中）
+      let caret = null;
+      if (document.activeElement === tg && typeof tg.selectionEnd === 'number') {
+        const s0 = tg.selectionStart, s1 = tg.selectionEnd;
+        if (s1 <= base.length) caret = [s0, s1];
+        else if (tail && s0 >= before.length - tail.length) caret = [next.length - (before.length - s0), next.length - (before.length - s1)];
+      }
       tg.value = next;
+      if (caret) { try { tg.setSelectionRange(caret[0], caret[1]); } catch (x) { /* 選べない欄 */ } }
       autosize(tg);
       // 書いたのと同じに扱う（保存していない内容の確かめ・書きかけを端末に残す・字数。前は欄が変わっても知らせず、
       // 話している途中で移動・再読み込みすると、話した分が消えた。見直し1・G4）
       tg.dispatchEvent(new Event('input', { bubbles: true }));
     };
+    /** まだ欄に書いていない分（変換中で待った・欄がなかった）を書く。force：変換中でも書く（止めたとき） */
+    state.flush = (force) => {
+      if (!sync()) return;
+      if (segs.length > state.wrote || state.interim !== state.shown) render(state.interim, force);
+    };
     state.text = () => { const parts = segs.map(x => x.text).join(''); return parts; };
+    // 日本語の変換（IME）のはじまりと終わり（その欄だけ）
+    state.onCompStart = ev => { const tg = Voice.resolve(state.target, state.anchor); if (tg && ev.target === tg) state.composing = true; };
+    state.onCompEnd = () => {
+      if (!state.composing) return;
+      state.composing = false;
+      setTimeout(() => { if (!state.done) state.flush(false); }, 0);
+    };
+    document.addEventListener('compositionstart', state.onCompStart, true);
+    document.addEventListener('compositionend', state.onCompEnd, true);
     rec.onresult = e => {
+      // 先に欄を見て、使う人が変えていたら、その文を土台にする（新しい確定の文を足す前に。足したあとだと、その文を書いたことにしてしまう）
+      sync();
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
         const t = String((r && r[0] && r[0].transcript) || '');
-        if (r.isFinal) Voice.addFinal(segs, t); else interim += t;
+        if (r.isFinal) Voice.addFinal(segs, t, state.kept); else interim += t;
       }
-      render(interim.trim());
+      state.interim = interim.trim();
+      render(state.interim);
     };
     rec.onstart = () => { state.started = true; Voice.remember('live'); Voice.markRec(); };
     rec.onerror = e => {
@@ -785,6 +889,8 @@ const Voice = {
         state.restarts = state.restarts.filter(x => now - x < 10000);
         if (state.restarts.length < 3) {
           state.restarts.push(now);
+          // つづけ直すと、確定しないままの文はもう確定しない：欄に出ている文として残す（次の結果で消さない。見直し2・G4）
+          Voice.keepShown(state);
           try { rec.start(); return; } catch (x) { /* 続けられない */ }
         } else {
           state.stopping = true;
@@ -802,6 +908,9 @@ const Voice = {
   },
   finishLive(state) {
     if (state.done) return;
+    // 変換中で待っていた分も、止めるときには欄に書く（見直し2・G4）
+    try { if (state.flush) state.flush(true); } catch (e) { /* 書けなくても止める */ }
+    if (state.onCompStart) { document.removeEventListener('compositionstart', state.onCompStart, true); document.removeEventListener('compositionend', state.onCompEnd, true); }
     state.done = true;
     if (Voice.cur === state) Voice.cur = null;
     if (!Voice.cur) { Voice.hideBar(); Voice.unlock(); } // 次の録音がはじまっていたら、その帯は消さない

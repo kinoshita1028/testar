@@ -663,6 +663,103 @@ module.exports = async function (t) {
     await ctx.close();
   }
 
+  /* ---------- 4d. 話している途中に、同じ欄をキーボードで直す・書き足す・「整える」で置きかえる（見直し2・G4）：
+     次の聞き取りの結果で、書いた文・置きかえた文を消さない（前は、話しはじめの文＋話した文で欄を書きかえていた） ---------- */
+  {
+    const { ctx, page } = await t.open('staff', pixel);
+    await page.addInitScript(() => {
+      class FakeSR {
+        constructor() { window.__sr = this; }
+        start() { setTimeout(() => { if (this.onstart) this.onstart(); }, 10); }
+        stop() { setTimeout(() => { const f = window.__srFinalOnStop; if (f) { window.__srFinalOnStop = ''; window.__srEmit([[f, true]], 0); } if (this.onend) this.onend(); }, 10); }
+        abort() { this.stop(); }
+      }
+      window.SpeechRecognition = FakeSR;
+      window.webkitSpeechRecognition = FakeSR;
+      window.__srEmit = (list, idx) => {
+        const results = list.map(([text, fin]) => { const r = [{ transcript: text }]; r.isFinal = fin; return r; });
+        window.__sr.onresult({ resultIndex: idx, results });
+      };
+    });
+    await page.reload();
+    await page.waitForSelector('#view .tile, #view .card');
+    await page.evaluate(() => store.set('hoiku-voice-ok', 'live'));
+    const made = await page.evaluate(() => call('records.save', { docType: 'diary', facilityId: user().facilityId, classId: (user().classIds || [])[0] || '', content: { date: '2025-06-18', weather: '晴れ' } }));
+    const fld = '#mk-fields [data-key="children"]';
+    const val = () => page.inputValue(fld);
+    await t.nav(page, '/record/' + made.id);
+    await page.waitForSelector('[data-fmic="children"]');
+    await page.click('[data-fmic="children"]');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(100);
+    // 聞き取りの結果（ブラウザと同じに、それまでの結果ぜんぶと、変わったところの番号を渡す）
+    const said = [];
+    const say = async (text, fin) => {
+      if (said.length && !said[said.length - 1][1]) said[said.length - 1] = [text, fin]; else said.push([text, fin]);
+      await page.evaluate(([list, idx]) => window.__srEmit(list, idx), [said, said.length - 1]);
+    };
+    const caretEnd = () => page.evaluate((sel) => { const el = document.querySelector(sel); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, fld);
+    // (1) 聞きまちがいをキーボードで直して、話しつづける：直した文は残り、話した文はそのうしろに
+    await say('はなちゃんが初めててつぼうにぶら下がれた', true);
+    await page.evaluate((sel) => { const el = document.querySelector(sel); const i = el.value.indexOf('てつぼう'); el.focus(); el.setSelectionRange(i, i + 4); }, fld);
+    await page.keyboard.insertText('鉄棒');
+    await say('手のひらにまめ', true);
+    const v1 = await val();
+    if (v1 !== 'はなちゃんが初めて鉄棒にぶら下がれた。手のひらにまめ。') err('話している途中にキーボードで直した文が、次の聞き取りの結果で消えた: ' + v1);
+    // (2) まだ確定していない文のうしろに書き足す：確定した文はその場所に、書き足した文はそのうしろ。そのあと話した文は、さらにうしろ
+    await say('お迎えのときに', false);
+    await caretEnd();
+    await page.keyboard.insertText('（保護者へ）');
+    await say('お迎えのときに伝える', true);
+    const v2 = await val();
+    if (v2 !== 'はなちゃんが初めて鉄棒にぶら下がれた。手のひらにまめ。お迎えのときに伝える。（保護者へ）') err('確定していない文のうしろに書き足した文が消えた・同じ文が2回入った: ' + v2);
+    await say('おわり', true);
+    if ((await val()) !== v2 + 'おわり。') err('書き足したあとに話した文が、書き足した文のうしろに入らない: ' + (await val()));
+    // (3) 日本語の変換中に聞き取りの結果が届いても、変換中の文をこわさない（変換が終わってから入れる）
+    const cdp = await ctx.newCDPSession(page);
+    await caretEnd();
+    const beforeIme = await val();
+    await cdp.send('Input.imeSetComposition', { text: 'まめ', selectionStart: 2, selectionEnd: 2 });
+    await say('よく眠れた', true);
+    const during = await val();
+    if (during !== beforeIme + 'まめ') err('変換中に聞き取りの結果で欄を書きかえた: ' + during);
+    await cdp.send('Input.insertText', { text: '豆' });
+    await page.waitForTimeout(100);
+    const v3 = await val();
+    if (v3 !== beforeIme + '豆よく眠れた。') err('変換が終わったあとに、変換した文・話した文が入らない: ' + v3);
+    // 書いた文も、書きかけとして端末に残る（聞き取りの結果のあとの input で、もとの文に戻した値を残さない）
+    await page.waitForTimeout(2200);
+    const dr = await page.evaluate((id) => { const d = Draft.read(id); return d ? String((d.content || {}).children || '') : ''; }, made.id);
+    if (dr !== v3) err('話している途中に書いた文が、書きかけに残らない: ' + dr);
+    await vshot(page, 'phone_voice_typed_while_dictating', [390, 360]);
+    // (4) 話している途中に「整える」→ 置き換える：先に話すのを止めて、止めたあとに届いた言葉まで入れてからAIに送る。置きかえた文は消えない
+    await page.evaluate(() => { window.__srFinalOnStop = 'みんなで絵本を読んだ'; });
+    await page.evaluate(() => document.querySelector('[data-fai="children"]').click());
+    await page.waitForSelector('.modal [data-act="polish"]');
+    await page.click('.modal [data-act="polish"]');
+    await page.waitForSelector('#pv-ok', { timeout: 15000 });
+    const sent = await page.evaluate(() => ({ cur: !!Voice.cur, before: (document.querySelector('.modal .diff .b') || {}).textContent || '' }));
+    if (sent.cur || !/みんなで絵本を読んだ/.test(sent.before)) err('「整える」の前に話すのを止めて、話した分まで入れていない: ' + JSON.stringify(sent));
+    await page.click('#pv-ok');
+    await page.waitForTimeout(200);
+    const refined = await val();
+    if (!/みんなで絵本を読んだ/.test(refined) || !/（整えました）/.test(refined)) err('「整える」で置きかえた文に、話した分が入っていない: ' + refined);
+    // (5) 話している途中に、欄の文が置きかわった（「置き換える」・「要確認」を直したなど）：次の聞き取りの結果は、置きかわった文のうしろに足す
+    said.length = 0;
+    await page.click('[data-fmic="children"]');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(100);
+    await say('午後は室内で', true);
+    await page.evaluate((sel) => { const el = document.querySelector(sel); el.value = 'AIで整えた文。'; el.dispatchEvent(new Event('input', { bubbles: true })); }, fld);
+    await say('ブロック遊び', true);
+    const v5 = await val();
+    if (v5 !== 'AIで整えた文。ブロック遊び。') err('話している途中に置きかわった文が、次の聞き取りの結果で消えた: ' + v5);
+    await page.click('#rec-stop');
+    await page.waitForFunction(() => !document.querySelector('#recbar'), null, { timeout: 5000 });
+    if ((await val()) !== v5) err('止めたあとに文が変わった: ' + (await val()));
+    await ctx.close();
+  }
+
   /* ---------- 5. 資料：「保存する」と「AIで要約して保存」 ---------- */
   {
     const { ctx, page } = await t.open('staff', phone);

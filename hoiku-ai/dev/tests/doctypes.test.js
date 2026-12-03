@@ -327,6 +327,43 @@ module.exports = function (t) {
     assert(!('junk' in r5.content), 'どの書式にもない項目を保存した');
   });
 
+  test('画面が標準の書式（builtin）のあいだに、主任が園で初めての書式を標準の項目（今日のねらい・連絡・引き継ぎ）を外して作っても、書いた文は「今の書式にない項目」として残る（見直し2・G4）', () => {
+    fresh();
+    // 法人の標準の日誌の書式が消されていて、先生の画面は標準の書式（builtin-diary）
+    C().Db.all('templates').filter(x => x.docType === 'diary').forEach(x => C().Db.update('templates', x.id, { deleted: true }));
+    const opened = C().Templates.resolve('diary', f1, '', null);
+    assert.strictEqual(opened.id, 'builtin-diary');
+    const make = (name, off) => {
+      as('leader');
+      return g.api('templates.save', { template: { docType: 'diary', facilityId: f1, name, isDefault: true, fields: C().DOC_TYPES.diary.fields.filter(f => off.indexOf(f.key) < 0).map(f => Object.assign({}, f)) } });
+    };
+    const aim = '友だちと一緒に遊ぶ楽しさを味わう';
+    const contact = 'はなちゃん：午睡前に必ず水分。お迎えは祖母（14:30）。';
+    const tpl = make('さくらの日誌', ['aim', 'contact']);
+    assert.deepStrictEqual(tpl.retiredFields, []);
+    // 新しい記録
+    const r = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, templateId: 'builtin-diary', content: Object.assign(t.fullDiary({ date: '2026-05-18' }), { aim, contact, junk: 'x' }) });
+    assert.strictEqual(r.template.id, tpl.id);
+    assert.strictEqual(r.content.aim, aim, '今日のねらいの文が消えた');
+    assert.strictEqual(r.content.contact, contact, '連絡・引き継ぎの文が消えた');
+    assert(!('junk' in r.content), 'どの書式にもない項目を保存した');
+    const labels = (r.orphans || []).map(f => f.label).sort();
+    assert.deepStrictEqual(labels, ['（今の書式にない項目）今日のねらい', '（今の書式にない項目）連絡・引き継ぎ'].sort());
+    // 今ある記録（標準の書式で作った記録）の、まだ書いていなかった項目に書いた文も残る
+    as('leader'); g.api('templates.delete', { id: tpl.id });
+    const r2 = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, templateId: 'builtin-diary', content: Object.assign(t.fullDiary({ date: '2026-05-19' }), { aim: '' }) });
+    assert.strictEqual(C().Db.get('records', r2.id).templateId, '');
+    make('さくらの日誌2', ['aim']);
+    const r3 = save('staff', { id: r2.id, docType: 'diary', baseVersion: r2.version, templateId: 'builtin-diary', content: Object.assign({}, r2.content, { aim }) });
+    assert.strictEqual(r3.content.aim, aim, '今ある記録の今日のねらいの文が消えた');
+    // 書式を送らない保存（どの書式で開いたか分からない）も、標準の項目の文は捨てない
+    const r4 = save('staff', { id: r3.id, docType: 'diary', baseVersion: r3.version, content: Object.assign({}, r3.content, { aim: aim + '（追記）' }) });
+    assert.strictEqual(r4.content.aim, aim + '（追記）');
+    // 「この項目を消す」なら消える
+    const r5 = save('staff', { id: r4.id, docType: 'diary', baseVersion: r4.version, templateId: 'builtin-diary', content: Object.assign({}, r4.content), dropOrphans: [{ key: 'aim' }] });
+    assert(!('aim' in r5.content), JSON.stringify(Object.keys(r5.content)));
+  });
+
   test('会議・研修の記録：書式にない項目（issueDate）は保存しない。前から保存されていた項目は残り、変更の記録の名前は「（今の書式にない項目）issueDate」。本部（ALL）にも作れる', () => {
     fresh();
     const r = save('leader', { docType: 'minutes', facilityId: f1, content: Object.assign({ issueDate: '2026-12-02', extra: 'x' }, FIX.byType.minutes) });
