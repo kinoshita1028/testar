@@ -129,6 +129,23 @@ var Jobs = {
   },
 
   /**
+   * v6 の更新を元に戻すとき（Setup.unmigrateSteps）：この人のアカウントの毎晩の自動処理のトリガーを消す → 消した数。
+   * ほかのアカウントのトリガー（消せない）は、操作記録に「そのアカウントで止めてください」と残す（見直し1・G4）
+   */
+  stopForRollback: function () {
+    var list = Jobs.triggers();
+    list.forEach(function (t) { ScriptApp.deleteTrigger(t); });
+    var s = Jobs.state();
+    var other = !list.length && s.installed && s.owner && s.owner !== Jobs.me();
+    if (list.length) Jobs.save({ installed: false, uninstalledAt: U.now(), uninstalledBy: Jobs.me() });
+    if (list.length || other) {
+      Logs.op(Shares.sysCtx(), '毎晩の自動処理を止める', '自動処理', 'v6の更新を元に戻すため' +
+        (other ? '：ほかのアカウント（' + s.owner + '）のトリガーなので止められませんでした。そのアカウントでスクリプトのトリガーを消してください' : '：止めました'));
+    }
+    return list.length;
+  },
+
+  /**
    * 毎晩の自動処理の状態（jobs.status。管理者）→ { installed, owner, lastRun, ok, lastErrors, stale, text, steps, lastSweep, swept? }
    * p.sweep が true で止まっているときは、20秒だけ片づける（管理者のホームを開いたあと、画面が別に呼ぶ。更新中はしない）
    */

@@ -691,6 +691,43 @@ module.exports = function (t) {
     assert(/園長・主任/.test(f.message), f.message);
   });
 
+  test('開いているあいだに「直して確認」された：保存は REOPEN_REQUIRED（内容も直したと知らせる）。開き直して開いた版のまま送ると別保存になり、確認した人の直しは残る', () => {
+    t.fresh();
+    const s = submitNew('staff', 'diary', { children: 'プールで遊んだ。' });
+    as('staff');
+    const view = get(s.id);                       // 保育者の画面（開いた版）
+    as('leader');
+    const lv = get(s.id);
+    const ed = g.api('records.save', { id: s.id, docType: 'diary', baseVersion: lv.version, content: Object.assign({}, lv.content, { children: '【主任が訂正】水遊び（たらい）。' }) });
+    assert.strictEqual(g.api('records.status', { id: s.id, action: 'approve', version: ed.version }).status, 'approved');
+    as('staff');
+    const payload = { id: s.id, docType: 'diary', baseVersion: view.version, content: Object.assign({}, view.content, { health: '午後に37.4℃' }) };
+    const e = throwsCode(() => g.api('records.save', payload), 'REOPEN_REQUIRED');
+    assert.strictEqual(e.detail.contentChanged, true, '内容も直されたことを画面に知らせていない: ' + JSON.stringify(e.detail));
+    assert(/主任/.test(e.detail.contentByName), JSON.stringify(e.detail));
+    // 画面は開き直して、開いた版（baseVersion）のまま送り直す（js_review.html approvedWhileEditing）
+    const ro = g.api('records.reopen', { id: s.id, reason: '健康の欄を直すため', mode: 'creator' }).record;
+    assert.strictEqual(ro.version, ed.version, '開き直しで版が変わった');
+    const saved = g.api('records.save', Object.assign({}, payload, { untouched: false }));
+    assert.strictEqual(saved.conflictOf, s.id, '別保存にならなかった（確認した人の直しを上書きする）');
+    assert(/午後に37.4/.test(saved.content.health));
+    assert(/主任が訂正/.test(get(s.id).content.children), '主任の直しが消えた');
+    // 確認だけ（内容は直していない）なら、開き直したあと、開いた版のまま、ふつうに保存できる（別保存にならない）
+    const s2 = submitNew('staff', 'diary');
+    as('staff');
+    const v2 = get(s2.id);
+    approve('leader', s2.id);
+    as('staff');
+    const p2 = { id: s2.id, docType: 'diary', baseVersion: v2.version, content: Object.assign({}, v2.content, { health: '元気' }) };
+    const e2 = throwsCode(() => g.api('records.save', p2), 'REOPEN_REQUIRED');
+    assert(!e2.detail.contentChanged, JSON.stringify(e2.detail));
+    g.api('records.reopen', { id: s2.id, reason: '健康の欄を直すため', mode: 'creator' });
+    const sv2 = g.api('records.save', Object.assign({}, p2, { untouched: false }));
+    assert.strictEqual(sv2.id, s2.id);
+    assert(!sv2.conflictOf, JSON.stringify(sv2.conflictOf));
+    assert.strictEqual(sv2.content.health, '元気');
+  });
+
   test('確認する人が直す：「自分で直す」は再確認待ち、「作成した人に直してもらう」は差し戻し（理由がコメントに）', () => {
     t.fresh();
     const s = submitNew('staff', 'diary');
@@ -1001,6 +1038,35 @@ module.exports = function (t) {
     assert.strictEqual(r.status, 'recheck');
     assert.strictEqual(r.version, v + 1);
     assert(g.api('history.list', { entity: 'records', id: ap }).some(x => /保存の途中で止まったため/.test(x.action)), '変更の記録に理由がない');
+  });
+
+  test('保存の途中で止まった（ほかの先生が日付も直した保存）：直すときに件名・書類の枠・保存した人も前に進める。その先生が同じ保存を送り直しても、自分の別保存にならない', () => {
+    t.fresh();
+    const s = make('staff', 'diary');
+    const d2 = C().U.addDays(s.content.date, 1);
+    as('staffAll');
+    const p = { id: s.id, docType: 'diary', baseVersion: s.version, saveId: 'S-torn-other-1', content: Object.assign({}, s.content, { date: d2, children: '日付を直して、書き足した' }) };
+    g.state.failAfter = { table: 'bodies', op: 'update' };
+    const quiet = console.error; console.error = () => {};
+    try { assert.notStrictEqual(tryCode(() => g.api('records.save', p)), 'OK'); } finally { console.error = quiet; g.state.failAfter = null; }
+    assert.strictEqual(dbRec(s.id).version, s.version, '記録の行は前の版のまま（止まった）');
+    // 主任が開く → 直る
+    as('leader');
+    const fixed = get(s.id);
+    assert.strictEqual(fixed.integrity, 'repaired');
+    assert.strictEqual(fixed.date, d2);
+    const row = dbRec(s.id);
+    assert(row.title.indexOf(C().U.md(d2)) >= 0, '件名が前の日付のまま: ' + row.title);
+    assert(String(row.slotKey).indexOf(d2) >= 0, '書類の枠が前の日付のまま: ' + row.slotKey);
+    assert.strictEqual(row.lastSaveBy, USERS.staffAll, '保存した人が前のまま');
+    assert.strictEqual(row.contentBy, USERS.staffAll);
+    // その先生が「もう一度保存する」（同じ saveId）→ 同じ保存として扱う（別保存を作らない）
+    as('staffAll');
+    const again = g.api('records.save', p);
+    assert.strictEqual(again.id, s.id);
+    assert(!again.conflict && !again.conflictOf, '自分の保存のやり直しが別保存になった');
+    C().Db.reset();
+    assert(!C().Db.all('records').some(r => r.conflictOf === s.id && !r.deleted), '別保存ができた');
   });
 
   test('タイトル・日付の書きかえでは封印は外れない（クラスの名前・自動のタイトル）。開く・印刷は確認したときのタイトル', () => {

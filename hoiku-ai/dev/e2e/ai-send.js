@@ -542,6 +542,127 @@ module.exports = async function (t) {
     await ctx.close();
   }
 
+  /* ---------- 4c. 書類の項目に話している途中（見直し1・G4）：書いたのと同じに扱う（保存していない内容・書きかけ）。話している途中の「保存」・移動。
+     「話した内容・メモ」は記録に入らないので、保存したあともこの端末に残し、開き直すと戻る。まだ残していないメモは、移動の前に聞く ---------- */
+  {
+    const { ctx, page } = await t.open('staff', pixel);
+    await page.addInitScript(() => {
+      class FakeSR {
+        constructor() { window.__sr = this; }
+        start() { setTimeout(() => { if (this.onstart) this.onstart(); }, 10); }
+        // 止めたあとに、最後の言葉が「確定した文」として届く端末（__srFinalOnStop）
+        stop() { setTimeout(() => { const f = window.__srFinalOnStop; if (f) { window.__srFinalOnStop = ''; window.__srEmit([[f, true]], 0); } if (this.onend) this.onend(); }, 10); }
+        abort() { this.stop(); }
+      }
+      window.SpeechRecognition = FakeSR;
+      window.webkitSpeechRecognition = FakeSR;
+      window.__srEmit = (list, idx) => {
+        const results = list.map(([text, fin]) => { const r = [{ transcript: text }]; r.isFinal = fin; return r; });
+        window.__sr.onresult({ resultIndex: idx, results });
+      };
+    });
+    await page.reload();
+    await page.waitForSelector('#view .tile, #view .card');
+    await page.evaluate(() => store.set('hoiku-voice-ok', 'live'));
+    const made = await page.evaluate(() => call('records.save', { docType: 'diary', facilityId: user().facilityId, classId: (user().classIds || [])[0] || '', content: { date: '2025-06-17', weather: '晴れ' } }));
+    const id = made.id;
+    const draftOf = (key) => page.evaluate(([id, key]) => { const d = Draft.read(id); return d ? String(key === 'input' ? d.input || '' : (d.content || {})[key] || '') : ''; }, [id, key]);
+    const leaveBox = '.modal:has-text("保存していない内容があります")';
+    await t.nav(page, '/record/' + id);
+    await page.waitForSelector('[data-fmic="children"]');
+    // 話している途中（まだ確定していない文）でも、保存していない内容として扱い、書きかけとして端末に残す
+    await page.click('[data-fmic="children"]');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(100);
+    await page.evaluate(() => window.__srEmit([['はなちゃんが初めて鉄棒にぶら下がれた', false]], 0));
+    const st1 = await page.evaluate(() => ({ v: document.querySelector('[data-key="children"]').value, dirty: S.dirty }));
+    if (!/鉄棒にぶら下がれた/.test(st1.v) || !st1.dirty) err('項目に話している途中の文が、保存していない内容として扱われない: ' + JSON.stringify(st1));
+    await page.waitForTimeout(2200);
+    if (!/鉄棒にぶら下がれた/.test(await draftOf('children'))) err('話している途中の文が、書きかけとして端末に残らない');
+    // 話している途中で「保存」：話した分まで記録に入る（欄も空にならない）。スマホでは録音の帯が下のボタンにかかるので、
+    // パソコン・タブレットで押したのと同じに、ボタンのクリックを直接送る
+    await page.locator('#ac-save').dispatchEvent('click');
+    await t.waitIdle(page);
+    await page.waitForTimeout(400);
+    const srv = await page.evaluate((id) => call('records.get', { id }).then(r => r.content.children || ''), id);
+    if (!/鉄棒にぶら下がれた/.test(srv)) err('話している途中で保存すると、話した分が記録に入らない: ' + srv);
+    if (!/鉄棒にぶら下がれた/.test(await page.inputValue('[data-key="children"]'))) err('話している途中で保存したら、欄が空になった');
+    // 話している途中で移動：話すのを止めて、話した分を欄に入れてから「保存していない内容があります」（書きかけに残る）
+    await hideToast(page);
+    await page.click('[data-fmic="children"]');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(100);
+    await page.evaluate(() => window.__srEmit([['お昼寝のあと、みんなで絵本を読んだ', true]], 0));
+    await page.evaluate(() => { go('/'); });
+    await page.waitForSelector(leaveBox, { timeout: 5000 }).catch(() => null);
+    const lv = (await page.locator(leaveBox).count()) ? await page.locator(leaveBox).innerText() : '';
+    if (!/書きかけとしてこの端末に残ります/.test(lv)) err('話している途中で移動しようとしても「保存していない内容があります」が出ない: ' + lv.slice(0, 120));
+    if (await page.locator('#recbar').count()) err('移動を聞く前に、話すのを止めていない');
+    if (!/みんなで絵本を読んだ/.test(await draftOf('children'))) err('話している途中で移動しようとしたとき、話した分が書きかけに残らない');
+    await vshot(page, 'phone_voice_leave_prompt', [390, 360]);
+    await page.click(leaveBox + ' button:has-text("やめる")');
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    await hideToast(page);
+    // 「話した内容・メモ」だけに書いた：移動の前に聞く（記録には入らないので）
+    if (!(await page.locator('#mk-input').isVisible())) await page.click('.ai-more > summary');
+    await page.fill('#mk-input', '午睡チェック 13:00 全員よく眠れた。そうくんは13:40に起きた');
+    await page.evaluate(() => { go('/'); });
+    await page.waitForSelector(leaveBox, { timeout: 5000 }).catch(() => null);
+    if (!(await page.locator(leaveBox).count())) err('「話した内容・メモ」だけに書いて移動しようとしても聞かない');
+    else await page.click(leaveBox + ' button:has-text("やめる")');
+    // 「保存」：メモは記録に入らないことを伝え、この端末に残す
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    const tm = await toastText(page);
+    if (!/「話した内容・メモ」は記録に入りません（この端末にだけ残しています）/.test(tm)) err('メモが記録に入らないことを、保存のときに伝えない: ' + tm);
+    await vshot(page, 'phone_memo_not_in_record', [390, 360]);
+    if (!/午睡チェック/.test(await draftOf('input'))) err('保存したら「話した内容・メモ」が端末から消えた');
+    // 移動しても聞かない（もう端末に残している）。開き直すと、メモの欄に戻る（「保存していない書きかけ」のカードは出さない）
+    await hideToast(page);
+    await page.evaluate(() => { go('/'); });
+    await page.waitForTimeout(400);
+    if (await page.locator(leaveBox).count()) err('メモを端末に残したのに、移動のときに聞かれた');
+    await t.nav(page, '/record/' + id);
+    await page.waitForSelector('#mk-input');
+    await page.waitForTimeout(300);
+    if (!/午睡チェック/.test(await page.inputValue('#mk-input'))) err('保存したあと開き直すと「話した内容・メモ」が戻らない');
+    if (!(await page.locator('#mk-input').isVisible())) err('戻した「話した内容・メモ」が、たたまれた入力パネルの中で見えない');
+    await vshot(page, 'phone_memo_restored', [390, 360]);
+    if (!/「話した内容・メモ」を戻しました/.test(await toastText(page))) err('メモを戻したことを知らせない: ' + (await toastText(page)));
+    if (await page.locator('#sp-draft').count()) err('メモだけなのに「保存していない書きかけ」のカードが出た');
+    // 別の人がこの記録を直したあとでも、メモだけの書きかけは古い内容を「保存していない書きかけ」として出さない（メモの欄に戻すだけ）
+    await hideToast(page);
+    const cur = await page.evaluate((id) => call('records.get', { id }), id);
+    const L = await t.open('leader', pc);
+    await L.page.evaluate(([id, v, c]) => call('records.save', { id, docType: 'diary', baseVersion: v, content: Object.assign({}, c, { health: '主任が書き足した' }) }), [id, cur.version, cur.content]);
+    await L.ctx.close();
+    await t.nav(page, '/');
+    await t.nav(page, '/record/' + id);
+    await page.waitForSelector('#mk-input');
+    await page.waitForTimeout(300);
+    if (await page.locator('#sp-draft').count()) err('ほかの人が直したあと、メモだけの書きかけが「保存していない書きかけ」として出た');
+    if (!/午睡チェック/.test(await page.inputValue('#mk-input'))) err('ほかの人が直したあと「話した内容・メモ」が戻らない');
+    // 引き継ぎ（この画面で話す）：話している途中で「残す」→ 止めたあとに届いた最後の言葉まで残す（見直し1・G4）
+    await hideToast(page);
+    await t.nav(page, '/handover');
+    await page.waitForSelector('#hv-write');
+    await page.click('#hv-write');
+    await page.waitForSelector('.modal #hv-text');
+    await page.click('#hv-mic');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(100);
+    await page.evaluate(() => { window.__srEmit([['はなちゃん午後から', false]], 0); window.__srFinalOnStop = 'はなちゃん午後から鼻水、お迎え時に伝えてください。'; });
+    if (!/はなちゃん午後から/.test(await page.inputValue('.modal #hv-text'))) err('引き継ぎのシートに、話している途中の文が出ない');
+    await page.click('#hv-save');
+    await t.waitIdle(page);
+    await page.waitForTimeout(400);
+    const hv = await page.evaluate(() => call('handover.list', {}).then(r => r.items.filter(x => x.kind === 'memo').map(x => x.text)));
+    if (!hv.some(x => /お迎え時に伝えてください/.test(x))) err('話している途中で「残す」を押すと、止めたあとに届いた最後の言葉が引き継ぎに入らない: ' + JSON.stringify(hv));
+    if (await page.locator('.modal #hv-text').count()) err('引き継ぎを残したのにシートが閉じない（この画面で話す）');
+    await ctx.close();
+  }
+
   /* ---------- 5. 資料：「保存する」と「AIで要約して保存」 ---------- */
   {
     const { ctx, page } = await t.open('staff', phone);

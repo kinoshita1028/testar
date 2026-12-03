@@ -271,9 +271,9 @@ const Handover = {
   item(it) {
     return `<div class="item hv-item" data-kind="${esc(it.kind || '')}">
       <span class="ti" style="background:${it.kind === 'memo' ? 'var(--c-orange)' : 'var(--c-green)'}">${icon(it.kind === 'memo' ? 'edit' : 'book')}</span>
-      <div class="body"><div class="t hv-who">${esc(Handover.who(it))} <span class="chip">${it.kind === 'memo' ? '引き継ぎのメモ' : '日誌から'}</span></div>
+      <div class="body"><div class="t hv-who">${esc(Handover.who(it))} <span class="chip">${it.kind === 'memo' ? '引き継ぎのメモ' : it.copy ? '日誌の別保存から' : '日誌から'}</span></div>
       <div class="hv-text">${nl2br(it.text || '')}</div>
-      ${it.recordId || (it.memoId && it.mine) ? `<div class="btn-row hv-acts">${it.recordId ? `<button type="button" class="btn btn-sm" data-hv-open="${esc(it.recordId)}">${icon('file')}日誌を開く</button>` : ''}${it.memoId && it.mine ? `<button type="button" class="btn btn-sm btn-ghost" data-hv-del="${esc(it.memoId)}">${icon('trash')}消す</button>` : ''}</div>` : ''}</div></div>`;
+      ${it.recordId || (it.memoId && it.mine) ? `<div class="btn-row hv-acts">${it.recordId ? `<button type="button" class="btn btn-sm" data-hv-open="${esc(it.recordId)}">${icon('file')}${it.copy ? '別保存を開く' : '日誌を開く'}</button>` : ''}${it.memoId && it.mine ? `<button type="button" class="btn btn-sm btn-ghost" data-hv-del="${esc(it.memoId)}">${icon('trash')}消す</button>` : ''}</div>` : ''}</div></div>`;
   },
   /** 「引き継ぎを書く」のシート：クラス・大きなマイク・文。「残す」で保存 */
   write(fid, after) {
@@ -311,6 +311,8 @@ const Handover = {
       } catch (e) {
         // 残せなかったときは、書いた文はシートに残したまま
         if (e && e.code === 'NOT_READY') UI.toast('いまはまだ残せません（準備中です）。あとでもう一度お試しください。', true);
+        // 更新中：引き継ぎはこの端末には残らない（書類の画面とちがう）。シートを閉じずに、終わってから押してもらう（見直し1・G4）
+        else if (e && e.code === 'MAINTENANCE') UI.toast('アプリを更新しています（数分）。この引き継ぎは、まだ残っていません。シートを閉じずに、更新が終わったら、もう一度「残す」を押してください。', true);
         else showError(e);
       }
     };

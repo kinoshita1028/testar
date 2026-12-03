@@ -331,6 +331,33 @@ module.exports = async function (t) {
       await S1.page.waitForTimeout(600);
       const after = await api(S1.page, 'records.get', { id: b.id });
       if (after.status !== 'draft' || !/書いているあいだの文/.test(after.content.reflection)) err('直す理由を書いたあと、書いた文で保存されていない: ' + after.status + ' ' + after.content.reflection);
+
+      // 先生が書いているあいだに、主任が内容も直して確認した（修正して確認）→ 文に「内容も直しています」。
+      // 直す理由を書いて保存すると、先生の内容は別保存になり、主任の直しは上書きされない（見直し1・G4）
+      await t.nav(S1.page, '/record/' + a.id);
+      await S1.page.waitForSelector('[data-key="health"]');
+      await S1.page.fill('[data-key="health"]', '先生が書いた健康の欄（別保存に残る）');
+      const av = await api(L.page, 'records.get', { id: a.id });
+      const led = await api(L.page, 'records.save', { id: a.id, docType: 'diary', baseVersion: av.version, content: Object.assign({}, av.content, { children: '【主任が訂正】子どもの姿' }) });
+      await api(L.page, 'records.status', { id: a.id, action: 'approve', version: led.version, comment: '' });
+      await S1.page.click('#ac-save');
+      await idle(S1.page);
+      await S1.page.waitForSelector('.reopen-sheet', { timeout: 8000 });
+      const m2 = await text(S1.page, '.modal');
+      if (!/開いているあいだに 主任 美香さんが内容も直して確認しました。直すと確認印が外れ/.test(m2) || !/「別保存」になり/.test(m2)) err('内容も直して確認されたときの文がちがう: ' + m2.slice(0, 220));
+      await t.shot(S1.page, 'phone_approved_edited_while_editing', { widths: [390, 360] });
+      await S1.page.fill('#ro-reason', '健康の欄を書き足すため');
+      await S1.page.click('.reopen-sheet [data-mode]');
+      await idle(S1.page);
+      // 別保存のお知らせ（見くらべる・元の記録・別保存）が出る
+      try { await S1.page.waitForSelector('.modal [data-cf="copy"]', { timeout: 8000 }); } catch (e) { err('内容も直して確認されたあとの保存で、別保存のお知らせが出ない'); }
+      await t.shot(S1.page, 'phone_approved_edited_copy', { widths: [390] });
+      if (await S1.page.locator('.modal [data-cf="copy"]').count()) { await S1.page.click('.modal [data-cf="copy"]'); await idle(S1.page); }
+      const orig = await api(S1.page, 'records.get', { id: a.id });
+      if (!/主任が訂正/.test(orig.content.children)) err('開いているあいだに主任が直した内容が、先生の保存で消えた: ' + orig.content.children);
+      if (/先生が書いた健康の欄/.test(orig.content.health || '')) err('主任が直した記録に、先生の古い画面の内容がそのまま入った（別保存にならない）');
+      const copies = (await api(S1.page, 'records.list', { docType: 'diary' })).items.filter(x => x.conflictOf === a.id);
+      if (!copies.length) err('先生の内容の別保存ができていない');
     }
     // ヒヤリハット：受診が必要なけがの第一報（最初の保存で、園長・主任にメール）
     const before = (await t.server.state()).mails.length;

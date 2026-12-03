@@ -320,11 +320,25 @@ var RecordLife = (function () {
       History.addStatus(ctx, rec, '振り返りを書きはじめる', rec.status, meta.status || rec.status, { version: next, cycle: Number(rec.cycle) || 0, stage: 'review' });
       out.stageMoved = true;
     }
-    var bodyPatch = { content: o.content, bodyVersion: next, contentHash: hashOf(o.content), cycleEditors: editors };
+    var bodyPatch = { content: o.content, bodyVersion: next, contentHash: hashOf(o.content), cycleEditors: editors, pendingMeta: pendingOf(meta, next) };
     if (o.saveId) bodyPatch.bodySaveId = U.str(o.saveId);
     if (o.checks) bodyPatch.checks = o.checks;
     tx.saveBody(bodyPatch);
     tx.saveRecord(meta);
+    return out;
+  }
+
+  /**
+   * 記録の内容と一緒に書いておく、この保存の記録の行の値（件名・クラス・書類の枠・保存した人・記入者など）。
+   * 記録の内容だけ書けて、記録の行が書けずに止まったとき、repairTorn がこれで記録の行を前に進める
+   * （前は日付だけ進めて、件名・書類の枠・保存した人が前のままだった。同じ保存をもう一度送ると、自分の保存の別保存になっていた。見直し1・G4）
+   */
+  var PENDING_KEYS = ['title', 'classId', 'templateId', 'slotKey', 'lastSaveBy', 'contentBy', 'updatedBy', 'writerName', 'stage'];
+  function pendingOf(meta, v) {
+    var out = { v: v };
+    PENDING_KEYS.forEach(function (k) { if (meta[k] !== undefined) out[k] = meta[k]; });
+    if (meta.facets && meta.facets.fx) out.fx = meta.facets.fx;
+    if (meta.facets && meta.facets.wr) out.wr = meta.facets.wr;
     return out;
   }
 
@@ -384,6 +398,13 @@ var RecordLife = (function () {
       var patch = { version: bv, contentAt: now, updatedAt: now, date: RecordSave.dateOf(rec.docType, content, rec.date),
         summary: RecordSave.summaryOf(tpl.fields, content), facets: withPreview(RecordSave.facetsOf(tpl.fields, content), rec, tpl, content) };
       if (body.bodySaveId) patch.lastSaveId = U.str(body.bodySaveId);
+      // 止まった保存の記録の行の値（件名・クラス・書類の枠・保存した人など。pendingOf）で前に進める（見直し1・G4）
+      var pend = body.pendingMeta && typeof body.pendingMeta === 'object' && Number(body.pendingMeta.v) === bv ? body.pendingMeta : null;
+      if (pend) {
+        PENDING_KEYS.forEach(function (k) { if (pend[k] !== undefined) patch[k] = pend[k]; });
+        if (pend.fx) patch.facets.fx = pend.fx;
+        if (pend.wr) patch.facets.wr = pend.wr;
+      }
       var why = '保存の途中で止まったため';
       var probe = Object.assign({}, rec, patch);
       var rd = Approval.readiness(probe, body, tpl);
@@ -771,7 +792,17 @@ var RecordLife = (function () {
     var changed = History.diff(before, after);
     if (!changed.length) { addChecks(existing, tx, ctx, p.checksAdd); return { id: id, unchanged: true }; }
     // 確認済みの内容は直さない（理由を書いて「直す」で開き直してから）。計画が確認済みなら、振り返りの部分だけ書ける
-    var gate = contentGate(existing, body0, oldContent, d.content, d.meta, d.tpl);
+    var gate;
+    try { gate = contentGate(existing, body0, oldContent, d.content, d.meta, d.tpl); }
+    catch (ge) {
+      // 開いたあとに、確認した人が内容も直していた（修正して確認）：画面で「内容も直しています」と伝える。
+      // 画面は、開き直したあとも開いた版（baseVersion）で送り直すので、その保存は別保存になる（確認した人の直しを上書きしない。見直し1・G4）
+      if (stale && ge && ge.code === 'REOPEN_REQUIRED' && ge.detail) {
+        ge.detail.contentChanged = true;
+        ge.detail.contentByName = userName(existing.contentBy || existing.updatedBy);
+      }
+      throw ge;
+    }
     if (planLive(existing, body0)) {
       // 計画の部分を確認したときの形に戻した（contentGate の keepPlan）：変わったところを数え直す（形のちがいだけなら保存しない）
       d.meta.summary = RecordSave.summaryOf(d.tpl.fields, d.content);

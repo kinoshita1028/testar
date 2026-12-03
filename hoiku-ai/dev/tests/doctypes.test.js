@@ -295,6 +295,38 @@ module.exports = function (t) {
     assert.strictEqual(d.date, '2026-12-03');
   });
 
+  test('開いているあいだに書式から項目が外された：書いた文は「今の書式にない項目」として残り、外した項目の名前で出る（いつも使う書式が変わったときも）', () => {
+    fresh();
+    as('leader');
+    const base = C().DOC_TYPES.diary.fields.map(f => Object.assign({}, f));
+    const tpl = g.api('templates.save', { template: { docType: 'diary', facilityId: f1, name: 'さくらの日誌', isDefault: true, fields: base.concat([{ key: 'napnote', label: '午睡チェックのメモ', type: 'textarea' }]) } });
+    // 先生が画面を開いたあと（書式に「午睡チェックのメモ」がある）、主任がその項目を外す
+    const cur = g.api('templates.get', { id: tpl.id });
+    const t2 = g.api('templates.save', { template: Object.assign({}, cur, { fields: cur.fields.filter(f => f.key !== 'napnote') }) });
+    assert(!t2.fields.some(f => f.key === 'napnote'));
+    assert.deepStrictEqual(g.api('templates.get', { id: tpl.id }).retiredFields, [{ key: 'napnote', label: '午睡チェックのメモ' }]);
+    const typed = '13:05 うつぶせ→仰向けに直した。13:10 呼吸よし。';
+    const r = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, templateId: tpl.id, content: Object.assign(t.fullDiary({ date: '2026-05-11' }), { napnote: typed }) });
+    assert.strictEqual(r.content.napnote, typed, '書いた文が消えた');
+    const o = (r.orphans || []).find(f => f.key === 'napnote');
+    assert(o && o.label === '（今の書式にない項目）午睡チェックのメモ', JSON.stringify(r.orphans));
+    // 今ある記録の、まだ書いていなかった項目に書いた文も残る
+    const r2 = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, templateId: tpl.id, content: t.fullDiary({ date: '2026-05-12' }) });
+    const r3 = save('staff', { id: r2.id, docType: 'diary', baseVersion: r2.version, templateId: tpl.id, content: Object.assign({}, r2.content, { napnote: '14:00 起床' }) });
+    assert.strictEqual(r3.content.napnote, '14:00 起床');
+    // 「この項目を消す」（dropOrphans）なら消える
+    const r4 = save('staff', { id: r3.id, docType: 'diary', baseVersion: r3.version, templateId: tpl.id, content: Object.assign({}, r3.content), dropOrphans: [{ key: 'napnote' }] });
+    assert(!('napnote' in r4.content), JSON.stringify(Object.keys(r4.content)));
+    // 開いたときの書式が消された（いつも使う書式が変わった）ときも、その書式の項目に書いた文は残す
+    as('leader');
+    const t3 = g.api('templates.save', { template: { docType: 'diary', facilityId: f1, name: '新しい日誌', isDefault: true, fields: base.concat([{ key: 'sleepnote', label: '睡眠のメモ', type: 'textarea' }]) } });
+    g.api('templates.save', { template: Object.assign({}, g.api('templates.get', { id: t3.id }), { isDefault: true }) });
+    g.api('templates.delete', { id: t3.id });
+    const r5 = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, templateId: t3.id, content: Object.assign(t.fullDiary({ date: '2026-05-13' }), { sleepnote: 'よく眠れた', junk: 'x' }) });
+    assert.strictEqual(r5.content.sleepnote, 'よく眠れた', '消された書式の項目の文が消えた');
+    assert(!('junk' in r5.content), 'どの書式にもない項目を保存した');
+  });
+
   test('会議・研修の記録：書式にない項目（issueDate）は保存しない。前から保存されていた項目は残り、変更の記録の名前は「（今の書式にない項目）issueDate」。本部（ALL）にも作れる', () => {
     fresh();
     const r = save('leader', { docType: 'minutes', facilityId: f1, content: Object.assign({ issueDate: '2026-12-02', extra: 'x' }, FIX.byType.minutes) });

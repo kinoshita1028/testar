@@ -657,8 +657,21 @@ module.exports = async function (t) {
     try {
       await page.waitForSelector('#bn-maint');
       const mt = await page.locator('#bn-maint').innerText();
-      if (mt.replace(/\s/g, '').indexOf('アプリを更新しています（数分）。読むことはできます。書いている内容は、この端末に残ります。') < 0 || mt.indexOf('30%（120 / 400）') < 0) err('更新中の帯: ' + mt);
+      if (mt.replace(/\s/g, '').indexOf('アプリを更新しています（数分）。読むことはできます。書類の画面で書いている内容は、この端末に残ります。引き継ぎなどは、更新が終わってから残してください。') < 0 || mt.indexOf('30%（120 / 400）') < 0) err('更新中の帯: ' + mt);
       await shot(page, 'phone_maintenance_banner', { widths: [390, 360] });
+      // 引き継ぎは端末に残らない：「この端末に残ります」とは言わず、シートを閉じずに終わってから押すように伝える（書いた文はシートに残る。見直し1・G4）
+      await nav(page, '/handover');
+      await page.waitForSelector('#hv-write');
+      await page.click('#hv-write');
+      await page.waitForSelector('#hv-text');
+      await page.fill('#hv-text', '更新中に書いた引き継ぎ');
+      await page.click('#hv-save');
+      await page.waitForSelector('#toast:not([hidden])', { timeout: 8000 });
+      const ht = await page.locator('#toast').innerText();
+      if (ht.indexOf('この引き継ぎは、まだ残っていません') < 0 || ht.indexOf('この端末に残ります') >= 0) err('更新中に引き継ぎを残そうとしたときの知らせ: ' + ht);
+      if ((await page.inputValue('#hv-text')) !== '更新中に書いた引き継ぎ') err('更新中に残せなかった引き継ぎの文が消えた');
+      await shot(page, 'phone_maintenance_handover', { widths: [390, 360] });
+      await page.evaluate(() => { const m = document.querySelector('.modal'); if (m) m.remove(); });
       await nav(page, '/make/incident');
       await page.waitForSelector('#mk-fields');
       await page.fill('[data-key="situation"]', '更新中に書いた内容');
@@ -817,6 +830,23 @@ module.exports = async function (t) {
     const after = await page.evaluate(() => call('home.counts').then(() => 'ok', e => e.code));
     if (after !== 'STOPPED') err('止められたあとも呼べる: ' + after);
     await shot(page, 'phone_stopped_lockout', { widths: [390, 360] });
+    await ctx.close();
+  }
+  /* ---------- 15b. 閉じているあいだに利用が止められた：開き直すと、止まった画面と一緒に、この人の書きかけを消す（見直し1・G4） ---------- */
+  {
+    await t.server.reset();
+    const { ctx, page } = await t.open('staff', phone);
+    await plantDraft(page, t.U.staff, 'new:incident:ck-closed-000001', { docType: 'incident', content: { situation: '閉じているあいだに止められた人の書きかけ' } }, 1);
+    await plantDraft(page, 'someone-else@example-hoiku.jp', 'new:diary:ck-other-000002', { docType: 'diary', content: { activities: 'ほかの人' } }, 1);
+    const A = await t.open('admin', pc);
+    const tr = await call(A.page, 'master.transition', { email: t.U.staff, kind: 'stop', note: 'e2e' });
+    if (!tr.ok) err('職員の手続き（利用を止める）ができない（15b）: ' + (tr.msg || JSON.stringify(tr).slice(0, 160)));
+    await A.ctx.close();
+    await page.reload();
+    await page.waitForSelector('text=利用が止められています', { timeout: 15000 });
+    const keys = await draftKeys(page);
+    if (keys.some(k => k.indexOf('hoiku-draft:' + t.U.staff + ':') === 0)) err('閉じているあいだに止められた人の書きかけが、開き直しても端末に残っている: ' + JSON.stringify(keys));
+    if (!keys.some(k => k.indexOf('hoiku-draft:someone-else@') === 0)) err('開き直したとき、ほかの人の書きかけまで消えた');
     await ctx.close();
   }
   /* ---------- 16. 保存がうまくいかないときの言い方と、確かめ方（WS-D の見直し） ----------

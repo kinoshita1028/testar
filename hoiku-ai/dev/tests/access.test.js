@@ -452,6 +452,36 @@ module.exports = function (t) {
     t.fresh();
   });
 
+  test('今日の引き継ぎ：同じ日の日誌の別保存だけにある連絡・引き継ぎも、「別保存」としてボードとホームの件数に出る（元と同じ文は1つ）', () => {
+    t.fresh();
+    const today = g.context.U.today();
+    as('staff');
+    const a = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: today, contact: '' }) });
+    // クラスのiPadで、ほかの先生が同じ日の日誌を書いた → 別保存（sameDay）。発熱のことは別保存にだけある（見直し1・G4）
+    as('ipadUsagi');
+    const b = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, writerName: '保育 二郎',
+      content: fullDiary({ date: today, contact: 'はなちゃん 14時に37.8℃。お迎え時に保護者へ必ず伝えてください。' }) });
+    assert.strictEqual(b.conflictOf, a.id);
+    ['staff', 'leader', 'staffAll'].forEach(who => {
+      as(who);
+      const items = g.api('handover.list', {}).items.filter(x => x.kind === 'diary');
+      const it = items.find(x => /37\.8/.test(x.text));
+      assert(it, who + '：別保存の引き継ぎがボードにない ' + JSON.stringify(items));
+      assert.strictEqual(it.copy, true, who + '：別保存の印がない');
+      assert.strictEqual(it.by, '保育 二郎');
+      assert.strictEqual(g.api('home.counts', {}).handover, 1, who + '：ホームの件数');
+    });
+    // 元の記録にも同じ文を書いた：同じ文は1つだけ（元の記録の分）
+    as('staff');
+    const cur = g.api('records.get', { id: a.id });
+    g.api('records.save', { id: a.id, docType: 'diary', facilityId: f1, classId: usagi, baseVersion: cur.version,
+      content: Object.assign({}, cur.content, { contact: 'はなちゃん 14時に37.8℃。お迎え時に保護者へ必ず伝えてください。' }) });
+    const items = g.api('handover.list', {}).items.filter(x => x.kind === 'diary');
+    assert.strictEqual(items.length, 1, JSON.stringify(items));
+    assert.strictEqual(items[0].copy, undefined);
+    assert.strictEqual(g.api('home.counts', {}).handover, 1);
+  });
+
   test('今日の引き継ぎ：月曜のボードは「前の保育日〜今日」。土曜保育の日誌・日曜に書いたメモも出て、ホームの件数にも入る（月〜金の園）', () => {
     t.fresh();
     try {

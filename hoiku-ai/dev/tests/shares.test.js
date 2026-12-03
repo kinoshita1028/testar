@@ -462,6 +462,46 @@ module.exports = function (t) {
     assert.strictEqual(rowsOf('outsider@example-hoiku.jp')[0].state, 'gone');
   });
 
+  test('利用記録の書き出し：1000行をこえる期間も書き出せる（操作・AI・変更）。書けなかったときは、スプレッドシートをドライブに残さない', () => {
+    t.fresh();
+    const X = C();
+    const today = X.U.today();
+    // 新しいスプレッドシートは1000行（本物と同じ）。3園の法人なら、ふつうのひと月で1000行をこえる（見直し1・G4）
+    const many = (table, mk) => {
+      const part = X.Db.partName(table, table === 'history' ? today.slice(0, 4) : today.slice(0, 7));
+      const sh = X.Db.sheet(table, part, true);
+      const h = X.Db.header(table, sh);
+      const start = sh.getLastRow();
+      for (let i = 0; i < 1203; i++) {
+        const o = mk(i), row = new Array(h.width).fill('');
+        Object.keys(o).forEach(k => { if (h.map[k] !== undefined) row[h.map[k]] = String(o[k]); });
+        sh.data[start + i] = row;
+      }
+      if (sh.maxRows < start + 1300) sh.maxRows = start + 1300;
+      X.Db.reset();
+    };
+    const at = (i) => today + 'T09:' + String(i % 60).padStart(2, '0') + ':00';
+    many('opLog', i => ({ id: 'O-big-' + i, at: at(i), email: USERS.staff, name: '先生 一郎', facilityId: f1, action: '印刷画面を開く', target: 'R-x', detail: '日誌' }));
+    many('aiLog', i => ({ id: 'A-big-' + i, at: at(i), email: USERS.staff, name: '先生 一郎', role: 'staff', facilityId: f1, feature: '下書き', model: 'openai:gpt', ok: 'TRUE' }));
+    many('history', i => ({ id: 'H-big-' + i, at: at(i), email: USERS.staff, name: '先生 一郎', entity: 'records', entityId: 'R-x', facilityId: f1, action: '更新', fields: '本文' }));
+    g.as(USERS.hq);
+    const sheetsNamed = () => g.drive.find(f => /^利用記録_/.test(f.name) && !f.trashed);
+    ['op', 'ai', 'history'].forEach(kind => {
+      const ax = g.api('audit.export', { kind, from: X.U.addDays(today, -30), to: today });
+      assert(ax.count > 1200, kind + ' の件数: ' + ax.count);
+      const ss = X.SpreadsheetApp.openById(fileIdOf(ax.url));
+      assert.strictEqual(ss.getSheets()[0].getLastRow(), ax.count + 1, kind + '：書き出した行の数');
+    });
+    const n = sheetsNamed().length;
+    // 書いている途中で止まった：持ち主のドライブ（アプリのフォルダの外）に空のスプレッドシートを残さない
+    const move = X.Exporter.moveToFolder;
+    X.Exporter.moveToFolder = () => { throw new Error('テスト：フォルダに移せませんでした'); };
+    try {
+      assert.throws(() => quiet(() => g.api('audit.export', { kind: 'op', from: X.U.addDays(today, -30), to: today })));
+    } finally { X.Exporter.moveToFolder = move; }
+    assert.strictEqual(sheetsNamed().length, n, '書き出せなかったスプレッドシートがドライブに残った');
+  });
+
   test('期限と一時ファイル（時計を進める）：14日より前の一時ファイルを消し、利用記録の書き出しは30日で共有を外してファイルも消す', () => {
     t.fresh();
     installJobs();

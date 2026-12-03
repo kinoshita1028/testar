@@ -919,10 +919,17 @@ const Draft = {
     try { for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k && k.indexOf(pre) === 0) out.push(k); } } catch (e) { /* 読めない環境 */ }
     return out;
   },
-  /** 1人10件まで（古いものから消す。keep は消さない） */
-  trim(keep) { Draft.list().filter(x => x.id !== keep).slice(Draft.MAX - 1).forEach(x => Draft.remove(x.id)); },
+  /**
+   * 1人10件まで（古いものから消す。keep は消さない）。保存したあとの「話した内容・メモ」だけの書きかけ（memo）は、
+   * 保存していない書きかけより先に消す（見直し1・G4）
+   */
+  order(keep) {
+    const rest = Draft.list().filter(x => x.id !== keep);
+    return rest.filter(x => !x.data.memo).concat(rest.filter(x => x.data.memo));
+  },
+  trim(keep) { Draft.order(keep).slice(Draft.MAX - 1).forEach(x => Draft.remove(x.id)); },
   dropOldest(keep) {
-    const all = Draft.list().filter(x => x.id !== keep);
+    const all = Draft.order(keep);
     if (!all.length) return false;
     Draft.remove(all[all.length - 1].id);
     return true;
@@ -986,7 +993,8 @@ const Maint = {
     Maint.info = m || {};
     const done = Math.max(0, Number(Maint.info.done) || 0), total = Math.max(0, Number(Maint.info.total) || 0);
     const pct = total ? Math.min(100, Math.floor(done * 100 / total)) : 0;
-    Banners.show('maint', `${icon('settings')}<div class="grow"><b>アプリを更新しています（数分）。</b>読むことはできます。書いている内容は、この端末に残ります。` +
+    // 端末に残るのは書類の画面だけ（引き継ぎなどは残らない。見直し1・G4）
+    Banners.show('maint', `${icon('settings')}<div class="grow"><b>アプリを更新しています（数分）。</b>読むことはできます。書類の画面で書いている内容は、この端末に残ります。引き継ぎなどは、更新が終わってから残してください。` +
       (total ? `<div class="bn-prog"><progress max="${total}" value="${Math.min(done, total)}" aria-label="更新の進み具合"></progress><span class="tiny nw">${pct}%（${done} / ${total}）</span></div>` : '') +
       '</div>', 'warn');
     // 更新が終わったかを、軽い読み取り（app.status。boot のようにシートをたくさん読まない）で確かめる。
@@ -1133,7 +1141,17 @@ function match(path) {
 }
 async function go(path, opts) {
   opts = opts || {};
-  if (S.dirty && !opts.force) {
+  // 話している途中・文字にしている途中なら、話した分を欄に入れてから（そのあと「保存していない内容があります」）。
+  // 文字にできなかったとき（録音を残すシートが出ている）は移動しない（見直し1・G4）
+  if (!opts.force && typeof Voice !== 'undefined' && (Voice.cur || Voice._busy) && typeof Voice.settle === 'function') {
+    let ok = true;
+    try { ok = await Voice.settle(); } catch (e) { ok = true; }
+    if (!ok) return;
+  }
+  // 「話した内容・メモ」に書いて、まだどこにも残していない分も「保存していない内容」（記録には入らないので。見直し1・G4）
+  let memo = false;
+  try { memo = typeof SavePath !== 'undefined' && SavePath.memoPending ? SavePath.memoPending() : false; } catch (e) { memo = false; }
+  if ((S.dirty || memo) && !opts.force) {
     // 書類の画面なら、移動する前に書きかけとしてこの端末に残す（残せたときだけ「残ります」と伝える）
     let kept = null;
     try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
@@ -1431,7 +1449,12 @@ const App = {
   start() {
     const b = S.boot;
     App.decorate();
-    if (b.state === 'register') return Register.render();
+    if (b.state === 'register') {
+      // 開いたときにはもう利用が止められていた・名簿から外れていた：この人の書きかけ（子どもの情報が入る）を、この端末から消す
+      // （開いているあいだに止められたとき（Lockout.lock）と同じ。前は開き直すと残っていた。見直し1・G4）
+      if ((b.code === 'STOPPED' || b.code === 'NOT_REGISTERED') && b.email) { try { Draft.clearUser(b.email); } catch (e) { /* 消せない環境 */ } }
+      return Register.render();
+    }
     if (b.state !== 'ok') return App.message(b);
     Clock.start();
     Draft.sweep();
@@ -1439,7 +1462,14 @@ const App = {
     if (b.maintenance) Maint.show(b.maintenance);
     window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
     if (window.google && google.script && google.script.history) {
-      google.script.history.setChangeHandler(e => { const p = (e.state && e.state.path) || (e.location && e.location.hash) || '/'; S.dirty = false; render(p.charAt(0) === '/' ? p : '/' + p); });
+      google.script.history.setChangeHandler(async e => {
+        const p = (e.state && e.state.path) || (e.location && e.location.hash) || '/';
+        // ブラウザの「戻る」は止められないので、話している途中なら話した分を欄に入れて、書きかけとしてこの端末に残してから移る（見直し1・G4）
+        try { if (typeof Voice !== 'undefined' && (Voice.cur || Voice._busy) && Voice.settle) await Voice.settle(); } catch (x) { /* そのまま */ }
+        try { if (typeof SavePath !== 'undefined' && SavePath.flush) SavePath.flush(true); } catch (x) { /* 残せない */ }
+        S.dirty = false;
+        render(p.charAt(0) === '/' ? p : '/' + p);
+      });
     }
     const startAt = p => render(p && p.charAt(0) === '/' ? p : (p ? '/' + p : '/'));
     if (window.google && google.script && google.script.url) google.script.url.getLocation(loc => startAt(loc.hash));

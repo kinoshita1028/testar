@@ -56,7 +56,9 @@ const GUARDS = {
       // RecordRead.maskCopy：別保存の元の記録が見られるか（Access.canView）だけを見て、見られなければ元の記録の ID を渡さない
       'RecordRead.gs:asText', 'RecordRead.gs:countRows', 'RecordRead.gs:get', 'RecordRead.gs:handover', 'RecordRead.gs:handoverCount',
       'RecordRead.gs:list', 'RecordRead.gs:maskCopy', 'RecordRead.gs:suggestRefs',
-      'Shares.gs:fileRecords', 'Shares.gs:revokeForRecord', 'Shares.gs:unjustified'
+      'Shares.gs:fileRecords', 'Shares.gs:revokeForRecord', 'Shares.gs:unjustified',
+      // Setup.corpRecords：v6の更新を元に戻す前の確かめに、本部の書類（園ID ALL）の数だけを出す（メニュー。記録は返さない。見直し1・G4）
+      'Setup.gs:corpRecords'
     ],
     hint: '記録を読むときは RecordRead / RecordLife の関数（Access.* を通る）を使ってください。どうしても足すときは、このファイルの allow に足します'
   },

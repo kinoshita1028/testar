@@ -48,6 +48,25 @@ const SavePath = {
       clientKey: E.rec ? '' : (E.clientKey || ''), prevSaveId: E.lastSaveId || '', title: E.rec ? E.rec.title : ''
     };
   },
+  /**
+   * 「話した内容・メモ」に書いて、まだどこにも残していない分があるか（記録には入らないので、移動する前に確かめる。js_core の go。見直し1・G4）
+   */
+  memoPending() {
+    if (!SavePath.active()) return false;
+    const inp = $('#mk-input');
+    return !!(inp && inp.value.trim() && inp.value !== E.spInput0);
+  },
+  /**
+   * 保存したあとも「話した内容・メモ」をこの端末に残す（メモだけの書きかけ。記録には入らないため。保存すると書きかけを消していたので、
+   * メモがどこにも残らなかった。見直し1・G4）。同じ記録を開くと、メモの欄に戻る（offerDraft）
+   */
+  keepMemo(res, input) {
+    if (!res || !res.id || !String(input || '').trim()) return false;
+    return Draft.write(res.id, {
+      v: 1, memo: true, docType: res.docType || E.docType, facilityId: res.facilityId || E.facilityId || '', classId: res.classId || '', templateId: (res.template && res.template.id) || E.templateId || '',
+      content: res.content || {}, input, baseVersion: res.version, clientKey: '', prevSaveId: E.lastSaveId || '', title: res.title || ''
+    });
+  },
   /** 人が書いた（変えた）ところがあるか。開いただけ・はじめから入っている内容だけなら残さない */
   touched() {
     const inp = $('#mk-input');
@@ -109,6 +128,10 @@ const SavePath = {
     E.savedFor = res && res.id;
     Draft.remove(draftKey);
     if (res && res.id && res.id !== draftKey) Draft.remove(res.id);
+    // 「話した内容・メモ」は記録に入らない：メモだけの書きかけとして、この端末に残す（見直し1・G4）。
+    // 「AIで下書きを作る」に使ったメモ（そのあと書き足していない）は、記録に生かされたので残さない（見直し1・G3 と同じ）
+    const memoNow = String(inputAtSend || '').trim();
+    E.memoKept = memoNow && memoNow !== String(E.memoUsed || '').trim() ? SavePath.keepMemo(res, inputAtSend) : null;
     return res;
   },
   /** 1回送る → だめなら決まりどおりにやり直す・読み直す（spec 5.6） */
@@ -221,7 +244,7 @@ const SavePath = {
       const kept = SavePath.flush(true);
       const text = kept === false
         ? 'アプリを更新しています（数分）。読むことはできます。いまの内容をこの端末に残せなかったので、画面を閉じずに、更新が終わってから『保存』を押してください。'
-        : e.message + '更新が終わったら、もう一度『保存』を押してください。';
+        : 'アプリを更新しています（数分）。読むことはできます。書いている内容は、この端末に残ります。更新が終わったら、もう一度『保存』を押してください。';
       UI.alert('アプリを更新しています', `<p class="save-fail" style="margin:0">${softBreak(text)}</p>`, [{ label: 'わかりました', primary: true }]);
       e.shown = true;
       return;
@@ -239,7 +262,7 @@ const SavePath = {
       E.spSeq = S.viewSeq;
       E.clientKey = SavePath.newId('ck');
       E.lastSaveId = ''; E.pendingSave = null; E.draftBase = undefined; E.draftTouched = false; E.spLastSig = '';
-      E.savedAt = 0; E.savedFor = ''; E.findAsked = ''; E.slotFree = ''; E.draftOffer = null;
+      E.savedAt = 0; E.savedFor = ''; E.findAsked = ''; E.slotFree = ''; E.draftOffer = null; E.memoUsed = '';
       const inp = $('#mk-input');
       E.spInput0 = inp ? inp.value : '';
     }
@@ -317,6 +340,9 @@ const SavePath = {
       if (d) {
         // サーバーの内容と同じなら、もう保存されている（ほかの端末からなど）：だまって消す
         if (SavePath.same(d.content, E.rec.content) && !String(d.input || '').trim()) { Draft.remove(E.rec.id); return; }
+        // 保存したあとの「話した内容・メモ」だけの書きかけ（メモは記録に入らない。keepMemo）：メモの欄に戻すだけ。
+        // 中の内容は保存したときのものなので、そのあとほかの人が直していても「保存していない書きかけ」として出さない（見直し1・G4）
+        if (d.memo) { SavePath.restoreMemo(d); return; }
         found = { id: E.rec.id, data: d };
       }
     } else {
@@ -383,6 +409,22 @@ const SavePath = {
     S.dirty = true;
     Editor.render($('#view'));
     UI.toast('書きかけを戻しました。「保存」を押すと記録に残ります。');
+  },
+  /** メモだけの書きかけを「話した内容・メモ」の欄に戻す → 戻せたか（欄がない・ほかのことが書いてあるときは戻さない） */
+  restoreMemo(d) {
+    const inp = $('#mk-input');
+    const text = String(d.input || '');
+    if (!inp || !text.trim() || (inp.value.trim() && inp.value !== text)) return false;
+    inp.value = text;
+    E.input = text;
+    E.spInput0 = text; // この端末にもう残っている（移動しても「保存していない内容」とは言わない）
+    // 今ある記録では入力パネルがたたまれているので、開いて見せる
+    const det = inp.closest('details');
+    if (det && !det.open) { det.open = true; E.panelOpen = true; }
+    autosize(inp);
+    if (typeof EditorInput !== 'undefined' && EditorInput.updateFillMode) EditorInput.updateFillMode();
+    UI.toast('「話した内容・メモ」を戻しました（この端末にだけ残っています。記録には入っていません）。');
+    return true;
   },
   /** 書きかけを文字にする（戻せないときのコピー用） */
   plain(d) {

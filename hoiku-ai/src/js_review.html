@@ -727,8 +727,10 @@ const Review = {
     return new Promise((resolve, reject) => {
       const d = e.detail || {};
       const who = d.approvedByName ? d.approvedByName + 'さん' : '確認する人';
-      const lead = `開いているあいだに ${who}が確認しました。直すと確認印が外れ、もう一度確認が必要になります。`;
-      const kept = '書いた内容は、この画面に残っています。';
+      // 確認した人が内容も直していた（修正して確認）：あなたの内容は別保存になり、確認した人の直しは上書きしない（見直し1・G4）
+      const editor = d.contentChanged ? (d.contentByName && d.contentByName !== d.approvedByName ? d.contentByName + 'さんが内容も直しています。' : '') : '';
+      const lead = `開いているあいだに ${who}が${d.contentChanged && !editor ? '内容も直して' : ''}確認しました。${editor}直すと確認印が外れ、もう一度確認が必要になります。`;
+      const kept = d.contentChanged ? '書いた内容は、この画面に残っています。直して保存すると、あなたの内容は「別保存」になり、見くらべて反映できます。' : '書いた内容は、この画面に残っています。';
       call('records.get', { id: payload.id }).catch(() => null).then(fresh => {
         const modes = (fresh && fresh.reopenModes) || [];
         if (!modes.length) {
@@ -742,8 +744,10 @@ const Review = {
           record: fresh, modes: [modes.indexOf('creator') >= 0 ? 'creator' : 'self'], single: true, title: '開いているあいだに確認されました', lead: lead + kept,
           onCancel: () => reject(e),
           after: async (res) => {
-            // 画面の内容（書いた文）はそのままにして、開き直した記録の版で保存し直す
-            const p2 = Object.assign({}, payload, { baseVersion: res.record.version, untouched: false });
+            // 画面の内容（書いた文）はそのままにして、開いたときの版（baseVersion）のまま保存し直す。
+            // 開き直しは版を上げないので、確認だけなら、ふつうに保存される。確認した人が内容も直していたら別保存になる
+            // （開き直した版で送ると、確認した人の直しを、古い画面の内容で上書きしてしまう。見直し1・G4）
+            const p2 = Object.assign({}, payload, { untouched: false });
             try { const saved = await send(p2, message); Review.afterSave(saved, p2); resolve(saved); } catch (x) { reject(x); }
           }
         });

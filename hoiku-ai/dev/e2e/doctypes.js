@@ -625,6 +625,34 @@ module.exports = async function (t) {
     const after = await page.evaluate((id) => call('records.get', { id }).then(r => ({ owner: r.content.todo.map(x => x.owner || '').join(), ok: r.readiness.ok })), prep.id);
     if (after.owner !== ',' || !after.ok) err('「消す」で今の書式にない列が消えない: ' + JSON.stringify(after));
 
+    // 開いているあいだに、書式からその項目が外された（見直し1・G4）：書いた文は消えずに「今の書式にない項目」（外した項目の名前）に残り、保存のあとに知らせる
+    const p2 = await page.evaluate(async () => {
+      const fid = user().facilityId;
+      const base = S.boot.builtins.find(b => b.docType === 'minutes');
+      const tpl = await call('templates.save', { template: { docType: 'minutes', facilityId: fid, name: '項目を外す会議録', isDefault: false, fields: base.fields.concat([{ key: 'g4note', label: 'ふりかえりメモ', type: 'textarea' }]), print: base.print } });
+      const r = await call('records.save', { docType: 'minutes', facilityId: fid, templateId: tpl.id, content: { date: '2026-11-21', kind: '職員会議', attendees: '全員', agenda: '書式', summary: '話し合った', decisions: '決めた' } });
+      return { id: r.id, tpl: tpl.id };
+    });
+    await t.nav(page, '/record/' + p2.id);
+    await page.waitForSelector('[data-key="g4note"]');
+    await page.fill('[data-key="g4note"]', '次は時間を決めて始める（書式から外される項目に書いた文）');
+    await page.evaluate(async (tid) => {
+      const t2 = await call('templates.get', { id: tid });
+      t2.fields = t2.fields.filter(f => f.key !== 'g4note');
+      await call('templates.save', { template: t2 });
+    }, p2.tpl);
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    await page.waitForSelector('.modal:has-text("書式が変わっていました")', { timeout: 8000 }).catch(() => null);
+    const tm = (await page.locator('.modal:has-text("書式が変わっていました")').count()) ? await page.locator('.modal:has-text("書式が変わっていました")').innerText() : '';
+    if (!/「ふりかえりメモ」が外されました/.test(tm) || !/書いた文は消えていません/.test(tm)) err('書式から項目が外されたことを、保存のあとに知らせない: ' + tm.slice(0, 160));
+    await t.shot(page, 'phone_template_field_removed', { widths: [390, 360] });
+    await page.locator('.modal:has-text("書式が変わっていました") button').last().click();
+    const kept2 = await page.evaluate((id) => call('records.get', { id }).then(r => ({ v: r.content.g4note || '', o: (r.orphans || []).map(f => f.label) })), p2.id);
+    if (!/時間を決めて始める/.test(kept2.v)) err('書式から外された項目に書いた文が、保存で消えた');
+    if (!kept2.o.some(l => l === '（今の書式にない項目）ふりかえりメモ')) err('今の書式にない項目が、外した項目の名前で出ない: ' + JSON.stringify(kept2.o));
+    if (!(await page.locator('.rv-orphan[data-ofield="g4note"]').count())) err('書式から外された項目の文が、画面の「今の書式にない項目」に出ない');
+
     // 切り貼りの「この大きさを書式に保存」：用紙の枠はふえない
     const box = await page.evaluate(async () => {
       const fid = user().facilityId;

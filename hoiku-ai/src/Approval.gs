@@ -48,7 +48,15 @@ var Approval = {
       var own = t && !t.deleted ? ok(t.route) : '';
       if (own) return own;
     }
-    return ok(Settings.get('approveRoute.' + docType)) || APPROVE_ROUTE_PRESET[docType] || 'any';
+    return ok(Approval.routeSetting(docType)) || APPROVE_ROUTE_PRESET[docType] || 'any';
+  },
+  /**
+   * 法人の決まりの確認の流れ（approveRoute.〜）。まだ設定のシートにない（v6 を公開して、v6への更新を始めるまでのあいだ）ときは、
+   * 前の版の「園長が確認したら完了」（approveFlow=director）を守る（Setup.routeDefault。標準の any で主任が完了させないように。見直し1・G4）
+   */
+  routeSetting: function (docType) {
+    var key = 'approveRoute.' + docType;
+    return Settings.stored(key) === undefined ? Setup.routeDefault(docType) : Settings.get(key);
   },
 
   /** 段階（計画と振り返りのある書類は plan / review、ほかは ''） */
@@ -1242,13 +1250,16 @@ var Approval = {
     ((tpl && tpl.fields) || []).forEach(function (f) { have[f.key] = true; });
     var std = {};
     ((DOC_TYPES[docType] || {}).fields || []).forEach(function (f) { std[f.key] = f; });
+    // 書式から外した項目の名前（Templates.retireFields。見直し1・G4）
+    var names = {};
+    ((tpl && tpl.retiredFields) || []).forEach(function (x) { if (x && x.key) names[x.key] = x.label; });
     var out = [];
     Object.keys(content || {}).forEach(function (k) {
       if (have[k]) return;
       var v = content[k];
       if (v === '' || v === null || v === undefined || (Array.isArray(v) && !v.length)) return;
       var s = std[k];
-      var f = { key: k, label: '（今の書式にない項目）' + (s ? s.label : k), type: s ? s.type : (Array.isArray(v) ? 'table' : 'textarea'), orphan: true };
+      var f = { key: k, label: '（今の書式にない項目）' + (s ? s.label : names[k] || k), type: s ? s.type : (Array.isArray(v) ? 'table' : 'textarea'), orphan: true };
       if (f.type === 'table') {
         var cols = s && s.columns ? s.columns : [];
         if (!cols.length && Array.isArray(v)) {

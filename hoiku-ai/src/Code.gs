@@ -523,6 +523,8 @@ var AppSettings = (function () {
     var s = Settings.all();
     var out = { values: {}, defs: SETTING_DEFS, ai: Models.catalog(), dbUrl: '', folderUrl: '', appUrl: Page.url() };
     SETTING_DEFS.forEach(function (d) { out.values[d[0]] = s[d[0]]; });
+    // 確認の流れは、いま効いている値を出す（v6への更新の前は、前の版の approveFlow から。Approval.routeSetting。見直し1・G4）
+    Object.keys(DOC_TYPES).forEach(function (k) { out.values['approveRoute.' + k] = Approval.routeSetting(k); });
     try { out.dbUrl = Db.ss().getUrl(); } catch (e) { /* なし */ }
     try { out.folderUrl = Folders.root().getUrl(); } catch (e2) { /* なし */ }
     out.checklist = checklistAll();
@@ -580,12 +582,15 @@ var AppSettings = (function () {
       var k = d[0];
       if (norm[k] === undefined) return;
       var v = norm[k];
-      if (U.str(v) !== U.str(Settings.get(k)) || (/^model\./.test(k) && Settings.stored(k) === undefined)) {
-        before[k] = Settings.get(k);
+      // 確認の流れ：まだ設定のシートにないときは、画面に出した値（いま効いている値）と比べ、保存したら書いておく（見直し1・G4）
+      var route = /^approveRoute\./.test(k);
+      var cur = route ? Approval.routeSetting(k.slice('approveRoute.'.length)) : Settings.get(k);
+      if (U.str(v) !== U.str(cur) || (/^model\./.test(k) && Settings.stored(k) === undefined)) {
+        before[k] = cur;
         after[k] = v;
         Settings.set(k, v);
         if (/^model\./.test(k)) Models.clearIssue(k.slice(6));
-      }
+      } else if (route && Settings.stored(k) === undefined) Settings.set(k, v); // 変わっていないので、変更の記録には書かない
     });
     if (Object.keys(after).length) Logs.op(ctx, '設定を変更', '設定', JSON.stringify({ before: before, after: after }));
     var revalidated = afterSaveB(p, ctx, after);

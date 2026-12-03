@@ -444,9 +444,23 @@ module.exports = function (t) {
     C.Db.reset();
     const RECHECK = ['R-v5-admin-self', 'R-v5-admin-only', 'R-v5-edited'];
     RECHECK.forEach(id => assert.strictEqual(C.Db.get('records', id).status, 'recheck', id));
+    // 毎晩の自動処理（README 3-7 の手順6）を始めていた：元に戻すと止まる（トリガーは保存した最新のコードを動かすため。見直し1・G4）
+    h.withContext({ call: 'menu', user: USERS.admin }, () => C.Jobs.install({}, null, { menu: true }));
+    assert.deepStrictEqual(h.state.triggers.map(x => x.handler), ['jobsNightly']);
+    // 本部の書類（会議の記録・法人全体）を v6 で作った
+    h.as(USERS.admin);
+    const corp = h.api('records.save', { docType: 'minutes', facilityId: 'ALL', content: { date: '2026-10-21', kind: '園長会', attendees: '園長', agenda: '行事', summary: '話し合った', decisions: '決めた' } });
+    assert.strictEqual(corp.facilityId, 'ALL');
     const u = asMenu(h, () => h.call('menuUnmigrateV6'));
     assert.strictEqual(u.state, 'done');
     assert(/元に戻すが終わりました/.test(h.state.ui[h.state.ui.length - 1].prompt));
+    assert(/毎晩の自動処理（v6）を止めます/.test(h.state.ui[h.state.ui.length - 2].prompt), '元に戻す前の確かめに、毎晩の自動処理を止めることが書いていない');
+    // v6 で作った本部の書類（園ID ALL）は、前の版ではだれも開けない：元に戻す前の確かめに数と「先に PDF に」（見直し1・G4）
+    assert(/v6 で作った本部の書類（会議・研修の記録など 1件）は、前の版では開けません（管理者も）/.test(h.state.ui[h.state.ui.length - 2].prompt), h.state.ui[h.state.ui.length - 2].prompt);
+    assert(/先に PDF に保存してください/.test(h.state.ui[h.state.ui.length - 2].prompt));
+    assert.deepStrictEqual(h.state.triggers.map(x => x.handler), [], '元に戻したあとも毎晩の自動処理のトリガーが残っている');
+    assert.strictEqual(u.changed.jobs, 1);
+    assert.strictEqual(JSON.parse(h.state.props.JOB_STATUS).installed, false);
     C.Db.reset(); C.Settings.reset();
     assert(!C.Db.all('records').some(x => x.status === 'recheck'), '再確認待ちが残っている');
     assert.strictEqual(C.Settings.stored('approveFlow'), 'any', '書類ごとの流れがまちまちなら any');
@@ -466,9 +480,9 @@ module.exports = function (t) {
     const body5 = {};
     V5.sheets['記録の内容'].slice(1).forEach(row => { body5[row[0]] = row[1]; });
     sheetRows(h, '記録の内容').forEach(x => { if (body5[x['記録ID']] !== undefined) assert.deepStrictEqual(JSON.parse(x['内容']), JSON.parse(body5[x['記録ID']])); });
-    // 前の版の読み方でも10件＋あとで作った1件
+    // 前の版の読み方でも10件＋あとで作った2件（日誌・本部の会議の記録）
     h.as(USERS.admin);
-    assert.strictEqual(h.api('records.list', { limit: 999, from: '2020-01-01' }).total, 11);
+    assert.strictEqual(h.api('records.list', { limit: 999, from: '2020-01-01' }).total, 12);
 
     // もう一度更新：v6 の列はそろったまま
     const again = asMenu(h, () => C.Setup.migrateV6());
@@ -496,6 +510,35 @@ module.exports = function (t) {
     g.context.Settings.reset();
     assert.strictEqual(g.context.Settings.stored('approveRoute.notice'), 'director');
     assert.strictEqual(g.context.Settings.stored('approveRoute.diary'), 'any');
+  });
+
+  test('v6を公開して更新を始めるまで：前の版で「園長が確認したら完了」なら、主任の確認では完了しない（設定の画面も「園長」）', () => {
+    // README 3-7：手順4（v6 を公開）と手順5（v6への更新を始める）のあいだは、approveRoute.〜 がまだ設定のシートにない（見直し1・G4）
+    const h = v5Gas(sheets => { sheets['設定'].find(r => r[0] === 'approveFlow')[1] = 'director'; });
+    const C = h.context;
+    assert.strictEqual(C.Setup.migrated(), false);
+    assert.strictEqual(C.Settings.stored('approveRoute.diary'), undefined);
+    assert.strictEqual(C.Approval.route('diary'), 'director', '前の版の approveFlow=director を守る');
+    h.as(USERS.leader);
+    const rec = h.api('records.get', { id: 'R-v5-submitted' });
+    h.api('records.status', { id: 'R-v5-submitted', action: 'approve', version: rec.version });
+    h.as(USERS.director);
+    assert.strictEqual(h.api('records.get', { id: 'R-v5-submitted' }).status, 'submitted', '主任の確認で完了した（園長を待たない）');
+    // 設定の画面は、いま効いている流れ（園長）を出す。そのまま保存すると、その値が設定のシートに入る（変更の記録には書かない）
+    h.as(USERS.admin);
+    const got = h.api('settings.get', {});
+    assert.strictEqual(got.values['approveRoute.diary'], 'director');
+    const settingOps = () => { C.Db.reset(); return C.Db.parts('opLog').reduce((n, pt) => n + C.Db.all('opLog', C.Db.partName('opLog', pt)).filter(x => x.action === '設定を変更').length, 0); };
+    const opsBefore = settingOps();
+    h.api('settings.save', { values: Object.assign({}, got.values) });
+    C.Settings.reset();
+    assert.strictEqual(C.Settings.stored('approveRoute.diary'), 'director');
+    assert.strictEqual(settingOps(), opsBefore, '変えていないのに変更の記録が増えた');
+    // 管理者が「主任か園長」に変えたら、それが入る
+    h.api('settings.save', { values: { 'approveRoute.weekly': 'any' } });
+    C.Settings.reset();
+    assert.strictEqual(C.Settings.stored('approveRoute.weekly'), 'any');
+    assert.strictEqual(C.Approval.route('weekly'), 'any');
   });
 
   test('v6への更新の区切り：1回のロックは3秒まで・区切りのあいだの保存は通る・途中の確認済みは final:false（更新中）', () => {
@@ -643,6 +686,53 @@ module.exports = function (t) {
     try { selfTestChecks(C); } finally { console.log = quiet; }
     t.fresh();
   });
+  test('アプリのフォルダ：一時的なエラー・持ち主でない管理者のメニューでは作り直さない（FOLDER_ID は変えない）。ほんとうに消されたら持ち主だけが作り直す', () => {
+    t.fresh();
+    const C = g.context;
+    const folderCount = () => Object.values(g.state.files).filter(f => f.mime === 'application/vnd.google-apps.folder' && f.name === C.APP_NAME + 'のファイル' && !f.trashed).length;
+    const before = g.state.props.FOLDER_ID;
+    assert(before && folderCount() === 1);
+    const real = C.DriveApp;
+    const failing = (n, msg) => {
+      let left = n;
+      C.DriveApp = new Proxy(real, { get(tg, k) { if (k === 'getFolderById') return (id) => { if (left-- > 0) throw new Error(msg); return tg.getFolderById(id); }; return tg[k]; } });
+    };
+    const SERVER = "We're sorry, a server error occurred. Please wait a bit and try again.";
+    try {
+      // 1回だけの一時的なエラー：少し待ってもう一度開けば、同じフォルダ（見直し1・G4）
+      failing(1, SERVER);
+      g.as(USERS.staff);
+      const pdf = g.api('export.record', { id: R.R1, format: 'pdf', delivery: 'link' });
+      assert(pdf.url);
+      assert.strictEqual(g.state.props.FOLDER_ID, before, '1回のエラーで FOLDER_ID が変わった');
+      // 続く一時的なエラー：わけを伝えて断る。作り直さない
+      failing(5, SERVER);
+      const e = throwsCode(() => g.api('export.record', { id: R.R1, format: 'pdf', delivery: 'link' }), 'FOLDER_OPEN');
+      assert(/アプリのフォルダ/.test(e.message), e.message);
+      assert.strictEqual(g.state.props.FOLDER_ID, before);
+      C.DriveApp = real;
+      // 持ち主でない管理者がメニューから動作の点検：開けなくても（その人には見えないフォルダ）、その人のドライブに作らない。点検は「だめ」と伝える
+      failing(99, 'No item with the given ID could be found. Possibly because you have not edited this item or you do not have permission to access it.');
+      const quiet = console.log;
+      console.log = () => {};
+      let r;
+      try { r = g.withContext({ call: 'menu', user: USERS.itAdmin }, () => g.call('selfTest')); } finally { console.log = quiet; }
+      const it = r.items.find(i => i.key === 'folder');
+      assert(it && !it.ok, C.SelfTest.text(r));
+      assert.strictEqual(g.state.props.FOLDER_ID, before, '持ち主でない管理者の点検で FOLDER_ID が変わった');
+      assert.strictEqual(folderCount(), 1, '2つ目のアプリのフォルダができた');
+      C.DriveApp = real;
+      // ほんとうに消された（持ち主のアカウントで2回とも見つからない）：作り直して、操作記録に残す
+      g.state.files[before].mime = 'deleted';
+      g.as(USERS.staff);
+      g.api('export.record', { id: R.R1, format: 'pdf', delivery: 'link' });
+      assert.notStrictEqual(g.state.props.FOLDER_ID, before);
+      C.Db.reset();
+      const ops = C.Db.all('opLog', C.Db.partName('opLog', C.U.month()));
+      assert(ops.some(o => o.action === 'アプリのフォルダを作り直した'), '作り直したことが操作記録にない');
+    } finally { C.DriveApp = real; t.fresh(); }
+  });
+
   /** console.log を止めた中で呼ぶ（selfTest がメニュー用の文を出すため） */
   function selfTestChecks(C) {
     const r = g.call('selfTest_');

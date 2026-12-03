@@ -650,9 +650,10 @@ const Voice = {
    * 入力欄がもう画面にないとき（シートを閉じた・ほかの画面へ移った）は、「文字にしました」と言わずに、文とコピーのボタンをシートで出す
    * （どこにも入らないのに入ったと思わせない。見直し1・G2）
    */
-  insert(target, text, onChange) {
+  insert(target, text, onChange, anchor) {
     if (!text) return true;
-    if (!target || !document.contains(target)) { Voice.orphan(text); return false; }
+    target = Voice.resolve(target, anchor);
+    if (!target) { Voice.orphan(text); return false; }
     const v = target.value;
     const sep = v && !/\s$/.test(v) ? '\n' : '';
     target.value = v + sep + text;
@@ -660,6 +661,23 @@ const Voice = {
     target.dispatchEvent(new Event('input', { bubbles: true }));
     onChange && onChange();
     return true;
+  },
+  /**
+   * 入力欄を見つけ直す手がかり（同じ画面を開いているあいだに、保存などで欄が描き直されたとき。見直し1・G4）：
+   * id の欄（話した内容・メモなど）か、書類の項目（data-key）。ほかの画面に移ったら（S.viewSeq が変わったら）使わない
+   */
+  anchor(target) {
+    if (!target) return null;
+    const sel = target.id ? '#' + target.id : (target.dataset && target.dataset.key && target.closest && target.closest('#mk-fields') ? '#mk-fields [data-key="' + target.dataset.key + '"]' : '');
+    return sel ? { sel, seq: S.viewSeq } : null;
+  },
+  /** いまの入力欄（描き直されていたら、同じ画面の同じ欄）→ 要素 / null（入れる先がない） */
+  resolve(target, anchor) {
+    if (target && document.contains(target)) return target;
+    if (!anchor || anchor.seq !== S.viewSeq) return null;
+    let el = null;
+    try { el = document.querySelector(anchor.sel); } catch (e) { el = null; }
+    return el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && !el.readOnly && !el.disabled ? el : null;
   },
   /** 入れる先がなくなった文（コピーして使う。うっかり外を押して消えないように、外を押しても閉じない） */
   orphan(text) {
@@ -718,7 +736,7 @@ const Voice = {
     rec.lang = 'ja-JP'; rec.continuous = true; rec.interimResults = true;
     const base = target.value;
     const segs = [];
-    const state = { rec, stopping: false, mode: 'live', target, onChange, started: false, restarts: [], done: false };
+    const state = { rec, stopping: false, mode: 'live', target, onChange, started: false, restarts: [], done: false, anchor: Voice.anchor(target) };
     state.ended = new Promise(res => { state.settle = res; });
     Voice.cur = state;
     /** interim が前の確定した文を頭に含むとき（Android）は、その文のかわりに出す（同じ文を2回出さない） */
@@ -728,10 +746,20 @@ const Voice = {
       const last = segs[segs.length - 1];
       if (last && interim && interim.indexOf(last.raw) === 0) { parts[parts.length - 1] = interim; interim = ''; }
       const finals = parts.join('');
-      target.value = base + (finals || interim ? sep : '') + finals + interim;
-      autosize(target);
       const live = $('#rec-live'); if (live) live.textContent = (finals + interim).slice(-60);
+      // 欄が描き直されていたら、同じ画面の同じ欄に（ほかの画面に移っていたら、帯にだけ出す。止めたときに文のシート）
+      const tg = Voice.resolve(state.target, state.anchor);
+      if (!tg) return;
+      state.target = tg;
+      const next = base + (finals || interim ? sep : '') + finals + interim;
+      if (tg.value === next) return;
+      tg.value = next;
+      autosize(tg);
+      // 書いたのと同じに扱う（保存していない内容の確かめ・書きかけを端末に残す・字数。前は欄が変わっても知らせず、
+      // 話している途中で移動・再読み込みすると、話した分が消えた。見直し1・G4）
+      tg.dispatchEvent(new Event('input', { bubbles: true }));
     };
+    state.text = () => { const parts = segs.map(x => x.text).join(''); return parts; };
     rec.onresult = e => {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -777,8 +805,15 @@ const Voice = {
     state.done = true;
     if (Voice.cur === state) Voice.cur = null;
     if (!Voice.cur) { Voice.hideBar(); Voice.unlock(); } // 次の録音がはじまっていたら、その帯は消さない
-    state.target.dispatchEvent(new Event('input', { bubbles: true }));
-    state.onChange && state.onChange();
+    const tg = Voice.resolve(state.target, state.anchor);
+    if (tg) {
+      tg.dispatchEvent(new Event('input', { bubbles: true }));
+      state.onChange && state.onChange();
+    } else {
+      // 入れる先がない（ほかの画面に移った・シートを閉じた）：話した文は、コピーできるシートで出す（黙って消さない。見直し1・G4）
+      const said = state.text ? state.text() : '';
+      if (said && !document.contains(state.target)) Voice.orphan(said);
+    }
     if (state.settle) state.settle({ ok: true });
   },
   /** B：録音して文字にする（この端末ではじめてのときはお知らせ。10分まで。画面が消えたら、そこまでを文字にする） */
@@ -798,7 +833,7 @@ const Voice = {
     try { mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); }
     catch (e) { stream.getTracks().forEach(t => t.stop()); Voice._broken.record = true; Voice.fail('record', (e && e.name) || 'NotSupportedError', pr, target, onChange); return; }
     const chunks = [];
-    const state = { mr, mode: 'record', target, onChange, t0: Date.now(), why: '' };
+    const state = { mr, mode: 'record', target, onChange, t0: Date.now(), why: '', anchor: Voice.anchor(target) };
     // 止めてから文字が入るまで（Voice.stop・Voice.settle が待つ）。{ ok }：ok が false なら、文字にできなかった（録音を残すシートが出ている）
     state.ended = new Promise(res => { state.settle = res; });
     Voice.cur = state;
@@ -821,7 +856,7 @@ const Voice = {
         else if (blob.size > Voice.MAX_MB * 1024 * 1024) {
           ok = false;
           Voice.keep(blob, '録音が大きすぎます（20MBまで）', '長い録音は分けて読み込んでください。', null);
-        } else ok = await Voice.transcribeBlob(blob, (Date.now() - state.t0) / 1000, target, onChange, state.why);
+        } else ok = await Voice.transcribeBlob(blob, (Date.now() - state.t0) / 1000, target, onChange, state.why, state.anchor);
       } catch (e) { ok = false; }
       finally {
         if (Voice._busy === state.ended) Voice._busy = null;
@@ -843,13 +878,13 @@ const Voice = {
     document.addEventListener('visibilitychange', on);
   },
   /** 録音を文字にする → 入力欄に入ったか（入らなかったときは、録音を残すシートか、文のシートが出ている） */
-  async transcribeBlob(blob, seconds, target, onChange, why) {
+  async transcribeBlob(blob, seconds, target, onChange, why, anchor) {
     let dataUrl;
     try { dataUrl = await readAsDataUrl(blob); } catch (e) { Voice.keep(blob, '録音を読み込めませんでした', '', null); return false; }
     const send = async () => {
       try {
         const res = await run('ai.transcribe', { dataUrl, seconds, consent: true, facilityId: user().facilityId }, '音声を文字にしています…');
-        if (!Voice.insert(target, res.text, onChange)) return false;
+        if (!Voice.insert(target, res.text, onChange, anchor)) return false;
         Voice.notify(why === 'partial' ? '画面が消えたので、そこまでを文字にしました'
           : why === 'cap' ? '10分になったので、そこまでを文字にしました。続きは、もう一度録音してください。'
           : '文字にしました。内容を確かめてください。');
@@ -929,11 +964,12 @@ const Voice = {
   async fromFile(target, onChange) {
     if (!S.boot.settings.useAudioAI) { UI.toast('録音ファイルの文字起こしは、法人の設定で止められています。', true); return; }
     if (!(await Consent.audio())) return;
+    const anchor = Voice.anchor(target);
     const f = await pickFile('audio/*,video/mp4,.m4a,.mp3,.wav,.webm', { maxMb: Voice.MAX_MB, tooBig: '録音ファイルが大きすぎます（20MBまで）。長い録音は分けて読み込んでください。' });
     if (!f) return;
     try {
       const res = await run('ai.transcribe', { dataUrl: f.dataUrl, name: f.name, consent: true, facilityId: user().facilityId }, '録音を文字にしています…\n長い録音は1〜2分かかります');
-      if (Voice.insert(target, res.text, onChange)) UI.toast('文字にしました。内容を確かめてください。');
+      if (Voice.insert(target, res.text, onChange, anchor)) UI.toast('文字にしました。内容を確かめてください。');
     } catch (e) {
       if (e && e.code === 'AUDIO_OFF') S.boot.settings.useAudioAI = false;
       showError(e);
@@ -1126,6 +1162,7 @@ const EditorInput = {
       E.aiPrev = mg.prev;                                   // 形にできなかったので空にした項目の、もとの値（「もとの値にもどす」）
       E.aiSuggest = Object.assign({}, res.suggestTyped || {}); // 「ごろ」などを外すと読める値（「12/2 10:30 にする」）
       E.aiRawOwner = E.aiMissing; // 別の書類を開くと aiMissing が新しくなるので、そのときは印を付け直さない
+      E.memoUsed = E.input;       // このメモはAIの下書きに使った（保存のときに「メモは記録に入りません」と言わない。見直し1・G4）
       S.dirty = true;
       Editor.renderFields();
       EditorInput.markTyped(applied);

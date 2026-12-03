@@ -543,6 +543,10 @@ const Editor = {
     if (V && typeof V.settle === 'function' && !(await V.settle())) return null;
     const content = Editor.read();
     if (!Editor.writerReady()) return null;
+    // 「話した内容・メモ」は記録に入らない：AIの下書きに使っていないメモがあれば、保存のあとに伝える（見直し1・G4）
+    const memoEl = $('#mk-input');
+    const memo = memoEl ? memoEl.value.trim() : '';
+    const memoLeft = !!memo && memo !== String(E.memoUsed || '').trim();
     try {
       // 提出の前の確かめ（js_review）。部品が欠けていても、ここで止まらずに理由（showError）を伝える
       if (!(await Editor.hooks.gate(submit))) return null;
@@ -557,6 +561,10 @@ const Editor = {
       // 「消す」を押した、今の書式にない項目・行・列（見直し1）
       if (E.dropOrphans && E.dropOrphans.length) payload.dropOrphans = E.dropOrphans.slice();
       const res = await Editor.send(payload, submit ? '提出しています…' : '保存しています…');
+      // 開いているあいだに、書式からその項目が外された：書いた文は「今の書式にない項目」として残っている（RecordSave.cleanContent）。
+      // 黙っていると、どこに行ったか分からないので知らせる（見直し1・G4）
+      const newKeys = ((res.template && res.template.fields) || []).map(f => f.key);
+      const moved = ((E.template && E.template.fields) || []).filter(f => newKeys.indexOf(f.key) < 0 && Editor.hasValue(content[f.key])).map(f => f.label);
       const wasNew = !E.rec;
       E.rec = res; E.content = res.content; E.template = res.template; E.aiFilled = {}; E.aiMissing = []; E.dropOrphans = [];
       S.dirty = false;
@@ -583,14 +591,23 @@ const Editor = {
       }
       setTitle(res.title);
       // 日付（月）が空・読めない（dateWarning）ときは、長めに出して日付の欄に印をつける（保存はできている）
-      if (!quiet && !submit) UI.toast((res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。') + adjusted, !!res.dateWarning);
+      // この端末に残せなかったとき（ブラウザの保存が使えない）は、そう伝える（残せたと思わせない）
+      const memoNote = !memoLeft ? '' : E.memoKept === false
+        ? '「話した内容・メモ」は記録に入りません。この端末にも残せなかったので、画面を閉じる前に、AIで下書きを作るか、項目に写してください。'
+        : '「話した内容・メモ」は記録に入りません（この端末にだけ残しています）。AIで下書きを作るか、項目に写してください。';
+      if (!quiet && !submit) UI.toast((res.reopened ? '保存しました。内容を変えたので、もう一度「提出する」を押してください。' : '保存しました。') + adjusted + memoNote, !!res.dateWarning || !!memoNote);
       else if (adjusted) UI.toast(adjusted, !!res.dateWarning);
       Editor.render($('#view'));
       if (res.dateWarning) Editor.markDate();
-      if (submit && !quiet) UI.celebrate({ role: user().role });
+      if (moved.length) Editor.tplMoved(moved);
+      else if (submit && !quiet) UI.celebrate({ role: user().role });
       Shell.refreshCounts();
       return res;
     } catch (e) { Editor.saveError(e); return null; }
+  },
+  /** 書式からその項目が外されていた（保存のあいだに主任・園長が書式を変えた）：書いた文は消えずに残ったことを知らせる（見直し1・G4） */
+  tplMoved(labels) {
+    UI.alert('書式が変わっていました', `<p style="margin-top:0">開いているあいだに、この書類の書式から「${esc(labels.join('」「'))}」が外されました。</p><p>書いた文は消えていません。下の「今の書式にない項目」に残っています（書きかえはできません）。いまの項目に写してから、「この項目を消す」で消せます。</p>`);
   },
   /** 日付（月）の欄に印をつけて見せる（日誌・週案・月案の日付が空・読めないまま保存したとき。RecordSave.annotate の dateWarning） */
   markDate() {

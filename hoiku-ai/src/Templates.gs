@@ -29,6 +29,8 @@ var Templates = (function () {
       id: t.id, facilityId: t.facilityId, docType: t.docType, name: t.name, isDefault: !!t.isDefault,
       fields: t.fields, print: t.print, note: t.note || '', updatedAt: t.updatedAt, updatedBy: t.updatedBy, version: t.version,
       conflictOf: t.conflictOf || '',
+      // 書式から外した項目の名前（記録に残っている文を、その名前で出す。Approval.orphanFields。見直し1・G4）
+      retiredFields: retiredOf(t.retiredFields),
       // v6（WS-A）：独自の書式だけの確認の流れ（any / director / both。空欄は法人の決まり approveRoute.custom）
       route: t.docType === 'custom' ? routeOf(t.route) : ''
     };
@@ -102,6 +104,29 @@ var Templates = (function () {
 
   /** 書式に残しておく、前の列の名前の数（表ごと） */
   var RETIRED_MAX = 20;
+
+  /** 書式に残しておく、外した項目の名前 [{ key, label }]（形を整える） */
+  function retiredOf(list) {
+    return (Array.isArray(list) ? list : []).filter(function (x) { return x && U.str(x.key); })
+      .map(function (x) { return { key: U.str(x.key).replace(/[^A-Za-z0-9_]/g, ''), label: U.str(x.label) || U.str(x.key) }; })
+      .filter(function (x) { return x.key; }).slice(-RETIRED_MAX * 2);
+  }
+
+  /**
+   * 書式を保存するとき：前の書式にあって、今の書式にない項目（外した・キーの変わった項目）の名前を残す。
+   * その項目に書いてあった記録の文は消えずに残るので（RecordSave.cleanContent）、画面・印刷・書き出しで、その名前で出す（見直し1・G4）
+   */
+  function retireFields(prior, fields) {
+    var have = {};
+    fields.forEach(function (f) { have[f.key] = true; });
+    var ret = retiredOf(prior && prior.retiredFields);
+    normalizeFields((prior && prior.fields) || []).forEach(function (f) {
+      if (have[f.key]) return;
+      ret = ret.filter(function (x) { return x.key !== f.key; });
+      ret.push({ key: f.key, label: f.label });
+    });
+    return ret.filter(function (x) { return !have[x.key]; }).slice(-RETIRED_MAX * 2);
+  }
 
   /**
    * 書式を保存するとき：前の書式の表にあって、今の書式にない列（消した・名前を変えてキーが変わった列）の名前を retired に残す。
@@ -254,6 +279,7 @@ var Templates = (function () {
     var rec = {
       facilityId: facilityId, docType: docType, name: U.str(t.name).trim() || DOC_TYPES[docType].label,
       fields: fixed.fields, print: normalizePrint(t.print), note: U.str(t.note),
+      retiredFields: prior ? retireFields(prior, fixed.fields) : [],
       updatedAt: U.now(), updatedBy: ctx.email
     };
     if (docType === 'custom') rec.route = routeOf(t.route);

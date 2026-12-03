@@ -340,6 +340,7 @@ var Audit = (function () {
     return o;
   }
 
+  var EXPORT_BLOCK = 2000;
   /** スプレッドシートに書き出して、確認した人に閲覧で共有 */
   function exportSheet(p, ctx) {
     assertAuditor(ctx);
@@ -347,8 +348,6 @@ var Audit = (function () {
     var res = rowsFor(kind, p, ctx, { full: true });
     var table = KINDS[kind];
     var cols = TABLES[table].cols;
-    var ss = SpreadsheetApp.create('利用記録_' + ({ ai: 'AI', op: '操作', history: '変更' })[kind] + '_' + res.from + '_' + res.to);
-    var sh = ss.getSheets()[0];
     var values = [cols.map(function (c) { return c[1]; })];
     res.rows.forEach(function (r) {
       values.push(cols.map(function (c) {
@@ -358,9 +357,24 @@ var Audit = (function () {
         return v.length > 45000 ? v.slice(0, 45000) + '…' : v;
       }));
     });
-    sh.getRange(1, 1, values.length, cols.length).setNumberFormat('@').setValues(values);
-    sh.setFrozenRows(1);
-    Exporter.moveToFolder(DriveApp.getFileById(ss.getId()), Folders.get(['利用記録の書き出し']));
+    var ss = SpreadsheetApp.create('利用記録_' + ({ ai: 'AI', op: '操作', history: '変更' })[kind] + '_' + res.from + '_' + res.to);
+    try {
+      var sh = ss.getSheets()[0];
+      // 新しいスプレッドシートは1000行・26列しかない。範囲が外に出ると書けないので、先に広げる（Export.list と同じ。見直し1・G4）
+      if (sh.getMaxColumns() < cols.length) sh.insertColumnsAfter(sh.getMaxColumns(), cols.length - sh.getMaxColumns());
+      if (sh.getMaxRows() < values.length) sh.insertRowsAfter(sh.getMaxRows(), values.length - sh.getMaxRows());
+      // 2000行ずつ書く（1回の書き込みを小さくする）
+      for (var i = 0; i < values.length; i += EXPORT_BLOCK) {
+        var part = values.slice(i, i + EXPORT_BLOCK);
+        sh.getRange(i + 1, 1, part.length, cols.length).setNumberFormat('@').setValues(part);
+      }
+      sh.setFrozenRows(1);
+      Exporter.moveToFolder(DriveApp.getFileById(ss.getId()), Folders.get(['利用記録の書き出し']));
+    } catch (e) {
+      // 書き出せなかったスプレッドシートは、持ち主のドライブ（アプリのフォルダの外）に残さない
+      try { DriveApp.getFileById(ss.getId()).setTrashed(true); } catch (e2) { console.error('書き出せなかった利用記録を片づけられませんでした: ' + e2); }
+      throw e;
+    }
     Shares.grant(ss.getId(), ctx.email, 'reader', { kind: 'audit', reason: '利用記録を書き出し' });
     Logs.op(ctx, '利用記録を書き出し', ss.getId(), kind + '／' + res.rows.length + '件');
     return { url: ss.getUrl(), count: res.rows.length };

@@ -247,16 +247,52 @@ var History = (function () {
   };
 })();
 
-/** ドライブのフォルダ */
+/**
+ * ドライブのフォルダ。
+ * アプリのフォルダ（FOLDER_ID）は、開けないことがあっても、すぐには作り直さない（見直し1・G4）：
+ *  - ドライブは、ときどき一時的なエラーを返す → 少し待ってもう一度。それでもだめなら、わけを伝えて断る（FOLDER_ID は変えない）
+ *  - 持ち主でないアカウント（スプレッドシートのメニューを押したほかの管理者）は開けない → 作らずに断る（その人のドライブに2つ目ができないように）
+ *  - 作り直すのは、持ち主のアカウントで、2回とも「見つからない」と言われたとき（ほんとうに消されたフォルダ）だけ。操作記録に残す
+ */
 var Folders = (function () {
-  function root() {
-    var id = Props.get('FOLDER_ID');
-    if (id) {
-      try { return DriveApp.getFolderById(id); } catch (e) { /* 作り直す */ }
-    }
+  /** 一時的なエラーらしいか（サーバーのエラー・時間切れ・回数の上限） */
+  function transient(e) {
+    return /server error|try again|timed? ?out|rate limit|too many|service|internal|backend|しばらく|サーバー|時間|上限/i.test(U.str(e && e.message || e));
+  }
+  /** いま動いているアカウントがアプリの持ち主か（持ち主がまだ決まっていない初めての初期設定は、持ち主として扱う） */
+  function runByOwner() {
+    var owner = U.str(Props.get('OWNER_EMAIL')).trim().toLowerCase();
+    if (!owner) return true;
+    var me = '';
+    try { me = U.str(Session.getEffectiveUser().getEmail()).trim().toLowerCase(); } catch (e) { me = ''; }
+    return !!me && me === owner;
+  }
+  function create(reason) {
     var f = DriveApp.createFolder(APP_NAME + 'のファイル');
     Props.set('FOLDER_ID', f.getId());
+    if (reason) { try { Logs.op(Shares.sysCtx(), 'アプリのフォルダを作り直した', f.getId(), reason); } catch (e) { /* 記録できなくても続ける */ } }
     return f;
+  }
+  function root() {
+    var id = Props.get('FOLDER_ID');
+    if (!id) {
+      if (!runByOwner()) throw new AppError(ERROR_TEXT.FOLDER_OPEN, 'FOLDER_OPEN', { reason: 'notOwner' });
+      return create('');
+    }
+    var err = null;
+    for (var i = 0; i < 2; i++) {
+      try { return DriveApp.getFolderById(id); } catch (e) { err = e; }
+      if (i === 0) { try { Utilities.sleep(800); } catch (e2) { /* 待てない */ } }
+    }
+    if (!runByOwner() || transient(err)) throw new AppError(ERROR_TEXT.FOLDER_OPEN, 'FOLDER_OPEN', { reason: runByOwner() ? 'transient' : 'notOwner' });
+    return create('前のフォルダ（' + id + '）が見つからなかったため：' + U.truncate(U.str(err && err.message || err), 80));
+  }
+  /** 動作の点検：アプリのフォルダを開けるか（作り直さない）→ { ok, id, message } */
+  function check() {
+    var id = Props.get('FOLDER_ID');
+    if (!id) return { ok: false, id: '', message: 'アプリのフォルダがまだありません' };
+    try { DriveApp.getFolderById(id); return { ok: true, id: id, message: '' }; }
+    catch (e) { return { ok: false, id: id, message: U.truncate(U.str(e && e.message || e), 120) }; }
   }
   function child(parent, name) {
     var it = parent.getFoldersByName(name);
@@ -267,7 +303,7 @@ var Folders = (function () {
     (path || []).forEach(function (n) { if (n) f = child(f, String(n)); });
     return f;
   }
-  return { root: root, get: get };
+  return { root: root, get: get, check: check };
 })();
 
 var GS_V_Log = '6.0.0';

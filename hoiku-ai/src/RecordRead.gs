@@ -324,11 +324,34 @@ var RecordRead = (function () {
     var all = Db.all('records');
     var orig = {};
     all.forEach(function (r) { if (!r.deleted && !r.conflictOf && r.facilityId === fid) orig[r.id] = true; });
+    var copies = [];
     var n = all.filter(function (r) {
-      return !r.deleted && r.facilityId === fid && keys[r.docType] && inRange(r.date, from, today) &&
-        (!r.conflictOf || !orig[r.conflictOf]) && (r.facets || {}).handover;
+      if (r.deleted || r.facilityId !== fid || !keys[r.docType] || !inRange(r.date, from, today) || !(r.facets || {}).handover) return false;
+      if (r.conflictOf && orig[r.conflictOf]) { copies.push(r); return false; }
+      return true;
     }).length;
+    // 別保存で、元の記録とちがう「連絡・引き継ぎ」があるもの（別保存はまれなので、そのときだけ本文を読む。見直し1・G4）
+    if (copies.length) {
+      var ids = [];
+      copies.forEach(function (r) { ids.push(r.id, r.conflictOf); });
+      var bodies = Db.getMany('bodies', ids);
+      copies.forEach(function (r) { if (copyHandover(r, bodies, keys)) n++; });
+    }
     return n + memosFor(fid, from, today).length;
+  }
+
+  /** 記録の「連絡・引き継ぎ」の文（記録の内容から） */
+  function handoverText(r, body, keys) {
+    var c = body ? body.content || {} : {};
+    return (keys[r.docType] || []).map(function (k) { return U.str(c[k]).trim(); }).filter(String).join('\n');
+  }
+  /**
+   * 別保存の「連絡・引き継ぎ」が、元の記録のものとちがうか（ちがう文だけを、別保存としてボードに出す）。
+   * 同じ日の日誌を2人が書くと、あとの人の日誌は別保存になる。その人だけが書いた引き継ぎ（発熱など）を、ボードから落とさない（見直し1・G4）
+   */
+  function copyHandover(r, bodies, keys) {
+    var t = handoverText(r, bodies[r.id], keys);
+    return !!t && t !== handoverText(r, bodies[r.conflictOf], keys);
   }
 
   /** 'yyyy-MM-dd' の形で、ほんとうにある日か（2026-13-45・2026-02-30 は false） */
@@ -364,25 +387,29 @@ var RecordRead = (function () {
     var all = Db.all('records');
     var v = Access.viewer(ctx, all);
     var rows = all.filter(function (r) { return !r.deleted && r.facilityId === fid && keys[r.docType] && inRange(r.date, prevDay, date); });
-    // 別保存は、元の記録があれば出さない（同じクラス・同じ日が2つ並ばないように）
+    // 別保存は、元の記録があれば、元の記録とちがう「連絡・引き継ぎ」があるときだけ「別保存」として出す
+    // （同じ文が2つ並ばないように。あとから書いた人だけの引き継ぎは落とさない。見直し1・G4）
     var orig = {};
     rows.forEach(function (r) { if (!r.conflictOf) orig[r.id] = true; });
-    rows = rows.filter(function (r) { return !r.conflictOf || !orig[r.conflictOf]; });
     // ボードの外の日は、見られる記録だけ（本文を読む前にしぼる）
     var see = {};
     rows = rows.filter(function (r) { see[r.id] = v.can(r); return see[r.id] || onBoard(r.date); });
-    var bodies = rows.length ? Db.getMany('bodies', rows.map(function (r) { return r.id; })) : {};
+    var ids = [];
+    rows.forEach(function (r) { ids.push(r.id); if (r.conflictOf && orig[r.conflictOf]) ids.push(r.conflictOf); });
+    var bodies = ids.length ? Db.getMany('bodies', ids) : {};
     var cls = {};
     Db.all('classes').forEach(function (c) { cls[c.id] = c; });
     var items = [];
     rows.forEach(function (r) {
-      var c = bodies[r.id] ? bodies[r.id].content || {} : {};
-      var text = keys[r.docType].map(function (k) { return U.str(c[k]).trim(); }).filter(String).join('\n');
+      var copy = !!(r.conflictOf && orig[r.conflictOf]);
+      if (copy && !copyHandover(r, bodies, keys)) return;
+      var text = handoverText(r, bodies[r.id], keys);
       if (!text) return;
       var it = {
         kind: 'diary', classId: U.str(r.classId), className: cls[r.classId] ? cls[r.classId].name : '', date: r.date, text: text,
         by: r.writerName || r.createdByName || '', at: r.contentAt || r.updatedAt || ''
       };
+      if (copy) it.copy = true;
       if (see[r.id]) it.recordId = r.id;
       items.push(it);
     });

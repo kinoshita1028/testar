@@ -48,7 +48,18 @@ var SelfTest = {
     items.push(SelfTest.roundTrip());
     items.push(SelfTest.mail());
     items.push(SelfTest.lock());
+    items.push(SelfTest.folder());
     return items;
+  },
+
+  /** アプリのフォルダ（FOLDER_ID）を開けるか。開けなくても作り直さない（2つ目のフォルダができないように。見直し1・G4） */
+  folder: function () {
+    var label = 'アプリのフォルダ（ドライブ）';
+    var r = Folders.check();
+    if (r.ok) return { key: 'folder', label: label, ok: true, detail: '開けます' };
+    if (!r.id) return { key: 'folder', label: label, ok: true, warn: true, detail: 'まだありません（はじめて書類を保管するときに作ります）' };
+    return { key: 'folder', label: label, ok: false, detail: 'スクリプトのプロパティ FOLDER_ID のフォルダを開けませんでした（' + r.message + '）。' +
+      'ほかのアカウントで点検したときは、アプリの持ち主のアカウントで、もう一度点検してください。持ち主でも開けないときは、フォルダがゴミ箱にないか確かめてください' };
   },
 
   /** SHA-256・HMAC-SHA-256 が既知の値と合うか（日本語・全角・絵文字・= で始まる文字も） */

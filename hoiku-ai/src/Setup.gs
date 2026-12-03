@@ -249,7 +249,7 @@ function menuMigrateV6() {
   else if (Setup.migrated()) q = 'v6への更新は ' + U.str(cur.doneAt).slice(0, 16).replace('T', ' ') + ' に終わっています。\nもう一度確かめますか？（終わっているところは変わりません）';
   else {
     q = 'v6への更新を始めます。\n\n' +
-      '・更新のあいだ（記録の数によって数分〜）、アプリは「読むだけ」になります。書いている内容は、それぞれの端末に残ります。\n' +
+      '・更新のあいだ（記録の数によって数分〜）、アプリは「読むだけ」になります。書類の画面で書いている内容は、それぞれの端末に残ります（引き継ぎなどは、終わってから残してもらいます）。\n' +
       '・1分ごとに自動で続きを進めます。このスプレッドシートは閉じてかまいません。\n' +
       '・先に「動作の点検」をして、すべて「よい」になっていることを確かめてください。\n\n始めますか？';
   }
@@ -268,6 +268,8 @@ function menuUnmigrateV6() {
     '・「再確認待ち」の書類は「確認待ち」に戻ります。\n' +
     '・確認の完了は、すべての書類の確認の流れが「園長」なら「園長が確認したら完了」、それ以外は「主任か園長が確認したら完了」になります。\n' +
     '・v6 で足した列はそのまま残ります（前の版は使いません）。\n' +
+    '・毎晩の自動処理（v6）を止めます（もう一度 v6 に更新したら、また始めてください）。\n' +
+    Setup.corpRecordsNote() +
     '・終わったら、前の版のファイルを貼り付けて、デプロイを更新してください。\n\n元に戻しますか？';
   if (ui.alert('v6の更新を元に戻す', q, ui.ButtonSet.YES_NO) !== ui.Button.YES) return null;
   var r;
@@ -469,7 +471,10 @@ var Setup = {
         // 確かめ直す（Approval.migrate）。そのままだと、前の版での確認や直しが「アプリの外で変わった」に見えてしまう
         function (rec) { return Number(rec.schemaV) >= 6 ? { schemaV: Setup.ROLLED_BACK_V } : null; }
       ]),
-      { key: 'settings', label: '設定（確認の完了 approveFlow）', tables: ['settings'], once: function () { return Setup.unmigrateSettings(); } }
+      { key: 'settings', label: '設定（確認の完了 approveFlow）', tables: ['settings'], once: function () { return Setup.unmigrateSettings(); } },
+      // 毎晩の自動処理（v6 の Jobs）を止める。トリガーは保存した最新のコードを動かすので、前の版を選んで戻しても v6 の処理が動き続け、
+      // 前の版のファイルを貼り付けて戻すと「jobsNightly が見つからない」で毎晩失敗する（見直し1・G4）。もう一度更新したら README 3-7 の手順6で始め直す
+      { key: 'jobs', label: '毎晩の自動処理を止める', once: function () { return Jobs.stopForRollback(); } }
     ];
   },
 
@@ -729,6 +734,22 @@ var Setup = {
   /** v6 の更新を元に戻す（spec 1.6）。staging で練習してから本番で */
   unmigrateV6: function () {
     return Setup.runMaintenance(Setup.unmigrateSteps(), { job: 'unmigrate', label: Setup.JOBS.unmigrate });
+  },
+
+  /**
+   * v6 で作った本部の書類（園ID が ALL：会議・研修の記録など）の数。前の版（v5）では、管理者もふくめて、だれも開けない
+   * （もう一度 v6 にすると戻る）。元に戻す前の確かめで知らせる（数だけ。記録の中身は読まない・返さない。見直し1・G4）
+   */
+  corpRecords: function () {
+    var n = 0;
+    try { Db.all('records').forEach(function (r) { if (!r.deleted && U.str(r.facilityId) === 'ALL') n++; }); } catch (e) { n = 0; }
+    return n;
+  },
+  /** 元に戻す前の確かめの1行（本部の書類がなければ空） */
+  corpRecordsNote: function () {
+    var n = Setup.corpRecords();
+    return n ? '・v6 で作った本部の書類（会議・研修の記録など ' + n + '件）は、前の版では開けません（管理者も）。もう一度 v6 にすると開けます。' +
+      '要るものは、先に PDF に保存してください（「いいえ」でやめられます）。\n' : '';
   },
 
   /** 結果をメニューの知らせの文に */
