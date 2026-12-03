@@ -1,1 +1,174 @@
-/* あそびば：chari */
+/* あそびば：こえチャリ（chari）。長さは --u（1 目もり。JS が画面の大きさから決める）で持つ */
+.kc { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; color: #33251B; --u: 40px;
+  --kc-sun: #F7C531; --kc-cloud: #fff; --kc-h1: #BDE7A0; --kc-h2: #8DD478; --kc-g1: #6CC04A; --kc-g2: #58AD3C; --kc-leaf: #4FAE3F; --kc-leaf2: #3F9A52; --kc-fruit-o: 1; --kc-win: #BFE6FF; }
+.kc.t-sunset { --kc-sun: #F5902A; --kc-cloud: #FFE9DC; --kc-h1: #F2B27A; --kc-h2: #E0935A; --kc-g1: #C9B44C; --kc-g2: #AF9C3B; --kc-leaf: #F08A2A; --kc-leaf2: #D9622B; --kc-fruit-o: 0; --kc-win: #FFE27A; }
+.kc.t-night { --kc-cloud: #C9D2F5; --kc-h1: #46539A; --kc-h2: #364284; --kc-g1: #2F7A62; --kc-g2: #276854; --kc-leaf: #2F7A5E; --kc-leaf2: #27664F; --kc-fruit-o: 0; --kc-win: #FFD84A; }
+.kc.t-snow { --kc-sun: #FFE27A; --kc-h1: #F4F9FD; --kc-h2: #DDEBF5; --kc-g1: #FBFDFF; --kc-g2: #E4EFF7; --kc-leaf: #EEF6FB; --kc-leaf2: #9CCDB4; --kc-fruit-o: 0; --kc-win: #FFE27A; }
+.kc.t-sakura { --kc-h1: #C9EBA6; --kc-h2: #F9BDD3; --kc-g1: #8ED46A; --kc-g2: #76C356; --kc-leaf: #F9A8C8; --kc-leaf2: #6CC04A; --kc-fruit-o: 0; }
+.kc [hidden] { display: none !important; }
+
+/* そら（世界ごとに 1 枚ずつ重ねて、透明度だけを変える） */
+.kc-sky { position: absolute; inset: 0; opacity: 0; transition: opacity 1.8s ease; pointer-events: none; }
+.kc-sky.on { opacity: 1; }
+.kc-sky.s-day { background: linear-gradient(#8FD3FF, #D8F1FF 62%, #FFF3CF); }
+.kc-sky.s-sunset { background: linear-gradient(#8E86D0, #F79A7A 46%, #FFD28A 72%, #FFE9B8); }
+.kc-sky.s-night { background: linear-gradient(#18205A, #2E3A86 55%, #5A5AA8); }
+.kc-sky.s-snow { background: linear-gradient(#A9CBE6, #D6E8F4 60%, #F4F9FD); }
+.kc-sky.s-sakura { background: linear-gradient(#A8DDFB, #FFE0EC 60%, #FFF3D6); }
+.kc-stars { position: absolute; inset: 0 0 28% 0; opacity: 0; transition: opacity 1.8s ease; pointer-events: none;
+  background-image: radial-gradient(circle, #fff 0 1.6px, transparent 2.2px), radial-gradient(circle, #FFF2B0 0 1.2px, transparent 1.8px); background-size: 170px 150px, 110px 130px; background-position: 20px 30px, 70px 80px; }
+.kc.t-night .kc-stars { opacity: 1; }
+.kc-tw { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; display: grid; place-items: center; pointer-events: none; }
+.kc.t-night .kc-tw { pointer-events: auto; }
+.kc-tw svg { width: calc(var(--u) * .75); height: calc(var(--u) * .75); animation: kc-twinkle 2.4s ease-in-out infinite; animation-delay: inherit; }
+.kc-tw.pop { animation: kc-pop .5s; }
+
+/* たいよう／つき（こえメーター） */
+.kc-sun { position: absolute; left: calc(env(safe-area-inset-left) + var(--u) * .75); top: calc(var(--u) * .8); width: calc(var(--u) * 2.2); height: calc(var(--u) * 2.2); min-width: 72px; min-height: 72px; z-index: 1; cursor: pointer; }
+.kc-sun-in { width: 100%; height: 100%; will-change: transform; }
+.kc-sun svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.kc-sunface, .kc-moonface { transition: opacity 1.4s ease; } .kc-moonface { opacity: 0; }
+.kc.t-night .kc-sunface { opacity: 0; } .kc.t-night .kc-moonface { opacity: 1; }
+.kc-wink, .kc-shade { display: none; }
+.kc-sun[data-f="1"] .kc-eyes, .kc-sun[data-f="2"] .kc-eyes { display: none; }
+.kc-sun[data-f="1"] .kc-wink, .kc-sun[data-f="2"] .kc-shade { display: inline; }
+.kc-mouth { transform-box: fill-box; transform-origin: center; }
+.kc-rays { transform-box: fill-box; transform-origin: center; animation: kc-turn 26s linear infinite; }
+.kc-sun.pop { animation: kc-pop .5s; }
+
+/* くも */
+.kc-cloud { position: absolute; left: 0; top: 0; width: calc(var(--u) * var(--cs, 3)); min-width: 76px; will-change: transform; cursor: pointer; }
+.kc-cloud svg { display: block; width: 100%; height: auto; overflow: visible; }
+.kc-cloud path:first-child { transition: fill 1.6s ease; }
+.kc-c-b { display: none; } .kc-cloud.hi .kc-c-a { display: none; } .kc-cloud.hi .kc-c-b { display: inline; }
+.kc-cloud.squish .kc-in { animation: kc-squish .5s; }
+
+/* やま・木と家・じめん */
+.kc-layer { position: absolute; left: 0; pointer-events: none; will-change: transform; }
+.kc-layer svg { display: block; overflow: visible; }
+.kc-h1 { fill: var(--kc-h1); stroke-opacity: .3; transition: fill 1.6s ease; } .kc-h2 { fill: var(--kc-h2); stroke-opacity: .45; transition: fill 1.6s ease; }
+.kc-g1 { fill: var(--kc-g1); transition: fill 1.6s ease; } .kc-g2 { fill: var(--kc-g2); transition: fill 1.6s ease; }
+.kc-leaf { fill: var(--kc-leaf); transition: fill 1.6s ease; } .kc-leaf2 { fill: var(--kc-leaf2); transition: fill 1.6s ease; }
+.kc-fruit { fill: #E8473B; stroke: #3B2A1F; stroke-width: 2.5; opacity: var(--kc-fruit-o); transition: opacity 1.2s ease; }
+.kc-win { fill: var(--kc-win); transition: fill .4s ease; } .kc-house.lit .kc-win { fill: #FFD84A; }
+.kc-mid .kc-tap { pointer-events: auto; cursor: pointer; transform-box: fill-box; transform-origin: 50% 100%; }
+.kc-tree.shake { animation: kc-shake .5s; } .kc-house.bump { animation: kc-squish .45s; }
+
+/* もの */
+.kc-objs { position: absolute; inset: 0; pointer-events: none; }
+.kc-o { position: absolute; left: 0; top: 0; width: calc(var(--u) * var(--sz)); height: calc(var(--u) * var(--sz)); min-width: 64px; min-height: 64px; display: flex; align-items: center; justify-content: center; pointer-events: auto; will-change: transform; cursor: pointer; }
+.kc-o.g { align-items: flex-end; }
+.kc-o > .kc-in { width: calc(var(--u) * var(--sz)); height: calc(var(--u) * var(--sz)); flex: none; }
+.kc-in svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.kc-puddle > .kc-in { height: calc(var(--u) * var(--sz) / 3); }
+.kc-ring > .kc-in { width: calc(var(--u) * var(--sz) * .571); }
+.kc-air > .kc-in { width: calc(var(--u) * var(--sz) * .75); }
+.kc-item > .kc-in { animation: kc-bobble 1.5s ease-in-out infinite alternate; }
+.kc-o.got { pointer-events: none; } .kc-o.got > .kc-in { animation: kc-got .35s ease-out forwards; }
+.kc-ring.spin > .kc-in { animation: kc-ringspin .7s ease-out; }
+.kc-puddle.splash > .kc-in { animation: kc-squish .45s; }
+.kc-friend > .kc-in, .kc-shroom > .kc-in, .kc-sprout > .kc-in { transform-origin: 50% 100%; }
+.kc-friend.wave > .kc-in { animation: kc-wave .45s ease-in-out infinite alternate; }
+.kc-friend.hop > .kc-in { animation: kc-hop .6s ease-out, kc-wave .45s ease-in-out .6s infinite alternate; }
+.kc-friend.flip > .kc-in { animation: kc-flip .7s ease-out, kc-wave .45s ease-in-out .7s infinite alternate; transform-origin: 50% 60%; }
+.kc-shroom.boing > .kc-in { animation: kc-boing .55s; }
+.kc-sprout .kc-bloom { opacity: 0; transform: scale(.2); transform-box: fill-box; transform-origin: 50% 100%; transition: transform .45s cubic-bezier(.3, 1.7, .5, 1), opacity .2s; }
+.kc-sprout .kc-seed { transition: opacity .2s; }
+.kc-sprout.open .kc-bloom { opacity: 1; transform: none; } .kc-sprout.open .kc-seed { opacity: 0; }
+.kc-sprout.wig > .kc-in { animation: kc-wig .45s; }
+.kc-bird .kc-wing { transform-box: fill-box; transform-origin: 15% 95%; animation: kc-flap .26s ease-in-out infinite alternate; }
+.kc-bird.loop > .kc-in { animation: kc-loop .7s ease-in-out; }
+.kc-air.sway > .kc-in { animation: kc-sway 1s ease-in-out; transform-origin: 50% 20%; }
+
+/* じてんしゃ */
+.kc-shadow { position: absolute; left: 0; top: 0; width: calc(var(--u) * 2); height: calc(var(--u) * .28); border-radius: 50%; background: #3B2A1F; opacity: .25; pointer-events: none; will-change: transform; }
+.kc-bike { position: absolute; left: 0; top: 0; width: calc(var(--u) * 2.6); height: calc(var(--u) * 2.6 * 200 / 220); transform-origin: 50% 98.5%; will-change: transform; cursor: pointer; }
+.kc-bsvg { display: block; width: 100%; height: 100%; overflow: visible; }
+.kc-d { opacity: 0; transition: opacity .6s ease; }
+.kc-bike.d1 .kc-d1, .kc-bike.d2 .kc-d2, .kc-bike.d3 .kc-d3, .kc-bike.d4 .kc-d4, .kc-bike.d5 .kc-d5, .kc-bike.d6 .kc-d6 { opacity: 1; }
+.kc-flag { transform-box: fill-box; transform-origin: 100% 30%; animation: kc-flag .5s ease-in-out infinite alternate; }
+.kc-bal { transform-box: fill-box; transform-origin: 60% 100%; animation: kc-bobble 1.3s ease-in-out infinite alternate; }
+.kc-rider { transform-box: fill-box; transform-origin: 50% 100%; }
+.kc-bike.ring .kc-rider { animation: kc-boing .45s; }
+.kc-bike.wet .kc-bsvg { animation: kc-wig .5s; }
+.kc-bike[data-r="mimi"] .kc-d6 { transform: translate(4px, -4px); }
+.kc-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+/* あつめたもの（10 こで おいわい） */
+.kc-slots { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + var(--u) * .32); display: flex; justify-content: center; gap: calc(var(--u) * .1); pointer-events: none; }
+.kc-slot { width: calc(var(--u) * .74); height: calc(var(--u) * .74); min-width: 27px; min-height: 27px; border-radius: 50%; background: rgba(255, 255, 255, .45); border: 2.5px dashed rgba(59, 42, 31, .5); display: grid; place-items: center; pointer-events: auto; }
+.kc-slot svg { width: 118%; height: 118%; opacity: 0; transform: scale(.2); transition: transform .3s ease, opacity .3s ease; overflow: visible; }
+.kc-slot.on svg { opacity: 1; transform: none; animation: kc-pop .4s; }
+.kc-slot.wig { animation: kc-wig .4s; }
+.kc-badge { position: absolute; left: 50%; top: 36%; width: calc(var(--u) * 3.2); height: calc(var(--u) * 3.2); margin: calc(var(--u) * -1.6) 0 0 calc(var(--u) * -1.6); opacity: 0; pointer-events: none; }
+.kc-badge svg { width: 100%; height: 100%; }
+.kc-badge.show { animation: kc-badge 1.7s ease-out; }
+
+/* はじめの合図・おしらせ */
+.kc-hint { position: absolute; left: 0; right: 0; top: 26%; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.kc-hint b { font: 400 clamp(20px, calc(var(--u) * .56), 36px)/1.3 var(--f-pop); background: #fff; border: 3px solid #3B2A1F; border-radius: 999px; padding: 6px 20px; box-shadow: 3px 4px 0 #3B2A1F; white-space: nowrap; letter-spacing: .04em; }
+.kc-hand { width: calc(var(--u) * 1.4); min-width: 56px; animation: kc-tap .9s ease-in-out infinite; } .kc-hand svg { display: block; width: 100%; height: auto; }
+.kc.m-mic .kc-hint:not(.again) .kc-hand, .kc-hint.again b { display: none; }
+.kc-say { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); margin: 0; max-width: calc(100% - 24px); padding: 8px 16px; border-radius: 18px; background: #fff; border: 2.5px solid #3B2A1F; box-shadow: 3px 4px 0 #3B2A1F; font: 700 15px/1.5 var(--f-body, sans-serif); text-align: center; pointer-events: none; }
+
+/* おとな用のちいさな つまみ（こえの ひろいやすさ・みんなで） */
+.kc-adult { position: absolute; right: calc(env(safe-area-inset-right) + 10px); top: 6px; display: flex; gap: 8px; opacity: .8; }
+.kc-ad { position: relative; width: 36px; height: 36px; padding: 0; border-radius: 50%; border: 2px solid #3B2A1F; background: rgba(255, 255, 255, .85); display: grid; place-items: center; color: #5b4a3d; cursor: pointer; }
+.kc-ad .icon { width: 18px; height: 18px; }
+.kc-dots { position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); display: flex; gap: 2px; }
+.kc-dots i { width: 6px; height: 6px; border-radius: 50%; background: #fff; border: 1.5px solid #3B2A1F; }
+.kc-sens[data-s="0"] .kc-dots i:nth-child(1), .kc-sens[data-s="1"] .kc-dots i:nth-child(-n+2), .kc-sens[data-s="2"] .kc-dots i { background: #3B2A1F; }
+.kc-minna[aria-pressed="true"] { background: #FFD84A; }
+.kc:not(.m-mic) .kc-sens, .kc:not(.m-mic) .kc-minna, .kc.m-mic .kc-tomic { display: none; }
+
+/* はじめのカード */
+.kc-card { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(255, 250, 235, .3); }
+.kc-panel { width: min(100%, 400px); background: #FFFDF6; border: 3.5px solid #3B2A1F; border-radius: 30px; box-shadow: 5px 7px 0 #3B2A1F; padding: 20px 22px 12px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.kc-lead { margin: 0; font: 400 clamp(21px, 5.6vw, 28px)/1.3 var(--f-pop); letter-spacing: .04em; text-align: center; }
+.kc-btns { display: flex; flex-direction: column; gap: 14px; width: 100%; } .kc-btns .play-big { width: 100%; }
+.kc-all { position: relative; display: flex; align-items: center; gap: 8px; min-height: 44px; font: 700 14px/1.2 var(--f-body, sans-serif); color: #5b4a3d; cursor: pointer; }
+.kc-all input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.kc-all i { position: relative; flex: none; width: 44px; height: 26px; border-radius: 999px; border: 2.5px solid #3B2A1F; background: #fff; transition: background .2s; }
+.kc-all i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 15px; height: 15px; border-radius: 50%; background: #3B2A1F; transition: transform .2s; }
+.kc-all input:checked + i { background: #FFD84A; } .kc-all input:checked + i::after { transform: translateX(18px); }
+.kc-all input:focus-visible + i { outline: 3px solid #45A3E6; outline-offset: 2px; }
+@media (max-height: 560px) and (orientation: landscape) {
+  .kc-panel { width: min(100%, 620px); padding: 12px 18px 6px; gap: 8px; } .kc-btns { flex-direction: row; } .kc-lead { font-size: 20px; } .kc-btns .play-big { padding: 8px 12px; font-size: 19px; }
+  .kc-hint { top: 12%; }
+}
+
+/* あそびばの入口の絵 */
+.kc-art { position: relative; display: block; width: 100%; height: 100%; }
+.kc-art .kc-bsvg { position: absolute; left: 6%; top: 16%; width: 88%; height: auto; }
+.kc-art .kc-art-fx { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.kc-art .kc-d { display: none; }
+
+@keyframes kc-turn { to { transform: rotate(360deg); } }
+@keyframes kc-twinkle { 0%, 100% { opacity: .55; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes kc-pop { 0% { transform: scale(1); } 40% { transform: scale(1.28); } 100% { transform: scale(1); } }
+@keyframes kc-squish { 0% { transform: scale(1); } 30% { transform: scale(1.18, .78); } 60% { transform: scale(.92, 1.1); } 100% { transform: scale(1); } }
+@keyframes kc-shake { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-7deg); } 45% { transform: rotate(6deg); } 70% { transform: rotate(-4deg); } }
+@keyframes kc-bobble { from { transform: rotate(-7deg); } to { transform: rotate(7deg); } }
+@keyframes kc-got { to { transform: scale(1.7) translateY(-30%); opacity: 0; } }
+@keyframes kc-ringspin { 0% { transform: scale(1); } 30% { transform: scale(1.25) rotateY(180deg); } 100% { transform: scale(1) rotateY(360deg); } }
+@keyframes kc-wave { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+@keyframes kc-hop { 0%, 100% { transform: translateY(0) scale(1); } 15% { transform: translateY(0) scale(1.1, .85); } 50% { transform: translateY(-55%) scale(.95, 1.08); } 85% { transform: translateY(0) scale(1.08, .9); } }
+@keyframes kc-flip { 0% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-70%) rotate(180deg); } 100% { transform: translateY(0) rotate(360deg); } }
+@keyframes kc-boing { 0%, 100% { transform: scale(1); } 20% { transform: scale(1.25, .6); } 50% { transform: scale(.85, 1.25); } 75% { transform: scale(1.08, .92); } }
+@keyframes kc-wig { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-9deg); } 60% { transform: rotate(8deg); } }
+@keyframes kc-flap { from { transform: rotate(-24deg); } to { transform: rotate(26deg); } }
+@keyframes kc-loop { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(-180deg) scale(1.2); } 100% { transform: rotate(-360deg) scale(1); } }
+@keyframes kc-sway { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 60% { transform: rotate(7deg); } 85% { transform: rotate(-3deg); } }
+@keyframes kc-flag { from { transform: skewY(-7deg) scaleX(1); } to { transform: skewY(6deg) scaleX(.9); } }
+@keyframes kc-badge { 0% { opacity: 0; transform: scale(.3) rotate(-20deg); } 18% { opacity: 1; transform: scale(1.12) rotate(6deg); } 30%, 70% { opacity: 1; transform: scale(1) rotate(0); } 100% { opacity: 0; transform: scale(1.25) translateY(-18%); } }
+@keyframes kc-tap { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(14%) scale(.9); } }
+
+/* しずかモード・動きを減らす設定：ゆれつづける飾りを止めて、反応だけを残す */
+:root.quiet .kc-rays, :root.quiet .kc-tw svg, :root.quiet .kc-item > .kc-in, :root.quiet .kc-friend.wave > .kc-in, :root.quiet .kc-flag, :root.quiet .kc-bal, :root.quiet .kc-hand { animation: none; }
+:root.quiet .kc-bird .kc-wing { animation-duration: .6s; }
+:root.quiet .kc-friend.flip > .kc-in { animation: kc-hop .6s ease-out; }
+:root.quiet .kc-ring.spin > .kc-in, :root.quiet .kc-bird.loop > .kc-in { animation: kc-pop .5s; }
+@media (prefers-reduced-motion: reduce) {
+  .kc-rays, .kc-tw svg, .kc-item > .kc-in, .kc-friend.wave > .kc-in, .kc-flag, .kc-bal, .kc-hand { animation: none; }
+  .kc-friend.flip > .kc-in { animation: kc-hop .6s ease-out; } .kc-ring.spin > .kc-in, .kc-bird.loop > .kc-in { animation: kc-pop .5s; }
+}
