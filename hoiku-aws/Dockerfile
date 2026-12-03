@@ -5,7 +5,10 @@ ARG NODE_IMAGE=public.ecr.aws/docker/library/node:22-bookworm-slim
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+# npm_ca は任意：通信を中継するプロキシの下で作るときだけ、その CA を --secret id=npm_ca,src=… で渡す
+RUN --mount=type=secret,id=npm_ca,required=false \
+    if [ -s /run/secrets/npm_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/npm_ca; fi; \
+    npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 # 2 段目：動かすもの
 FROM ${NODE_IMAGE}

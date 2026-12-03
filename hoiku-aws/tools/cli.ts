@@ -1,6 +1,6 @@
 // 提供元（Green）用の道具。法人を作る・代表管理者を出す・パスワードを出し直す。
-//   npm run cli -- org:create --code shinjinsha --name "○○会" --owner-login rijicho --owner-name "理事長の名前"
-//   npm run cli -- user:reset --code shinjinsha --login rijicho
+//   npm run cli -- org:create --code sakura-kai --name "○○会" --owner-login rijicho --owner-name "理事長の名前"
+//   npm run cli -- user:reset --code sakura-kai --login rijicho
 //   npm run cli -- org:list
 import { openDb } from '../server/db.ts';
 import { hashPassword, initialPassword } from '../server/auth.ts';
