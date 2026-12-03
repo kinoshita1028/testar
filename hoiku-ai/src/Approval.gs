@@ -246,7 +246,10 @@ var Approval = {
     // 直した人は確認できない設定（approverEdit=strict）：今回直した人（記録の行の facets.ed）も段に入れない（見直し1）。
     // 作った人と同じく、その段はほかの人へ（spec 1.1-2 の順：主任 → 代理の本部 → 確認できる人なし）。候補・お知らせにも出ない
     // opts.keepEditors：差し戻し・提出の取り消し・開き直しのできる人を決めるとき（直した人も、この書類の確認の段の人のまま）
-    var ed = !(opts && opts.keepEditors) && U.str(Settings.get('approverEdit')).trim() === 'strict' && rec.facets && Array.isArray(rec.facets.ed) ? rec.facets.ed : [];
+    var strictEd = U.str(Settings.get('approverEdit')).trim() === 'strict';
+    var ed = !(opts && opts.keepEditors) && strictEd && rec.facets && Array.isArray(rec.facets.ed) ? rec.facets.ed : [];
+    // opts.addEd：この人がいま直して保存したとしたら（確認する人の「保存して確認」の前の知らせ。Approval.afterEdit）
+    if (strictEd && opts && opts.addEd) ed = ed.concat([Approval.edKey(opts.addEd)]);
     var excl = function (list) {
       return list.filter(function (x) { return x.email !== creator && !Approval.nameHit_(writers, x.name) && !(ed.length && ed.indexOf(Approval.edKey(x.email)) >= 0); });
     };
@@ -291,6 +294,44 @@ var Approval = {
     }
     var noApprover = slots.some(function (s) { return s.required && !s.waived && !s.pool.length; });
     return { route: route, creatorRole: creatorRole, slots: slots, noApprover: noApprover };
+  },
+
+  /**
+   * 確認できる人がいない（plan.noApprover）わけ → 'edited'（確認する人はいるが、今回直したため段に入れない。approverEdit=strict）/
+   * 'none'（主任・園長・代理の本部が登録されていない・作った人や記入者しかいない）/ ''（確認できる人がいる）。
+   * 管理者へのお知らせ（Notify.noApprover）と画面の文を分けるため（見直し2・G1）
+   */
+  noApproverWhy: function (rec) {
+    if (!rec || !Approval.plan(rec).noApprover) return '';
+    return Approval.plan(rec, { keepEditors: true }).noApprover ? 'none' : 'edited';
+  },
+
+  /**
+   * 確認待ちの記録の段の候補（内容を書く前と書いたあとをくらべる：RecordLife.tellWaiting）
+   * → { noApprover, all（段のどこかの候補）, open（まだ埋まっていない、必ず要る段の候補） }。メールアドレス（画面には出さない）
+   */
+  waitPools: function (rec) {
+    var plan = Approval.progress(rec, Approval.plan(rec));
+    var all = [], open = [];
+    plan.slots.forEach(function (s) {
+      if (s.waived) return;
+      s.pool.forEach(function (x) {
+        if (all.indexOf(x.email) < 0) all.push(x.email);
+        if (s.required && !s.entry && open.indexOf(x.email) < 0) open.push(x.email);
+      });
+    });
+    return { noApprover: plan.noApprover, all: all, open: open };
+  },
+
+  /**
+   * 直した人は確認できない設定（approverEdit=strict）で、この人がいま内容を直して保存したら、だれが確認するか
+   * （確認する人の「直したところがまだ保存されていません」の知らせ。保存すると版が上がるので、今の版の確認は数えない）
+   * → { candidates（名前）, noApprover }
+   */
+  afterEdit: function (rec, email) {
+    var probe = Object.assign({}, rec, { version: (Number(rec.version) || 1) + 1 });
+    var plan = Approval.progress(probe, Approval.plan(probe, { addEd: email }));
+    return { candidates: Approval.candidates(probe, plan), noApprover: !!plan.noApprover };
   },
 
   /**
@@ -659,7 +700,9 @@ var Approval = {
   /**
    * 印を探す文章の場所 → [{ key, label, text, field, row, col }]（今の段階の項目と表のマス）。
    * 今の書式にない項目・行・列（書式から消したところに残っている文）も入れる（見直し1：そこに「要確認」が残ったまま、
-   * 提出・確認・印刷されないように。画面の「この項目を消す」で消せる）
+   * 提出・確認・印刷されないように。画面の「この項目を消す」で消せる）。
+   * そこには orphan:true と drop（画面の「消す」に渡すもの：{ key } 項目 ／ { key, col } 列 ／ { key, row } 行）を付ける
+   * （提出の前の確かめで「ここでは直せません。消すか、いまは分からない」と言い、その場で消せるように。見直し2・G1）
    */
   textsOf: function (rec, content, tpl) {
     var stage = Approval.stageOf(rec);
@@ -675,12 +718,16 @@ var Approval = {
         (f.rows || []).forEach(function (l) { inTpl[Generate.rowKey(l)] = true; });
         (Array.isArray(v) ? v : []).forEach(function (r, i) {
           var label = f.rows ? U.str((r && r.row) || f.rows[i]) : (i + 1) + '行目';
-          var rowLabel = f.rows && f.rows.length && !inTpl[Generate.rowKey(label)] ? '（今の書式にない行）' + label : label;
+          var oRow = !!(f.rows && f.rows.length && !inTpl[Generate.rowKey(label)]);
+          var rowLabel = oRow ? '（今の書式にない行）' + label : label;
           cols.forEach(function (c) {
-            out.push({ key: f.key + '.' + i + '.' + c.key, label: f.label + '（' + rowLabel + '）' + c.label, text: U.str(r && r[c.key]), field: f.key, row: i, col: c.key });
+            var t = { key: f.key + '.' + i + '.' + c.key, label: f.label + '（' + rowLabel + '）' + c.label, text: U.str(r && r[c.key]), field: f.key, row: i, col: c.key };
+            if (oRow) { t.orphan = true; t.drop = { key: f.key, row: label }; }
+            out.push(t);
           });
           extra.forEach(function (c) {
-            out.push({ key: f.key + '.' + i + '.' + c.key, label: f.label + '（' + rowLabel + '）（今の書式にない列）' + c.label, text: U.str(r && r[c.key]), field: f.key, row: i, col: c.key, orphan: true });
+            out.push({ key: f.key + '.' + i + '.' + c.key, label: f.label + '（' + rowLabel + '）（今の書式にない列）' + c.label, text: U.str(r && r[c.key]), field: f.key, row: i, col: c.key, orphan: true,
+              drop: oRow ? { key: f.key, row: label } : { key: f.key, col: c.key } });
           });
         });
       } else if (['text', 'textarea'].indexOf(f.type || 'text') >= 0) {
@@ -691,16 +738,16 @@ var Approval = {
       var v = content[f.key];
       if (Array.isArray(v)) {
         v.forEach(function (r, i) {
-          if (!r || typeof r !== 'object') { out.push({ key: f.key, label: f.label, text: U.str(r), field: f.key, orphan: true }); return; }
+          if (!r || typeof r !== 'object') { out.push({ key: f.key, label: f.label, text: U.str(r), field: f.key, orphan: true, drop: { key: f.key } }); return; }
           Object.keys(r).forEach(function (c) {
             if (c === 'row') return;
-            out.push({ key: f.key + '.' + i + '.' + c, label: f.label + '（' + (U.str(r.row) || (i + 1) + '行目') + '）', text: U.str(r[c]), field: f.key, row: i, col: c, orphan: true });
+            out.push({ key: f.key + '.' + i + '.' + c, label: f.label + '（' + (U.str(r.row) || (i + 1) + '行目') + '）', text: U.str(r[c]), field: f.key, row: i, col: c, orphan: true, drop: { key: f.key } });
           });
         });
       } else if (v && typeof v === 'object') {
-        out.push({ key: f.key, label: f.label, text: JSON.stringify(v), field: f.key, orphan: true });
+        out.push({ key: f.key, label: f.label, text: JSON.stringify(v), field: f.key, orphan: true, drop: { key: f.key } });
       } else {
-        out.push({ key: f.key, label: f.label, text: U.str(v), field: f.key, orphan: true });
+        out.push({ key: f.key, label: f.label, text: U.str(v), field: f.key, orphan: true, drop: { key: f.key } });
       }
     });
     return out;
@@ -735,7 +782,8 @@ var Approval = {
   /**
    * 提出・確認の前に、まだ確かめていないところ
    * → { ok, items:[{ kind:'marker'|'check'|'required', id, key, label, text }], pending:[{ kind:'pending', id, key, label, text }] }
-   *  pending（確認中）は提出・確認を止めない（確認するときに ackPending が要る）
+   *  pending（確認中）は提出・確認を止めない（確認するときに ackPending が要る）。
+   *  今の書式にない項目・行・列の印には orphan:true と drop を付ける（textsOf。画面で「消す」をその場で出す。見直し2・G1）
    */
   readiness: function (rec, body, tpl) {
     var content = (body && body.content) || {};
@@ -744,7 +792,11 @@ var Approval = {
       var n = 0;
       Approval.scanMarkers(t.text).forEach(function (m) {
         if (m.kind === 'pending') pending.push({ kind: 'pending', id: 'p:' + t.key, key: t.key, label: t.label, text: m.note || '確認中' });
-        else items.push({ kind: 'marker', id: 'm:' + t.key + ':' + (n++), key: t.key, label: t.label, text: m.text });
+        else {
+          var it = { kind: 'marker', id: 'm:' + t.key + ':' + (n++), key: t.key, label: t.label, text: m.text };
+          if (t.orphan) { it.orphan = true; it.drop = t.drop; }
+          items.push(it);
+        }
       });
     });
     Approval.checksOf(body).forEach(function (c) {
@@ -953,9 +1005,10 @@ var Approval = {
    * 計画の確認が生きているあいだの保存（RecordLife.contentGate）：計画の部分は、計画を確認したときの形（before）のまま残し、
    * 振り返りの項目・表の振り返りの列だけを after から書く（after を書きかえる）。
    * 書式の行が変わって表の形がちがっても、計画の封印（planSeal）が合ったままになる（見直し1）。
-   * 計画になかった行に振り返りを書いた → false（計画を直してから。書いた文は画面に残る）
+   * 計画になかった行に振り返りを書いた → false（計画を直してから。書いた文は画面に残る）。
+   * missing（配列）を渡すと、計画になかった行の見出しを入れる（「『土』の行は確認した計画にありません」と言うため。見直し2・G1）
    */
-  keepPlan: function (before, after, parts) {
+  keepPlan: function (before, after, parts, missing) {
     parts = parts && parts.fields ? parts : { fields: [], cols: {} };
     before = before || {};
     var keys = {};
@@ -965,7 +1018,7 @@ var Approval = {
       if ((parts.fields || []).indexOf(k) >= 0) return;
       var rc = (parts.cols || {})[k];
       if (rc && rc.length && Array.isArray(before[k])) {
-        var res = Approval.mergeReviewCols_(before[k], after[k], rc);
+        var res = Approval.mergeReviewCols_(before[k], after[k], rc, missing);
         if (!res) ok = false; else after[k] = res;
         return;
       }
@@ -975,8 +1028,11 @@ var Approval = {
     return ok;
   },
 
-  /** 計画の表（before の形のまま）に、after の振り返りの列（rc）を見出し（見出しがなければ順番）で書く。計画にない行に書いた → null */
-  mergeReviewCols_: function (bRows, aRows, rc) {
+  /**
+   * 計画の表（before の形のまま）に、after の振り返りの列（rc）を見出し（見出しがなければ順番）で書く。計画にない行に書いた → null
+   * （その行を足すと計画の封印が合わなくなるので足さない。missing に見出し（なければ「n行め」）を入れる）
+   */
+  mergeReviewCols_: function (bRows, aRows, rc, missing) {
     var out = JSON.parse(JSON.stringify(bRows));
     var labelled = out.length > 0 && out.every(function (r) { return r && typeof r === 'object' && U.str(r.row).trim() !== ''; });
     var used = {}, ok = true;
@@ -992,7 +1048,11 @@ var Approval = {
         rc.forEach(function (c) { if (ar[c] !== undefined) out[i][c] = U.str(ar[c]); });
         return;
       }
-      if (rc.some(function (c) { return U.str(ar[c]).trim() !== ''; })) ok = false;
+      if (rc.some(function (c) { return U.str(ar[c]).trim() !== ''; })) {
+        ok = false;
+        var lab = U.str(ar.row).trim() || (j + 1) + '行め';
+        if (Array.isArray(missing) && missing.indexOf(lab) < 0) missing.push(lab);
+      }
     });
     return ok ? out : null;
   },

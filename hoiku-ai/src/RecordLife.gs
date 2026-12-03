@@ -197,7 +197,13 @@ var RecordLife = (function () {
       if (moved || Approval.planChanged(before, after, tpl, parts)) throw reopenRequired(rec, true);
       // 計画の部分は計画を確認したときの形のまま（書式の行・列が変わっても、計画の封印が合ったまま。見直し1）。
       // after をここで書きかえる（呼ぶ側は、このあとの after を書く）
-      if (!Approval.keepPlan(before, after, parts && parts.fields ? parts : Approval.reviewParts(tpl))) throw reopenRequired(rec, true);
+      var missing = [];
+      if (!Approval.keepPlan(before, after, parts && parts.fields ? parts : Approval.reviewParts(tpl), missing)) {
+        // 計画になかった行（計画を確認したあとに書式に足した「土」など）に振り返りを書いた：その行のこととして言う
+        // （「振り返りはそのまま書けます」の PLAN_LOCKED では、書いたのに断られた理由が分からない。見直し2・G1）
+        if (missing.length) throw new AppError(APPROVAL_TEXT.PLAN_ROW.replace('{rows}', missing.join('」「')), 'PLAN_ROW', { rows: missing, stage: 'plan' });
+        throw reopenRequired(rec, true);
+      }
       // 計画の封印には書式のIDが入るので、計画の確認が生きているあいだは変えない（書式が消された・変わったときも）
       keep.templateId = U.str(rec.templateId);
     }
@@ -281,10 +287,13 @@ var RecordLife = (function () {
    * 確認済みは、呼ぶ前に REOPEN_REQUIRED にしておく。確認待ち・再確認待ちは状態のまま版だけ上がり、
    * 前の版への確認は数えなくなる。確かめ（要確認・必須）が通らなくなったら下書きに戻す。
    * o：{ action, before, after, changed, meta, content, tpl, editors, saveId, checks }
-   * → { version, backToDraft, submitBlocked, staleApprovals }
+   * → { version, backToDraft, submitBlocked, staleApprovals, waitAfter }
+   *  waitAfter：確認待ちのまま書いた（書く前の段の候補と、書いたあとの記録）。ロックを外してから tellWaiting に渡す
    */
   function writeBody(rec, tx, ctx, o) {
     var cur = Number(rec.version) || 1, next = cur + 1, now = U.now();
+    // 確認待ちの記録：書く前の段の候補（直した人は確認できない設定で、直した人が段から外れたら、だれに知らせるかを決める。見直し2・G1）
+    var wait0 = STATUS_WAITING.indexOf(rec.status) >= 0 ? Approval.waitPools(rec) : null;
     var body = tx.body();
     var editors = jsonList(body && body.cycleEditors);
     [ctx.email].concat(o.editors || []).forEach(function (e) { e = lower(e); if (e && editors.indexOf(e) < 0) editors.push(e); });
@@ -325,6 +334,44 @@ var RecordLife = (function () {
     if (o.checks) bodyPatch.checks = o.checks;
     tx.saveBody(bodyPatch);
     tx.saveRecord(meta);
+    if (wait0 && STATUS_WAITING.indexOf(rec.status) >= 0) out.waitAfter = { rec: clone(rec), before: { noApprover: wait0.noApprover, all: wait0.all } };
+    return out;
+  }
+
+  /**
+   * 確認待ちの記録の内容を書いたあと（ロックを外してから。writeBody の waitAfter）：
+   *  確認できる人がいなくなった（直した人は確認できない設定で、ただ1人の確認する人が直した など）→ 管理者に（Notify.noApprover）
+   *  段の候補に新しく入った人がいる（直した人・記入者が段から外れ、段がほかの人に回った）→ その人に（Notify.reassigned）
+   * 前は提出のときだけ知らせていたので、提出のあとに直すと、だれにも知らされないまま確認待ちで止まった（見直し2・G1）。
+   * → { noApprover, told（管理者にメールで知らせた・もう知らせてあった。分からないときは null） } / null（確認待ちでない）
+   */
+  function tellWaiting(w, ctx) {
+    if (!w || !w.rec) return null;
+    try {
+      var rec = w.rec;
+      var now = Approval.waitPools(rec);
+      if (now.noApprover) {
+        // 書く前から確認できる人がいなかった：提出のときに知らせてある（同じことを何度も送らない）
+        if (w.before.noApprover) return { noApprover: true, told: null };
+        var why = Approval.noApproverWhy(rec);
+        Logs.op(ctx, '確認する人がいなくなった書類', rec.id, (DOC_TYPES[rec.docType] || {}).label + '（' + rec.facilityId + (why === 'edited' ? '・確認する人が直したため' : '') + '）', rec.facilityId);
+        var d = Notify.noApprover(rec, ctx, why);
+        return { noApprover: true, told: (d.sent + d.deduped) > 0 };
+      }
+      var fresh = now.open.filter(function (e) { return e !== ctx.email && w.before.all.indexOf(e) < 0; });
+      if (fresh.length) Notify.reassigned(rec, ctx, fresh);
+      return { noApprover: false, told: false };
+    } catch (e) {
+      console.error('確認待ちの書類のお知らせ: ' + (e && e.stack || e));
+      return null;
+    }
+  }
+
+  /** tellWaiting の結果を画面に渡す返事に入れる（noApproverTold：管理者に知らせたか。分からないときは入れない） */
+  function waitOut(out, t) {
+    if (!t || !t.noApprover) return out;
+    out.noApprover = true;
+    if (t.told !== null && t.told !== undefined) out.noApproverTold = !!t.told;
     return out;
   }
 
@@ -505,6 +552,24 @@ var RecordLife = (function () {
     return out;
   }
 
+  /**
+   * 確認した計画にある表の行の見出し → { 表のキー: [見出し] }（振り返りの列のある、どの行にも見出しのある表だけ）。
+   * 計画の部分は計画を確認したときの形のまま残るので（Approval.keepPlan）、記録の内容の行がそのまま計画の行
+   */
+  function planRowsOf(body, reviewParts) {
+    var ps = Approval.planSealOf(body);
+    var parts = ps && ps.parts && ps.parts.fields ? ps.parts : (reviewParts || { fields: [], cols: {} });
+    var content = (body && body.content) || {};
+    var out = {};
+    Object.keys(parts.cols || {}).forEach(function (k) {
+      var v = content[k];
+      if (!Array.isArray(v) || !v.length || !(parts.cols[k] || []).length) return;
+      if (!v.every(function (r) { return r && typeof r === 'object' && U.str(r.row).trim() !== ''; })) return;
+      out[k] = v.map(function (r) { return U.str(r.row); });
+    });
+    return out;
+  }
+
   /** 1件の記録を画面に出す形にする（RecordRead.get が、見られることを確かめてから呼ぶ）。メールアドレスは入れない */
   function decorate(ctx, r, body) {
     var ig = integrity(ctx, r, body);
@@ -526,6 +591,9 @@ var RecordLife = (function () {
     out.locked = locked;
     out.planLocked = !locked && planLive(r, body);
     out.reviewParts = two ? Approval.reviewParts(tpl) : null;
+    // 計画の確認が生きている：確認した計画にある表の行の見出し（表ごと）。画面は、計画になかった行（計画を確認したあとに書式に足した
+    // 「土」など）の振り返りの欄を書けないようにする（書いても保存で PLAN_ROW になるため。見直し2・G1）
+    out.planRows = out.planLocked ? planRowsOf(body, out.reviewParts) : null;
     out.canEdit = Access.canEdit(ctx, r) && !r.deleted && !locked;
     // 計画が確認済みで、振り返りも書いてある：そのまま「振り返りを提出」できる（submit が振り返りの段階にする）
     out.canSubmitReview = two && r.status === 'approved' && stage === 'plan' && out.canEdit && !!Approval.planSealOf(body);
@@ -557,7 +625,11 @@ var RecordLife = (function () {
       stale: waiting ? Approval.staleOf(plan) : [], ready: !!(plan.complete && waiting),
       mineStale: waiting && plan.stale.some(function (a) { return lower(a.email) === ctx.email; }) };
     out.noApprover = plan.noApprover;
+    // 確認できる人がいないわけ（'edited'：確認する人が直したため。'none'：登録が足りない）。画面の文を分ける（見直し2・G1）
+    out.noApproverWhy = waiting && plan.noApprover && !r.deleted ? Approval.noApproverWhy(r) : '';
     out.candidates = Approval.candidates(r, plan);
+    // 直した人は確認できない設定で、いま確認できる人：直して保存したら、だれが確認するか（「保存して確認する」の前に知らせる）
+    out.afterEdit = waiting && strict && out.canApprove && !edited ? Approval.afterEdit(r, ctx.email) : null;
     var modes = reopenModes(ctx, r, body);
     out.canReopen = modes.length > 0;
     out.reopenModes = modes;
@@ -652,7 +724,8 @@ var RecordLife = (function () {
     p = Object.assign({}, p, { content: Approval.normalizeContent(p.content || {}) });
     var res;
     if (p.id) {
-      RecordSave.warm();
+      // 職員も読んでおく（確認待ちの記録を書くとき、ロックの中で段の候補を見るため：writeBody）
+      warm();
       res = saveExisting(p, ctx);
     } else {
       // WS-E：作り直し（clientKey。そのときは saveExisting を通る＝retried）・同じ日の書類（sameDay の別保存）・大きさの確かめ。spec 5.6
@@ -672,6 +745,8 @@ var RecordLife = (function () {
     }
     // ヒヤリハットの第一報（受診が必要なけが）：ロックを外してから、1回だけ
     var reportSent = res.report ? Notify.firstReport(res.report.rec, ctx, res.report.level, res.report.occurredAt) : null;
+    // 確認待ちのまま内容を書いた：確認できる人がいなくなった・候補が変わったことを知らせる（見直し2・G1）
+    var waitTold = res.waitAfter ? tellWaiting(res.waitAfter, ctx) : null;
     var submitInfo = null, submitBlocked = res.submitBlocked || null;
     if (p.submit && !res.conflict) {
       try { submitInfo = submit({ id: res.id }, ctx); }
@@ -686,9 +761,10 @@ var RecordLife = (function () {
     if (submitBlocked) out.submitBlocked = submitBlocked;
     if (res.staleApprovals) out.staleApprovals = res.staleApprovals;
     if (res.stageMoved) out.stageMoved = true;
+    waitOut(out, waitTold);
     if (submitInfo) {
       if (submitInfo.already) out.already = true;
-      if (submitInfo.noApprover) out.noApprover = true;
+      if (submitInfo.noApprover) { out.noApprover = true; out.noApproverTold = !!submitInfo.noApproverTold; }
     }
     if (reportSent !== null) out.firstReport = reportOut(reportSent);
     RecordSave.annotate(out, p, res);   // WS-E：adjusted（週のはじめ）・retried・duplicateOf・slotMoved・dateWarning
@@ -835,7 +911,7 @@ var RecordLife = (function () {
       saveId: p.saveId, checks: mergeChecks(tx.body(), p.checksAdd, ctx)
     });
     Logs.op(ctx, '記録を更新', id, d.meta.title + '（' + changed.length + '項目）', existing.facilityId);
-    return { id: id, version: w.version, backToDraft: !!w.backToDraft, submitBlocked: w.submitBlocked || null, staleApprovals: w.staleApprovals, stageMoved: !!w.stageMoved };
+    return { id: id, version: w.version, backToDraft: !!w.backToDraft, submitBlocked: w.submitBlocked || null, staleApprovals: w.staleApprovals, stageMoved: !!w.stageMoved, waitAfter: w.waitAfter || null };
   }
 
   /** 内容の中の文（'項目' か '表.行.列'） */
@@ -881,7 +957,8 @@ var RecordLife = (function () {
    * 確認済みの元の記録には反映しない（REOPEN_REQUIRED）。別保存を作った人も「今回直した人」に入れる
    */
   function applyCopy(p, ctx) {
-    RecordSave.warm();
+    warm();
+    var waitAfter = null;
     var res = mutate(p.id, ctx, function (copy, txc) {
       // 見られない記録は、ないときと同じ答え方にする（WS-B）。見られるときだけ「別保存ではない」と答える
       Access.assertView(ctx, copy);
@@ -912,12 +989,12 @@ var RecordLife = (function () {
         var after = RecordSave.flatten(Object.assign({}, orig, meta), content);
         var changed = History.diff(before, after);
         var oldLevel = U.str(tx.content().level);
-        writeBody(orig, tx, ctx, {
+        waitAfter = writeBody(orig, tx, ctx, {
           action: '別保存から反映', before: before, after: after, changed: changed, meta: meta, content: content, tpl: tpl,
           editors: [copy.createdBy, copy.contentBy],
           // 別保存を共有の端末で書いた記入者も、元の記録の記入者として残す（その人は確認できない。見直し1）
           writers: Approval.writersOf(copy)
-        });
+        }).waitAfter || null;
         Logs.op(ctx, '別保存の内容を元の記録に反映', orig.id, orig.title + '（' + changed.length + '項目・別保存 ' + copy.id + '）', orig.facilityId);
         // ヒヤリハット：反映で「受診が必要なけが」になった（別保存で第一報を送ってあれば、日時だけ引きつぐ）
         return firstReportDue(orig, tx, oldLevel, { level: U.str(content.level), escalatedAt: U.str(copy.escalatedAt) });
@@ -929,11 +1006,12 @@ var RecordLife = (function () {
       }
       return { id: oid, report: report };
     });
-    // 第一報はロックを外してから
+    // 第一報・確認待ちの書類のお知らせはロックを外してから
     var sent = res.report ? Notify.firstReport(res.report.rec, ctx, res.report.level, res.report.occurredAt) : null;
+    var waitTold = tellWaiting(waitAfter, ctx);
     var out = RecordRead.get({ id: res.id }, ctx);
     if (sent !== null) out.firstReport = reportOut(sent);
-    return out;
+    return waitOut(out, waitTold);
   }
 
   /* ---------- 状態を変える（records.status） ---------- */
@@ -954,7 +1032,7 @@ var RecordLife = (function () {
     if (!fn) throw new AppError('操作が正しくありません。');
     var info = fn(p, ctx) || {};
     var out = RecordRead.get({ id: p.id }, ctx);
-    ['already', 'noApprover', 'autoPdf'].forEach(function (k) { if (info[k] !== undefined) out[k] = info[k]; });
+    ['already', 'noApprover', 'noApproverTold', 'autoPdf'].forEach(function (k) { if (info[k] !== undefined) out[k] = info[k]; });
     return out;
   }
 
@@ -1008,8 +1086,9 @@ var RecordLife = (function () {
     if (res.already) return { already: true };
     if (res.plan.noApprover) {
       Logs.op(ctx, '確認する人がいない書類の提出', res.rec.id, (DOC_TYPES[res.rec.docType] || {}).label + '（' + res.rec.facilityId + '）', res.rec.facilityId);
-      Notify.noApprover(res.rec, ctx);
-      return { noApprover: true };
+      // 確認する人はいるが、今回直したため（直した人は確認できない設定）：その書類のこととして知らせる（見直し2・G1）
+      var d = Notify.noApprover(res.rec, ctx, Approval.noApproverWhy(res.rec));
+      return { noApprover: true, noApproverTold: (d.sent + d.deduped) > 0 };
     }
     Notify.submitted(res.rec, ctx, res.plan);
     return {};
@@ -1369,7 +1448,8 @@ var RecordLife = (function () {
 
   /** 選んだ項目だけ元に戻す（確認済みは REOPEN_REQUIRED。確認待ちは状態のまま版が上がる） */
   function restoreFields(entry, keys, ctx) {
-    RecordSave.warm();
+    warm();
+    var waitAfter = null;
     var report = mutate(entry.entityId, ctx, function (r, tx) {
       Access.assertView(ctx, r);
       Auth.assert(Access.canEdit(ctx, r), 'この記録を元に戻す権限がありません。');
@@ -1408,15 +1488,16 @@ var RecordLife = (function () {
       RecordSave.sizeCheck(content, tpl, Object.assign({}, r, patch));
       // WS-E：書類の枠を決め直す（ほかの元の記録がある枠なら SLOT_TAKEN で何も書かない。spec 5.6）
       patch.slotKey = RecordSave.slotFor(r, Object.assign({}, r, patch), content, ctx, 'restore');
-      writeBody(r, tx, ctx, { action: '復元', before: before, after: after, changed: changed, meta: patch, content: content, tpl: tpl });
+      waitAfter = writeBody(r, tx, ctx, { action: '復元', before: before, after: after, changed: changed, meta: patch, content: content, tpl: tpl }).waitAfter || null;
       Logs.op(ctx, '記録の項目を元に戻す', r.id, r.title + '：' + changed.map(function (k) { return RecordSave.labelOf(k, tpl); }).join('、'), r.facilityId);
       // ヒヤリハット：けがの程度を「受診が必要なけが」に戻した
       return firstReportDue(r, tx, oldLevel);
     });
     var sent = report ? Notify.firstReport(report.rec, ctx, report.level, report.occurredAt) : null;
+    var waitTold = tellWaiting(waitAfter, ctx);
     var out = RecordRead.get({ id: entry.entityId }, ctx);
     if (sent !== null) out.firstReport = reportOut(sent);
-    return out;
+    return waitOut(out, waitTold);
   }
 
   /* ---------- 確認待ちの一覧・件数 ---------- */
@@ -1439,7 +1520,7 @@ var RecordLife = (function () {
     var kind = U.str(p && p.kind);
     if (kind === 'coverage') return { facilities: Approval.coverageFor(ctx) };
     var seen = Access.filter(ctx, Db.all('records'));
-    if (kind === 'edited' || kind === 'integrity') return marked(kind, ctx, seen);
+    if (kind === 'edited' || kind === 'integrity' || kind === 'noApprover') return marked(kind, ctx, seen);
     var rows = Approval.reviewable(ctx, seen);
     rows.sort(function (a, b) {
       var s = (serious(a) ? 0 : 1) - (serious(b) ? 0 : 1);
@@ -1469,15 +1550,27 @@ var RecordLife = (function () {
    * ホームのお知らせから開く一覧（records.review { kind }）。記録の内容は読まない
    *  edited：確認する人が直して確認した自分の書類（まだ開いていないもの）
    *  integrity：確認したあとに、アプリの外で内容が変わった書類（管理者だけ）
+   *  noApprover：確認待ちのまま、確認できる人がいない書類（管理者だけ。直した人は確認できない設定で、ただ1人の確認する人が直した など。
+   *    noApproverWhy：'edited'（確認する人が直したため）/ 'none'。見直し2・G1）
    */
   function marked(kind, ctx, seen) {
-    if (kind === 'integrity' && !(ctx.can && ctx.can.settings)) throw new AppError('この一覧を見るのは管理者です。', 'FORBIDDEN');
+    if ((kind === 'integrity' || kind === 'noApprover') && !(ctx.can && ctx.can.settings)) throw new AppError('この一覧を見るのは管理者です。', 'FORBIDDEN');
     var rows = seen.filter(function (r) {
       if (r.deleted) return false;
+      if (kind === 'noApprover') return stuck(r);
       return kind === 'edited' ? U.bool(r.editedUnseen) && lower(r.createdBy) === ctx.email : U.str(r.sealState) === 'changed';
     });
     rows.sort(function (a, b) { var x = U.str(a.updatedAt), y = U.str(b.updatedAt); return x < y ? 1 : x > y ? -1 : 0; });
-    return { kind: kind, items: rows.slice(0, 200).map(RecordRead.slim) };
+    return { kind: kind, items: rows.slice(0, 200).map(function (r) {
+      var o = RecordRead.slim(r);
+      if (kind === 'noApprover') o.noApproverWhy = Approval.noApproverWhy(r);
+      return o;
+    }) };
+  }
+
+  /** 確認待ちのまま、確認できる人がいない書類か（記録の行だけで決める。記録の内容は読まない） */
+  function stuck(r) {
+    return !r.deleted && STATUS_WAITING.indexOf(r.status) >= 0 && Approval.plan(r).noApprover;
   }
 
   /**
@@ -1488,12 +1581,14 @@ var RecordLife = (function () {
     Approval.expireAwayDaily();
     var res = { review: Approval.reviewable(ctx, rows).length, edited: 0, delegations: Approval.delegations(ctx) };
     var admin = !!(ctx.can && ctx.can.settings);
-    if (admin) res.integrity = 0;
+    if (admin) { res.integrity = 0; res.noApprover = 0; }
     rows.forEach(function (r) {
       if (r.deleted) return;
       if (U.bool(r.editedUnseen) && lower(r.createdBy) === ctx.email) res.edited++;
       // 管理者のホームのお知らせ「確認したあとに、アプリの外で内容が変わった書類があります（n件）」
       if (admin && U.str(r.sealState) === 'changed') res.integrity++;
+      // 管理者のホームのお知らせ「確認する人がいない確認待ちの書類があります（n件）」（見直し2・G1）
+      if (admin && stuck(r)) res.noApprover++;
     });
     return res;
   }

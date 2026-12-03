@@ -250,6 +250,8 @@ function settingsCardsA(s, v) {
   const bool = k => String(v[k]).toUpperCase() === 'TRUE';
   const customs = (S.boot.templates || []).filter(t => t.docType === 'custom' && String(t.id).indexOf('builtin-') !== 0);
   const cov = (s.checklist || []).find(x => x.key === 'coverage') || {};
+  // 確認待ちのまま、確認できる人がいない書類の数（ホームの件数 home.counts.noApprover。見直し2・G1）
+  const stuckN = Number((S.boot.counts || {}).noApprover) || 0;
   // 確認する人がいない園・書類：園と作った人ごとにまとめる（「青空保育園：園長が作った 保育日誌・週案…」）
   const who = { staff: '保育者', leader: '主任', director: '園長' };
   const groups = [];
@@ -281,7 +283,9 @@ function settingsCardsA(s, v) {
         ${groups.length ? `<ul>${groups.map(g => `<li><b>${esc(g.fac)}</b>：${esc(g.who)}が作った ${esc(g.labels.join('・'))}</li>`).join('')}</ul>
           <p class="tiny" style="margin:6px 0 0">この書類が提出されても、確認する人がいません（提出はできます）。主任・園長を登録するか、本部の人に「確認できる園」を設定してください。保存すると、この一覧も新しくなります。</p>
           <div class="btn-row" style="margin-top:8px"><button type="button" class="btn btn-sm" data-path="/master/users">${icon('users')}職員の登録を開く</button></div>`
-        : '<p class="small" style="margin:0">どの園・書類にも、確認する人がいます。</p>'}</div>
+        : '<p class="small" style="margin:0">どの園・書類にも、確認する人がいます。</p>'}
+        ${stuckN ? `<p class="small rt-stuck" style="margin:8px 0 0"><b>確認待ちのまま、確認する人がいない書類が ${esc(stuckN)}件あります</b>（確認する人が直したため など）。</p>
+          <div class="btn-row" style="margin-top:6px"><button type="button" class="btn btn-sm" data-path="/review/noApprover">${icon('search')}その書類の一覧を見る</button></div>` : ''}</div>
       <p class="tiny rt-change" style="margin:12px 0 0">流れを変えると、確認待ちの書類は新しい流れで数え直します。前の流れの段で受けた確認は数えません（もう一度確認が要ります）。確認済みの書類はそのままです。</p>
       <div class="btn-row" style="margin-top:14px"><button class="btn" id="st-route-reset">${icon('undo')}おすすめに戻す</button><button class="btn btn-primary" id="st-route-save">${icon('check')}確認の流れを保存</button></div></div>`,
     bind: (el) => {

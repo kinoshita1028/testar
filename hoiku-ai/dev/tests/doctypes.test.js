@@ -1413,10 +1413,15 @@ module.exports = function (t) {
     assert.strictEqual(rec.integrity, 'ok', '書式が変わったあとの振り返りの保存で、計画の封印がこわれた');
     const stored = C().Db.get('bodies', r.id).content;
     assert(/土:土曜：劇/.test(dayText(stored.days)) && stored.days.find(x => x.row === '土').actual === '土：予定どおり', '今の書式にない土曜の行の振り返り');
-    // 計画になかった行（日）に振り返りを書く → 計画を直してから（文は消さずに断る）
+    // 計画になかった行（日）に振り返りを書く → 計画を直してから（文は消さずに断る）。
+    // 見直し2・G1：前は REOPEN_REQUIRED（PLAN_LOCKED「振り返りはそのまま書けます」）で、書いたのに断られた理由が分からなかった。
+    // 今は PLAN_ROW で「『日』の行は、確認した計画にありません」と行を言う。画面は records.get の planRows で、その行の欄を書けなくする
+    assert.deepStrictEqual(rec.planRows.days, ['月', '火', '水', '木', '金', '土'], '確認した計画の行');
     const c2 = JSON.parse(JSON.stringify(rec.content));
     c2.days.find(x => x.row === '日').actual = '日曜も登園';
-    throwsCode(() => save('staffAll', { id: r.id, docType: 'weekly', baseVersion: rec.version, content: c2 }), 'REOPEN_REQUIRED');
+    const e2 = throwsCode(() => save('staffAll', { id: r.id, docType: 'weekly', baseVersion: rec.version, content: c2 }), 'PLAN_ROW');
+    assert(/「日」の行は、確認した計画にありません/.test(e2.message) && !/そのまま書けます。$/.test(e2.message), e2.message);
+    assert.deepStrictEqual(e2.detail.rows, ['日']);
     as('staffAll'); g.api('records.status', { id: r.id, action: 'submit' });
     as('leader'); rec = g.api('records.get', { id: r.id });
     g.api('records.status', { id: r.id, action: 'approve', version: rec.version });

@@ -625,6 +625,123 @@ module.exports = async function (t) {
     const after = await page.evaluate((id) => call('records.get', { id }).then(r => ({ owner: r.content.todo.map(x => x.owner || '').join(), ok: r.readiness.ok })), prep.id);
     if (after.owner !== ',' || !after.ok) err('「消す」で今の書式にない列が消えない: ' + JSON.stringify(after));
 
+    // 見直し2・G1：今の書式にない列（担当）の文がある行を × で消して保存しても、その行が空の行として戻らない
+    // （画面は残す行ごとに、今の書式にない列も '' で送る。前は送らなかったので、サーバーが消した行の担当を足し戻していた）
+    const p3 = await page.evaluate(async () => {
+      const fid = user().facilityId;
+      const base = S.boot.builtins.find(b => b.docType === 'minutes');
+      const tpl = await call('templates.save', { template: { docType: 'minutes', facilityId: fid, name: '行を消す会議録', isDefault: false, fields: base.fields, print: base.print } });
+      const r = await call('records.save', { docType: 'minutes', facilityId: fid, templateId: tpl.id, content: { date: '2026-11-23', kind: '職員会議', attendees: '全員', agenda: '発表会', summary: '話し合った', decisions: '決めた',
+        todo: [{ task: '会場の飾りつけ', owner: 'ぱんだ組', due: '12/11' }, { task: 'プログラム印刷', due: '12/9' }] } });
+      const t2 = await call('templates.get', { id: tpl.id });
+      t2.fields.find(f => f.key === 'todo').columns = t2.fields.find(f => f.key === 'todo').columns.filter(c => c.key !== 'owner');
+      await call('templates.save', { template: t2 });
+      return r.id;
+    });
+    await t.nav(page, '/record/' + p3);
+    await page.waitForSelector('[data-delrow="todo:0"]');
+    await t.waitIdle(page);
+    await page.fill('[data-key="next"]', '12月の会議');
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    await page.click('[data-delrow="todo:0"]');
+    await page.waitForTimeout(300);
+    await page.click('#ac-save');
+    await t.waitIdle(page);
+    const del = await page.evaluate((id) => call('records.get', { id }).then(r => r.content.todo), p3);
+    if (del.length !== 1 || del[0].task !== 'プログラム印刷' || del.some(x => /ぱんだ組/.test(x.owner || ''))) err('今の書式にない列の文がある行を消したのに、保存で戻った: ' + JSON.stringify(del));
+    await t.nav(page, '/record/' + p3);
+    await page.waitForSelector('[data-table="todo"]');
+    await t.waitIdle(page);
+    const rowsBack = await page.evaluate(() => [...document.querySelectorAll('[data-table="todo"] tbody tr')].map(tr => [...tr.querySelectorAll('textarea, [data-otext]')].map(x => x.value !== undefined ? x.value : x.textContent).join('|')));
+    if (rowsBack.length !== 1 || /ぱんだ組/.test(rowsBack.join())) err('消した行が開き直すと出る: ' + JSON.stringify(rowsBack));
+
+    // 見直し2・G1：書式から外した項目に「要確認」が残ったまま提出 → 確かめのシートは「ここでは直せません。消すか、いまは分からない」。
+    // 「中身を見る」でその枠へ移って光る（前は何も起きなかった）。シートの「この項目を消す」で消して、そのまま提出できる
+    const p4 = await page.evaluate(async () => {
+      const fid = user().facilityId;
+      const base = S.boot.builtins.find(b => b.docType === 'minutes');
+      const tpl = await call('templates.save', { template: { docType: 'minutes', facilityId: fid, name: '持ち物の会議録', isDefault: false, fields: base.fields.concat([{ key: 'bring', label: 'あすの持ち物', type: 'textarea' }]), print: base.print } });
+      const r = await call('records.save', { docType: 'minutes', facilityId: fid, templateId: tpl.id, content: { date: '2026-11-24', kind: '職員会議', attendees: '全員', agenda: '水あそび', summary: '話し合った', decisions: '決めた', bring: 'あすの持ち物（要確認：水着かタオルか）' } });
+      const t2 = await call('templates.get', { id: tpl.id });
+      t2.fields = t2.fields.filter(f => f.key !== 'bring');
+      await call('templates.save', { template: t2 });
+      return r.id;
+    });
+    await t.nav(page, '/record/' + p4);
+    await page.waitForSelector('.rv-orphan[data-ofield="bring"]');
+    await t.waitIdle(page);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.click('#ac-submit');
+    await t.waitIdle(page);
+    await page.waitForSelector('.modal .gate-sheet', { timeout: 8000 });
+    const gs = await page.locator('.modal .gate-sheet').innerText();
+    if (!/『（今の書式にない項目）あすの持ち物』に「要確認」が残っています/.test(gs) || !/ここでは直せません/.test(gs) || /確かめて、文を直してください/.test(gs)) err('今の書式にない項目の確かめの文がちがう: ' + gs.slice(0, 200));
+    if (!(await page.locator('.modal .gate-sheet [data-drop]').count()) || !/この項目を消す/.test(await page.locator('.modal .gate-sheet [data-drop]').innerText())) err('確かめのシートに「この項目を消す」がない');
+    await t.shot(page, 'phone_gate_orphan', { widths: [390, 360] });
+    await page.click('.modal .gate-sheet [data-go]');
+    await page.waitForTimeout(500);
+    const went = await page.evaluate(() => {
+      const ob = document.querySelector('.rv-orphan[data-ofield="bring"]');
+      const b = ob ? ob.getBoundingClientRect() : null;
+      return { modal: !!document.querySelector('.modal .gate-sheet'), inView: !!b && b.top < innerHeight && b.bottom > 0, flash: !!ob && ob.classList.contains('rv-flash'), active: document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.dropfield || '' : '' };
+    });
+    if (went.modal || !went.inView || !went.flash) err('確かめのシートの「中身を見る」で、今の書式にない項目へ移らない: ' + JSON.stringify(went));
+    await t.shot(page, 'phone_gate_orphan_went', { widths: [390, 360] });
+    await page.click('#ac-submit');
+    await t.waitIdle(page);
+    await page.waitForSelector('.modal .gate-sheet [data-drop]', { timeout: 8000 });
+    await page.click('.modal .gate-sheet [data-drop]');
+    await page.waitForSelector('.modal:has-text("を消しますか")');
+    await page.locator('.modal .btn-danger, .modal .btn-primary').last().click();
+    await page.waitForTimeout(300);
+    if (await page.locator('.rv-orphan[data-ofield="bring"]').count()) err('確かめのシートの「この項目を消す」で、画面から消えない');
+    await page.click('#ac-submit');
+    await t.waitIdle(page);
+    await page.waitForSelector('.celebrate[role="dialog"]', { timeout: 8000 }).catch(() => null);
+    if (await page.locator('.celebrate button:has-text("とじる")').count()) await page.click('.celebrate button:has-text("とじる")');
+    const sub = await page.evaluate((id) => call('records.get', { id }).then(r => ({ st: r.status, bring: r.content.bring === undefined ? '' : r.content.bring })), p4);
+    if (sub.st !== 'submitted' || sub.bring) err('シートで消したあとに提出できない: ' + JSON.stringify(sub));
+
+    // 見直し2・G1：計画を確認したあとに書式に足した行（日）は、確認した計画にない行。振り返りの欄を書けなくして、わけを出す
+    // （前は書けて、保存すると「振り返りはそのまま書けます」の PLAN_LOCKED で断られた）
+    const p5 = await page.evaluate(async () => {
+      const fid = user().facilityId;
+      const base = S.boot.builtins.find(b => b.docType === 'weekly');
+      const fields = JSON.parse(JSON.stringify(base.fields));
+      fields.find(f => f.key === 'days').rows = ['月', '火', '水', '木', '金', '土'];
+      const tpl = await call('templates.save', { template: { docType: 'weekly', facilityId: fid, name: '日曜を足す週案', isDefault: false, fields, print: base.print } });
+      const cls = (S.boot.classes.find(c => c.name === 'ぱんだ組') || {}).id;
+      const days = ['月', '火', '水', '木', '金', '土'].map(r => ({ row: r, activity: r + '曜：劇', note: '準備', actual: '' }));
+      const r = await call('records.save', { docType: 'weekly', facilityId: fid, classId: cls, templateId: tpl.id, submit: true,
+        content: { weekStart: '2027-03-01', aim: 'ねらい', contents: '内容', environment: '環境', support: '援助', expected: '姿', family: '連携', days, reflection: '' } });
+      return { id: r.id, tpl: tpl.id, st: r.status };
+    });
+    if (p5.st !== 'submitted') err('日曜を足す週案が提出されない: ' + p5.st);
+    const D = await t.open('director', phone);
+    const ap = await D.page.evaluate((id) => call('records.get', { id }).then(r => call('records.status', { id, action: 'approve', version: r.version })), p5.id).catch(e => ({ error: String(e && e.message || e) }));
+    await D.ctx.close();
+    if (ap.error) err('日曜を足す週案の計画を確認できない: ' + ap.error);
+    await page.evaluate(async (tid) => {
+      const t2 = await call('templates.get', { id: tid });
+      t2.fields.find(f => f.key === 'days').rows = ['月', '火', '水', '木', '金', '土', '日'];
+      await call('templates.save', { template: t2 });
+    }, p5.tpl);
+    await t.nav(page, '/record/' + p5.id);
+    await page.waitForSelector('[data-fbox="days"]');
+    await t.waitIdle(page);
+    const np = await page.evaluate(() => {
+      const fb = document.querySelector('[data-fbox="days"]');
+      const rows = [...fb.querySelectorAll('tbody tr')].map(tr => ({ h: (tr.querySelector('.rowh') || {}).textContent || '', off: tr.classList.contains('rv-notplan'), actual: !!tr.querySelector('[data-col="actual"]:disabled') }));
+      return { rows, hint: (fb.querySelector('.rv-notplan-hint') || {}).textContent || '', planRows: (E.rec.planRows || {}).days || null };
+    });
+    const npSun = np.rows.find(x => x.h === '日');
+    const npMon = np.rows.find(x => x.h === '月');
+    if (!npSun || !npSun.off || !npSun.actual || !npMon || npMon.off || npMon.actual) err('確認した計画にない行（日）の振り返りの欄が書ける、またはほかの行が書けない: ' + JSON.stringify(np.rows));
+    if (!/「日」の行は、確認した計画にありません/.test(np.hint) || !/計画を直/.test(np.hint)) err('確認した計画にない行のわけが出ない: ' + np.hint);
+    await page.locator('[data-fbox="days"] .rv-notplan-hint').scrollIntoViewIfNeeded().catch(() => {});
+    await t.shot(page, 'phone_weekly_row_not_in_plan', { widths: [390, 360] });
+
     // 開いているあいだに、書式からその項目が外された（見直し1・G4）：書いた文は消えずに「今の書式にない項目」（外した項目の名前）に残り、保存のあとに知らせる
     const p2 = await page.evaluate(async () => {
       const fid = user().facilityId;

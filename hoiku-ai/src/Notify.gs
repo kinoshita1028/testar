@@ -244,15 +244,44 @@ var Notify = (function () {
     }
   }
 
-  /** 確認できる人がいない書類が提出されたとき：管理者に（同じ園・同じ種類は1日1回） */
-  function noApprover(rec, ctx) {
-    return safe(function () {
+  /**
+   * 確認できる人がいない書類が提出された・確認待ちの書類が確認できる人のいない形になったとき：管理者に
+   * why：Approval.noApproverWhy。'edited'（確認する人が直したため。直した人は確認できない設定）は、その書類のこととして
+   * 提出の回ごとに1回。ほかは、同じ園・同じ種類は1日1回（登録の足りないことを知らせる）
+   * → { sent, recipients, deduped, skipped, failed }（sendDetail の形。画面は sent か deduped があれば「管理者に知らせました」）
+   */
+  function noApprover(rec, ctx, why) {
+    try {
       var to = Db.all('users').filter(function (u) {
         return !u.deleted && Auth.statusKey(u.status) === 'active' && Auth.roleKey(u.role) === 'admin';
       }).map(function (u) { return u.email; });
-      var body = bodyOf(rec, 'この書類を確認できる人（主任・園長、または代理で確認できる本部の人）が登録されていません。アプリの「クラス・職員」で、確認する人を登録してください。');
-      return send('noApprover', rec, to, '確認する人がいない書類が提出されました：' + facilityName(rec.facilityId),
-        body, 'noApprover:' + rec.facilityId + ':{to}:' + rec.docType + ':' + U.today());
+      if (why === 'edited') {
+        var body = bodyOf(rec, '確認待ちのこの書類は、確認する人が内容を直しました。この法人の設定（直した人は確認できない）では、ほかに確認できる人がいないため、確認されないままです。' +
+          'アプリの「クラス・職員」で確認する人（主任・園長、または代理で確認できる本部の人）を登録するか、「アプリの設定」→「確認の流れ」の「確認する人が内容を直したとき」を見直してください。');
+        return sendDetail('noApprover', rec, to, '確認する人がいない書類があります（確認する人が直したため）：' + docLabel(rec),
+          body, 'noApprover:' + rec.id + ':{to}:edited:' + (Number(rec.cycle) || 0));
+      }
+      var body2 = bodyOf(rec, 'この書類を確認できる人（主任・園長、または代理で確認できる本部の人）が登録されていません。アプリの「クラス・職員」で、確認する人を登録してください。');
+      return sendDetail('noApprover', rec, to, '確認する人がいない書類が提出されました：' + facilityName(rec.facilityId),
+        body2, 'noApprover:' + rec.facilityId + ':{to}:' + rec.docType + ':' + U.today());
+    } catch (e) {
+      console.error('メールのお知らせ: ' + (e && e.stack || e));
+      return { sent: 0, recipients: 0, deduped: 0, skipped: 0, failed: 1 };
+    }
+  }
+
+  /**
+   * 確認待ちの書類の内容を直したため、確認をお願いする人が変わったとき（直した人・記入者は段から外れ、段がほかの人に回った）：
+   * 新しく候補になった人に（to。提出のお知らせと同じ設定で止められる）
+   */
+  function reassigned(rec, ctx, to) {
+    return safe(function () {
+      var isIncident = rec.docType === 'incident';
+      if (isIncident ? !Settings.bool('notifyIncident') : !Settings.bool('notifySubmit')) return 0;
+      var list = [].concat(to || []).filter(function (e) { return e && lower(e) !== ctx.email; });
+      var body = bodyOf(rec, (ctx.name || '') + 'さんが、確認待ちのこの書類の内容を直したため、確認をお願いする人が変わりました。アプリの「確認・承認」から内容を確かめてください。');
+      return send('reassigned', rec, list, '確認をお願いします：' + docLabel(rec), body,
+        'reassigned:' + rec.id + ':{to}:' + (Number(rec.cycle) || 0) + ':' + (Number(rec.version) || 1));
     });
   }
 
@@ -290,7 +319,7 @@ var Notify = (function () {
   }
 
   return {
-    submitted: submitted, returned: returned, request: request, noApprover: noApprover,
+    submitted: submitted, returned: returned, request: request, noApprover: noApprover, reassigned: reassigned,
     edited: edited, stepDone: stepDone, firstReport: firstReport, selfCheck: selfCheck, send: send, sendDetail: sendDetail, status: status,
     docLabel: docLabel
   };

@@ -440,6 +440,62 @@ module.exports = function (t) {
     assert.strictEqual(C().Db.get('bodies', d2.id).content.contact, '連絡です');
   });
 
+  test('書式から消した項目・列・行に残った「要確認」：提出の前の確かめの印に「今の書式にない」（orphan）と、その場で消すもの（drop）を付ける。drop をそのまま消すと提出できる（見直し2・G1）', () => {
+    t.fresh();
+    // 項目：日誌の「連絡・引き継ぎ」を書式から消す。ふつうの項目の「要確認」には付けない
+    const d = make('staff', 'diary', { contact: 'あすの持ち物（要確認：水着かタオルか）', health: '（要確認：熱）特になし' });
+    as('admin');
+    const tid = get(d.id).templateId;
+    const cur = g.api('templates.get', { id: tid });
+    g.api('templates.save', { template: Object.assign({}, cur, { fields: cur.fields.filter(f => f.key !== 'contact') }) });
+    as('staff');
+    const v = get(d.id);
+    const oi = v.readiness.items.find(i => i.kind === 'marker' && i.key === 'contact');
+    assert(oi && oi.orphan === true, '今の書式にない項目の印に orphan がない：' + JSON.stringify(v.readiness.items));
+    assert.deepStrictEqual(oi.drop, { key: 'contact' });
+    const ni = v.readiness.items.find(i => i.kind === 'marker' && i.key === 'health');
+    assert(ni && !ni.orphan && !ni.drop, 'ふつうの項目の印に orphan が付いた：' + JSON.stringify(ni));
+    // 提出で止めたときの items（NEEDS_CHECK の detail）にも付く
+    const e = throwsCode(() => g.api('records.status', { id: d.id, action: 'submit' }), 'NEEDS_CHECK');
+    assert(e.detail.items.some(i => i.key === 'contact' && i.orphan && i.drop && i.drop.key === 'contact'), JSON.stringify(e.detail.items));
+    // drop をそのまま dropOrphans に渡して保存 → 今の書式にない項目の印はなくなる（ふつうの項目の印は残る）
+    g.api('records.save', { id: d.id, docType: 'diary', baseVersion: v.version, content: v.content, dropOrphans: [oi.drop] });
+    const v1 = get(d.id);
+    assert(!v1.readiness.items.some(i => i.key === 'contact'), JSON.stringify(v1.readiness.items));
+    assert(v1.readiness.items.some(i => i.key === 'health'));
+
+    // 列：会議録の「担当」の列を書式から消す → drop は { key, col }
+    as('leader');
+    const b = g.api('templates.get', { id: 'builtin-minutes' });
+    let tpl = g.api('templates.save', { template: { docType: 'minutes', facilityId: f1, name: '見直し2の会議録', fields: JSON.parse(JSON.stringify(b.fields)), print: b.print, isDefault: false } });
+    const m = g.api('records.save', { docType: 'minutes', facilityId: f1, templateId: tpl.id, content: { date: '2026-11-20', kind: '職員会議', attendees: '全員', agenda: '発表会', summary: '話し合った', decisions: '決めた',
+      todo: [{ task: '会場の飾りつけ', owner: 'ぱんだ組（要確認：人数）', due: '12/11' }, { task: 'プログラム印刷', owner: '主任', due: '12/9' }] } });
+    const fields = JSON.parse(JSON.stringify(tpl.fields));
+    fields.find(f => f.key === 'todo').columns = fields.find(f => f.key === 'todo').columns.filter(c => c.key !== 'owner');
+    tpl = g.api('templates.save', { template: Object.assign({}, tpl, { fields }) });
+    const mv = get(m.id);
+    const ci = mv.readiness.items.find(i => i.kind === 'marker' && i.key === 'todo.0.owner');
+    assert(ci && ci.orphan === true, JSON.stringify(mv.readiness.items));
+    assert.deepStrictEqual(ci.drop, { key: 'todo', col: 'owner' });
+    g.api('records.save', { id: m.id, docType: 'minutes', baseVersion: mv.version, content: mv.content, dropOrphans: [ci.drop] });
+    assert.strictEqual(get(m.id).readiness.ok, true, JSON.stringify(get(m.id).readiness.items));
+
+    // 行：週案の日ごとの表から「土」の行を書式で消す → drop は { key, row }
+    as('leader');
+    const wb = g.api('templates.get', { id: 'builtin-weekly' });
+    let wt = g.api('templates.save', { template: { docType: 'weekly', facilityId: f1, name: '見直し2の週案', fields: JSON.parse(JSON.stringify(wb.fields)), print: wb.print, isDefault: false } });
+    const days = '月火水木金土'.split('').map(r => ({ row: r, activity: r === '土' ? '土曜保育（要確認：人数）' : r + '曜：劇あそび', note: '' }));
+    const wk = make('leader', 'weekly', { days }, { templateId: wt.id });
+    const wf = JSON.parse(JSON.stringify(wt.fields));
+    wf.find(f => f.key === 'days').rows = ['月', '火', '水', '木', '金'];
+    as('leader');
+    wt = g.api('templates.save', { template: Object.assign({}, wt, { fields: wf }) });
+    const wv2 = get(wk.id);
+    const ri = wv2.readiness.items.find(i => i.kind === 'marker' && /^days\./.test(i.key) && /今の書式にない行/.test(i.label));
+    assert(ri && ri.orphan === true, JSON.stringify(wv2.readiness.items));
+    assert.deepStrictEqual(ri.drop, { key: 'days', row: '土' });
+  });
+
   test('職員の手続き（止める・退職・異動）で、確認する人がいなくなる書類ができるときは、先に（dryRun の preview）とあとに（coverageWarnings）知らせる（spec 1.1-4・見直し1）', () => {
     t.fresh();
     as('admin');
@@ -2191,6 +2247,88 @@ module.exports = function (t) {
     const ap5 = approve('leader', d4.id);
     assert.strictEqual(ap5.status, 'approved');
     assert.strictEqual(ap5.stamps.items[0].edited, false, '前の回に主任が直したことが残っている');
+  });
+
+  test('直した人は確認できない設定：提出のあとに、ただ1人の確認する人が直すと、管理者にその書類のこととして知らせ、管理者のホームと一覧に出る。段がほかの人に回ったら、その人に知らせる（見直し2・G1）', () => {
+    t.fresh();
+    setting({ approverEdit: 'strict' });
+    const X = C();
+    const staff3 = 'staff3@example-hoiku.jp';
+    as('admin');
+    g.api('master.user', { item: { email: staff3, name: '山本 さき', role: 'staff', facilityId: f3, classIds: t.hoshi } });
+    // こすもす保育園（園長1人だけ・主任も代理の本部もいない）の保育者が提出 → 確認する人は園長
+    g.as(staff3);
+    const s = g.api('records.save', { docType: 'diary', facilityId: f3, classId: t.hoshi, content: fullDiary({ date: uniqDate() }), submit: true });
+    assert.strictEqual(s.status, 'submitted');
+    assert.notStrictEqual(s.noApprover, true);
+    as('director3');
+    const v = get(s.id);
+    assert.strictEqual(v.canApprove, true);
+    // 直す前に「保存すると確認できる人がいなくなる」と分かる（画面の「直したところがまだ保存されていません」の文）
+    assert.deepStrictEqual(v.afterEdit, { candidates: [], noApprover: true }, JSON.stringify(v.afterEdit));
+    const m0 = g.state.mails.length;
+    const w = g.api('records.save', { id: s.id, docType: 'diary', facilityId: f3, baseVersion: v.version, content: Object.assign({}, v.content, { children: v.content.children + '（園長が直した）' }) });
+    assert.strictEqual(w.status, 'submitted');
+    assert.strictEqual(w.approveBlock, 'edited');
+    assert.deepStrictEqual(w.candidates, []);
+    assert.strictEqual(w.noApprover, true);
+    assert.strictEqual(w.noApproverWhy, 'edited');
+    assert.strictEqual(w.noApproverTold, true, '管理者に知らせたことを返さない');
+    // 前は提出のときだけ知らせていたので、だれにもメールが行かなかった
+    const told = mailsSince(m0).filter(x => x.to === USERS.admin);
+    assert(told.length === 1 && /確認する人がいない書類があります（確認する人が直したため）/.test(told[0].subject), JSON.stringify(mailsSince(m0).map(x => x.to + ' ' + x.subject)));
+    assert(/直した人は確認できない/.test(told[0].body) && !/園長が直した）/.test(told[0].body), 'メールの文：' + told[0].body);
+    assert(mailsSince(m0).some(x => x.to === USERS.itAdmin), 'ほかの管理者に知らせていない');
+    // もう一度直しても、同じことを2回は送らない
+    const m1 = g.state.mails.length;
+    const v2 = get(s.id);
+    const w2 = g.api('records.save', { id: s.id, docType: 'diary', facilityId: f3, baseVersion: v2.version, content: Object.assign({}, v2.content, { health: '特になし。' }) });
+    assert.strictEqual(mailsSince(m1).length, 0, JSON.stringify(mailsSince(m1).map(x => x.subject)));
+    assert.notStrictEqual(w2.noApproverTold, false);
+    throwsCode(() => g.api('records.status', { id: s.id, action: 'approve', version: w2.version }), 'EDITED_BY_APPROVER');
+    // 管理者のホームの件数と一覧（直したため）に出る。園長には一覧を見せない
+    as('admin');
+    assert(g.api('home.counts', {}).noApprover >= 1, '管理者のホームに出ない');
+    const it = g.api('records.review', { kind: 'noApprover' }).items.find(x => x.id === s.id);
+    assert(it && it.noApproverWhy === 'edited', '管理者の一覧に出ない');
+    assert(!/@/.test(JSON.stringify(it)), '一覧にメールアドレス');
+    as('director3');
+    throwsCode(() => g.api('records.review', { kind: 'noApprover' }), 'FORBIDDEN');
+    assert.strictEqual(g.api('home.counts', {}).noApprover, undefined, '園長のホームに管理者の件数');
+    // 差し戻して出し直しても園長は直した人のまま：提出のお知らせも「直したため」として（登録が足りない、とは言わない）
+    const back = g.api('records.status', { id: s.id, action: 'return', version: w2.version, comment: '欠席の理由を足してください' });
+    assert.strictEqual(back.status, 'returned');
+    g.as(staff3);
+    const m2 = g.state.mails.length;
+    const rs = g.api('records.status', { id: s.id, action: 'submit' });
+    assert.strictEqual(rs.noApprover, true);
+    assert.strictEqual(rs.noApproverWhy, 'edited');
+    assert.strictEqual(rs.noApproverTold, true);
+    const again = mailsSince(m2).filter(x => x.to === USERS.admin);
+    assert(again.length === 1 && /確認する人が直したため/.test(again[0].subject), JSON.stringify(again.map(x => x.subject)));
+    // 管理者を f3 の代理にすると、確認できる → 一覧から消える
+    X.Db.update('users', USERS.admin, { approveScope: f3 });
+    as('admin');
+    assert(g.api('records.review', {}).items.some(x => x.id === s.id), '代理の管理者の確認待ちに出ない');
+    assert(!g.api('records.review', { kind: 'noApprover' }).items.some(x => x.id === s.id), '確認できるのに一覧に残る');
+    // 段がほかの人に回る：代理の管理者がいる園で、園長が直すと、確認は代理の管理者へ。管理者に「確認をお願いします」
+    // （提出のお知らせと同じ設定。はじめはオフなので、ここではオンにする）
+    setting({ notifySubmit: 'TRUE' });
+    g.as(staff3);
+    const s2 = g.api('records.save', { docType: 'diary', facilityId: f3, classId: t.hoshi, content: fullDiary({ date: uniqDate() }), submit: true });
+    assert.deepStrictEqual(s2.candidates, ['青木 さとみ']);
+    as('director3');
+    const v3 = get(s2.id);
+    assert.strictEqual(v3.afterEdit.noApprover, false);
+    assert(v3.afterEdit.candidates.length === 1 && v3.afterEdit.candidates[0] !== '青木 さとみ', JSON.stringify(v3.afterEdit));
+    const m3 = g.state.mails.length;
+    const w3 = g.api('records.save', { id: s2.id, docType: 'diary', facilityId: f3, baseVersion: v3.version, content: Object.assign({}, v3.content, { children: v3.content.children + '（園長が直した）' }) });
+    assert.notStrictEqual(w3.noApprover, true);
+    assert.deepStrictEqual(w3.candidates, v3.afterEdit.candidates);
+    const ask = mailsSince(m3).filter(x => x.to === USERS.admin);
+    assert(ask.length === 1 && /^【ほいくAI】確認をお願いします/.test(ask[0].subject) && /内容を直したため、確認をお願いする人が変わりました/.test(ask[0].body), JSON.stringify(mailsSince(m3).map(x => x.to + ' ' + x.subject)));
+    assert(!mailsSince(m3).some(x => x.to === USERS.director3), '直した本人に送った');
+    assert.strictEqual(approve('admin', s2.id).status, 'approved');
   });
 
   test('「自分で直す」で主任が直し、園長が確認：作った人に直されたことを知らせる（editedUnseen・メール）', () => {

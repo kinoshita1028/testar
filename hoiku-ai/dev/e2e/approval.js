@@ -782,4 +782,70 @@ module.exports = async function (t) {
     await S1.ctx.close();
     await A.ctx.close();
   }
+
+  /* ---------- 12. 直した人は確認できない設定（見直し2・G1）：ただ1人の確認する人（こすもす保育園の園長）が提出のあとに直す ----------
+   * 保存の前に「保存すると確認できる人がいなくなります」と言う（phone_strict_edit_dirty）。保存のあとは、管理者に知らせたことを本当のとおりに言う。
+   * 管理者のホームと「確認する人がいない書類」の一覧に出る（phone_admin_noapprover_home・phone_admin_noapprover_list）。設定の「確認の流れ」にも件数 */
+  {
+    const A = await t.open('admin', phone);
+    await api(A.page, 'settings.save', { values: { approverEdit: 'strict' } });
+    const staff3 = 'kosumosu-sensei@example-hoiku.jp';
+    await api(A.page, 'master.user', { item: { email: staff3, name: '山本 さき', role: 'staff', facilityId: st.seed.f3, classIds: st.seed.hoshi } });
+    const S3 = await t.open(staff3, phone);
+    const today = await S3.page.evaluate(() => todayIso());
+    const rec = await api(S3.page, 'records.save', { docType: 'diary', facilityId: st.seed.f3, classId: st.seed.hoshi, submit: true,
+      content: { date: addDays(today, -5), weather: '晴れ', attendance: '在籍9名／欠席1名', aim: 'ねらい', activities: '活動', children: '砂場で山を作った', support: '見守った', health: '特になし', reflection: 'よく遊んだ' } });
+    if (rec.status !== 'submitted') err('こすもす保育園の日誌が提出されない: ' + rec.status);
+    await S3.ctx.close();
+    const D3 = await t.open('director3', phone);
+    await t.nav(D3.page, '/record/' + rec.id);
+    await D3.page.waitForSelector('#ap-ok');
+    await D3.page.fill('[data-key="children"]', '砂場で山を作った（園長が直した）');
+    await D3.page.click('#ac-approve');
+    await D3.page.waitForTimeout(300);
+    await D3.page.click('#ap-ok');
+    await D3.page.waitForSelector('.modal .dirty-choice', { timeout: 6000 });
+    const dc = await text(D3.page, '.modal');
+    if (!/直した人はその書類を確認できません/.test(dc) || !/確認できる人がいなくなります/.test(dc) || !/保存する（確認待ちのまま）/.test(dc) || /確認はほかの人/.test(dc) || /保存して確認する/.test(dc)) err('直した人は確認できない設定で、保存の前の文がちがう: ' + dc.slice(0, 220));
+    await t.shot(D3.page, 'phone_strict_edit_dirty', { widths: [390, 360] });
+    const m0 = (await t.server.state()).mails.length;
+    await D3.page.click('.modal .dirty-choice #dc-save');
+    await idle(D3.page);
+    await D3.page.waitForSelector('.modal:has-text("保存しました")', { timeout: 8000 }).catch(() => null);
+    const al = await text(D3.page, '.modal');
+    if (!/確認できる人がいません/.test(al) || !/管理者にメールで知らせました/.test(al) || /ほかの人が確認します/.test(al)) err('直して保存したあとの文がちがう（管理者に知らせたかどうか）: ' + al.slice(0, 200));
+    await t.shot(D3.page, 'phone_strict_edit_saved', { widths: [390, 360] });
+    const mails = (await t.server.state()).mails.slice(m0);
+    if (!mails.some(x => x.to === st.users.admin && /確認する人がいない書類があります（確認する人が直したため）/.test(x.subject))) err('直して確認する人がいなくなったのに、管理者にメールが行かない: ' + JSON.stringify(mails.map(x => x.to + ' ' + x.subject)));
+    // ふつうの「保存」でも「確認する人は、直したあとの内容を確認します」とは言わない
+    await D3.page.locator('.modal:has-text("保存しました") button').last().click().catch(() => {});
+    await D3.page.waitForTimeout(300);
+    await D3.page.fill('[data-key="health"]', '特になし（園長がもう一度直した）');
+    await D3.page.click('#ac-save');
+    await idle(D3.page);
+    await D3.page.waitForFunction(() => { const x = document.getElementById('toast'); return x && !x.hidden && /提出中の書類を直しました/.test(x.textContent); }, null, { timeout: 6000 }).catch(() => null);
+    const ts = await toast(D3.page);
+    if (!/確認できる人がいません/.test(ts) || /直したあとの内容を確認します/.test(ts)) err('確認する人がいない書類を保存したときのお知らせがちがう: ' + ts);
+    await D3.ctx.close();
+    // 管理者：ホーム → 一覧 → 設定の「確認の流れ」
+    await t.nav(A.page, '/');
+    await A.page.waitForSelector('#rv-home-noap', { timeout: 8000 }).catch(() => null);
+    const hn = await text(A.page, '#rv-home-noap');
+    if (!/確認する人がいない書類があります（\d+件）/.test(hn)) err('管理者のホームに「確認する人がいない書類」が出ない: ' + hn);
+    else {
+      await A.page.waitForTimeout(900);
+      await t.shot(A.page, 'phone_admin_noapprover_home', { widths: [390, 360] });
+      await A.page.click('#rv-home-noap [data-rvgo]');
+      await idle(A.page);
+      await A.page.waitForSelector('.rv-list');
+      const lt = await text(A.page, '#view');
+      if (lt.indexOf(rec.title) < 0 || !/確認する人が直したため/.test(lt)) err('「確認する人がいない書類」の一覧に、その日誌と理由が出ない: ' + lt.slice(0, 240));
+      await t.shot(A.page, 'phone_admin_noapprover_list', { widths: [390, 360] });
+    }
+    await t.nav(A.page, '/settings');
+    await A.page.waitForSelector('.rt-stuck', { timeout: 8000 }).catch(() => null);
+    if (!/確認する人がいない書類が \d+件あります/.test(await text(A.page, '.rt-stuck'))) err('設定の「確認の流れ」に、確認する人がいない書類の件数が出ない');
+    await api(A.page, 'settings.save', { values: { approverEdit: 'notice' } });
+    await A.ctx.close();
+  }
 };

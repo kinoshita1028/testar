@@ -370,10 +370,10 @@ const Editor = {
     const oc = orphanCols(f, data.concat(al.extra), E.docType);
     const OC = '（今の書式にない列）';
     const drop = (attr, label) => editable ? `<button type="button" class="btn btn-ghost btn-sm" ${attr} aria-label="${esc(label)}を消す">${icon('trash')}消す</button>` : '';
-    const ocCells = r => oc.map(c => `<td class="tbl-orphan" data-label="${esc((fixed ? r.row + '・' : '') + OC + c.label)}"><div class="prewrap small" data-otext>${esc(r[c.key] || '')}</div></td>`).join('');
+    const ocCells = r => oc.map(c => `<td class="tbl-orphan" data-ocol="${esc(c.key)}" data-label="${esc((fixed ? r.row + '・' : '') + OC + c.label)}"><div class="prewrap small" data-otext>${esc(r[c.key] || '')}</div></td>`).join('');
     const extra = al.extra.length ? `<div class="tbl-orphan-rows" data-orphan-rows="${esc(f.key)}"><div class="tiny"><b>今の書式にない行</b>（書式を変える前に書いた文です。書きかえはできません）</div>${al.extra.map(r => {
       const text = f.columns.concat(oc).map(c => { const t = String(r[c.key] || '').trim(); return t ? (oc.indexOf(c) >= 0 ? OC : '') + c.label + '：' + t : ''; }).filter(Boolean).join('\n');
-      return `<div class="tbl-orphan-row"><div class="grow"><b>${esc(r.row || '（見出しなし）')}</b><div class="prewrap small" data-otext>${esc(text)}</div></div>${drop(`data-droprow="${esc(f.key)}" data-row="${esc(r.row)}"`, (r.row || '') + 'の行')}</div>`;
+      return `<div class="tbl-orphan-row" data-orow="${esc(rowKeyOf(r.row))}"><div class="grow"><b>${esc(r.row || '（見出しなし）')}</b><div class="prewrap small" data-otext>${esc(text)}</div></div>${drop(`data-droprow="${esc(f.key)}" data-row="${esc(r.row)}"`, (r.row || '') + 'の行')}</div>`;
     }).join('')}</div>` : '';
     const ocNote = oc.length && editable ? `<div class="tbl-orphan-cols tiny">${oc.map(c => `<span>${esc(OC + c.label)} ${drop(`data-dropcol="${esc(f.key)}" data-col-key="${esc(c.key)}"`, OC + c.label + 'の列')}</span>`).join('')}</div>` : '';
     return `<div class="table-wrap" style="border:0;background:none"><table class="tbl-edit" data-table="${esc(f.key)}">
@@ -439,10 +439,15 @@ const Editor = {
       const fixed = !!(f.rows && f.rows.length);
       const cur = Array.isArray(E.content[f.key]) ? E.content[f.key] : [];
       const al = fixed ? alignRows(f, cur) : { rows: cur, extra: [] };
+      // 今の書式にない列（保存されている表にあった列も）は、どの行にも送る（値のない行は ''）。送らないと、×で行を消したとき、
+      // サーバーはどの行の値か分からず、消した行の「担当」などの値を、その列だけの行として残していた（見直し2・G1。RecordSave.cleanTable）
+      const saved = E.rec && E.rec.content && Array.isArray(E.rec.content[f.key]) ? E.rec.content[f.key] : [];
+      const oKeys = orphanCols(f, saved.concat(cur), E.docType).map(c => c.key);
       out[f.key] = $$('tbody tr', t).map((tr, i) => {
         const o = Object.assign({}, al.rows[i] || {});
         if (fixed) o.row = f.rows[i];
         $$('[data-col]', tr).forEach(c => { o[c.dataset.col] = c.value; });
+        oKeys.forEach(k => { if (o[k] === undefined || o[k] === null) o[k] = ''; });
         return o;
       }).concat(al.extra);
     });

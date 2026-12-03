@@ -43,6 +43,20 @@ const Review = {
   mdhm(at) { const s = String(at || ''); return Review.md(s) + (s.length > 15 ? ' ' + s.slice(11, 16) : ''); },
   /** 「主任 美香さん・園長 花子さん」（HTML） */
   names(list) { return (list || []).filter(Boolean).map(n => esc(n) + 'さん').join('・'); },
+  /**
+   * 確認できる人がいない書類の文（見直し2・G1）。r.noApproverWhy：'edited'（確認する人が直したため）/ ほか（登録が足りない）。
+   * told：管理者にメールで知らせた（true）・送れなかった（false）・分からない（省く。書類を開いたとき）。
+   * 管理者のホームには、いつも「確認する人がいない書類」として出る（records.review の kind noApprover）
+   */
+  noApproverText(r, told) {
+    const why = r && r.noApproverWhy === 'edited'
+      ? '確認する人が内容を直したため（この法人の設定では、直した人は確認できません）、この書類を確認できる人がいません。'
+      : 'この書類を確認できる人がまだ登録されていません。';
+    const tell = told === true ? '管理者にメールで知らせました。'
+      : told === false ? '管理者のホームに出ますが、メールは送れませんでした。急ぐときは、管理者に直接伝えてください。'
+        : '管理者のホームに「確認する人がいない書類」として出ています。';
+    return why + tell;
+  },
   status(st) { return ((S.boot.statuses || {})[st] || {}).label || st; },
   twoStage() { return (((S.boot.docTypes || {})[E.docType] || {}).stages || []).length > 0; },
   /** いま書いている段階（計画が確認済みなら、書けるのは振り返り） */
@@ -146,7 +160,7 @@ const Review = {
     if (r.locked && r.status === 'approved') h += Review.lockedNotice(r);
     if (r.planLocked) h += Review.planNotice(r);
     if (r.editedByApprover) h += `<div class="notice" style="margin-top:10px">${icon('stamp')}<div><b>確認する人が内容を直して確認しました。</b><br><span class="small">直したところは「ほかの操作」→「変更の記録・元に戻す」で見られます。</span></div></div>`;
-    if (waiting && r.noApprover) h += `<div class="notice warn" style="margin-top:10px">${icon('alert')}<div>この書類を確認できる人がまだ登録されていません。管理者に知らせました。</div></div>`;
+    if (waiting && r.noApprover) h += `<div class="notice warn rv-noap" style="margin-top:10px">${icon('alert')}<div>${esc(Review.noApproverText(r))}</div></div>`;
     h += Review.routeNotice(r, waiting, who);
     if (waiting && !r.canApprove) {
       if (r.approveBlock === 'own') h += `<p class="small muted rv-why">自分で作った書類は、自分では確認できません。${who ? '確認する人：' + who : ''}</p>`;
@@ -447,16 +461,31 @@ const Review = {
     Review._jumpAt = ((Review._jumpAt === undefined ? -1 : Review._jumpAt) + 1) % open.length;
     Review.focusItem(open[Review._jumpAt]);
   },
-  /** その項目へ（表のマスなら、そのマスへ） */
+  /**
+   * その項目へ（表のマスなら、そのマスへ）。
+   * 今の書式にない項目・行・列（サーバーの印の項目 it.orphan）は、その読むだけの枠（data-ofield・data-orow・data-ocol）へ。
+   * 前は data-fbox だけを探して、書式から消した項目では何も起きなかった（見直し2・G1）
+   */
   focusItem(it) {
     if (!it) return;
     let el = it.el && document.contains(it.el) ? it.el : null;
     if (!el) {
       const parts = String(it.key || '').split('.');
       const fb = $(`[data-fbox="${parts[0]}"]`);
-      if (!fb) return;
-      if (parts.length === 3) { const tr = $$('tbody tr', fb)[+parts[1]]; el = tr ? $(`[data-col="${parts[2]}"]`, tr) : null; }
-      el = el || $('textarea:not([disabled]), input:not([disabled]), select:not([disabled])', fb) || fb;
+      const drop = it.drop || {};
+      if (!fb) {
+        // 書式から消した項目：下の「今の書式にない項目」の枠（「この項目を消す」のボタンへ）
+        const ob = $$('.rv-orphan[data-ofield]').find(x => x.dataset.ofield === parts[0]);
+        if (!ob) return;
+        el = $('[data-dropfield]', ob) || ob;
+      } else {
+        if (drop.row !== undefined) el = $$('[data-orow]', fb).find(x => x.dataset.orow === rowKeyOf(drop.row)) || $('[data-orphan-rows]', fb);
+        else if (parts.length === 3) {
+          const tr = $$('tbody tr', fb)[+parts[1]];
+          el = tr ? $(`[data-col="${parts[2]}"]`, tr) || $$('[data-ocol]', tr).find(x => x.dataset.ocol === parts[2]) || null : null;
+        }
+        el = el || $('textarea:not([disabled]), input:not([disabled]), select:not([disabled])', fb) || fb;
+      }
     }
     el.scrollIntoView({ block: 'center' });
     if (el.focus) setTimeout(() => { try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } }, 60);
@@ -522,7 +551,7 @@ const Review = {
       const res = await run('records.status', { id: r.id, action: 'submit' }, '提出しています…');
       Review.apply(res);
       Review._fromSubmit = false;
-      if (res.noApprover) UI.alert('提出しました', 'この書類を確認できる人がまだ登録されていません。管理者に知らせました。');
+      if (res.noApprover) UI.alert('提出しました', Review.noApproverText(res, res.noApproverTold));
       else if (res.already) UI.toast('提出してあります。');
       else {
         const who = Review.names(res.candidates);
@@ -626,8 +655,34 @@ const Review = {
       if (cols.length) {
         const labels = cols.map(k => ((f.columns || []).find(c => c.key === k) || {}).label || k);
         fb.insertAdjacentHTML('beforeend', `<p class="rv-hint">${icon('bulb')}<span>雨や体調で変えたことは、「${esc(labels.join('」「'))}」に書けば計画の確認印はそのままです</span></p>`);
+        Review.lockNotPlanned(f, fb, cols);
       }
     });
+  },
+  /**
+   * 計画を確認したあとに書式に足した行（「土」など）：確認した計画にない行なので、振り返りの欄も書けない（書くと保存で断られる）。
+   * 「計画を直す」から計画に足せることを、その表の下に出す（見直し2・G1。サーバーの records.get の planRows）
+   */
+  lockNotPlanned(f, fb, cols) {
+    const inPlan = ((E.rec && E.rec.planRows) || {})[f.key];
+    if (!inPlan || !(f.rows && f.rows.length)) return;
+    const keys = inPlan.map(rowKeyOf);
+    const off = [];
+    $$('tbody tr', fb).forEach(tr => {
+      const h = $('.rowh', tr);
+      if (!h || keys.indexOf(rowKeyOf(h.textContent)) >= 0) return;
+      off.push(h.textContent);
+      tr.classList.add('rv-notplan');
+      $$('textarea, input, select', tr).forEach(x => {
+        if (!(x.dataset.col && cols.indexOf(x.dataset.col) >= 0)) return;
+        x.disabled = true;
+        const td = x.closest('td');
+        if (td) td.classList.remove('rv-review-cell');
+      });
+    });
+    if (!off.length) return;
+    const can = E.rec && E.rec.reopenKind === 'plan' && E.rec.canReopen;
+    fb.insertAdjacentHTML('beforeend', `<p class="rv-hint rv-notplan-hint">${icon('alert')}<span>「${esc(off.join('」「'))}」の行は、確認した計画にありません（計画を確認したあとに書式に足した行です）。${can ? 'この行に振り返りを書くときは、上の「計画を直す」で計画に足してください。' : 'この行に振り返りを書くときは、計画を直してもらってください。'}</span></p>`);
   },
   /**
    * 今の書式にない項目（確認したときの内容は消さずに見せる。書きかえはできない）。
@@ -708,7 +763,12 @@ const Review = {
     const notes = [];
     if (res.firstReport && res.firstReport.sent > 0) notes.push(Review.REPORT_SENT);
     const changed = payload.id && Number(res.version) > Number(payload.baseVersion || 0) && !payload.untouched;
-    if (changed && (res.status === 'submitted' || res.status === 'recheck') && !payload.submit) notes.push('提出中の書類を直しました。確認する人は、直したあとの内容を確認します。');
+    if (changed && (res.status === 'submitted' || res.status === 'recheck') && !payload.submit) {
+      // 直したことで確認できる人がいなくなった（直した人は確認できない設定）：「確認する人は…確認します」とは言わない。
+      // 管理者に知らせたかは本当のとおりに（noApproverTold）。確認の欄から保存したとき（_deciding）は、このあとのお知らせで言う（見直し2・G1）
+      if (res.noApprover) { if (!Review._deciding) notes.push('提出中の書類を直しました。' + Review.noApproverText(res, res.noApproverTold)); }
+      else notes.push('提出中の書類を直しました。確認する人は、直したあとの内容を確認します。');
+    }
     if (res.stageMoved) notes.push('振り返りの下書きにしました。計画の確認印はそのままです。');
     // 受診が必要なけがの第一報を送れなかった（送信の上限・メールの不具合・宛先がいない）：口頭で伝えてもらう
     const mailFailed = !!(res.firstReport && res.firstReport.failed);
@@ -765,7 +825,13 @@ const Review = {
       // 『振り返りを提出する』を押した：ここからは、振り返りの空欄も「確かめること」に出す（Review.reviewLater）
       if (E.rec && Review.stage() === 'review' && Review._reviewAsked !== E.rec.id) { Review._reviewAsked = E.rec.id; setTimeout(() => Review.refreshMarks(), 0); }
     }
+    const canEdit = !E.rec || E.rec.canEdit;
     const row = (it, i) => {
+      if (it.kind === 'marker' && it.orphan) {
+        // 今の書式にない項目・行・列：書きかえられないので「文を直して」とは言わない。消すか、いまは分からない（見直し2・G1）
+        const dw = Review.dropWord(it.drop);
+        return `<div class="gate-row mk orphan"><p>『${esc(it.label)}』に「要確認」が残っています。今の書式にない${dw.what}です（書式を変える前に書いた文で、ここでは直せません）。中身を確かめて、「${dw.btn}」か「いまは分からない」を選んでください。</p><div class="btn-row"><button class="btn btn-sm" data-go="${i}">${icon('search')}中身を見る</button>${canEdit && it.drop ? `<button class="btn btn-sm" data-drop="${i}">${icon('trash')}${dw.btn}</button>` : ''}<button class="btn btn-sm" data-pend="${i}">いまは分からない</button></div></div>`;
+      }
       if (it.kind === 'marker') return `<div class="gate-row mk"><p>『${esc(it.label)}』に「要確認」が残っています。確かめて、文を直してください。</p><div class="btn-row"><button class="btn btn-sm" data-go="${i}">この項目へ</button><button class="btn btn-sm" data-pend="${i}">いまは分からない</button></div></div>`;
       if (it.kind === 'required') return `<div class="gate-row req"><p>『${esc(it.label)}』がまだ書かれていません。なければ「なし」と書けます。</p><div class="btn-row"><button class="btn btn-sm" data-go="${i}">この項目へ</button></div></div>`;
       if (it.kind === 'pending') return `<div class="gate-row pd"><p>『${esc(it.label)}』は確認中です（${esc(it.text)}）。</p></div>`;
@@ -777,6 +843,13 @@ const Review = {
       <p class="tiny" style="margin:0">ぜんぶ確かめると「提出する」で出せます。分からないことは「いまは分からない」で「確認中」として残せます。</p>
       <div class="btn-row end"><button class="btn" data-close>閉じる</button></div></div>`);
     $$('[data-go]', m.el).forEach(b => b.onclick = () => { m.close(); Review.focusItem(items[+b.dataset.go]); });
+    $$('[data-drop]', m.el).forEach(b => b.onclick = async () => {
+      const it = items[+b.dataset.drop];
+      m.close();
+      const n0 = (E.dropOrphans || []).length;
+      await Editor.dropOrphan(it.drop, Review.dropWord(it.drop, it.label).name);
+      if ((E.dropOrphans || []).length > n0) UI.toast('消しました。保存（「提出する」）すると、この書類からなくなります。');
+    });
     $$('[data-done]', m.el).forEach(b => b.onclick = () => { m.close(); Review.check(items[+b.dataset.done], 'done'); });
     $$('[data-pend]', m.el).forEach(b => b.onclick = async () => {
       m.close();
@@ -785,6 +858,13 @@ const Review = {
       if (!String(reason).trim()) { UI.toast('分からない理由を書いてください（例：受診結果待ち）。', true); return; }
       Review.check(items[+b.dataset.pend], 'pending', reason);
     });
+  },
+  /** 今の書式にない項目・行・列の「消す」の言い方（サーバーの印の drop：{ key } 項目 ／ { key, col } 列 ／ { key, row } 行） */
+  dropWord(d, label) {
+    d = d || {};
+    if (d.row !== undefined) return { what: '行', btn: 'この行を消す', name: '今の書式にない行「' + d.row + '」' };
+    if (d.col !== undefined) return { what: '列', btn: 'この列を消す', name: '今の書式にない列' };
+    return { what: '項目', btn: 'この項目を消す', name: '「' + String(label || '').replace(/^（今の書式にない項目）/, '') + '」' };
   },
   /** 確かめた／確認中として残す（版は変わらない） */
   async check(it, action, reason) {
@@ -934,8 +1014,10 @@ const Review = {
             return;
           }
           if (kind === 'approve' && !r.canApprove) {
+            // 「管理者に知らせました」は、サーバーが管理者に知らせた（noApproverTold）ときだけ（見直し2・G1）
+            // ほかに確認できる人がいないときは「ほかの人が確認します」と言わない
             UI.alert('保存しました', r.approveBlock === 'edited'
-              ? 'あなたが直した内容は、ほかの人が確認します（この法人の設定）。' + (Review.names(r.candidates) ? '確認する人：' + esc(Review.names(r.candidates)) : '確認できるほかの人がまだいません。管理者に知らせました。')
+              ? (Review.names(r.candidates) ? 'あなたが直した内容は、ほかの人が確認します（この法人の設定）。確認する人：' + esc(Review.names(r.candidates)) : esc(Review.noApproverText(r, r.noApproverTold)))
               : 'この版は、いまは確認できません。');
             return;
           }
@@ -953,14 +1035,21 @@ const Review = {
       const r = E.rec || {};
       const ret = kind === 'return';
       const maker = r.createdByName ? r.createdByName + 'さん' : '作成した人';
+      // 直した人は確認できない設定（strict）：保存しても自分では確認できない。だれが確認するか（いなくなるか）を先に言う（見直し2・G1）
+      const strict = !ret && r.editStrict;
+      const ae = r.afterEdit || null;
+      const next = ae ? (ae.candidates || []).filter(Boolean).map(n => n + 'さん').join('・') : '';
       const lead = ret
         ? '直したところが、まだ保存されていません。保存してから差し戻すと、直した内容のまま作成した人に戻ります。'
-        : `直したところが、まだ保存されていません。保存してから確認すると、印は「修正して確認」になり、${maker}に知らせます。`
-          + (r.editStrict ? 'この法人の設定では、直した人は確認できないので、保存したあとは、ほかの確認者に確認してもらいます。' : '');
+        : strict
+          ? '直したところが、まだ保存されていません。この法人の設定では、直した人はその書類を確認できません。'
+            + (ae && ae.noApprover ? '保存すると、この書類を確認できる人がいなくなります（確認待ちのまま止まります）。管理者に知らせますが、急ぐときは「直したところを消す」で、保存されている内容を確認してください。'
+              : next ? `保存すると、確認は ${next}にお願いします。` : '保存すると、ほかの確認する人に確認してもらいます。')
+          : `直したところが、まだ保存されていません。保存してから確認すると、印は「修正して確認」になり、${maker}に知らせます。`;
       let done = false;
-      const m = UI.modal(ret ? '直した内容を保存してから差し戻しますか' : '直した内容を保存してから確認しますか', `<div class="stack dirty-choice"><p style="margin:0">${esc(lead)}</p>
+      const m = UI.modal(ret ? '直した内容を保存してから差し戻しますか' : strict ? '直した内容を保存しますか' : '直した内容を保存してから確認しますか', `<div class="stack dirty-choice"><p style="margin:0">${esc(lead)}</p>
         <p class="tiny" style="margin:0">「直したところを消す」を押すと、画面で直した文は消え、保存されている内容（版${esc(r.version)}）で${ret ? '差し戻します' : '確認します'}。</p>
-        <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn" id="dc-discard">直したところを消す</button><button class="btn btn-primary" id="dc-save">${icon('check')}保存して${ret ? '差し戻す' : '確認する'}</button></div></div>`,
+        <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn" id="dc-discard">直したところを消す</button><button class="btn btn-primary" id="dc-save">${icon('check')}${ret ? '保存して差し戻す' : strict ? (ae && ae.noApprover ? '保存する（確認待ちのまま）' : '保存する（確認はほかの人）') : '保存して確認する'}</button></div></div>`,
       { onClose: () => { if (!done) { done = true; resolve(null); } } });
       const pick = (v) => { if (done) return; done = true; m.close(); resolve(v); };
       $('#dc-save', m.el).onclick = () => pick('save');
@@ -1132,6 +1221,12 @@ const Review = {
         <div class="small">確認印と確認コードは出していません。スプレッドシートを直接書きかえていないか確かめてください。</div>
         <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" data-rvgo="/review/integrity">${icon('search')}一覧を見る</button></div></div></div>`);
     }
+    // 管理者：確認待ちのまま、確認できる人がいない書類（直した人は確認できない設定で、ただ1人の確認する人が直した など。見直し2・G1）
+    if (c.noApprover && can('settings')) {
+      put(`<div class="notice warn rv-home" role="status" id="rv-home-noap">${icon('alert')}<div><b>確認する人がいない書類があります（${esc(c.noApprover)}件）</b>
+        <div class="small">確認待ちのまま止まっています。確認する人（主任・園長、代理で確認する本部の人）を登録するか、「確認の流れ」を見直してください。</div>
+        <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm" data-rvgo="/review/noApprover">${icon('search')}一覧を見る</button></div></div></div>`);
+    }
     const seen = {};
     (c.delegations || []).forEach(d => {
       if (!d || !d.text || seen[d.text]) return;
@@ -1179,12 +1274,14 @@ const Review = {
     $$('[data-rvgo]', el).forEach(b => { b.onclick = () => go(b.dataset.rvgo); });
   },
 
-  /** 直された書類・アプリの外で変わった書類の一覧の1行 */
+  /** 直された書類・アプリの外で変わった書類・確認する人がいない書類の一覧の1行 */
   markedRow(r) {
     const look = DOC_LOOK[r.docType] || DOC_LOOK.custom;
+    const why = r.noApproverWhy === 'edited' ? '<div class="m rv-noap-why">確認する人が直したため（直した人は確認できない設定）</div>'
+      : r.noApproverWhy === 'none' ? '<div class="m rv-noap-why">確認する人が登録されていない</div>' : '';
     return `<button class="item" data-id="${esc(r.id)}"><span class="ti" style="background:${look.color}">${icon(look.icon)}</span>
       <div class="body"><div class="t">${esc(r.title)}</div>
-      <div class="m">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}${r.facilityId ? '・' + esc(recPlace(r.facilityId)) : ''}・${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</div></div></button>`;
+      <div class="m">${esc(docLabel(r.docType))}${r.classId ? '・' + esc(className(r.classId)) : ''}${r.facilityId ? '・' + esc(recPlace(r.facilityId)) : ''}・${esc(r.createdByName || '')}・更新 ${esc(fmtAt(r.updatedAt))}</div>${why}</div></button>`;
   }
 };
 
@@ -1201,19 +1298,23 @@ route('/review', '確認・承認', async (el) => {
 
 /* ---------- ホームのお知らせから開く一覧：直された書類（作った人）・アプリの外で内容が変わった書類（管理者） ---------- */
 route('/review/:kind', '確認・承認', async (el, p) => {
-  const kind = p.kind === 'integrity' ? 'integrity' : 'edited';
+  const kind = p.kind === 'integrity' || p.kind === 'noApprover' ? p.kind : 'edited';
   const res = await call('records.review', { kind });
-  const title = kind === 'edited' ? '直された書類' : 'アプリの外で内容が変わった書類';
+  const TEXT = {
+    edited: ['直された書類', '確認する人が内容を直して確認した、あなたの書類です。開くと、このお知らせから消えます。直したところは、書類の「ほかの操作」→「変更の記録・元に戻す」で見られます。', '確認する人が直した書類は、いまはありません。'],
+    integrity: ['アプリの外で内容が変わった書類', '確認したあとに、アプリの外（スプレッドシート）で内容が変わった書類です。確認印と確認コードは出していません。シートを元に戻すと、確認印はまた出ます。内容を直すときは、書類を開いて「直す（確認をやり直す）」を押します。', 'アプリの外で内容が変わった書類は、いまはありません。'],
+    // 見直し2・G1：確認待ちのまま、確認できる人がいない書類（管理者）
+    noApprover: ['確認する人がいない書類', '確認待ちのまま、確認できる人がいない書類です。「クラス・職員」で確認する人（主任・園長、代理で確認する本部の人）を登録するか、「アプリの設定」→「確認の流れ」を見直すと、確認できるようになります。', '確認する人がいない確認待ちの書類は、いまはありません。']
+  }[kind];
+  const title = TEXT[0];
   setTitle(title);
-  const intro = kind === 'edited'
-    ? '確認する人が内容を直して確認した、あなたの書類です。開くと、このお知らせから消えます。直したところは、書類の「ほかの操作」→「変更の記録・元に戻す」で見られます。'
-    : '確認したあとに、アプリの外（スプレッドシート）で内容が変わった書類です。確認印と確認コードは出していません。シートを元に戻すと、確認印はまた出ます。内容を直すときは、書類を開いて「直す（確認をやり直す）」を押します。';
   const items = res.items || [];
-  el.innerHTML = `<p class="muted small review-intro">${esc(intro)}</p>
+  el.innerHTML = `<p class="muted small review-intro">${esc(TEXT[1])}</p>
     ${items.length ? `<p class="small rv-count"><b>${esc(title)} ${items.length}件</b></p>` : ''}
-    <div class="list rv-list">${items.length ? items.map(Review.markedRow).join('') : `<div class="empty">${icon('check')}<p>${kind === 'edited' ? '確認する人が直した書類は、いまはありません。' : 'アプリの外で内容が変わった書類は、いまはありません。'}</p></div>`}</div>
-    <div class="btn-row" style="margin-top:14px"><button class="btn" id="rv-home">${icon('home')}ホームへ</button></div>`;
+    <div class="list rv-list">${items.length ? items.map(Review.markedRow).join('') : `<div class="empty">${icon('check')}<p>${esc(TEXT[2])}</p></div>`}</div>
+    <div class="btn-row" style="margin-top:14px">${kind === 'noApprover' ? `<button class="btn" data-rvgo="/master/users">${icon('users')}職員の登録を開く</button><button class="btn" data-rvgo="/settings">${icon('settings')}確認の流れを見る</button>` : ''}<button class="btn" id="rv-home">${icon('home')}ホームへ</button></div>`;
   $$('[data-id]', el).forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
+  $$('[data-rvgo]', el).forEach(b => { b.onclick = () => go(b.dataset.rvgo); });
   $('#rv-home', el).onclick = () => go('/');
   Shell.refreshCounts();
 });
