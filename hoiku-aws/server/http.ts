@@ -63,5 +63,5 @@ export async function readUpload(c: C, maxBytes = 20 * 1024 * 1024): Promise<{ f
 export function download(c: C, bytes: Uint8Array, filename: string): Response {
   const ext = (/\.([a-z0-9]+)$/i.exec(filename)?.[1] ?? '').toLowerCase();
   const type = ({ xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8' } as Record<string, string>)[ext] ?? 'application/octet-stream';
-  return new Response(Buffer.from(bytes), { headers: { 'content-type': type, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+  return new Response(Buffer.from(bytes), { headers: { 'content-type': type, 'content-disposition': `attachment; filename="file${ext ? '.' + ext : ''}"; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase())}`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 }

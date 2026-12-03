@@ -88,10 +88,19 @@ export function fakeAi(): Ai {
     async json(messages) {
       const u = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
       const memo = /【入力メモ】\n([\s\S]*?)\n【/.exec(u)?.[1]?.trim() ?? '';
-      const keys = [...u.matchAll(/^- ([a-z_0-9]+)（/gm)].map((m) => m[1]!);
+      const targets = [...u.matchAll(/^- ([A-Za-z_0-9]+)（([^）]*)）(.*)$/gm)].map((m) => ({ key: m[1]!, label: m[2]!, rest: m[3]! }));
       const sents = memo.split(/(?<=[。！？\n])/).map((s) => s.trim()).filter(Boolean).map((s) => (/[。！？]$/.test(s) ? s : s + '。'));
-      const fields: Record<string, string> = {};
-      keys.forEach((k, i) => { fields[k] = keys.length === 1 ? sents.join('') : sents.filter((_, j) => j % keys.length === i).join('') || ''; });
+      const RULES: [RegExp, RegExp][] = [[/活動|内容|あそび|遊び/, /午前|午後|園庭|散歩|あそ|遊|拾|製作|絵本|体操|プール|公園/], [/子ども|様子|姿|援助|配慮/, /「|言っ|楽しん|喜ん|泣|笑|友だち|けんか/],
+        [/健康|安全|食事|午睡|生活/, /給食|午睡|けが|体調|熱|食べ|眠|おやつ|排泄/], [/連絡|引き継|保護者/, /連絡|引き継|保護者|お迎え|おたより/], [/ねらい|目標/, /ねらい|目標/], [/評価|反省|ふりかえり|考察/, /反省|次は|明日は|今後|課題/]];
+      const fields: Record<string, string> = {}; const used = new Set<number>();
+      for (const t of targets) {
+        const choose = /選ぶ：(.+)$/.exec(t.rest)?.[1]?.split('／') ?? null;
+        if (choose) { const c = choose.find((x) => memo.includes(x)); if (c) fields[t.key] = c; continue; }
+        if (/数字だけ/.test(t.rest)) { const core = t.label.replace(/[（(].*$/, '').replace(/(数|人数|者数)$/, ''); const m = core ? new RegExp(core + '[^0-9０-９。\n]{0,6}([0-9０-９]+)').exec(memo) : null; if (m) fields[t.key] = m[1]!.normalize('NFKC'); continue; }
+        const rule = RULES.find(([l]) => l.test(t.label)); if (!rule) { fields[t.key] = ''; continue; }
+        const hit = sents.map((s, i) => ({ s, i })).filter(({ s, i }) => !used.has(i) && rule[1].test(s) && !/^(天気|出席|欠席)/.test(s));
+        hit.forEach(({ i }) => used.add(i)); fields[t.key] = hit.map(({ s }) => s).join('');
+      }
       return { data: { fields, unsure: [] }, usage: { in: est(u), out: est(JSON.stringify(fields)) } };
     },
     async embed() { return null; },
@@ -100,14 +109,25 @@ export function fakeAi(): Ai {
 function fakeAnswer(sys: string, q: string): string {
   const srcs = [...sys.matchAll(/\[(\d+)\] 資料「([^」]+)」（([^）]*)）\n([\s\S]*?)(?=\n\[\d+\] 資料「|\n=== 資料ここまで|$)/g)].map((m) => ({ n: m[1]!, title: m[2]!, loc: m[3]!, body: m[4]!.trim() }));
   const head = '（これは見本の返事です。AI のキーを設定すると、本物の AI が答えます）\n\n';
-  if (srcs.length) {
-    const words = (q.match(/[一-龠々]{2,}|[ァ-ヶー]{2,}/g) ?? []);
-    const pick = (s: { body: string }) => s.body.split(/\n|｜/).filter((l) => words.some((w) => l.includes(w))).slice(0, 3).join('／') || s.body.slice(0, 80);
-    const top = srcs.slice(0, 2);
-    let t = head + '【資料で確認できたこと】\n' + top.map((s) => `・${pick(s)} [${s.n}]`).join('\n');
-    if (/担当|だれ|誰/.test(q) && !top.some((s) => /担当/.test(pick(s)))) t += '\n\n【資料では確認できなかったこと】\n・担当者は、資料からは確認できませんでした。';
+  const cls = /担当クラス：([^\n]+)/.exec(sys)?.[1]?.trim() ?? '';
+  if (/雨|室内|あそび|遊び|アイデア/.test(q)) {
+    return head + `${cls && !cls.startsWith('（') ? `${cls}に合わせた、` : ''}室内でできる あそびのアイデアです。\n\n1. **新聞紙あそび**\n・ねらい：ちぎる・丸める感触を楽しむ\n・準備：新聞紙、大きなポリ袋\n・進め方：ちぎる → 雨のように降らせる → 袋に集めて大きなボールにする\n\n2. **サーキットあそび**\n・ねらい：体をたっぷり動かす\n・準備：マット、巧技台、トンネル\n・進め方：くぐる・のぼる・とぶ を順番に。待つ場所に目印を置く\n\n3. **まねっこリズム**\n・ねらい：音楽に合わせて表現を楽しむ\n・進め方：動物になりきって歩く・止まる・ねむる\n\n気をつけること：ぶつからない広さをとり、1 つ 15〜20 分を目安に切りかえます。`;
+  }
+  const words = [...new Set(q.match(/[一-龠々]{2,}|[ァ-ヶー]{2,}/g) ?? [])].filter((w) => !/^(今年度|今年|担当|場合|方法|対応)$/.test(w));
+  const rows = srcs.flatMap((s) => s.body.split('\n').map((l) => ({ n: s.n, line: l.trim() })).filter((r) => r.line));
+  const df = (w: string) => rows.filter((r) => r.line.includes(w)).length || 1;
+  const scored = rows.map((r) => ({ ...r, score: words.reduce((a, w) => a + (r.line.includes(w) ? 1 / df(w) + 0.01 : 0), 0) })).filter((r) => r.score > 0);
+  if (scored.length) {
+    const best = Math.max(...scored.map((r) => r.score));
+    const top = scored.filter((r) => r.score >= best * 0.5).slice(0, 6);
+    const fmt = (l: string) => l.replace(/(^|｜)[^｜:：]+[:：]\s*（記載なし）/g, '').replace(/^｜/, '').replace(/｜/g, '、').slice(0, 160);
+    let t = head + '【資料で確認できたこと】\n' + top.map((r) => `・${fmt(r.line)} [${r.n}]`).join('\n');
+    if (/担当|だれ|誰/.test(q)) {
+      const miss = top.filter((r) => /担当[:：]\s*（記載なし）/.test(r.line)).map((r) => (/(?:^|｜)日[:：]\s*([^｜]+)/.exec(r.line)?.[1] ?? '').trim());
+      if (miss.length) t += '\n\n【資料では確認できなかったこと】\n' + miss.map((d) => `・${d ? d + 'の' : ''}担当者は、資料からは確認できませんでした。`).join('\n') + '\n\n園長・主任に確かめてください。';
+      else if (!top.some((r) => /担当/.test(r.line))) t += '\n\n【資料では確認できなかったこと】\n・担当者は、資料からは確認できませんでした。園長・主任に確かめてください。';
+    }
     return t;
   }
-  if (/雨|室内|あそび|遊び/.test(q)) return head + '室内でできる遊びのアイデアです。\n\n1. **新聞紙あそび**：ちぎる・丸める・まとめて大きなボールに。\n2. **サーキットあそび**：マットや巧技台を並べて、くぐる・のぼる・とぶ。\n3. **まねっこリズム**：動物になりきって音楽に合わせて動く。\n\nクラスの人数や子どもの様子に合わせて、時間は15〜20分ずつが目安です。';
-  return head + 'ご相談ありがとうございます。園の資料には、関係する記載が見つかりませんでした。一般的には、子どもの様子をよく見て、園の決まりに沿って主任・園長に相談しながら進めるのがおすすめです。';
+  return head + '登録されている資料からは確認できませんでした。\n\n一般的には、子どもの様子をよく見て、園の決まりに沿って主任・園長に相談しながら進めるのがおすすめです。';
 }

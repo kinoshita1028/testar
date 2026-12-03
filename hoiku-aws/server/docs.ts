@@ -150,9 +150,9 @@ export function docRoutes(app: Hono<Env>, deps: Deps): void {
 
   app.get('/api/documents', async (c) => {
     const me = c.get('me'); const scope = c.req.query('scope') ?? 'mine';
-    const where = scope === 'mine' ? 'd.user_id = $2' : me.role === 'hq' ? '($2::uuid is not null)' : isLeader(me) ? 'd.nursery_id = $3' : 'd.user_id = $2';
+    const where = scope !== 'mine' && me.role === 'hq' ? 'true' : scope !== 'mine' && isLeader(me) ? 'd.nursery_id = $3::uuid' : 'd.user_id = $2::uuid';
     const rows = await db.q(`select d.id, d.title, d.doc_date, d.status, d.updated_at, d.user_id, u.name as writer, coalesce(c.name,'') as class_name, coalesce(n.name,'') as nursery
-      from ${docFrom} where d.org_id = $1 and ${where} and ($3::uuid is null or true) order by d.updated_at desc limit 200`, [me.orgId, me.id, me.nurseryId]);
+      from ${docFrom} where d.org_id = $1 and ${where} and ($2::uuid is not null) and ($3::uuid is null or true) order by d.updated_at desc limit 200`, [me.orgId, me.id, me.nurseryId]);
     return c.json({ documents: rows.map((r) => ({ ...r, statusLabel: STATUS_LABEL[r.status], mine: r.user_id === me.id })) });
   });
   app.post('/api/documents', async (c) => {
@@ -195,7 +195,7 @@ export function docRoutes(app: Hono<Env>, deps: Deps): void {
     const me = c.get('me'); const d = await doc(me, c.req.param('id')); if (d.user_id !== me.id) throw forbidden();
     const b = await c.req.json(); const memo = String(b.memo ?? '').trim().slice(0, 6000); if (memo.length < 5) throw bad('メモを入れてください（短くて大丈夫です）。');
     const t = await db.one('select name, fields from templates where org_id = $1 and id = $2', [me.orgId, d.template_id]); if (!t) throw bad('書式が見つかりません。');
-    const targets = (t.fields as Field[]).filter((f) => f.kind === 'text' && f.ai); if (!targets.length) throw bad('この書式には、AI で整える欄がありません。');
+    const targets = (t.fields as Field[]).filter((f) => f.kind === 'text'); if (!targets.some((f) => f.ai)) throw bad('この書式には、AI で整える欄がありません。');
     const ctx = await ctxOf(me, d);
     const sys = `あなたは、保育の記録を整える係です。保育者が書いた短いメモを、書類の欄ごとの文章に整えます。
 # きまり（かならず守る）
@@ -203,20 +203,25 @@ export function docRoutes(app: Hono<Env>, deps: Deps): void {
 2. メモに材料がない欄は、空の文字 "" にする。むりに埋めない。
 3. 保育の記録の書き方で、簡潔に書く（「〜した。」「〜していた。」）。メモの言葉をなるべく生かす。
 4. 子どもの発言は、メモにあるものだけを「」で書く。
-5. 欄の「めやす」の字数をこえない。
+5. 欄の「めやす」の字数をこえない。「選ぶ」とある欄は、メモにはっきり書いてあるときだけ、選択肢の言葉をそのまま入れる。「数字だけ」とある欄は、メモにその数字があるときだけ、数字だけを入れる。
 6. メモの内容があいまいで、書いてよいか迷った言い回しは unsure に入れる（key・phrase は書いた文の中の言葉そのまま・reason）。
 # 出力（JSON だけ）
 {"fields":{"欄のkey":"文章"},"unsure":[{"key":"欄のkey","phrase":"文の中の言葉","reason":"理由"}]}`;
-    const user = `【書類】${t.name}（${ctx.date}・${ctx.className || 'クラスなし'}）\n【入力メモ】\n${memo}\n【整える欄】\n${targets.map((f) => `- ${f.key}（${f.label}）めやす${f.multiline ? 200 : 40}字`).join('\n')}\n【出力】JSON`;
+    const user = `【書類】${t.name}（${ctx.date}・${ctx.className || 'クラスなし'}）\n【入力メモ】\n${memo}\n【整える欄】\n${targets.map((f) => `- ${f.key}（${f.label}）${f.choices?.length ? `選ぶ：${f.choices.join('／')}` : f.input === 'number' ? '数字だけ' : `めやす${f.multiline ? 200 : 40}字`}`).join('\n')}\n【出力】JSON`;
     const r = await ai.json([{ role: 'system', content: sys }, { role: 'user', content: user }]);
     await db.q('insert into ai_usage (org_id, user_id, kind, tokens_in, tokens_out) values ($1,$2,$3,$4,$5)', [me.orgId, me.id, 'draft', r.usage.in, r.usage.out]);
-    const vals: Record<string, string> = {}; for (const f of targets) { const v = r.data?.fields?.[f.key]; if (typeof v === 'string') vals[f.key] = v.trim().slice(0, 4000); }
+    const vals: Record<string, string> = {}; for (const f of targets) {
+      const raw = r.data?.fields?.[f.key]; let v = typeof raw === 'string' ? raw.trim().slice(0, 4000) : typeof raw === 'number' ? String(raw) : null; if (v === null) continue;
+      if (f.choices?.length) { if (!f.choices.includes(v)) continue; } else if (f.input === 'number') { v = (/\d+(?:\.\d+)?/.exec(v.normalize('NFKC'))?.[0]) ?? ''; }
+      if (!f.ai && !v) continue;   // 自分で書く欄は、メモから拾えたときだけ入れる
+      vals[f.key] = v;
+    }
     const flags = groundingFlags(memo, vals, `${ctx.className} ${ctx.classStaff.join(' ')} ${ctx.writer}`).map((f) => ({ ...f, resolved: false }));
     for (const u of Array.isArray(r.data?.unsure) ? r.data.unsure : []) {
       if (typeof u?.key === 'string' && typeof u.phrase === 'string' && u.phrase && String(vals[u.key] ?? '').includes(u.phrase) && !flags.some((f) => f.key === u.key && f.phrase === u.phrase))
         flags.push({ key: u.key, phrase: u.phrase.slice(0, 80), reason: str(u.reason, 80) || 'AI が迷ったところです', resolved: false });
     }
-    return c.json({ vals, flags, aiReal: ai.real });
+    return c.json({ vals, flags, aiReal: ai.real, soft: targets.filter((f) => !f.ai).map((f) => f.key) });
   });
 
   app.post('/api/documents/:id/status', async (c) => {

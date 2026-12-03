@@ -1,12 +1,12 @@
-// 起動。PORT（既定 8080）。DATABASE_URL がなければ手元用の DB（./data/pg）で動き、空ならデモ法人を入れる。
+// 起動。PORT（既定 8080）。DATABASE_URL（または DB_HOST など）がなければ手元用の DB（./data/pg）で動き、空ならデモ法人を入れる。
 import { serve } from '@hono/node-server';
-import { openDb } from './db.ts';
+import { openDb, hasRealDb } from './db.ts';
 import { makeAi } from './ai.ts';
 import { createApp } from './app.ts';
 
 const db = await openDb();
 const ai = makeAi();
-if (!process.env.DATABASE_URL || process.env.SEED_DEMO === '1') {
+if (!hasRealDb() || process.env.SEED_DEMO === '1') {
   const { seedDemo } = await import('../tools/seed.ts');
   if (await seedDemo(db, ai)) console.log('デモ法人を入れました：法人コード mihon（ログインID と パスワードは README を見てください）');
 }

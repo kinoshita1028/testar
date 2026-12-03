@@ -47,7 +47,7 @@ export async function seedDemo(db: Db, ai: Ai, code = 'mihon'): Promise<boolean>
   const scan = scanTemplate(tplBytes, '保育日誌.xlsx');
   const tpl = (await db.one('insert into templates (org_id, nursery_id, name, filename, kind, bytes, fields, notices, published, created_by) values ($1,null,$2,$3,$4,$5,$6::jsonb,$7::jsonb,true,$8) returning id',
     [org, '保育日誌', '保育日誌.xlsx', scan.kind, tplBytes, JSON.stringify(scan.fields), JSON.stringify(scan.notices), rijicho]))!.id;
-  const today = todayJst(); const [, m, d] = today.split('-').map(Number);
+  const yd = new Date(Date.parse(todayJst() + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10); const today = yd; const [, m, d] = today.split('-').map(Number);   // きのうの日誌（確認待ち）
   await db.q(`insert into documents (org_id, nursery_id, class_id, user_id, template_id, title, doc_date, memo, vals, status) values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,'requested')`,
     [org, n1, c1.panda, hana, tpl, `保育日誌 ${m}月${d}日 ぱんだ組`, today, '園庭で落ち葉ひろい。集めた葉っぱで「はっぱの顔」を作った。赤い葉を見つけて見せに来る子がいた。けがなし。',
       JSON.stringify({ weather: '晴れ', present: '17', absent: '1', aim: '秋の自然にふれ、見つけたものを友だちや保育者に伝える。', activities: '園庭で落ち葉ひろいをした。集めた葉を画用紙にはり、「はっぱの顔」を作った。', children: '赤い葉を見つけて、保育者に見せに来る子がいた。', health: 'けがなし。' })]);
