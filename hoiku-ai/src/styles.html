@@ -1413,6 +1413,14 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .away-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 0; border-bottom: 1.5px dashed var(--line-strong); }
 .away-item .grow { flex: 1 1 200px; min-width: 0; }
 .away-item .chip { margin-left: 6px; }
+/* 保存していない任せ（見直し3・G3）：足した期間は「まだ保存していません」、取り消す期間は線を引いて「保存すると取り消します」。一覧のすぐ下に「保存」 */
+.chip.aw-new { background: var(--warn-soft); color: var(--text); border: 2px dashed var(--warn); white-space: normal; }
+.chip.aw-del { background: var(--danger-soft); color: var(--danger); border: 2px dashed var(--danger); white-space: normal; }
+.away-item.is-del b { text-decoration: line-through; text-decoration-thickness: 2px; }
+.away-unsaved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0 4px; padding: 10px 12px; border-radius: 14px; background: var(--warn-soft); border: 2px solid var(--warn); font-size: 15px; line-height: 1.6; }
+.away-unsaved > .icon { width: 22px; height: 22px; flex: none; }
+.away-unsaved .grow { flex: 1 1 180px; min-width: 0; }
+.away-unsaved .btn { margin-left: auto; }
 .away-list details { margin: 6px 0; }
 .away-list summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 .away-add.card { margin-top: 10px; padding: 12px 14px; background: var(--surface-2); box-shadow: none; }

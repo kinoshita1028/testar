@@ -707,19 +707,36 @@ const UI = {
     wrap.addEventListener('change', onType);
     const dirty = () => typed && fields().some(x => x.value !== (start.has(x) ? start.get(x) : x.defaultValue));
     const isSticky = () => opts.sticky !== undefined ? !!opts.sticky : fields().length > 0;
+    /*
+     * 文字の欄ではない「保存していない変更」（見直し3・G3：不在のあいだ確認を任せるの期間の一覧は、足した・取り消しただけでは
+     * 欄の文が変わらないので、×・やめる・Esc で聞かれずに消えていた）。
+     * その部分に data-unsaved（聞く文）と data-unsaved-body（説明）をつけておくと、閉じる前に聞く。隠れている部分（hidden の中）は数えない。
+     * 「もどる」を押したら、その中の data-unsaved-focus（保存のボタンなど）を見せる
+     */
+    const unsaved = () => $$('[data-unsaved]', wrap).find(x => x.dataset.unsaved && !x.closest('[hidden]'));
     const confirmClose = opts.confirmClose !== undefined ? opts.confirmClose
-      : () => dirty() ? (fields().some(x => start.get(x) && x.value !== start.get(x)) ? '書きかえた内容を消しますか？' : '書いた内容を消しますか？') : '';
+      : () => {
+        const u = unsaved();
+        if (u) return { q: u.dataset.unsaved, body: (u.dataset.unsavedBody || '閉じると、保存していない変更は残りません。') + (dirty() ? 'この画面で書いた内容も残りません。' : ''), stay: 'もどる', go: '保存しないで閉じる', focus: $('[data-unsaved-focus]', u) };
+        return dirty() ? (fields().some(x => start.get(x) && x.value !== start.get(x)) ? '書きかえた内容を消しますか？' : '書いた内容を消しますか？') : '';
+      };
     // 人が閉じるとき（×・やめる・Esc・外側）。書いた文が消えるシートは、confirmClose が
     // 聞く文を返したら、閉じる前に聞く（m.close() で閉じる保存のあとは聞かない。見直し1・G3）
-    // confirmClose は、聞く文か { q: 聞く文, body: 説明 } を返す
-    const ask = () => {
+    // confirmClose は、聞く文か { q: 聞く文, body: 説明, stay・go: ボタンの名前, focus: もどったときに見せる所 } を返す。
+    // after：閉じたあとにすること（m.askClose。ほかの画面へ移るボタンも、閉じる前に聞く）
+    const ask = (after) => {
+      const done = () => { close(); if (typeof after === 'function') after(); };
       const a = confirmClose ? confirmClose() : '';
       const q = a && typeof a === 'object' ? a.q : a;
-      if (!q) { close(); return; }
+      if (!q) { done(); return; }
       const body = a && a.body ? a.body : /書きかえた/.test(q) ? '閉じると、書きかえたところは残りません（前に保存した内容は、そのままです）。' : '閉じると、書いた内容は残りません。';
+      const back = a && typeof a === 'object' ? a.focus : null;
       UI.alert(q, esc(body), [
-        { label: '書きつづける', primary: true },
-        { label: '消して閉じる', danger: true, fn: () => { if (document.contains(wrap)) close(); } }
+        { label: (a && a.stay) || '書きつづける', primary: true, fn: () => {
+          if (!back || !document.contains(back)) return;
+          try { back.scrollIntoView({ block: 'nearest' }); back.focus({ preventScroll: true }); } catch (e) { if (back.focus) back.focus(); }
+        } },
+        { label: (a && a.go) || '消して閉じる', danger: true, fn: () => { if (document.contains(wrap)) done(); } }
       ]);
     };
     const isTop = () => { const all = $$('.modal'); return all[all.length - 1] === wrap; };
@@ -753,7 +770,8 @@ const UI = {
       const target = first && window.innerWidth > 720 ? first : $('.modal-head [data-close]', wrap);
       setTimeout(() => { if (document.contains(wrap) && target) { try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); } } }, 30);
     }
-    return { el: wrap, close };
+    // askClose(after)：×と同じに、保存していない変更があれば聞いてから閉じ、閉じたら after をする
+    return { el: wrap, close, askClose: after => ask(after) };
   },
   alert(title, html, buttons) {
     const btns = (buttons || [{ label: 'OK', primary: true }]);

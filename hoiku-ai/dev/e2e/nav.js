@@ -1406,6 +1406,9 @@ module.exports = async function (t) {
     await page.fill('.modal #hv-text', '園全体：午後の避難訓練は15時から');
     await page.selectOption('.modal #hv-writer-sel', '__other__');
     await page.fill('.modal #hv-writer-name', '応援 みどり');
+    // 登録されていない名前の注意：引き継ぎは確認（承認）しないので、確認のときのわけは出さない（見直し3・G3）
+    const unk = (await page.isVisible('.modal #hv-writer-unknown')) ? await page.textContent('.modal #hv-writer-unknown') : '';
+    if (!/同じ人が別の名前で残らないように、職員は上の一覧から選んでください/.test(unk) || /確認/.test(unk)) err('引き継ぎの登録されていない名前の注意が、引き継ぎに合っていない: ' + unk);
     await page.click('.modal #hv-save');
     await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 }).catch(() => err('「ほかの人（名前を書く）」で残すと、シートが閉じない'));
     if ((sent[1] || {}).writerName !== '応援 みどり') err('「ほかの人（名前を書く）」の名前で残らない: ' + JSON.stringify(sent[1] || {}));

@@ -334,15 +334,68 @@ module.exports = async function (t) {
     const eligible = await page.$$eval('.modal #aw-to option', os => os.map(o => o.value).filter(Boolean));
     if (eligible.indexOf(U.leader2) < 0) err('任せる人に同じ園の主任がいない: ' + eligible.join(','));
     if (eligible.indexOf(U.staff) >= 0 || eligible.indexOf(U.ipadUsagi) >= 0 || eligible.indexOf(U.director3) >= 0) err('任せられない人（保育者・共有アカウント・ほかの園の園長）が選べる: ' + eligible.join(','));
+    // 任せる人を選んだまま（まだ足していない）×で閉じようとしても聞く（見直し3・G3）
     await page.selectOption('.modal #aw-to', U.leader2);
+    const awQ = async (label, re) => {
+      await page.waitForFunction(() => document.querySelectorAll('.modal').length === 2, null, { timeout: 5000 }).catch(() => null);
+      const n = await page.locator('.modal').count();
+      const h = n > 1 ? await topModal(page).locator('h2').textContent() : '';
+      if (n !== 2 || !re.test(h)) err(label + '：閉じる前に聞かない（シート ' + n + ' 枚・' + h + '）');
+      return n === 2;
+    };
+    await topModal(page).locator('.modal-head [data-close]').click();
+    if (await awQ('任せる人を選んで足していないまま×', /任せる期間を足さないで閉じますか/)) await topModal(page).locator('button', { hasText: 'もどる' }).click();
     await page.fill('.modal #aw-reason', '研修');
     await page.click('.modal #aw-add');
     await page.waitForSelector('.modal .away-item');
+    // 保存する前は「いま任せています」と出さない（足しただけで任せたと思って閉じないように）。一覧のすぐ下に「保存」
+    const awAdded = await page.textContent('.modal .away-list');
+    if (/いま任せています/.test(awAdded) || !/まだ保存していません/.test(awAdded)) err('保存していない任せる期間に「いま任せています」と出る／「まだ保存していません」がない: ' + awAdded);
+    const awSave = await page.locator('.modal .away-unsaved [data-aw-save]').boundingBox().catch(() => null);
+    const vh = page.viewportSize().height;
+    if (!awSave || awSave.y < 0 || awSave.y + awSave.height > vh) err('足した期間のすぐ下に「保存」が見えない: ' + JSON.stringify(awSave) + ' / ' + vh);
     await page.locator('.modal .away-item').first().scrollIntoViewIfNeeded();
     await t.shot(page, 'phone_away_editor', { widths: [390, 360] });
-    await page.click('.modal #aw-save');
+    // ×・やめる：保存しないで閉じるかを聞く。「もどる」でシートに残る
+    await topModal(page).locator('.modal-head [data-close]').click();
+    if (await awQ('任せる期間を足して×', /任せる期間を保存しないで閉じますか/)) {
+      await t.shot(page, 'phone_away_close_ask', { widths: [] });
+      await topModal(page).locator('button', { hasText: 'もどる' }).click();
+    }
+    await topModal(page).locator('.btn-row [data-close]').click();
+    if (await awQ('任せる期間を足してやめる', /任せる期間を保存しないで閉じますか/)) await topModal(page).locator('button', { hasText: 'もどる' }).click();
+    if ((await page.locator('.modal .away-item').count()) !== 1) err('「もどる」のあと、足した期間が残っていない');
+    await page.click('.modal [data-aw-save]');
     await t.waitIdle(page);
     await toast(page, /不在のあいだの任せを保存しました/, '不在のあいだの任せ');
+    // 保存したあとは「いま任せています」。取り消す → 保存していないあいだは線を引いて残し、Esc で閉じる前に聞く。保存しないで閉じると、任せは続く
+    await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 }).catch(() => err('保存したのに、任せるシートが閉じない'));
+    await page.click('#ms-away');
+    await page.waitForSelector('.modal .away-item [data-aw-del]');
+    if (!/いま任せています/.test(await page.textContent('.modal .away-list'))) err('保存した任せる期間に「いま任せています」が出ない');
+    await page.click('.modal [data-aw-del]');
+    const awDel = await page.textContent('.modal .away-list');
+    if (/いま任せている期間はありません/.test(awDel) || !/保存すると取り消します/.test(awDel) || !(await page.$('.modal [data-aw-undo]'))) err('取り消して保存していない任せが「ありません」と出る／「保存すると取り消します」「もどす」がない: ' + awDel);
+    await page.keyboard.press('Escape');
+    if (await awQ('取り消してEsc', /任せる期間を保存しないで閉じますか/)) await topModal(page).locator('button', { hasText: '保存しないで閉じる' }).click();
+    const meAway = ((await api(page, 'master.load', {})).users || []).find(u => u.email === U.director);
+    if (!meAway || !(Array.isArray(meAway.away) ? meAway.away : []).some(a => a && a.to === U.leader2 && !a.ended)) err('取り消して保存しないで閉じたのに、任せが消えた: ' + JSON.stringify(meAway && meAway.away));
+    if (await page.locator('.modal').count()) await page.keyboard.press('Escape');
+    // 職員の変更（主任の不在）：足した期間は、やめる・「変更の記録」で閉じる前に聞く。保存しないで閉じると、保存されない
+    await t.nav(page, '/master/users');
+    await page.click(`#ms-body [data-e="${U.leader}"]`);
+    await page.waitForSelector('.modal #mu-away-field #aw-to');
+    await page.selectOption('.modal #mu-away-field #aw-to', U.director);
+    await page.click('.modal #mu-away-field #aw-add');
+    await page.waitForSelector('.modal #mu-away-field .away-item');
+    await topModal(page).locator('.btn-row [data-close]').last().click();
+    if (await awQ('職員の変更で任せる期間を足してやめる', /任せる期間を保存しないで閉じますか/)) await topModal(page).locator('button', { hasText: 'もどる' }).click();
+    await page.click('.modal #mu-hist');
+    if (await awQ('職員の変更で任せる期間を足して「変更の記録」', /任せる期間を保存しないで閉じますか/)) await topModal(page).locator('button', { hasText: '保存しないで閉じる' }).click();
+    await page.waitForFunction(() => /変更の記録/.test((document.querySelector('.modal h2') || {}).textContent || ''), null, { timeout: 8000 }).catch(() => err('保存しないで閉じたあと、変更の記録が開かない'));
+    while (await page.locator('.modal').count()) await topModal(page).locator('.modal-head [data-close]').click();
+    const ldAway = ((await api(page, 'master.load', {})).users || []).find(u => u.email === U.leader);
+    if (ldAway && (Array.isArray(ldAway.away) ? ldAway.away : []).some(a => a && !a.ended)) err('職員の変更で保存しないで閉じた任せが保存された: ' + JSON.stringify(ldAway.away));
     // 利用を止める（主任。共有が4件ある）。ドライブを呼ぶたびに8秒（モックの時計）かかるようにして、20秒では外しきれないようにする
     await t.server.set({ driveCallMs: 8000 });
     await t.nav(page, '/master/users');

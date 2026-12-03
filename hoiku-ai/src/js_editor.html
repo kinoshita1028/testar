@@ -21,8 +21,11 @@ const WriterPick = {
     const names = Editor.writerNames().filter(n => staff.indexOf(n) < 0);
     return { staff, names };
   },
-  /** 欄の HTML。cur：いまの名前・missing：選ばずに保存しようとした（赤い枠）・foot：下の説明（HTML） */
-  html(p, cur, missing, foot) {
+  /**
+   * 欄の HTML。cur：いまの名前・missing：選ばずに保存しようとした（赤い枠）・foot：下の説明（HTML）・
+   * unknown：登録されていない名前を書いたときの、一覧から選ぶわけ（文。なければ確認（承認）のときのわけ。引き継ぎは確認しないので別の文。見直し3・G3）
+   */
+  html(p, cur, missing, foot, unknown) {
     const { staff, names } = WriterPick.lists();
     cur = cur || '';
     const other = !!cur && names.indexOf(cur) < 0 && staff.indexOf(cur) < 0;
@@ -31,7 +34,7 @@ const WriterPick = {
       <div class="fhead"><label for="${p}-sel">記入者（だれが書きましたか）</label><span class="chip req">必須</span></div>
       <select class="input" id="${p}-sel" aria-required="true"><option value="">選んでください</option>${staff.length ? `<optgroup label="この園の職員">${staff.map(opt).join('')}</optgroup>` : ''}${names.length ? (staff.length ? `<optgroup label="この端末で前に書いた名前">${names.map(opt).join('')}</optgroup>` : names.map(opt).join('')) : ''}<option value="${WRITER_OTHER}" ${other ? 'selected' : ''}>${staff.length || names.length ? 'ほかの人（名前を書く）' : '名前を書く'}</option></select>
       <input class="input" id="${p}-name" value="${other ? esc(cur) : ''}" maxlength="40" placeholder="名前（例：山田 花子）" autocomplete="off" aria-label="記入者の名前" ${other ? '' : 'hidden'} style="margin-top:8px">
-      <p class="tiny writer-unknown" id="${p}-unknown" hidden>${icon('alert')}登録されていない名前です。職員の名前は上の一覧から選んでください（書いた人が自分で確認しないように、確認のときに見分けるためです）。</p>
+      <p class="tiny writer-unknown" id="${p}-unknown" hidden>${icon('alert')}登録されていない名前です。${esc(unknown || '職員の名前は上の一覧から選んでください（書いた人が自分で確認しないように、確認のときに見分けるためです）。')}</p>
       ${foot ? `<p class="tiny" style="margin:8px 0 0">${foot}</p>` : ''}
     </div>`;
   },

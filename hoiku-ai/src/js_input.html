@@ -199,7 +199,7 @@ const FileChoice = {
       if (next === 'ai') return FileChoice.run(f, 'ai', o);
       if (next !== 'use') return null;
     }
-    if (!String(res.text || '').trim()) { UI.toast('文字を読み取れませんでした。', true); return null; }
+    if (!String(res.text || '').trim()) { FileChoice.empty(f, mode); return null; }
     // 長いPDF（ドライブの読み取りは、はじめのほうのページしか読まないことがある。spec 3.2 の pages）。
     // トーストはすぐ消えて見落とすので、押して閉じる知らせにする（読めた文字は、このあと画面に入る）
     if (mode === 'drive' && Number(res.pages) > FileChoice.LONG_PDF) {
@@ -208,6 +208,24 @@ const FileChoice = {
     }
     FileChoice.sheetNote(res);
     return { name: f.name, text: res.text, method: res.method || '', mode: res.mode || mode, pages: res.pages || 0, sheets: res.sheets || 0 };
+  },
+  /**
+   * 文字がひとつも読めなかったとき：わけと、次にすること（見直し3・G3。前は「文字を読み取れませんでした。」のトーストだけで、
+   * 中が画像だけの Word・Excel などで、どうすればよいかが分からなかった）。法人の設定で「AIで読む」を止めているときは、それをすすめない
+   */
+  emptyText(f, mode) {
+    const media = FileChoice.isMedia(f), ai = FileChoice.aiAllowed();
+    const paste = '文を書き写すか、貼り付けて入れることもできます。';
+    if (mode === 'ai') return { why: 'AIでも、この' + (media ? '写真・PDF' : 'ファイル') + 'から文字を読み取れませんでした。', next: '明るい場所で、文字が大きく写るように撮り直してから、もう一度選んでください。' + paste };
+    if (media) return { why: 'この写真・PDFから文字を読み取れませんでした。', next: (ai ? '選び直して「AIで読む」を選ぶと、読めることがあります。' : '明るい場所で、文字が大きく写るように撮り直すと、読めることがあります。') + paste };
+    return { why: 'このファイルからは文字を読み取れませんでした（中が画像だけのファイルや、空のファイルなど）。',
+      next: (ai ? '中が画像のときは、その部分を写真かPDFにして選び、「AIで読む」を選んでください。' : '中が画像のときは、その部分を写真かPDFにして選ぶと、読めることがあります（印刷された文字に向いています）。') + paste };
+  },
+  /** next：その画面での次にすること（名簿の読み取りなど。なければ、ふつうの読み込みの案内） */
+  empty(f, mode, next) {
+    const t = FileChoice.emptyText(f, mode);
+    if (next) t.next = next;
+    UI.alert('文字を読み取れませんでした', `<p style="margin-top:0">${esc(t.why)}</p><p class="small" style="margin-bottom:0">${esc(t.next)}</p>`);
   },
   /**
    * Excel を読んだとき：いくつのシートを読んだか（ai.extract の sheets・sheetsRead・sheetsCut）。

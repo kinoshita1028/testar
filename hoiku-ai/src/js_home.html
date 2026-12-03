@@ -285,7 +285,8 @@ const Handover = {
   writerHtml(missing) {
     const foot = 'みんなで使う端末なので、残すたびに書いた人を選びます。名前は引き継ぎに残ります。';
     const wp = Handover.part(() => WriterPick);
-    if (wp) return wp.html('hv-writer', '', missing, foot);
+    // 引き継ぎは確認（承認）しないので、一覧から選ぶわけは「同じ人が別の名前で残らないように」（見直し3・G3）
+    if (wp) return wp.html('hv-writer', '', missing, foot, '同じ人が別の名前で残らないように、職員は上の一覧から選んでください。');
     return `<div class="fbox writer-box ${missing ? 'missing' : ''}" data-fbox="__writer"><div class="fhead"><label for="hv-writer-name">記入者（だれが書きましたか）</label><span class="chip req">必須</span></div>
       <input class="input" id="hv-writer-name" maxlength="40" autocomplete="off" placeholder="名前（例：山田 花子）"><p class="tiny" style="margin:8px 0 0">${foot}</p></div>`;
   },
@@ -616,7 +617,7 @@ const GUIDE = {
   },
   away: {
     title: '不在のあいだ確認を任せる', icon: 'calendar',
-    text: '休みや出張のときは、メニューの「クラス・職員」を開き、上の「不在のあいだ確認を任せる」を押します。いつから・いつまでと任せる人を選んで「この期間を足す」、そのあと「保存」を押します（理由は書かなくてもかまいません）。その期間は、任せた人の「確認・承認」にあなたの分の書類が出て、代わりに確認できます（印は「主任 美香（園長代理）」のようになります）。ホームには「12/3〜12/5 は 主任 美香さんが園長の確認を代わりにします」と出ます。',
+    text: '休みや出張のときは、メニューの「クラス・職員」を開き、上の「不在のあいだ確認を任せる」を押します。いつから・いつまでと任せる人を選んで「この期間を足す」、そのあと「保存」を押します（理由は書かなくてもかまいません）。「保存」を押すまでは「まだ保存していません」と出て、まだ任せていません。その期間は、任せた人の「確認・承認」にあなたの分の書類が出て、代わりに確認できます（印は「主任 美香（園長代理）」のようになります）。ホームには「12/3〜12/5 は 主任 美香さんが園長の確認を代わりにします」と出ます。',
     art: () => `<span class="ga-row"><span class="ga-lbl">期間</span><span class="ga-in">12/3 〜 12/5</span></span><span class="ga-row"><span class="ga-lbl">任せる人</span><span class="ga-in ga-sel">主任 美香</span></span>`
   },
   printVersion: {

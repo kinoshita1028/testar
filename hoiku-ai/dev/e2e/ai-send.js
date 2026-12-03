@@ -825,6 +825,18 @@ module.exports = async function (t) {
     await page.waitForSelector('#cs-attach .ref-chip');
     const ex = calls.filter(c => c.action === 'ai.extract').pop();
     if (!ex || ex.payload.mode !== 'drive' || (await aiCount()) !== n) err('相談の資料：「文字だけ読む」でAIに送った');
+    // 文字がひとつも読めないファイル（中が画像だけの Word・空のテキストなど）：わけと次にすることを、押して閉じる知らせで出す（見直し3・G3）
+    const [fc2] = await Promise.all([page.waitForEvent('filechooser'), page.click('#cs-file')]);
+    await fc2.setFiles({ name: 'blank.txt', mimeType: 'text/plain', buffer: Buffer.from('   \n  \n') });
+    await t.waitIdle(page);
+    try {
+      await page.waitForSelector('.modal:has-text("文字を読み取れませんでした")', { timeout: 8000 });
+      const et = await page.locator('.modal').last().innerText();
+      if (!/中が画像だけのファイル/.test(et) || !/写真かPDFにして選び、「AIで読む」を選んでください/.test(et) || !/貼り付けて入れる/.test(et)) err('文字が読めなかったファイルの知らせに、わけと次にすることがない: ' + et.replace(/\s+/g, ' '));
+      await vshot(page, 'phone_file_empty_text', [390, 360]);
+      await page.locator('.modal').last().locator('button', { hasText: 'OK' }).click();
+    } catch (e) { err('文字が読めなかったファイルで、わけと次にすることの知らせが出ない: ' + e.message.split('\n')[0]); }
+    if (!/photo\.jpg/.test(await page.textContent('#cs-attach'))) err('文字が読めなかったファイルで、前につけた資料が外れた');
     await ctx.close();
   }
 
