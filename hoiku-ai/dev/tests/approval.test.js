@@ -580,6 +580,43 @@ module.exports = function (t) {
     assert(ops.indexOf('不在のあいだの確認を任せた') >= 0 && ops.indexOf('不在のあいだの確認の任せが終わった') >= 0, ops.slice(-5).join(' / '));
   });
 
+  test('段の確認が済んだら、残りの段の人にだけ「次の確認をお願いします」（本文に書いた文は入れない。提出のメールがオフなら送らない）', () => {
+    t.fresh();
+    setting({ notifySubmit: 'TRUE', 'approveRoute.diary': 'both', 'approveRoute.notice': 'director' });
+    const to = (list) => [].concat.apply([], list.map(m => [].concat(m.to))).join(',').split(',').filter(Boolean).sort();
+    // 両方（主任と園長）：主任が確認 → 園長の段の人（園長・副園長）にだけ。確認した主任・作った人・ほかの主任には送らない
+    const s = submitNew('staff', 'diary', { children: 'ひみつZ9の姿' });
+    assert.strictEqual(s.route.key, 'both');
+    let n = g.state.mails.length;
+    const a1 = approve('leader', s.id);
+    assert.strictEqual(a1.status, 'submitted');
+    let m = mailsSince(n);
+    assert(m.length >= 1 && m.every(x => /次の確認をお願いします/.test(x.subject)), JSON.stringify(m.map(x => x.subject)));
+    assert.deepStrictEqual(to(m), [USERS.director, USERS.director2].sort(), '次の確認のメールの宛先');
+    [USERS.leader, USERS.leader2, USERS.staff].forEach(e => assert(to(m).indexOf(e) < 0, e + ' に次の確認のメールを送った'));
+    m.forEach(x => {
+      assert(x.subject.indexOf('ひみつZ9') < 0 && String(x.body).indexOf('ひみつZ9') < 0, '次の確認のメールに書いた文が入った');
+      assert(/主任|さんが確認しました/.test(x.body), '確認した人の名前がない：' + x.body);
+    });
+    // 最後の段（園長）が確認したら、もう「次の確認」は送らない
+    n = g.state.mails.length;
+    assert.strictEqual(approve('director', s.id).status, 'approved');
+    assert(!mailsSince(n).some(x => /次の確認/.test(x.subject)), '確認が終わったのに次の確認のメール：' + JSON.stringify(mailsSince(n).map(x => x.subject)));
+    // 園長の流れで主任が先に確かめた（途中の確認）：園長の段の人にだけ
+    const nt = submitNew('staff', 'notice');
+    n = g.state.mails.length;
+    assert.strictEqual(approve('leader', nt.id).status, 'submitted');
+    m = mailsSince(n);
+    assert(m.length >= 1 && m.every(x => /次の確認をお願いします/.test(x.subject)), JSON.stringify(m.map(x => x.subject)));
+    assert.deepStrictEqual(to(m), [USERS.director, USERS.director2].sort(), '園長の流れの次の確認のメールの宛先');
+    // 提出のメールがオフ（はじめの設定）なら、提出でも段の確認でも送らない
+    setting({ notifySubmit: 'FALSE' });
+    n = g.state.mails.length;
+    const s2 = submitNew('staff', 'diary');
+    approve('leader', s2.id);
+    assert.strictEqual(mailsSince(n).length, 0, '提出のメールがオフなのに送った：' + JSON.stringify(mailsSince(n).map(x => x.subject)));
+  });
+
   test('書式ごとの確認の流れ：独自の書式で「園長」にした書類は園長が要り、流れを決めていない書式は法人の決まり（any）', () => {
     t.fresh();
     as('leader');
@@ -814,6 +851,50 @@ module.exports = function (t) {
     as('staff');
     const h = g.api('history.list', { entity: 'records', id: s3.id }).find(x => x.action === '更新');
     throwsCode(() => g.api('history.restore', { historyId: h.id, part: h.part, keys: ['c.weather'] }), 'REOPEN_REQUIRED');
+  });
+
+  test('確認の前に作った別保存の「反映する」も、確認済みの元には REOPEN_REQUIRED（内容・版・封印・確認印は変わらない。直す（確認をやり直す）のあとは反映できる）', () => {
+    t.fresh();
+    const a = make('staff', 'diary', { children: '先生の1回め' });
+    as('staff');
+    const a2 = g.api('records.save', { id: a.id, docType: 'diary', baseVersion: a.version, content: Object.assign({}, a.content, { children: '先生の2回め' }) });
+    assert(a2.version > a.version);
+    // 主任が古い版から保存 → 別保存
+    as('leader');
+    const cp = g.api('records.save', { id: a.id, docType: 'diary', baseVersion: a.version, content: Object.assign({}, a.content, { children: '主任の古い版からの直し' }) });
+    assert(cp.id !== a.id && cp.conflictOf === a.id, '別保存にならなかった：' + JSON.stringify({ id: cp.id, conflictOf: cp.conflictOf }));
+    // 元の記録を提出 → 園長が確認
+    as('staff');
+    g.api('records.status', { id: a.id, action: 'submit' });
+    const ap = approve('director', a.id);
+    assert.strictEqual(ap.status, 'approved');
+    C().Db.reset();
+    const row0 = C().Db.get('records', a.id), body0 = C().Db.get('bodies', a.id);
+    assert(body0.approvedSeal, '確認の封印がない');
+    // 主任が別保存を反映しようとする → 確認済みなので断る
+    as('leader');
+    const e = throwsCode(() => g.api('records.applyCopy', { id: cp.id, originalVersion: ap.version }), 'REOPEN_REQUIRED');
+    assert(/確認済みの書類です/.test(e.message), e.message);
+    C().Db.reset();
+    const row1 = C().Db.get('records', a.id), body1 = C().Db.get('bodies', a.id);
+    assert.strictEqual(row1.version, row0.version, '版が変わった');
+    assert.strictEqual(body1.approvedSeal, body0.approvedSeal, '封印が変わった');
+    assert.strictEqual(body1.contentHash, body0.contentHash, '内容の指紋が変わった');
+    assert.strictEqual(row1.status, 'approved');
+    const after = get(a.id);
+    assert.strictEqual(after.content.children, '先生の2回め', '確認済みの内容が別保存で書きかわった');
+    assert.strictEqual(after.stamps.final, true, '確認印が消えた');
+    assert.strictEqual(after.integrity || 'ok', 'ok');
+    assert(!C().Db.get('records', cp.id).deleted, '反映できなかった別保存が「削除したもの」へ移った');
+    // 確認をやり直すと決めて（理由つき）開き直したら、反映できる。確認のやり直しが要る状態のまま（確認済みにはもどらない）
+    as('director');
+    const ro = g.api('records.reopen', { id: a.id, reason: '主任の直しを入れるため', mode: 'self' }).record;
+    assert.strictEqual(ro.status, 'recheck');
+    as('leader');
+    const done = g.api('records.applyCopy', { id: cp.id, originalVersion: ro.version });
+    assert.strictEqual(done.content.children, '主任の古い版からの直し');
+    assert.strictEqual(done.status, 'recheck');
+    assert.strictEqual(done.stamps.final, false, '反映したあとも確認済みの印');
   });
 
   test('確認する人が直して確認：印は「修正して確認」（edited）。作った人が開くと1回だけ知らせ、書くのは1回。strict なら EDITED_BY_APPROVER', () => {

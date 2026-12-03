@@ -580,6 +580,9 @@ var Trial = {
       if (n) returned++;
     });
     // 要確認・確認中（記録の内容の checks。見られる記録の行だけを読む）
+    //   resolved：「確かめた」にしたAIからの確認／pending：確認中にしたもの（文の中の【要確認】を確認中にした source 'pending' と、
+    //   AIからの確認を「確認中として残す」にした pending:true。提出の画面の「確認中」と同じ数え方）／open：まだ（AIからの確認だけ）。
+    //   文を直して消した【要確認】は checks に残らないので数えない
     var checks = { resolved: 0, pending: 0, open: 0 };
     var bodies = recs.length ? Db.rowsById('bodies', recs.map(function (x) { return x.id; })) : {};
     Object.keys(bodies).forEach(function (id) {
@@ -587,7 +590,7 @@ var Trial = {
       (Array.isArray(list) ? list : []).forEach(function (c) {
         if (!c) return;
         if (c.done) checks.resolved++;
-        else if (c.source === 'pending') checks.pending++;
+        else if (c.source === 'pending' || c.pending) checks.pending++;
         else checks.open++;
       });
     });
@@ -602,6 +605,26 @@ var Trial = {
         aiTotal++;
       });
     });
+    // 保存の混み合い（ロックを長く待った。Db.withLock が操作記録に残す。spec 5.6・1.6）。ロックは1つで、すべての園の保存が並ぶので、
+    // 園ごとではなくアプリ全体の数。操作記録の「操作」の列だけを探して、その行だけ読む
+    var lockWaits = { count: 0, maxSec: 0, busy: 0 };
+    U.monthsBetween(r.from, r.to).forEach(function (m) {
+      Db.whereEquals('opLog', 'action', Db.LOCK_WAIT_ACTION, Db.partName('opLog', m)).forEach(function (l) {
+        var d = U.str(l.at).slice(0, 10);
+        if (d < r.from || d > r.to) return;
+        var w = Db.lockWaitOf(l);
+        lockWaits.count += w.count;
+        lockWaits.busy += w.busy;
+        lockWaits.maxSec = Math.max(lockWaits.maxSec, w.maxSec);
+      });
+    });
+    // まだ行に書いていない待ち（10分に1行にまとめているあいだの分）も、今日が期間に入っていれば足す
+    if (r.from <= U.today() && U.today() <= r.to) {
+      var pend = Db.lockWaitPending();
+      lockWaits.count += pend.count;
+      lockWaits.busy += pend.busy;
+      lockWaits.maxSec = Math.max(lockWaits.maxSec, pend.maxSec);
+    }
     var fb = Db.all('feedback').filter(function (f) {
       var d = U.str(f.at).slice(0, 10);
       return d >= r.from && d <= r.to && facs.indexOf(f.facilityId) >= 0;
@@ -619,6 +642,7 @@ var Trial = {
       submitToApprove: Trial.median_(toApprove),
       returns: { count: returns, records: returned },
       checks: checks,
+      lockWaits: lockWaits,
       ai: { total: aiTotal, features: Object.keys(ai).map(function (k) { return { feature: k, count: ai[k] }; }).sort(function (a, b) { return b.count - a.count; }) },
       feedback: { count: fb.length, 'new': fb.filter(function (f) { return U.str(f.state || 'new') === 'new'; }).length }
     };

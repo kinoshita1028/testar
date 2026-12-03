@@ -163,6 +163,63 @@ var Db = (function () {
   }
 
   var lockDepth = 0;
+
+  /*
+   * ロックを長く待ったこと（spec 5.6「5秒より長い待ちは残す」・1.6「本番ではロックの待ちを記録して量る」）。
+   * ロックは1つで、すべての園の保存が順番に並ぶ。本部が、園を足す前に混み具合を見られるように、操作記録に残す（試行のようす /trial にも出す）。
+   * 操作記録が増えすぎないよう、行は10分に1行だけ。そのあいだの待ちは CacheService で数えておき、次の行にまとめて書く
+   * （キャッシュが使えないときは毎回1行）。待ちきれなかった（BUSY）ときはロックを持っていないのでシートには書かず、数えるだけ
+   * （次に長く待った行に入る）。残せなくても保存は止めない
+   */
+  var LOCK_WAIT_ACTION = '保存の順番を長く待った';
+  var LOCK_WAIT_MS = 5000, LOCK_WAIT_ROW_S = 600, LOCK_WAIT_KEEP_S = 21600;
+  var LOCK_WAIT_KEY = 'hoiku-lockwait', LOCK_WAIT_ROW_KEY = 'hoiku-lockwait-row';
+
+  function lockSec(ms) { return Math.max(1, Math.round((Number(ms) || 0) / 1000)); }
+
+  /** 操作記録の「内容」（数は lockWaitOf で読み戻す） */
+  function lockWaitText(waitedMs, acc) {
+    return 'ほかの保存が終わるのを ' + lockSec(waitedMs) + '秒 待ちました（前の行のあとに5秒より長く待った：' + acc.n + '回・いちばん長い：' +
+      lockSec(acc.maxMs) + '秒・待ちきれず保存できなかった：' + acc.busy + '回）';
+  }
+
+  /** 操作記録の「保存の順番を長く待った」の行 → { count, maxSec, busy }（読めない行は1回として数える） */
+  function lockWaitOf(row) {
+    var d = String(row && row.detail || '');
+    var num = function (re, dflt) { var m = re.exec(d); return m ? Number(m[1]) : dflt; };
+    return { count: num(/長く待った：(\d+)回/, 1), maxSec: num(/いちばん長い：(\d+)秒/, num(/(\d+)秒 待ちました/, 0)), busy: num(/保存できなかった：(\d+)回/, 0) };
+  }
+
+  /** まだ行に書いていない待ち（10分のあいだにまとめているもの）→ { count, maxSec, busy }。試行のようすが今日の分に足す */
+  function lockWaitPending() {
+    try {
+      var a = JSON.parse(CacheService.getScriptCache().get(LOCK_WAIT_KEY) || 'null');
+      if (!a || typeof a !== 'object') return { count: 0, maxSec: 0, busy: 0 };
+      return { count: Number(a.n) || 0, maxSec: Number(a.maxMs) ? lockSec(a.maxMs) : 0, busy: Number(a.busy) || 0 };
+    } catch (e) { return { count: 0, maxSec: 0, busy: 0 }; }
+  }
+
+  function noteLockWait(waitedMs, busy) {
+    try {
+      var cache = null, acc = null;
+      try { cache = CacheService.getScriptCache(); acc = JSON.parse(cache.get(LOCK_WAIT_KEY) || 'null'); } catch (e) { acc = null; }
+      acc = acc && typeof acc === 'object' ? acc : {};
+      acc = { n: Number(acc.n) || 0, maxMs: Number(acc.maxMs) || 0, busy: Number(acc.busy) || 0 };
+      // いちばん長い待ちは、ロックが取れた待ちだけ（待ちきれなかったのは30秒で、数だけ数える）
+      if (busy) acc.busy++;
+      else { acc.n++; acc.maxMs = Math.max(acc.maxMs, Number(waitedMs) || 0); }
+      var write = !busy;
+      if (write && cache) { try { write = !cache.get(LOCK_WAIT_ROW_KEY); } catch (e2) { write = true; } }
+      if (write) {
+        Logs.op(null, LOCK_WAIT_ACTION, '', lockWaitText(waitedMs, acc), '本部');
+        if (cache) { try { cache.put(LOCK_WAIT_ROW_KEY, '1', LOCK_WAIT_ROW_S); cache.remove(LOCK_WAIT_KEY); } catch (e3) { /* なし */ } }
+      } else if (cache) {
+        try { cache.put(LOCK_WAIT_KEY, JSON.stringify(acc), LOCK_WAIT_KEEP_S); } catch (e4) { /* なし */ }
+      }
+      if (busy) console.warn('ロックを ' + lockSec(waitedMs) + '秒待っても取れませんでした（BUSY）');
+    } catch (e5) { /* 残せなくても保存は止めない */ }
+  }
+
   /** ロックをかけて実行（すでにこの処理がロックを持っているときは、そのまま実行） */
   /**
    * ほかの人と同時に書かないように、ロックを取ってから fn を実行する
@@ -173,10 +230,16 @@ var Db = (function () {
   function withLock(fn, fresh) {
     if (lockDepth > 0) return fn();
     var lock = LockService.getScriptLock();
-    if (!lock.tryLock(30000)) throw new AppError('ほかの人が保存中です。少し待ってからもう一度お試しください。', 'BUSY');
+    var t0 = Date.now();
+    if (!lock.tryLock(30000)) {
+      noteLockWait(Date.now() - t0, true);
+      throw new AppError('ほかの人が保存中です。少し待ってからもう一度お試しください。', 'BUSY');
+    }
+    var waited = Date.now() - t0;
     lockDepth++;
     try {
       (fresh || []).forEach(forget);
+      if (waited > LOCK_WAIT_MS) noteLockWait(waited, false);
       return fn();
     } finally {
       lockDepth--;
@@ -551,6 +614,7 @@ var Db = (function () {
     ss: ss, sheet: sheet, header: header, all: all, columns: columns, get: get, getMany: getMany, insert: insert, insertMany: insertMany, update: update,
     upsert: upsert, parts: parts, partName: partName, search: search, whereEquals: whereEquals,
     withLock: withLock, invalidate: invalidate, forget: forget, createSheet: createSheet, CELL_LIMIT: CELL_LIMIT,
+    LOCK_WAIT_ACTION: LOCK_WAIT_ACTION, lockWaitOf: lockWaitOf, lockWaitPending: lockWaitPending,
     count: count, slice: slice, rowsById: rowsById, diff: diff, writeRows: writeRows, roundTrip: roundTrip,
     reset: function () { memo = { ss: null, headers: {}, tables: {} }; }
   };

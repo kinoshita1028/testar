@@ -119,6 +119,63 @@ module.exports = function (t) {
     } finally { g.state.now = null; g.state.onLock = []; g.state.lockBusy = 0; }
   });
 
+  test('保存の順番を長く待った（spec 5.6）：5秒より長い待ちは操作記録に1行（10分に1行。あいだの待ちと待ちきれなかった数は次の行に）。試行のようすにも出る', () => {
+    t.fresh();
+    g.state.now = '2026-12-07T13:00:00+09:00';
+    const X = g.context;
+    const ACTION = '保存の順番を長く待った';
+    const rows = () => { X.Db.reset(); return X.Db.all('opLog', X.Db.partName('opLog', '2026-12')).filter(o => o.action === ACTION); };
+    try {
+      g.as(USERS.staff);
+      let rec = g.api('records.save', { docType: 'diary', facilityId: f1, classId: usagi, content: fullDiary({ date: '2026-12-04', children: '1回め' }) });
+      const save = (text) => { rec = g.api('records.save', { id: rec.id, docType: 'diary', baseVersion: rec.version, content: Object.assign({}, rec.content, { children: text }) }); return rec; };
+      assert.strictEqual(rows().length, 0, 'ふだんの保存で残した');
+      // 4秒：残さない
+      g.state.lockWaitMs = 4000;
+      save('4秒待った');
+      assert.strictEqual(rows().length, 0, '5秒より短い待ちを残した');
+      // 6秒：1行（保存はふつうにできる）
+      g.state.lockWaitMs = 6000;
+      assert.strictEqual(save('6秒待った').content.children, '6秒待った');
+      let r = rows();
+      assert.strictEqual(r.length, 1, '6秒の待ちを残していない');
+      assert(/6秒 待ちました/.test(r[0].detail) && /長く待った：1回/.test(r[0].detail), r[0].detail);
+      assert.strictEqual(r[0].facilityId, '本部');
+      assert(r[0].detail.indexOf('6秒待った') < 0, '内容の文が操作記録に入った');
+      // 同じ10分のうちに、もう一度長く待った・待ちきれなかった（BUSY）：行は足さずに数えておく
+      g.state.lockWaitMs = 7000;
+      save('7秒待った');
+      g.state.lockBusy = 1;
+      throwsCode(() => save('待ちきれない'), 'BUSY');
+      assert.strictEqual(rows().length, 1, '10分のうちに2行目を残した');
+      // まだ行に書いていない分も、試行のようすには今日の分として出る
+      g.as(USERS.hq);
+      assert.deepStrictEqual(g.api('dash.trial', { facilityId: f1 }).lockWaits, { count: 2, maxSec: 7, busy: 1 }, '10分のあいだの待ちが試行のようすに出ない');
+      g.as(USERS.staff);
+      // 10分たって、また長く待った：2行目に、あいだの数をまとめる
+      X.Utilities.sleep(11 * 60000);
+      g.state.lockWaitMs = 9000;
+      save('9秒待った');
+      r = rows();
+      assert.strictEqual(r.length, 2, '10分たっても2行目がない');
+      assert(/9秒 待ちました/.test(r[1].detail) && /長く待った：2回/.test(r[1].detail) && /いちばん長い：9秒/.test(r[1].detail) && /保存できなかった：1回/.test(r[1].detail), r[1].detail);
+      assert.deepStrictEqual(Object.assign({}, X.Db.lockWaitOf(r[1])), { count: 2, maxSec: 9, busy: 1 });
+      // 試行のようす（本部）：すべての園の合計
+      g.as(USERS.hq);
+      const m = g.api('dash.trial', { facilityId: f1 });
+      assert.deepStrictEqual(m.lockWaits, { count: 3, maxSec: 9, busy: 1 }, '試行のようすの保存の混み合い');
+      // キャッシュが使えないときも、保存は止めずに毎回1行残す
+      const cs = X.CacheService.getScriptCache;
+      X.CacheService.getScriptCache = () => { throw new Error('cache down'); };
+      try {
+        g.as(USERS.staff);
+        g.state.lockWaitMs = 6000;
+        assert.strictEqual(save('キャッシュなし').content.children, 'キャッシュなし');
+        assert.strictEqual(rows().length, 3, 'キャッシュが使えないときに残していない');
+      } finally { X.CacheService.getScriptCache = cs; }
+    } finally { g.state.now = null; g.state.lockWaitMs = 0; g.state.lockBusy = 0; }
+  });
+
   test('道具：読み書きの数（g.state.io）と、保存の途中で止まる（failAfter）', () => {
     g.as(USERS.staff);
     g.resetIo();

@@ -10,7 +10,7 @@
  *   /__frame?mode=sites&…   Google サイトに埋めこんだ形（3重の iframe）
  *   /__clock                サーバーの時計。?set=2026-12-07T09:00:00%2B09:00 / ?set=ミリ秒 / ?add=ミリ秒 / ?reset=1。→ { nowMs, iso }
  *   /__state                GET：メール・AIに送ったもの・トリガー・お試しデータのID など
- *                           POST（JSON）：{ reset: true }（お試しデータを入れた直後に戻す）、mailQuota・mailFail・noReply・lockBusy・
+ *                           POST（JSON）：{ reset: true }（お試しデータを入れた直後に戻す）、mailQuota・mailFail・noReply・lockBusy・lockWaitMs（次の保存がロックを待った時間）・
  *                           driveRefuseExpiry・driveOcrText・driveCallMs・driveRemoveFail・driveRemoveFailMsg・authRequired、fake: { refineMarker, draft, geminiFreeTier, faults }、
  *                           props: { MAINTENANCE: '1', 消すものは null }（APIキーは読めない・変えられない）、
  *                           drivePerms: [{ fileId, email, role } | { fileId, link: true }]（ドライブに直接共有を足す。台帳には書かない。
@@ -26,7 +26,7 @@ const S = seed({ urlBase: `http://localhost:${PORT}/exec` });
 const { g } = S;
 const SEEDED = g.snapshot();
 const SEED_INFO = { f1: S.f1, f2: S.f2, f3: S.f3, usagi: S.usagi, risu: S.risu, hiyoko: S.hiyoko, panda: S.panda, momo: S.momo, hoshi: S.hoshi, R: S.R };
-const STATE_KEYS = ['mailQuota', 'mailFail', 'noReply', 'lockBusy', 'driveRefuseExpiry', 'driveOcrText', 'driveCallMs', 'driveRemoveFail', 'driveRemoveFailMsg', 'authRequired'];
+const STATE_KEYS = ['mailQuota', 'mailFail', 'noReply', 'lockBusy', 'lockWaitMs', 'driveRefuseExpiry', 'driveOcrText', 'driveCallMs', 'driveRemoveFail', 'driveRemoveFailMsg', 'authRequired'];
 const FAKE_KEYS = ['refineMarker', 'draft', 'geminiFreeTier', 'goneModels', 'faults'];
 const KEY_PROP = /API_KEY|INTEGRITY|SECRET|TOKEN/i;
 

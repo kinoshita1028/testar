@@ -995,6 +995,18 @@ function hoursText(h) {
   if (h < 48) return (Math.round(h * 10) / 10) + '時間';
   return (Math.round(h / 24 * 10) / 10) + '日';
 }
+/**
+ * 保存の混み合い（dash.trial の lockWaits。Db.withLock が操作記録に「保存の順番を長く待った」を残す。spec 5.6・1.6）。
+ * すべての園の保存が1つずつ順番に書かれるので、園ごとではなくアプリ全体の数
+ */
+function trialLockHtml(w) {
+  w = w || { count: 0, maxSec: 0, busy: 0 };
+  const busy = w.busy ? `・待ちきれず保存できなかった ${w.busy}回` : '';
+  const text = w.count || w.busy
+    ? `5秒より長く待った保存 <b>${w.count}回</b>${w.maxSec ? `（いちばん長くて ${w.maxSec}秒）` : ''}${busy}。ふえてきたら、園を増やす前に管理者に相談してください。`
+    : '5秒より長く待った保存はありません。';
+  return `<p class="small trial-lock">${icon(w.count || w.busy ? 'alert' : 'check')}<span><b>保存の混み合い</b>（すべての園の合計）：${text}</span></p>`;
+}
 route('/trial', '試行のようす', async (el) => {
   if (['hq', 'admin', 'director'].indexOf(user().role) < 0) { el.innerHTML = '<div class="notice warn">試行のようすは、本部・管理者と園長が見られます。</div>'; return; }
   const st = S.trial = S.trial || { facilityId: '', from: addDays(todayIso(), -29), to: todayIso() };
@@ -1019,12 +1031,12 @@ route('/trial', '試行のようす', async (el) => {
           <div class="stat"><div class="v">${d.checks.resolved}<span class="small">件</span></div><div class="k">確かめた要確認（確認中 ${d.checks.pending}件・まだ ${d.checks.open}件）</div></div>
           <div class="stat"><div class="v">${d.ai.total}<span class="small">回</span></div><div class="k">AIを使った回数</div></div>
           <div class="stat">${fbLink ? `<button class="stat-link" data-path="/feedback">` : '<div>'}<div class="v">${d.feedback.count}<span class="small">件</span></div><div class="k">職員からの声 ${d.feedback.count}件${d.feedback['new'] ? `（新しい ${d.feedback['new']}件）` : ''}${fbLink ? ' ' + icon('next') : ''}</div>${fbLink ? '</button>' : '</div>'}</div>
-        </div></div>
+        </div>${trialLockHtml(d.lockWaits)}</div>
         <div class="grid2" style="margin-top:16px">
           <div class="card trial-bars"><h3 style="margin-top:0">AIの使われ方（機能ごと）</h3>${barChart(d.ai.features.map(x => ({ label: x.feature, value: x.count })), '回')}</div>
           <div class="card trial-bars"><h3 style="margin-top:0">書類の数（種類ごと）</h3>${barChart(d.records.byType.slice().sort((a, b) => b.count - a.count).map(x => ({ label: x.label, value: x.count })))}</div>
         </div>
-        <p class="tiny">中央値は、真ん中の人の時間です（とても長くかかった1件に引っぱられません）。確認の時間は、確認済みになった書類だけで数えます。</p>`;
+        <p class="tiny">中央値は、真ん中の人の時間です（とても長くかかった1件に引っぱられません）。確認の時間は、確認済みになった書類だけで数えます。確かめた要確認は、AIからの確認を「確かめた」にした数です（文を直して消した【要確認】は数えません）。</p>`;
       $$('[data-path]', out).forEach(b => b.onclick = () => go(b.dataset.path));
     } catch (e) { out.innerHTML = `<div class="notice danger">${icon('alert')}<div>${esc(e.message)}</div></div>`; }
   };

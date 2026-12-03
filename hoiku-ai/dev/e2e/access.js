@@ -623,10 +623,18 @@ module.exports = async function (t) {
     const { ctx, page } = await t.open('admin', pc);
     await t.nav(page, '/dashboard');
     await page.waitForSelector('#db-trial', { timeout: 8000 }).catch(() => err('園の状況に「試行のようす」の入口がない'));
+    // 保存の混み合い：次の保存が、ほかの保存が終わるのを7秒待った（spec 5.6。操作記録に「保存の順番を長く待った」→ 試行のようす）
+    await t.server.set({ lockWaitMs: 7000 });
+    // （書きこみのある操作で。設定の保存は、同じ値なら書かないのでロックを取らない）
+    const lw = await api(page, 'feedback.add', { text: '保存に少し時間がかかったことがあります。', route: '/trial', device: 'PC' });
+    if (lw.__error) err('ロックを待った保存ができない: ' + lw.message);
+    await t.server.set({ lockWaitMs: 0 });
     await t.nav(page, '/trial');
     await page.waitForSelector('.trial-grid .stat', { timeout: 10000 });
     const tr = await page.textContent('#tr-out');
-    for (const w of ['書きはじめから提出まで（中央値', '提出から確認まで', '差し戻し', '確かめた要確認', 'AIの使われ方（機能ごと）', '職員からの声 1件']) if (tr.indexOf(w) < 0) err('試行のようすに「' + w + '」がない');
+    for (const w of ['書きはじめから提出まで（中央値', '提出から確認まで', '差し戻し', '確かめた要確認', 'AIの使われ方（機能ごと）', '職員からの声 2件']) if (tr.indexOf(w) < 0) err('試行のようすに「' + w + '」がない');
+    const lk = await page.textContent('.trial-lock').catch(() => '');
+    if (!/保存の混み合い/.test(lk) || !/5秒より長く待った保存 1回/.test(lk) || !/いちばん長くて 7秒/.test(lk)) err('試行のようすに保存の混み合いが出ない: ' + lk);
     await t.shot(page, 'pc_trial_measures');
     await page.click('#tr-out [data-path="/feedback"]');
     await t.waitIdle(page);

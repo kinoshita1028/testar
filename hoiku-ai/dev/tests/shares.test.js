@@ -895,8 +895,28 @@ module.exports = function (t) {
     g.as(USERS.staff);
     g.api('ai.refine', { text: '子どもたちが元気に遊んだ', action: 'polish', facilityId: f1 });
     g.api('feedback.add', { text: '日誌の出欠を毎日書くのが手間です', route: '/make/diary', device: 'iPhone' });
+    // 要確認：AIからの確認を3つ（1つは「確かめた」、1つは「確認中として残す」、1つはまだ）と、文の中の【要確認】を「確認中」に
+    g.as(USERS.hq);
+    assert.deepStrictEqual(g.api('dash.trial', { facilityId: f1 }).checks, { resolved: 0, pending: 0, open: 0 }, 'お試しデータに要確認がある');
+    g.as(USERS.staff);
+    // うさぎ組の日誌がまだない日（同じ日の2つ目は別保存になる）
+    const used = C().Db.all('records').filter(x => x.docType === 'diary' && x.classId === usagi && !x.deleted).map(x => x.date);
+    const free = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(n => C().U.addDays(C().U.today(), -n)).find(x => used.indexOf(x) < 0);
+    const d = g.api('records.save', {
+      docType: 'diary', facilityId: f1, classId: usagi,
+      content: t.fullDiary({ date: free, attendance: '在籍12名（要確認：欠席の理由）' }),
+      checksAdd: ['けがの有無（要確認）', '午睡の時間（要確認）', '連絡帳の返事（要確認）']
+    });
+    assert(!d.conflictOf && d.checks.length === 3, JSON.stringify({ conflictOf: d.conflictOf, checks: d.checks && d.checks.length }));
+    g.api('records.check', { id: d.id, checkId: d.checks[0].id, action: 'done' });
+    g.api('records.check', { id: d.id, checkId: d.checks[1].id, action: 'pending', reason: '保護者に聞いている' });
+    const mark = g.api('records.get', { id: d.id }).readiness.items.find(i => i.kind === 'marker');
+    assert(mark, '文の中の【要確認】が出ない');
+    g.api('records.check', { id: d.id, checkId: mark.id, action: 'pending', reason: '受診結果待ち' });
     g.as(USERS.hq);
     const m = g.api('dash.trial', { facilityId: f1 });
+    // 「確認中として残す」にしたAIからの確認は「確認中」（提出の画面と同じ）。「まだ」ではない
+    assert.deepStrictEqual(m.checks, { resolved: 1, pending: 2, open: 1 }, '要確認の数');
     assert(m.records.total > 0 && m.createToSubmit.n > 0 && m.submitToApprove.n > 0, JSON.stringify(m).slice(0, 300));
     assert(m.createToSubmit.hours >= 0 && m.submitToApprove.hours >= 0);
     assert(m.returns.count >= 1 && m.returns.records >= 1, JSON.stringify(m.returns));

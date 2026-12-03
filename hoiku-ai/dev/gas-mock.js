@@ -8,6 +8,8 @@
  *   clock          … 待った時間（Utilities.sleep・AIの時間切れのふり）。時計をこの分だけ進める
  *   lockBusy       … n にすると、次の n 回はロックが取れない（tryLock は false、waitLock はエラー。待った時間だけ clock が進む）
  *   onLock         … [fn, …]。ロックを取る直前に1つずつ呼ぶ（ほかの人がその間に保存した、を再現する）。fn({ n, kind })
+ *   lockWaitMs     … n にすると、次にロックが取れたとき、取れるまで n ミリ秒待ったことにする（時計 clock が進む。1回だけで 0 に戻る。
+ *                    ロックを長く待ったことの操作記録の確かめ用）
  *   lockLog        … ロックの記録 [{ kind, at, heldMs, busy, ioBefore, io, reads }]（ロックの中で読んだ範囲は reads）
  *   io             … シートの読み書きの数（g.resetIo() で 0 に。g.io('記録') で表ごとの合計）
  *   sheetCost      … { callMs, readCellMs, writeCellMs } にすると、シートを読む・書く・探すたびに、その時間だけ時計（clock）が進む
@@ -71,7 +73,7 @@ function createGas(opts) {
   opts = opts || {};
   const state = {
     user: opts.owner, owner: opts.owner, props: {}, userProps: {}, mails: [], files: {}, urlBase: opts.urlBase || 'http://localhost:8787/exec',
-    aiCalls: [], aiSent: [], clock: 0, lockBusy: 0, onLock: [], lockLog: [], io: newIo(), failAfter: null, onWrite: [], sheetCost: null,
+    aiCalls: [], aiSent: [], clock: 0, lockBusy: 0, lockWaitMs: 0, onLock: [], lockLog: [], io: newIo(), failAfter: null, onWrite: [], sheetCost: null,
     mailQuota: 100, mailFail: null, noReply: 'ok', triggers: [], cache: { script: {}, user: {} },
     effectiveUser: null, callContext: 'webapp', uiResponses: [], ui: []
   };
@@ -384,6 +386,8 @@ function createGas(opts) {
         const fn = state.onLock.shift();
         if (typeof fn === 'function') outside(() => fn({ n: state.lockLog.length + 1, kind }));
       }
+      // ほかの人の保存が終わるのを待った（lockWaitMs。1回だけ）
+      if (Number(state.lockWaitMs) > 0) { state.clock = (state.clock || 0) + Number(state.lockWaitMs); state.lockWaitMs = 0; }
       lock.held = true; lock.depth = 1; lock.kind = kind; mine = true;
       lock.entry = { kind, at: nowMs(), heldMs: 0, busy: false, ioBefore: ioCopy(), reads: [] };
       state.lockLog.push(lock.entry);

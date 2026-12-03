@@ -1506,6 +1506,10 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .trial-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (min-width: 900px) { .trial-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .trial-grid .stat .v { font-size: 26px; }
+/* 保存の混み合い（すべての園の合計） */
+.trial-lock { display: flex; gap: 6px; align-items: flex-start; margin: 12px 0 0; overflow-wrap: anywhere; }
+.trial-lock .icon { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.trial-lock > span { flex: 1 1 auto; min-width: 0; }
 /* 試行のようすの棒グラフ：書類の種類・AIの機能の名前は「…」で切らずに折り返す（スマホで「ヒヤリハット…」にならないように） */
 .trial-bars .bar-row .lbl { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.35; }
 .tr-range { display: flex; align-items: center; gap: 8px; flex: 2 1 300px; min-width: 0; }
