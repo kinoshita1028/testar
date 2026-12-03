@@ -8,6 +8,7 @@ import { type Me, hashPassword, verifyPassword, initialPassword, createSession, 
 import { HttpError, bad, forbidden, notFound, type Deps, type Env, str, isUuid, uuidOrNull, can, requireRole, audit, bump, ROLE_WORDS } from './http.ts';
 import { consultRoutes } from './consult.ts';
 import { docRoutes } from './docs.ts';
+import { connectRoutes } from './connect.ts';
 import { fiscalYearOf, todayJst } from './materials.ts';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
@@ -322,6 +323,7 @@ export function createApp(deps: Deps): Hono<Env> {
 
   consultRoutes(app, deps);
   docRoutes(app, deps);
+  connectRoutes(app, deps);
   app.all('/api/*', () => { throw notFound(); });
 
   /* ---------- 画面（静的ファイル）。知らない道は index.html を返す ---------- */
