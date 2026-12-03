@@ -45,8 +45,18 @@ const SavePath = {
       content, input: inp ? inp.value : (E.input || ''),
       // 戻して保存するときに使う「開いたときの版」。そのあとほかの人が直していれば、上書きせずに別保存になる
       baseVersion: E.rec ? (E.draftBase !== undefined && E.draftBase !== null && E.draftBase !== '' ? E.draftBase : E.rec.version) : '',
-      clientKey: E.rec ? '' : (E.clientKey || ''), prevSaveId: E.lastSaveId || '', title: E.rec ? E.rec.title : ''
+      clientKey: E.rec ? '' : (E.clientKey || ''), prevSaveId: E.lastSaveId || '', title: E.rec ? E.rec.title : '',
+      // 書いたときの書式の項目の名前と、その前の書式（戻すまでに書式が変わっていても、今の書式にない項目の文を見せて、
+      // 保存で捨てられないようにする。Editor.keepFrom。見直し3・G4）
+      labels: SavePath.labels(), opened: (E.openedTemplateIds || []).slice(0, 5)
     };
+  },
+  /** いまの書式の項目と、画面に出している今の書式にない項目の名前（{ key: 名前 }） */
+  labels() {
+    const out = {};
+    ((E.template && E.template.fields) || []).forEach(f => { out[f.key] = f.label; });
+    Object.keys(E.extraKeys || {}).forEach(k => { if (E.extraKeys[k] && !out[k]) out[k] = E.extraKeys[k]; });
+    return out;
   },
   /**
    * 「話した内容・メモ」に書いて、まだどこにも残していない分があるか（記録には入らないので、移動する前に確かめる。js_core の go。見直し1・G4）
@@ -404,11 +414,20 @@ const SavePath = {
     if (d.prevSaveId) E.lastSaveId = d.prevSaveId;
     E.content = Object.assign({}, E.content || {}, d.content || {});
     E.input = d.input || E.input || '';
+    // 書きかけを書いたときの書式が、いまの書式とちがう（そのあいだに書式が変わった・消された）、またはその書式から項目が外された：
+    // 今の書式にない項目に書いた文を画面に出し、保存ではその書式も送る（サーバーがその文を捨てない）。前は、今ある記録では書きかけの書式を
+    // 見ず、新しい記録でも消された書式は探せずに、その文を黙って捨て、保存のあと書きかけも消していた（見直し3・G4）
+    if (typeof Editor.keepFrom === 'function') {
+      Editor.keepFrom([d.templateId || ''].concat(Array.isArray(d.opened) ? d.opened : []), d.content || {}, d.labels && typeof d.labels === 'object' ? d.labels : null);
+    }
+    const extra = typeof Editor.extraList === 'function' ? Editor.extraList() : [];
     E.draftOffer = null;
     E.draftTouched = true;
     S.dirty = true;
     Editor.render($('#view'));
-    UI.toast('書きかけを戻しました。「保存」を押すと記録に残ります。');
+    UI.toast(extra.length
+      ? '書きかけを戻しました。いまの書式にない項目に書いた文は、下の「今の書式にない項目」に出しています。「保存」を押すと記録に残ります。'
+      : '書きかけを戻しました。「保存」を押すと記録に残ります。');
   },
   /** メモだけの書きかけを「話した内容・メモ」の欄に戻す → 戻せたか（欄がない・ほかのことが書いてあるときは戻さない） */
   restoreMemo(d) {
@@ -434,6 +453,15 @@ const SavePath = {
       const v = (d.content || {})[f.key];
       const t = typeof Conflict !== 'undefined' ? Conflict.text(f, v) : (Array.isArray(v) ? JSON.stringify(v) : String(v === undefined || v === null ? '' : v));
       if (String(t).trim()) lines.push('【' + f.label + '】\n' + t);
+    });
+    // いまの書式にない項目に書いた文も（書きかけを書いたときの書式の項目。見直し3・G4）
+    const have = {};
+    fields.forEach(f => { have[f.key] = true; });
+    const labels = d.labels && typeof d.labels === 'object' ? d.labels : {};
+    Object.keys(labels).forEach(k => {
+      const v = (d.content || {})[k];
+      if (have[k] || !Editor.hasValue(v)) return;
+      lines.push('【' + labels[k] + '】\n' + Editor.valueText(v));
     });
     if (String(d.input || '').trim()) lines.push('【話した内容・メモ】\n' + d.input);
     return lines.join('\n\n');

@@ -481,6 +481,10 @@ const Voice = {
   OK_KEY: 'hoiku-voice-ok', // うまく動いた方法（'live' | 'record'）
   MAX_SEC: 600,             // 録音は10分まで（9:00 から「あと1分」）
   MAX_MB: 20,
+  // その場の聞き取りを止めたあと、確定した文を待つ時間（ミリ秒）。まだ確定していない文が出ていたら長めに待つ
+  // （電波が弱いと、止めてから確定した文が届くまで2秒より長くかかる。見直し3・G4）
+  STOP_WAIT: 2000,
+  STOP_WAIT_SHOWN: 6000,
   _broken: { live: false, record: false }, // この画面で動かなかった方法（開き直すまで出さない）
   _reported: {},
   canLive() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
@@ -714,11 +718,12 @@ const Voice = {
     return el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && !el.readOnly && !el.disabled ? el : null;
   },
   /** 入れる先がなくなった文（コピーして使う。うっかり外を押して消えないように、外を押しても閉じない） */
-  orphan(text) {
-    const m = UI.modal('文字にした内容', `<p class="small" style="margin-top:0">入力欄が閉じられていたので、まだどこにも入っていません。「コピー」を押して、使う欄にはりつけてください。</p>
+  orphan(text, note) {
+    const m = UI.modal('文字にした内容', `<p class="small" style="margin-top:0">${esc(note || '入力欄が閉じられていたので、まだどこにも入っていません。「コピー」を押して、使う欄にはりつけてください。')}</p>
       <textarea class="input voice-orphan" rows="6" readonly aria-label="文字にした内容">${esc(text)}</textarea>
       <div class="btn-row end" style="margin-top:10px"><button type="button" class="btn" data-close>とじる</button><button type="button" class="btn btn-primary" data-copy>${icon('copy')}コピー</button></div>`, { sticky: true });
-    $('[data-copy]', m.el).onclick = () => UI.copy(text);
+    // あとから届いた文を足すことがあるので（Voice.late）、いまの欄の文を写す
+    $('[data-copy]', m.el).onclick = () => { const t = $('textarea.voice-orphan', m.el); UI.copy(t ? t.value : text); };
     return m;
   },
   /** 画面を消さない（録音・聞き取りのあいだ。使えないブラウザ・埋め込みでは何もしない） */
@@ -756,19 +761,45 @@ const Voice = {
    * kept：もう欄の文になった（使う人が直した・置きかえたあとの）文の数。その文は置きかえずに、続きの分だけを新しい文として足す
    * （pre：頭の、もう欄にある分の長さ。見直し2・G4）
    */
-  addFinal(segs, t, kept) {
+  addFinal(segs, t, kept, state) {
     t = String(t || '').trim();
     if (!t) return;
-    const punct = s => /[。！？!?、.]$/.test(s) ? s : s + '。';
+    const punct = s => !s ? '' : /[。！？!?、.]$/.test(s) ? s : s + '。';
+    // 新しい文を足す。確定する前に使う人が直した文（state.consumed）があれば、その続きだけ（続きがなければ、文は足さずに頭の文として
+    // 覚えるだけ。Android の、前の文を頭に含む結果のため）。前は文をまるごと足し、聞きまちがいの言葉と同じ文が2回入った（見直し3・G4）
+    const push = (pre) => {
+      const c = state && state.consumed;
+      if (c) {
+        const rest0 = t.slice(pre);
+        const lead = rest0.length - rest0.replace(/^\s+/, '').length;
+        pre += lead + Voice.consumedAt(c, rest0.slice(lead));
+        state.consumed = null;
+      }
+      segs.push({ raw: t, pre, text: punct(t.slice(pre).trim()) });
+    };
     const last = segs[segs.length - 1];
     if (last && t.indexOf(last.raw) === 0) {
       if (segs.length > (kept || 0)) { last.raw = t; last.text = punct(t.slice(last.pre || 0).trim()); return; }
       const rest = t.slice(last.raw.length).trim();
-      if (rest) segs.push({ raw: t, pre: last.raw.length, text: punct(rest) });
+      if (rest) push(last.raw.length);
       return;
     }
     if (last && last.raw.indexOf(t) === 0) return;
-    segs.push({ raw: t, pre: 0, text: punct(t) });
+    push(0);
+  },
+  /**
+   * 確定する前に使う人が直した文（c：{ raw：直す前に出ていた聞き取りの文, mine：直したあとの文 }）のあとに、聞き取りの文 t の続きが
+   * どこから始まるか（0：全部が新しい文）。t が聞き取りの文か直した文から始まれば、そのあと。聞き取りが言葉を直したときは、頭の同じところ
+   * まで（話した文は落とさない。直したところが2回出ることはある）。たまたま頭の1字が同じだけの別の文は外さない
+   */
+  consumedAt(c, t) {
+    if (!c || !t) return 0;
+    if (c.raw && t.indexOf(c.raw) === 0) return c.raw.length;
+    if (c.mine && t.indexOf(c.mine) === 0) return c.mine.length;
+    const lcp = (a, b) => { let i = 0; while (i < a.length && i < b.length && a.charAt(i) === b.charAt(i)) i++; return i; };
+    const k = Math.max(lcp(t, c.raw || ''), lcp(t, c.mine || ''));
+    const need = Math.min((c.raw || '').length, Math.max(2, Math.ceil((c.raw || '').length / 3)));
+    return k >= need ? k : 0;
   },
   /**
    * 話しているあいだに、欄の文が Voice の書いた文から変わっていた（使う人がキーボードで書いた・直した、「整える」で置きかえた、など）：
@@ -789,6 +820,16 @@ const Voice = {
     } else {
       let base = value;
       if (state.shown && !tail && base.slice(-state.shown.length) === state.shown) base = base.slice(0, base.length - state.shown.length);
+      else if (state.shown) {
+        // まだ確定していない文の中を直した・書き足した・消した：その文は、使う人の文として欄に残る（base）。この聞き取りの続きの結果は、
+        // その文（聞き取った文 raw か、直した文 mine）から始まるので、続きだけを足す（Voice.consumedAt。前は確定した文をまるごと足し、
+        // 聞きまちがいの言葉ごと同じ文が2回入った。見直し3・G4）
+        const pre = head.slice(0, head.length - state.shown.length);
+        let mine = value.indexOf(pre) === 0 ? value.slice(pre.length) : '';
+        if (mine && tail && mine.slice(-tail.length) === tail) mine = mine.slice(0, mine.length - tail.length);
+        const c = state.consumed || { raw: '', mine: '' };
+        state.consumed = { raw: c.raw + state.shown, mine: (c.mine + mine).trim() };
+      }
       state.base = base;
       state.tail = '';
     }
@@ -800,6 +841,8 @@ const Voice = {
   },
   /** 聞き取りがつづけ直しになった：確定しないままの文（shown）は、いまの欄の文として残す（いまの欄の文を、話した分の前の文にする） */
   keepShown(state) {
+    // つづけ直したあとの結果は、新しい文から始まる（直した文の続きではない）
+    state.consumed = null;
     if (!state.shown) return;
     const tg = Voice.resolve(state.target, state.anchor);
     const v = tg ? tg.value : state.written;
@@ -814,9 +857,10 @@ const Voice = {
     rec.lang = 'ja-JP'; rec.continuous = true; rec.interimResults = true;
     const segs = [];
     // base：話した分の前の文。written：Voice が最後に欄に書いた文。kept：欄の文になった確定の文の数。wrote：最後に書いたときの確定の文の数。
-    // shown：最後に書いた、まだ確定していない文。tail：その文のうしろに使う人が書き足した文。sep：話した分の前に入れる区切り（null は base から決める）。Voice.rebase を見る
+    // shown：最後に書いた、まだ確定していない文。tail：その文のうしろに使う人が書き足した文。sep：話した分の前に入れる区切り（null は base から決める）。
+    // consumed：まだ確定していない文の中を使う人が直したときの、その文（{ raw, mine }。続きの結果は、その続きだけを足す）。Voice.rebase を見る
     const state = { rec, stopping: false, mode: 'live', target, onChange, started: false, restarts: [], done: false, anchor: Voice.anchor(target),
-      base: target.value, written: target.value, kept: 0, wrote: 0, shown: '', tail: '', sep: null, interim: '', composing: false };
+      base: target.value, written: target.value, kept: 0, wrote: 0, shown: '', tail: '', sep: null, interim: '', composing: false, consumed: null };
     state.ended = new Promise(res => { state.settle = res; });
     Voice.cur = state;
     /** 欄を見つけ直し、Voice が書いたあとに欄が変わっていたら、いまの欄の文を土台にする（Voice.rebase）→ 欄 / null */
@@ -836,6 +880,8 @@ const Voice = {
         if (fresh.length) { fresh[fresh.length - 1] = interim.slice(last.pre || 0).trim(); interim = ''; }
         else interim = interim.slice(last.raw.length).trim();
       }
+      // 確定する前に使う人が直した文（state.consumed）の続きだけを出す（直した文のうしろに、同じ文をもう一度出さない。見直し3・G4）
+      if (interim && state.consumed) interim = interim.slice(Voice.consumedAt(state.consumed, interim)).trim();
       return { fresh, interim };
     };
     const sepOf = () => state.sep !== null ? state.sep : (state.base && !/\s$/.test(state.base) ? '\n' : '');
@@ -896,15 +942,20 @@ const Voice = {
     document.addEventListener('compositionstart', state.onCompStart, true);
     document.addEventListener('compositionend', state.onCompEnd, true);
     rec.onresult = e => {
+      // 止めて終えたあと（待ちきれなかった）に届いた結果で、欄がもうない（「残す」でシートを閉じた・ほかの画面に移った）：
+      // 前は欄が見つからずに捨てていた。確定した文の、まだどこにも入っていない分を、コピーできるシートで出す（Voice.late。見直し3・G4）
+      const gone = state.done && !Voice.resolve(state.target, state.anchor);
+      const before = segs.map(x => x.text).join('');
       // 先に欄を見て、使う人が変えていたら、その文を土台にする（新しい確定の文を足す前に。足したあとだと、その文を書いたことにしてしまう）
       sync();
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
         const t = String((r && r[0] && r[0].transcript) || '');
-        if (r.isFinal) Voice.addFinal(segs, t, state.kept); else interim += t;
+        if (r.isFinal) Voice.addFinal(segs, t, state.kept, state); else interim += t;
       }
       state.interim = interim.trim();
+      if (gone) { Voice.late(state, before, segs.map(x => x.text).join('')); return; }
       render(state.interim);
     };
     rec.onstart = () => { state.started = true; Voice.remember('live'); Voice.markRec(); };
@@ -950,14 +1001,35 @@ const Voice = {
     if (!Voice.cur) { Voice.hideBar(); Voice.unlock(); } // 次の録音がはじまっていたら、その帯は消さない
     const tg = Voice.resolve(state.target, state.anchor);
     if (tg) {
+      // 欄に出ていた、まだ確定していない文（保存すると、この文のまま残る。あとから届いた確定した文は、その続きだけを出す。Voice.late）
+      state.doneShown = state.shown || '';
       tg.dispatchEvent(new Event('input', { bubbles: true }));
       state.onChange && state.onChange();
     } else {
       // 入れる先がない（ほかの画面に移った・シートを閉じた）：話した文は、コピーできるシートで出す（黙って消さない。見直し1・G4）
       const said = state.text ? state.text() : '';
-      if (said && !document.contains(state.target)) Voice.orphan(said);
+      state.doneShown = '';
+      if (said && !document.contains(state.target)) state.lateSheet = Voice.orphan(said);
     }
     if (state.settle) state.settle({ ok: true });
+  },
+  /**
+   * 止めて終えたあとに届いた確定した文（欄がもうないとき）：まだどこにも入っていない分（before：届く前の確定した文、after：届いたあと）を
+   * コピーできるシートで出す。欄に出ていた確定していない文（doneShown）から始まるときは、その続きだけ（その文は、欄の文として保存された）。
+   * 2回目からは同じシートに足す（見直し3・G4）
+   */
+  late(state, before, after) {
+    let i = 0;
+    while (i < before.length && i < after.length && before.charAt(i) === after.charAt(i)) i++;
+    let text = after.slice(i).trim();
+    const shown = state.doneShown || '';
+    if (shown && text.indexOf(shown) === 0) text = text.slice(shown.length).replace(/^[\s、。]+/, '');
+    if (!text || /^[。！？!?、.\s]+$/.test(text)) return;
+    const note = '止めたあとに、話した言葉の続きが文字になりました。入れる欄が閉じられていたので、まだどこにも入っていません。「コピー」を押して、使う欄にはりつけてください。';
+    const m = state.lateSheet;
+    const box = m && m.el && document.contains(m.el) ? $('textarea.voice-orphan', m.el) : null;
+    if (box) { box.value = box.value + (box.value && !/\s$/.test(box.value) ? '\n' : '') + text; return; }
+    state.lateSheet = Voice.orphan(text, note);
   },
   /** B：録音して文字にする（この端末ではじめてのときはお知らせ。10分まで。画面が消えたら、そこまでを文字にする） */
   async startRecord(target, onChange, pr) {
@@ -1084,8 +1156,12 @@ const Voice = {
     if (!c) return Voice._busy || Promise.resolve({ ok: true });
     if (c.mode === 'live') {
       c.stopping = true;
+      // まだ確定していない文が出ているあいだに止めた：ブラウザは止めたあとに確定した文を送ってくるので、長めに待つ（2秒で終えると、
+      // 「残す」で閉じたシートの引き継ぎに、最後に話した言葉が入らなかった。見直し3・G4）。待ちきれないときは、出ていた文を欄の文として残し、
+      // そのあとに届いた文は、欄がなければコピーできるシートで出す（rec.onresult の Voice.late）
+      const wait = c.shown || c.interim ? Voice.STOP_WAIT_SHOWN : Voice.STOP_WAIT;
       try { c.rec.stop(); } catch (e) { Voice.finishLive(c); return c.ended; }
-      setTimeout(() => Voice.finishLive(c), 2000); // 止まった知らせが来ないブラウザでも、帯は消す
+      setTimeout(() => Voice.finishLive(c), wait); // 止まった知らせが来ないブラウザでも、帯は消す
     } else if (c.mode === 'record') {
       try { c.mr.stop(); }
       catch (e) { if (Voice.cur === c) Voice.cur = null; Voice.hideBar(); Voice.unlock(); c.settle({ ok: true }); } // もう止まっている
@@ -1098,8 +1174,9 @@ const Voice = {
    */
   async settle() {
     if (!Voice.cur && !Voice._busy) return true;
+    const live = !!(Voice.cur && Voice.cur.mode === 'live');
     const p = Voice.stop();
-    UI.loading('録音を文字にしています…');
+    UI.loading(live ? '話した言葉を文字にしています…' : '録音を文字にしています…');
     try { const r = await p; return !r || r.ok !== false; }
     finally { UI.loading(false); }
   },

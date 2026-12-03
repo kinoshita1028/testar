@@ -161,7 +161,8 @@ route('/make/:type', '', async (el, p) => {
   Object.assign(E, {
     rec: null, docType, facilityId: fid, classId, template: tpl, templateId: tpl ? tpl.id : '',
     content: Object.assign(defaultContent(docType, classId, tpl), pend.content || {}),
-    input: pend.input || '', instruction: pend.instruction || '', refs: [], extraRefs: pend.refs || [], aiFilled: {}, aiMissing: [], panelOpen: false, dropOrphans: []
+    input: pend.input || '', instruction: pend.instruction || '', refs: [], extraRefs: pend.refs || [], aiFilled: {}, aiMissing: [], panelOpen: false, dropOrphans: [],
+    openedTemplateIds: [], extraKeys: {}
   });
   setTitle((tid && tpl && !tpl.builtin && docType === 'custom' ? tpl.name : docLabel(docType)) + 'をつくる');
   Editor.render(el);
@@ -172,7 +173,8 @@ route('/record/:id', '', async (el, p) => {
   const rec = await call('records.get', { id: p.id });
   Object.assign(E, {
     rec, docType: rec.docType, facilityId: rec.facilityId, classId: rec.classId, template: rec.template, templateId: rec.template.id,
-    content: rec.content || {}, input: '', instruction: '', refs: [], extraRefs: [], aiFilled: {}, aiMissing: [], panelOpen: false, dropOrphans: []
+    content: rec.content || {}, input: '', instruction: '', refs: [], extraRefs: [], aiFilled: {}, aiMissing: [], panelOpen: false, dropOrphans: [],
+    openedTemplateIds: [], extraKeys: {}
   });
   setTitle(rec.title);
   Editor.render(el);
@@ -274,8 +276,10 @@ const Editor = {
   bindPickers() {
     const fac = $('#mk-fac');
     if (fac) fac.onchange = () => {
+      const was = E.template;
       E.facilityId = fac.value; E.classId = '';
       const t = resolveTemplate(E.docType, E.facilityId); E.content = Editor.read(); E.template = t; E.templateId = t.id;
+      Editor.keepSwitched(was);
       Editor.render($('#view'));
     };
     const cls = $('#mk-class');
@@ -283,7 +287,9 @@ const Editor = {
     const tp = $('#mk-tpl');
     if (tp) tp.onchange = () => {
       const before = classViewOf(E.docType, E.template);
+      const was = E.template;
       E.content = Editor.read(); E.template = resolveTemplate(E.docType, E.facilityId, tp.value); E.templateId = E.template.id; S.dirty = true;
+      Editor.keepSwitched(was);
       // 独自の書式の「担当クラスの書類」と「園全体の書類」を行き来したら、クラスの欄も出し直す
       if (before !== classViewOf(E.docType, E.template)) Editor.render($('#view')); else Editor.renderFields();
     };
@@ -343,7 +349,97 @@ const Editor = {
     // 記録の状態の飾り（js_review：計画の鍵・確認した計画にない行・今の書式にない項目・直された項目の色）は、項目を描き直すたびに付け直す
     // （行を足したあと・AIの下書きを入れたあとにも、計画の項目が書けるようにならないように。見直し3・G1）
     Editor.hooks.fields(box);
+    Editor.renderExtraKeys(box);
     App.observe($('#view'));
+  },
+  /**
+   * 今の書式にない項目に書いた、まだ保存していない文（E.extraKeys：{ key: 項目の名前 }）。書きかけを戻したら、そのあいだに書式が変わって
+   * いた・書式（園）を選び直した、とき（Editor.keepFrom）。前は画面に出さず、保存でサーバーが捨て、画面も気づかずに書きかけを消していた。
+   * 書きかえられない形で見せ、保存すると「今の書式にない項目」として残る（サーバーは E.openedTemplateIds の書式の項目を捨てない）。
+   * 「この項目を消す」で消せる（見直し3・G4）
+   */
+  renderExtraKeys(box) {
+    box = box || $('#mk-fields');
+    if (!box) return;
+    $$('[data-xorphans]', box).forEach(x => x.parentNode.removeChild(x));
+    const list = Editor.extraList();
+    if (!list.length) return;
+    const editable = !E.rec || !!E.rec.canEdit;
+    box.insertAdjacentHTML('beforeend', `<div class="mk-xorphans" data-xorphans>
+      <div class="notice mk-xnote">${icon('bulb')}<div class="small">下の文は、いまの書式にない項目に書いた文です（書きかけを書いたあとに書式が変わった・書式を選び直したため）。消えていません。${editable ? '保存すると「今の書式にない項目」として残ります。いまの項目に写してから、「この項目を消す」で消せます。' : ''}</div></div>
+      ${list.map(x => `<div class="fbox rv-orphan mk-xorphan" data-xfield="${esc(x.key)}"><div class="fhead"><span class="rv-olabel">${esc('（今の書式にない項目）' + x.label)}</span>${editable ? `<button type="button" class="btn btn-ghost btn-sm rv-odrop" data-dropx="${esc(x.key)}">${icon('trash')}この項目を消す</button>` : ''}</div><div class="prewrap small" data-otext>${esc(Editor.valueText(E.content[x.key]))}</div></div>`).join('')}
+    </div>`);
+    $$('[data-dropx]', box).forEach(b => b.onclick = () => Editor.dropExtra(b.dataset.dropx));
+  },
+  /** 画面に出す、今の書式にない、まだ保存していない文の項目 → [{ key, label }]（今の書式の項目・記録の「今の書式にない項目」は除く） */
+  extraList() {
+    const x = E.extraKeys || {};
+    const cur = Editor.screenKeys();
+    return Object.keys(x).filter(k => !cur[k] && Editor.hasValue((E.content || {})[k])).map(k => ({ key: k, label: x[k] || k }));
+  },
+  /** いまの書式の項目と、記録の「今の書式にない項目」（js_review が出す）のキー */
+  screenKeys() {
+    const cur = {};
+    ((E.template && E.template.fields) || []).forEach(f => { cur[f.key] = true; });
+    ((E.rec && E.rec.orphans) || []).forEach(f => { cur[f.key] = true; });
+    return cur;
+  },
+  /**
+   * 今の書式にない項目に書いた文を、消さずに持っていく（見直し3・G4）。ids：その文を書いたときの書式（書きかけの書式・選び直す前の書式）。
+   * 保存のときに送ると、サーバーはその書式の項目の文を捨てない（RecordSave.keepKeys）。labels：その書式の項目の名前（{ key: 名前 }。
+   * あれば、その項目だけを見る。ないとき（前の版の書きかけ）は、書式がちがうときだけ、書いてあるどの項目も）。skip：はじめから入る内容（見ない）
+   */
+  keepFrom(ids, content, labels, skip) {
+    const now = E.templateId || '';
+    const list = (E.openedTemplateIds || []).slice();
+    (ids || []).forEach(id => { id = String(id || ''); if (id && list.indexOf(id) < 0) list.push(id); });
+    E.openedTemplateIds = list.filter(id => id !== now).slice(-5);
+    const changed = (ids || []).some(id => id && id !== now);
+    const keys = labels && Object.keys(labels).length ? Object.keys(labels) : (changed ? Object.keys(content || {}) : []);
+    const cur = Editor.screenKeys();
+    const x = E.extraKeys = E.extraKeys || {};
+    keys.forEach(k => {
+      const v = (content || {})[k];
+      if (cur[k] || !Editor.hasValue(v) || (skip && skip[k] !== undefined && JSON.stringify(skip[k]) === JSON.stringify(v))) return;
+      x[k] = (labels && labels[k]) || x[k] || Editor.fieldLabel(k);
+    });
+  },
+  /** 書式（園）を選び直した：前の書式の項目に書いた文で、新しい書式にない項目の文は、消さずに持っていく（はじめから入る内容は除く） */
+  keepSwitched(was) {
+    if (!was || was.id === E.templateId) return;
+    const labels = {};
+    (was.fields || []).forEach(f => { labels[f.key] = f.label; });
+    Editor.keepFrom([was.id], E.content, labels, E.rec ? null : defaultContent(E.docType, E.classId, was));
+  },
+  /** 項目の名前（書式の項目・書式から外した項目・標準の項目。分からなければキー） */
+  fieldLabel(k) {
+    const tpls = [E.template].concat((S.boot.templates || []).filter(t => t.docType === E.docType), (S.boot.builtins || []).filter(b => b.docType === E.docType));
+    for (const t of tpls) {
+      const f = ((t && t.fields) || []).concat((t && t.retiredFields) || []).find(x => x && x.key === k);
+      if (f && f.label) return f.label;
+    }
+    return k;
+  },
+  /** 値を文にする（表は行ごとに、見出しと書いてある列を「／」でつなぐ） */
+  valueText(v) {
+    if (!Array.isArray(v)) return String(v === undefined || v === null ? '' : v);
+    return v.map(r => {
+      if (!r || typeof r !== 'object') return String(r || '');
+      const cells = Object.keys(r).filter(k => k !== 'row' && String(r[k] || '').trim()).map(k => r[k]);
+      return cells.length ? (r.row ? r.row + '：' : '') + cells.join(' ／ ') : '';
+    }).filter(Boolean).join('\n');
+  },
+  /** まだ保存していない、今の書式にない項目の文を消す（記録にまだないので、画面から消すだけ） */
+  async dropExtra(k) {
+    const label = (E.extraKeys || {})[k] || k;
+    if (!(await UI.confirm('「' + label + '」の文を消しますか？', 'いまの書式にない項目に書いた、まだ保存していない文です。消すと、この書類からなくなります。', '消す', true))) return;
+    E.content = Editor.read();
+    E.content[k] = undefined;
+    if (E.extraKeys) E.extraKeys[k] = undefined;
+    E.extraKeys = Object.keys(E.extraKeys || {}).reduce((o, x) => { if (E.extraKeys[x]) o[x] = E.extraKeys[x]; return o; }, {});
+    S.dirty = true;
+    E.draftTouched = true;
+    Editor.renderFields();
   },
   /**
    * 週案の期間（WS-E）：「11月30日（月）〜12月5日（土）」。日ごとの表の行の数だけの日数で、曜日はほんとうの曜日。
@@ -632,6 +728,11 @@ const Editor = {
       if (Editor.isShared() && E.writerName) payload.writerName = E.writerName;
       // 「消す」を押した、今の書式にない項目・行・列（見直し1）
       if (E.dropOrphans && E.dropOrphans.length) payload.dropOrphans = E.dropOrphans.slice();
+      // 書きかけを書いたときの書式・選び直す前の書式（今の書式とちがうもの）：サーバーはその書式の項目に書いた文を捨てない（見直し3・G4）
+      const opened = (E.openedTemplateIds || []).filter(id => id && id !== E.templateId);
+      if (opened.length) payload.openedTemplateIds = opened.slice(0, 5);
+      // 送る、今の書式にない項目のまだ保存していない文（記録に入ったかを、保存の返事で確かめる）
+      const extra = Editor.extraList().filter(x => Editor.hasValue(content[x.key]));
       const res = await Editor.send(payload, submit ? '提出しています…' : '保存しています…');
       // 開いているあいだに、書式からその項目が外された：書いた文は「今の書式にない項目」として残っている（RecordSave.cleanContent）。
       // 黙っていると、どこに行ったか分からないので知らせる（見直し1・G4）。
@@ -642,10 +743,15 @@ const Editor = {
       const saved = res.content || {};
       const off = ((E.template && E.template.fields) || []).filter(f => newKeys.indexOf(f.key) < 0 && Editor.hasValue(content[f.key]));
       const moved = off.filter(f => Editor.hasValue(saved[f.key])).map(f => f.label);
-      const lost = off.filter(f => !Editor.hasValue(saved[f.key])).map(f => ({ label: f.label, text: String(Conflict.text(f, content[f.key]) || '') }));
+      const lost = off.filter(f => !Editor.hasValue(saved[f.key])).map(f => ({ label: f.label, text: String(Conflict.text(f, content[f.key]) || '') }))
+        // 画面の書式にない項目の文（書きかけを戻したら書式が変わっていた・書式を選び直した）も、送った内容で確かめる。前は画面の書式の
+        // 項目だけを見ていたので、サーバーが捨てても気づかず、「保存しました。」だけで書きかけを消していた（見直し3・G4）
+        .concat(extra.filter(x => !Editor.hasValue(saved[x.key])).map(x => ({ label: x.label, text: Editor.valueText(content[x.key]) })));
       const lostKept = lost.length ? Editor.keepLost(res, lost) : null;
       const wasNew = !E.rec;
       E.rec = res; E.content = res.content; E.template = res.template; E.aiFilled = {}; E.aiMissing = []; E.dropOrphans = [];
+      // 送った今の書式にない文は、記録の「今の書式にない項目」になった（なれなかった文は、上で「話した内容・メモ」に移した）
+      E.extraKeys = {}; E.openedTemplateIds = [];
       // 次の保存で送る「開いたときの書式」も、この記録の今の書式にする（前は開いたときの書式のまま送っていたので、標準の書式で作った記録が
       // 園の書式になったあと、サーバーは画面の書式を知らずに、その書式の項目の文を残せなかった。見直し2・G4）
       if (res.template && res.template.id) E.templateId = res.template.id;

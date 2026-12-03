@@ -551,7 +551,8 @@ module.exports = async function (t) {
         constructor() { window.__sr = this; }
         start() { setTimeout(() => { if (this.onstart) this.onstart(); }, 10); }
         // 止めたあとに、最後の言葉が「確定した文」として届く端末（__srFinalOnStop）
-        stop() { setTimeout(() => { const f = window.__srFinalOnStop; if (f) { window.__srFinalOnStop = ''; window.__srEmit([[f, true]], 0); } if (this.onend) this.onend(); }, 10); }
+        // __srStopDelay：止めてから確定した文が届くまで（電波が弱いと遅れる。見直し3・G4）
+        stop() { setTimeout(() => { const f = window.__srFinalOnStop; if (f) { window.__srFinalOnStop = ''; window.__srEmit([[f, true]], 0); } if (this.onend) this.onend(); }, window.__srStopDelay || 10); }
         abort() { this.stop(); }
       }
       window.SpeechRecognition = FakeSR;
@@ -660,11 +661,41 @@ module.exports = async function (t) {
     const hv = await page.evaluate(() => call('handover.list', {}).then(r => r.items.filter(x => x.kind === 'memo').map(x => x.text)));
     if (!hv.some(x => /お迎え時に伝えてください/.test(x))) err('話している途中で「残す」を押すと、止めたあとに届いた最後の言葉が引き継ぎに入らない: ' + JSON.stringify(hv));
     if (await page.locator('.modal #hv-text').count()) err('引き継ぎを残したのにシートが閉じない（この画面で話す）');
+    // 電波が弱く、止めてから確定した文が届くまで2秒より長くかかる（見直し3・G4）：
+    //  (a) 2.6秒：まだ確定していない文が出ていれば長めに待つので、最後の言葉まで引き継ぎに入る（前は2秒で終えて「ゆうくん午後から」だけ）
+    //  (b) 待つ時間よりも遅れた：出ていた文のまま残り、あとから届いた続きは、コピーできるシートに出る（前は黙って捨てた）
+    const lateHandover = async (who, rest, delay, wait) => {
+      await page.evaluate(([d, w]) => { window.__srStopDelay = d; if (w) Voice.STOP_WAIT_SHOWN = w; }, [delay, wait || 0]);
+      await page.click('#hv-write');
+      await page.waitForSelector('.modal #hv-text');
+      await page.click('#hv-mic');
+      await page.waitForSelector('#recbar');
+      await page.waitForTimeout(100);
+      await page.evaluate(([a, b]) => { window.__srEmit([[a, false]], 0); window.__srFinalOnStop = a + b; }, [who + '午後から', rest]);
+      await page.click('#hv-save');
+      await t.waitIdle(page);
+      await page.waitForTimeout(delay + 600);
+      return page.evaluate((w) => call('handover.list', {}).then(r => r.items.filter(x => x.kind === 'memo' && x.text.indexOf(w) === 0).map(x => x.text)), who);
+    };
+    const hvA = await lateHandover('ゆうくん', '咳、お迎え時に伝えてください', 2600);
+    if (!hvA.some(x => /咳、お迎え時に伝えてください/.test(x))) err('止めてから2秒より遅れて届いた最後の言葉が、引き継ぎに入らない: ' + JSON.stringify(hvA));
+    if (await page.locator('.modal textarea.voice-orphan').count()) err('引き継ぎに入ったのに、文のシートも出た');
+    const hvB = await lateHandover('そうくん', '熱っぽい、お迎え時に伝えてください', 2600, 1000);
+    if (!hvB.some(x => x === 'そうくん午後から')) err('待ちきれなかったときに、出ていた文のまま引き継ぎに残らない: ' + JSON.stringify(hvB));
+    const orphanBox = page.locator('.modal textarea.voice-orphan');
+    const lateText = (await orphanBox.count()) ? await orphanBox.inputValue() : '';
+    if (!/熱っぽい、お迎え時に伝えてください/.test(lateText) || /^そうくん午後から/.test(lateText)) err('引き継ぎを残したあとに届いた最後の言葉が、コピーできるシートに出ない（黙って捨てた）: ' + JSON.stringify(lateText));
+    else {
+      if (!/止めたあとに、話した言葉の続きが文字になりました/.test(await page.locator('.modal:has(textarea.voice-orphan)').innerText())) err('あとから届いた言葉のシートに、わけが出ない');
+      await vshot(page, 'phone_voice_late_after_save', [390, 360]);
+      await page.click('.modal:has(textarea.voice-orphan) .btn-row [data-close]');
+    }
     await ctx.close();
   }
 
   /* ---------- 4d. 話している途中に、同じ欄をキーボードで直す・書き足す・「整える」で置きかえる（見直し2・G4）：
-     次の聞き取りの結果で、書いた文・置きかえた文を消さない（前は、話しはじめの文＋話した文で欄を書きかえていた） ---------- */
+     次の聞き取りの結果で、書いた文・置きかえた文を消さない（前は、話しはじめの文＋話した文で欄を書きかえていた）。
+     まだ確定していない文の中を直す・言葉を足すと、確定した文は続きだけを足す（見直し3・G4） ---------- */
   {
     const { ctx, page } = await t.open('staff', pixel);
     await page.addInitScript(() => {
@@ -757,6 +788,40 @@ module.exports = async function (t) {
     await page.click('#rec-stop');
     await page.waitForFunction(() => !document.querySelector('#recbar'), null, { timeout: 5000 });
     if ((await val()) !== v5) err('止めたあとに文が変わった: ' + (await val()));
+    // (6) まだ確定していない文の中の聞きまちがいを直す・言葉を足す：そのあとの結果・確定した文は、続きだけを足す（その文をもう一度足さない。
+    //     前は確定した文をまるごと足し、「はなちゃんが初めて鉄棒にはなちゃんが初めててつぼうにぶら下がれた。」になった。見直し3・G4）
+    said.length = 0;
+    await page.evaluate((sel) => { const el = document.querySelector(sel); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); }, fld);
+    await page.click('[data-fmic="children"]');
+    await page.waitForSelector('#recbar');
+    await page.waitForTimeout(100);
+    const pick = (word, len) => page.evaluate(([sel, w, n]) => { const el = document.querySelector(sel); const i = el.value.lastIndexOf(w); el.focus(); el.setSelectionRange(i, i + n); }, [fld, word, len]);
+    await say('はなちゃんが初めててつぼうに', false);
+    await pick('てつぼう', 4);
+    await page.keyboard.insertText('鉄棒');
+    await say('はなちゃんが初めててつぼうにぶら', false);
+    const v6a = await val();
+    if (v6a !== 'はなちゃんが初めて鉄棒にぶら') err('確定していない文の中を直したあと、のびた聞き取りの結果で同じ文がもう一度出た: ' + v6a);
+    await say('はなちゃんが初めててつぼうにぶら下がれた', true);
+    const v6 = await val();
+    if (v6 !== 'はなちゃんが初めて鉄棒にぶら下がれた。') err('確定していない文の中の聞きまちがいを直すと、確定したときに文が2回入る: ' + v6);
+    await say('そうくんが砂場で', false);
+    await pick('砂場', 0);
+    await page.keyboard.insertText('今日');
+    await say('そうくんが砂場でトンネルを掘った', true);
+    const v6b = await val();
+    if (v6b !== v6 + 'そうくんが今日砂場でトンネルを掘った。') err('確定していない文の中に言葉を足すと、確定したときに文が2回入る: ' + v6b);
+    // 聞き取りの確定した文が、使う人の直した文と同じ言葉になった（かな→漢字）：続きだけを足す
+    await say('みんなでかけっこ', false);
+    await pick('かけっこ', 4);
+    await page.keyboard.insertText('駆けっこ');
+    await say('みんなで駆けっこをした', true);
+    const v6c = await val();
+    if (v6c !== v6b + 'みんなで駆けっこをした。') err('確定した文が直した文と同じ言葉のとき、文が2回入る: ' + v6c);
+    await page.click('#rec-stop');
+    await page.waitForFunction(() => !document.querySelector('#recbar'), null, { timeout: 5000 });
+    if ((await val()) !== v6c) err('止めたあとに文が変わった（確定していない文を直したあと）: ' + (await val()));
+    await vshot(page, 'phone_voice_fixed_unconfirmed', [390, 360]);
     await ctx.close();
   }
 

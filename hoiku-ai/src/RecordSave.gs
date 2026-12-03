@@ -383,26 +383,36 @@ var RecordSave = (function () {
 
   /**
    * 書式にない項目でも、書いた文を残す項目のキー（cleanContent の keep）：今の書式から外した項目（Templates の retiredFields）と、
-   * 画面が開いたときの書式（p.templateId）が、使う書式とちがう（消された・いつも使う書式が変わった）ときは、その書式の項目（見直し1・G4）。
-   * 画面が標準の書式（builtin-…：園にも法人にもその種類の書式がなかった）だった・どの書式か分からないときは、標準の項目
-   * （前は builtin を見なかったので、開いているあいだに主任が園で初めての書式を標準の項目を外して作ると、その項目に書いた文を
-   * 黙って捨てていた。見直し2・G4）
+   * 使う書式とちがう、次の書式の項目（消された書式も Db.get で読む。標準の書式 builtin-… ・どの書式か分からないときは標準の項目）：
+   *  - 画面が開いたときの書式（p.templateId。消された・いつも使う書式が変わった。見直し1・G4）
+   *  - 書きかけを書いたときの書式・画面で選び直す前の書式（p.openedTemplateIds。書きかけを戻したら、そのあいだに書式が変わっていた。
+   *    前は画面の今の書式しか送らなかったので、書きかけの今の書式にない項目の文を黙って捨て、書きかけも消していた。見直し3・G4）
+   *  - 今ある記録を前に保存したときの書式（existing.templateId。'' は標準の書式。標準の書式で保存した記録は、園の書式ができると
+   *    園の書式で開くので、画面が何を送っても、標準の項目に書いた文を捨てない。見直し3・G4）
+   * どの書式にもなかった項目は、今までどおり保存しない（見直し2・G4：前は builtin を見なかった）
    */
-  function keepKeys(tpl, p) {
+  function keepKeys(tpl, p, existing) {
     var keep = {};
     var add = function (f) { if (f && f.key) keep[U.str(f.key)] = true; };
+    var std = function () { ((DOC_TYPES[tpl.docType] || {}).fields || []).forEach(add); };
     (tpl.retiredFields || []).forEach(add);
     var sent = U.str(p && p.templateId);
-    if (!sent || sent === tpl.id) {
-      if (!sent) ((DOC_TYPES[tpl.docType] || {}).fields || []).forEach(add);
-      return keep;
-    }
-    var old = sent.indexOf('builtin-') === 0 ? null : Db.get('templates', sent);
-    if (old && old.docType === tpl.docType) {
-      (Array.isArray(old.fields) ? old.fields : []).concat(Array.isArray(old.retiredFields) ? old.retiredFields : []).forEach(add);
-    } else {
-      ((DOC_TYPES[tpl.docType] || {}).fields || []).forEach(add);
-    }
+    if (!sent) std();
+    var ids = [sent];
+    // 画面から来る書式は5つまで（書きかけの書式・選び直す前の書式。それより多いことはない）
+    (Array.isArray(p && p.openedTemplateIds) ? p.openedTemplateIds : []).slice(0, 5).forEach(function (x) { ids.push(U.str(x)); });
+    if (existing) ids.push(U.str(existing.templateId) || 'builtin-' + tpl.docType);
+    var seen = {};
+    ids.forEach(function (id) {
+      if (!id || id === tpl.id || seen[id]) return;
+      seen[id] = true;
+      var old = id.indexOf('builtin-') === 0 ? null : Db.get('templates', id);
+      if (old && old.docType === tpl.docType) {
+        (Array.isArray(old.fields) ? old.fields : []).concat(Array.isArray(old.retiredFields) ? old.retiredFields : []).forEach(add);
+      } else {
+        std();
+      }
+    });
     return keep;
   }
 
@@ -457,7 +467,7 @@ var RecordSave = (function () {
     Auth.assertFacility(ctx, facilityId);
     var tpl = Templates.resolve(docType, facilityId, p.templateId || (existing && existing.templateId), ctx);
     var prev = existing ? (prevContent || storedContent(existing)) : null;
-    var content = cleanContent(tpl.fields, p.content, prev, p.dropOrphans, keepKeys(tpl, p));
+    var content = cleanContent(tpl.fields, p.content, prev, p.dropOrphans, keepKeys(tpl, p, existing));
     // 週のはじめをそろえるのは、新しい記録と、週のはじめの日を変えた保存だけ（書式の曜日が変わっても、書いた週を勝手に動かさない。
     // 計画が確認済みの週案の週も変えない。見直し1）
     var adjusted = docType === 'weekly' && !(prev && U.str(prev.weekStart) === U.str(content.weekStart)) ? snapWeek(tpl, content) : null;
@@ -918,7 +928,7 @@ var RecordSave = (function () {
   function sameContent(hit, p, rec, ctx) {
     var tpl = Templates.resolve(rec.docType, rec.facilityId, p.templateId || rec.templateId, ctx);
     var stored = storedContent(rec);
-    var c = cleanContent(tpl.fields, p.content, stored, p.dropOrphans, keepKeys(tpl, p));
+    var c = cleanContent(tpl.fields, p.content, stored, p.dropOrphans, keepKeys(tpl, p, rec));
     if (rec.docType === 'weekly' && U.str(stored.weekStart) !== U.str(c.weekStart)) snapWeek(tpl, c);
     var b = Db.get('bodies', hit.id);
     return U.canonicalJson(c) === U.canonicalJson(b ? b.content || {} : {});

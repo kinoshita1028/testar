@@ -14,6 +14,8 @@
  *  3. 共有の端末：記入者を選ばないと保存しない → 選ぶと保存でき、印刷に「記入：…」
  *  4. 用紙合わせ：位置合わせのテストの10cmの線が 100mm（= 100×96/25.4 px）、用紙合わせ（かんたん）で倍率を保存、用紙の枠の印刷に倍率がかかる
  *  5. js_review・js_input が欠けていても「下書き保存」ができる
+ *  6. 標準の書式で書いているあいだに、主任が園で初めての書式を作った：書いた文が残る・記録に入らなかった文は知らせてメモに残す（見直し2・G4）
+ *  7. 書きかけを戻したら書式が変わっていた・書式を選び直した：今の書式にない項目の文を画面に出し、保存しても残す（見直し3・G4）
  * pdfMediaBox(page.pdf() の結果) → { pages, boxes, a4, singleA4 }。印刷は A4 かを確かめます。
  */
 'use strict';
@@ -971,6 +973,170 @@ module.exports = async function (t) {
       await t.shot(page, 'phone_template_field_lost_memo', { widths: [390, 360] });
     }
     if (!kept.isMemo || kept.draft.indexOf(CONTACT) < 0) err('記録に入らなかった文が、この端末に残っていない: ' + JSON.stringify(kept).slice(0, 200));
+    await ctx.close();
+  }
+
+  /* ---------- 7. 書きかけを戻したら、そのあいだに書式が変わっていた・書式を選び直した（見直し3・G4） ----------
+   * 7a. 標準の書式で保存した今ある日誌に「連絡・引き継ぎ」を書き、保存する前に電話が止まった（書きかけは端末に残る）。そのあいだに主任が、
+   *     園で初めての日誌の書式を「連絡・引き継ぎ」なしで作った → 開き直して「書きかけを戻す」：書いた文が「今の書式にない項目」に出て、
+   *     保存すると記録に残る（前は画面に出ず、保存でサーバーが捨て、「保存しました。」だけで書きかけも消していた）
+   * 7b. 新しい日誌を園の書式 T1 で書いた書きかけ。主任が「今日のねらい」なしの T2 を作り、T1 を消した → 戻して保存しても文が残る
+   * 7c. 書式を選び直すと、前の書式にしかない項目の文は「今の書式にない項目」に出て、保存で前の書式も送る。それでも記録に入らなかった
+   *     （サーバーが捨てた答えのまね）ときは、「記録に入りませんでした」と文を見せ、「話した内容・メモ」に移してこの端末に残す */
+  {
+    await t.server.reset();
+    const apiAs = async (who, action, payload) => {
+      const r = await fetch(`${t.BASE}/__run?__as=${encodeURIComponent(t.U[who])}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fn: 'api', args: [action, payload] }) });
+      const j = await r.json();
+      const o = typeof j.result === 'string' ? JSON.parse(j.result) : j.result;
+      if (!o || !o.ok) throw new Error(action + ': ' + JSON.stringify(o || j).slice(0, 200));
+      return o.data;
+    };
+    for (const x of await apiAs('admin', 'templates.list', { docType: 'diary' })) {
+      if (String(x.id).indexOf('builtin-') !== 0) await apiAs('admin', 'templates.delete', { id: x.id });
+    }
+    const CONTACT = 'はなちゃん：午後から鼻水。お迎えは祖母（14:30）、お迎えのときに伝えてください';
+    const AIM = '友だちと一緒に遊ぶ楽しさを味わう（はなちゃん・そうくん）';
+    const { ctx, page } = await t.open('staff', phone);
+    /** 電話が止まって、開き直した（保存していない書きかけは端末に残る） */
+    const relaunch = async () => {
+      await page.evaluate(() => { S.dirty = false; });
+      await page.goto(`${t.BASE}/exec?as=${encodeURIComponent(t.U.staff)}`);
+      await page.waitForSelector('#view .tile, #view .card', { timeout: 15000 });
+    };
+    const shot2 = async (name) => {
+      await t.shot(page, name, { widths: [390, 360] });
+      const vp = page.viewportSize();
+      await page.setViewportSize({ width: 360, height: vp.height });
+      await page.waitForTimeout(200);
+      await t.shot(page, name + '_360', { widths: [] });
+      await page.setViewportSize(vp);
+      await page.waitForTimeout(150);
+    };
+
+    // 7a. 今ある日誌（標準の書式で保存した。記録の書式は ''）
+    const info = await page.evaluate(() => ({ fid: user().facilityId, cls: (user().classIds || [])[0], base: S.boot.builtins.find(b => b.docType === 'diary') }));
+    const rid = await page.evaluate((cls) => call('records.save', { docType: 'diary', facilityId: user().facilityId, classId: cls, templateId: 'builtin-diary',
+      content: { date: '2027-01-19', activities: '園庭で砂遊び', children: 'はなちゃんが山を作った' }, saveId: 'sv-e2e-g4r3-draft-0001', clientKey: 'ck-e2e-g4r3-draft-0001' }).then(r => r.id), info.cls);
+    await page.evaluate(id => go('/record/' + id, { force: true }), rid);
+    await page.waitForSelector('#mk-fields [data-key="contact"]', { timeout: 15000 });
+    await t.waitIdle(page);
+    await page.fill('#mk-fields [data-key="contact"]', CONTACT);
+    const kept0 = await page.evaluate(id => { SavePath.flush(true); const d = Draft.read(id); return !!d && JSON.stringify(d.content).indexOf('お迎えは祖母') >= 0; }, rid);
+    if (!kept0) err('準備：書きかけが端末に残っていない');
+    await apiAs('leader', 'templates.save', { template: { docType: 'diary', facilityId: info.fid, name: 'さくらの日誌', isDefault: true, fields: info.base.fields.filter(x => x.key !== 'contact'), print: info.base.print } });
+    await relaunch();
+    await page.evaluate(id => go('/record/' + id, { force: true }), rid);
+    await page.waitForSelector('#mk-fields', { timeout: 15000 });
+    await t.waitIdle(page);
+    if (await page.locator('#mk-fields [data-key="contact"]').count()) err('準備：開き直したあとも「連絡・引き継ぎ」の欄がある（書式が変わっていない）');
+    const card = await page.waitForSelector('#sp-draft [data-dr="restore"]', { timeout: 5000 }).catch(() => null);
+    if (!card) err('7a: 開き直しても「書きかけを戻す」が出ない');
+    else {
+      await card.click();
+      await page.waitForTimeout(400);
+      const box = page.locator('.mk-xorphan[data-xfield="contact"]');
+      const txt = (await box.count()) ? await box.innerText() : '';
+      if (txt.indexOf(CONTACT) < 0 || txt.indexOf('（今の書式にない項目）連絡・引き継ぎ') < 0) err('7a: 戻した書きかけの「連絡・引き継ぎ」の文が、画面の「今の書式にない項目」に出ない: ' + txt.slice(0, 120));
+      const toast = await page.evaluate(() => document.getElementById('toast').textContent);
+      if (!/今の書式にない項目/.test(toast)) err('7a: 戻したときに、今の書式にない項目に出したことを言わない: ' + toast);
+      if (await box.count()) { await box.scrollIntoViewIfNeeded(); await shot2('phone_draft_restore_template_changed'); }
+      await page.click('#ac-save');
+      await t.waitIdle(page);
+      await page.waitForTimeout(300);
+      const lostDlg = await page.locator('.modal:has-text("記録に入りませんでした")').count();
+      if (lostDlg) err('7a: サーバーが残せる文なのに「記録に入りませんでした」と出た');
+      const k = await apiAs('staff', 'records.get', { id: rid });
+      if (k.content.contact !== CONTACT) err('7a: 戻した書きかけの「連絡・引き継ぎ」の文が、保存で記録に入らない: ' + JSON.stringify(k.content.contact));
+      if (!(k.orphans || []).some(f => f.label === '（今の書式にない項目）連絡・引き継ぎ')) err('7a: 記録の「今の書式にない項目」に出ない: ' + JSON.stringify((k.orphans || []).map(f => f.label)));
+      if (!(await page.locator('.rv-orphan[data-ofield="contact"]').count()) || (await page.locator('.mk-xorphan').count())) err('7a: 保存のあと、記録の「今の書式にない項目」として出ない（まだ保存していない形のまま）');
+    }
+
+    // 7b. 新しい日誌の書きかけ（園の書式 T1）。主任が「今日のねらい」なしの T2 を作り、T1 を消した
+    const t1 = await apiAs('leader', 'templates.save', { template: { docType: 'diary', facilityId: info.fid, name: 'さくらの日誌（旧）', isDefault: true, fields: info.base.fields, print: info.base.print } });
+    await relaunch();
+    await page.evaluate(() => { go('/make/diary', { force: true }); });
+    await page.waitForSelector('#mk-fields [data-key="aim"]', { timeout: 15000 });
+    await t.waitIdle(page);
+    await skipFind(page, 1500);
+    if ((await page.evaluate(() => E.templateId)) !== t1.id) err('準備：T1 で開いていない');
+    await page.fill('#mk-fields [data-key="date"]', '2027-01-20');
+    await skipFind(page, 800);
+    await page.fill('#mk-fields [data-key="activities"]', 'ホールでリトミック');
+    await page.fill('#mk-fields [data-key="aim"]', AIM);
+    await page.evaluate(() => SavePath.flush(true));
+    const t2 = await apiAs('leader', 'templates.save', { template: { docType: 'diary', facilityId: info.fid, name: 'さくらの日誌（新）', isDefault: true, fields: info.base.fields.filter(x => x.key !== 'aim'), print: info.base.print } });
+    await apiAs('leader', 'templates.delete', { id: t1.id });
+    await relaunch();
+    await page.evaluate(() => { go('/make/diary', { force: true }); });
+    await page.waitForSelector('#mk-fields', { timeout: 15000 });
+    await t.waitIdle(page);
+    await skipFind(page, 1500);
+    const card2 = await page.waitForSelector('#sp-draft [data-dr="restore"]', { timeout: 5000 }).catch(() => null);
+    if (!card2) err('7b: 新しい日誌の「書きかけを戻す」が出ない');
+    else {
+      await card2.click();
+      await page.waitForTimeout(400);
+      await skipFind(page, 800);
+      if ((await page.evaluate(() => E.templateId)) !== t2.id) err('7b: 戻したあとの画面の書式が、いまの書式（T2）でない');
+      const box = page.locator('.mk-xorphan[data-xfield="aim"]');
+      if (!(await box.count()) || (await box.innerText()).indexOf(AIM) < 0) err('7b: 消された書式の「今日のねらい」に書いた文が、戻したあと画面に出ない');
+      await page.click('#ac-save');
+      await t.waitIdle(page);
+      await page.waitForTimeout(300);
+      const id2 = await page.evaluate(() => E.rec && E.rec.id);
+      const k2 = id2 ? await apiAs('staff', 'records.get', { id: id2 }) : { content: {} };
+      if (k2.content.aim !== AIM) err('7b: 消された書式で書いた「今日のねらい」の文が、戻して保存すると記録に入らない: ' + JSON.stringify(k2.content.aim));
+      if (id2 && k2.template.id !== t2.id) err('7b: 新しい日誌が、消された書式で保存された: ' + k2.template.id);
+    }
+
+    // 7c. 書式を選び直す（T2 で「連絡・引き継ぎ」に書いたあと、「連絡・引き継ぎ」のない書式にする）。記録に入らなかったときは知らせて残す
+    const tpls = await apiAs('staff', 'templates.list', { docType: 'diary' });
+    const noContact = tpls.find(x => x.name === 'さくらの日誌');
+    await relaunch();
+    await page.evaluate(() => { go('/make/diary', { force: true }); });
+    await page.waitForSelector('#mk-fields [data-key="contact"]', { timeout: 15000 });
+    await t.waitIdle(page);
+    await skipFind(page, 1500);
+    await page.fill('#mk-fields [data-key="date"]', '2027-01-21');
+    await skipFind(page, 800);
+    await page.fill('#mk-fields [data-key="activities"]', '散歩で公園へ');
+    await page.fill('#mk-fields [data-key="contact"]', CONTACT);
+    if (!noContact || !(await page.locator('#mk-tpl').count())) err('準備：書式を選ぶ欄がない');
+    else {
+      await page.selectOption('#mk-tpl', noContact.id);
+      await page.waitForTimeout(300);
+      await skipFind(page, 800);
+      const box = page.locator('.mk-xorphan[data-xfield="contact"]');
+      if (!(await box.count()) || (await box.innerText()).indexOf(CONTACT) < 0) err('7c: 書式を選び直すと、前の書式の「連絡・引き継ぎ」に書いた文が画面から消える');
+      let sent = null;
+      const drop = async (route) => {
+        let b = null;
+        try { b = route.request().postDataJSON(); } catch (e) { b = null; }
+        if (!b || b.fn !== 'api' || !b.args || b.args[0] !== 'records.save') { await route.continue(); return; }
+        sent = b.args[1];
+        const res = await route.fetch();
+        const j = await res.json();
+        const str = typeof j.result === 'string';
+        const o = str ? JSON.parse(j.result) : j.result;
+        if (o && o.ok && o.data && o.data.content) { delete o.data.content.contact; o.data.orphans = (o.data.orphans || []).filter(f => f.key !== 'contact'); }
+        j.result = str ? JSON.stringify(o) : o;
+        await route.fulfill({ response: res, body: JSON.stringify(j) });
+      };
+      await page.route('**/__run', drop);
+      const dlg = '.modal:has-text("書式が変わっていました")';
+      try {
+        await page.click('#ac-save');
+        await t.waitIdle(page);
+        await page.waitForSelector(dlg, { timeout: 8000 }).catch(() => null);
+      } finally { await page.unroute('**/__run', drop); }
+      if (!sent || (sent.openedTemplateIds || []).indexOf(t2.id) < 0) err('7c: 保存で、選び直す前の書式を送らない: ' + JSON.stringify(sent && sent.openedTemplateIds));
+      const m = (await page.locator(dlg).count()) ? await page.locator(dlg).innerText() : '';
+      if (!/「連絡・引き継ぎ」に書いた文は、記録に入りませんでした/.test(m) || m.indexOf(CONTACT) < 0) err('7c: 記録に入らなかった文を知らせない（「保存しました。」だけ）: ' + m.slice(0, 200));
+      if (m) await page.locator(dlg + ' .btn-row.end button').last().click();
+      const kept = await page.evaluate(() => { const d = E.rec && Draft.read(E.rec.id); return { memo: ($('#mk-input') || {}).value || '', draft: d ? String(d.input || '') : '' }; });
+      if (kept.memo.indexOf(CONTACT) < 0 || kept.draft.indexOf(CONTACT) < 0) err('7c: 記録に入らなかった文が「話した内容・メモ」・この端末に残らない: ' + JSON.stringify(kept).slice(0, 200));
+    }
     await ctx.close();
   }
 };

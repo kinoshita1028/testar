@@ -364,6 +364,51 @@ module.exports = function (t) {
     assert(!('aim' in r5.content), JSON.stringify(Object.keys(r5.content)));
   });
 
+  test('書きかけを戻したら書式が変わっていた：記録を前に保存したときの標準の書式・書きかけの書式（openedTemplateIds。消された書式も）の項目に書いた文は、画面が今の書式を送っても残す（見直し3・G4）', () => {
+    fresh();
+    C().Db.all('templates').filter(x => x.docType === 'diary').forEach(x => C().Db.update('templates', x.id, { deleted: true }));
+    const make = (name, off, extra) => {
+      as('leader');
+      return g.api('templates.save', { template: { docType: 'diary', facilityId: f1, name, isDefault: true, fields: C().DOC_TYPES.diary.fields.filter(f => off.indexOf(f.key) < 0).map(f => Object.assign({}, f)).concat(extra || []) } });
+    };
+    const contact = 'はなちゃん：午後から鼻水。お迎えは祖母（14:30）、伝えてください';
+    // 1. 標準の書式で保存した今ある記録（記録の書式は ''）。園で初めての書式（連絡・引き継ぎなし）ができたあと、画面はその書式で開き、
+    //    戻した書きかけの「連絡・引き継ぎ」の文を、今の書式（T）を送って保存する
+    const r = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, templateId: 'builtin-diary', content: t.fullDiary({ date: '2026-05-25', contact: '' }) });
+    assert.strictEqual(C().Db.get('records', r.id).templateId, '');
+    assert(!r.content.contact);
+    const tpl = make('さくらの日誌', ['contact']);
+    const r2 = save('staff', { id: r.id, docType: 'diary', baseVersion: r.version, templateId: tpl.id, content: Object.assign({}, r.content, { contact, junk: 'x' }) });
+    assert.strictEqual(r2.template.id, tpl.id);
+    assert.strictEqual(r2.content.contact, contact, '標準の書式で保存した記録の「連絡・引き継ぎ」に戻した文が消えた');
+    assert(!('junk' in r2.content), 'どの書式にもない項目を保存した');
+    assert((r2.orphans || []).some(f => f.label === '（今の書式にない項目）連絡・引き継ぎ'), JSON.stringify(r2.orphans));
+    // 2. 新しい記録の書きかけ：書式 T1（午睡のメモ・今日のねらいあり）で書いた。主任が T2（どちらもない）を作って T1 を消した。
+    //    画面は T2 で開き、書きかけの書式 T1 を openedTemplateIds で送る
+    const T1 = make('さくらの日誌（旧）', [], [{ key: 'napnote', label: '午睡のメモ', type: 'textarea' }]);
+    const T2 = make('さくらの日誌（新）', ['aim', 'contact']);
+    as('leader'); g.api('templates.delete', { id: T1.id });
+    const aim = '友だちと一緒に遊ぶ楽しさを味わう';
+    const body = () => Object.assign(t.fullDiary({ date: '2026-05-26' }), { aim, napnote: '13:05 仰向けに直した', junk: 'x' });
+    const n1 = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, templateId: T2.id, openedTemplateIds: [T1.id], content: body() });
+    assert.strictEqual(n1.template.id, T2.id, '新しい記録が消された書式で保存された');
+    assert.strictEqual(n1.content.aim, aim, '書きかけの書式の今日のねらいの文が消えた');
+    assert.strictEqual(n1.content.napnote, '13:05 仰向けに直した', '消された書式の項目（午睡のメモ）の文が消えた');
+    assert(!('junk' in n1.content), 'どの書式にもない項目を保存した');
+    // 書きかけの書式を送らない（前の版の画面）と、今の書式にない文は残らない（今までの決まり。画面はそれを「記録に入りませんでした」と知らせる）
+    const n2 = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, templateId: T2.id, content: Object.assign(body(), { date: '2026-05-27' }) });
+    assert(!('napnote' in n2.content) && !('aim' in n2.content), JSON.stringify(Object.keys(n2.content)));
+    // ほかの種類の書式を送っても、その書式の項目は残さない（その種類の標準の項目だけ）
+    as('leader');
+    const wk = g.api('templates.save', { template: { docType: 'weekly', facilityId: f1, name: '週案（メモつき）', isDefault: false, fields: C().DOC_TYPES.weekly.fields.map(f => Object.assign({}, f)).concat([{ key: 'wknote', label: '週のメモ', type: 'textarea' }]) } });
+    const n3 = save('staff', { docType: 'diary', facilityId: f1, classId: usagi, templateId: T2.id, openedTemplateIds: [wk.id], content: Object.assign(t.fullDiary({ date: '2026-05-28' }), { wknote: 'x', aim }) });
+    assert(!('wknote' in n3.content), 'ほかの種類の書式の項目を残した');
+    assert.strictEqual(n3.content.aim, aim);
+    // 「この項目を消す」なら消える
+    const n4 = save('staff', { id: n1.id, docType: 'diary', baseVersion: n1.version, templateId: T2.id, openedTemplateIds: [T1.id], content: Object.assign({}, n1.content), dropOrphans: [{ key: 'napnote' }] });
+    assert(!('napnote' in n4.content), JSON.stringify(Object.keys(n4.content)));
+  });
+
   test('会議・研修の記録：書式にない項目（issueDate）は保存しない。前から保存されていた項目は残り、変更の記録の名前は「（今の書式にない項目）issueDate」。本部（ALL）にも作れる', () => {
     fresh();
     const r = save('leader', { docType: 'minutes', facilityId: f1, content: Object.assign({ issueDate: '2026-12-02', extra: 'x' }, FIX.byType.minutes) });

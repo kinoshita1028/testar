@@ -1353,6 +1353,11 @@ button.chip.mark-chip .icon { width: 20px; height: 20px; }
 .rv-olabel { font-weight: 900; font-size: 16px; }
 .rv-orphan .fhead { flex-wrap: wrap; gap: 6px; }
 .rv-odrop { margin-left: auto; min-height: 44px; }
+/* まだ保存していない、今の書式にない項目の文（見直し3・G4：書きかけを戻したら書式が変わっていた・書式を選び直した） */
+.mk-xorphans { margin-top: 4px; }
+.mk-xnote { margin: 6px 0 12px; }
+.mk-xnote::after { display: none; }
+.mk-xorphan [data-otext] { overflow-wrap: anywhere; }
 /* 書式が変わって記録に入らなかった文（見直し2・G4：コピーして、いまの項目に写す） */
 .tpl-lost-text { max-height: 40vh; overflow: auto; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); overflow-wrap: anywhere; }
 /* 表の中の、今の書式にない行・列（見直し1：書きかえはできない。消すときは「消す」） */
