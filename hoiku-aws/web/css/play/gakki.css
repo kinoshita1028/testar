@@ -1,0 +1,89 @@
+/* あそびば：がっき（なかまの ステージ と もっきん・たいこ・すず） */
+.gk { position: absolute; inset: 0; overflow: hidden; display: grid; grid-template: "band" 27% "xylo" 31% "drum" minmax(0, 1fr) "bell" minmax(0, .8fr) / minmax(0, 1fr); --ink: #3B2A1F;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.gk.wide { grid-template: "band band" 40% "xylo drum" minmax(0, 1fr) "xylo bell" minmax(0, .8fr) / minmax(0, 1.3fr) minmax(0, 1fr); }
+.gk.phone { grid-template: "band" 31% "panel" minmax(0, 1fr) "tabs" auto / minmax(0, 1fr); }
+.gk.phone.wide { grid-template: "band panel" minmax(0, 1fr) "band tabs" auto / 42% minmax(0, 1fr); }
+.gk button { font: inherit; color: inherit; cursor: pointer; touch-action: none; padding: 0; -webkit-tap-highlight-color: transparent; }
+.gk svg { display: block; pointer-events: none; }
+
+/* そら（さわると あさ・ゆうがた・よる・にじいろ に かわる） */
+.gk-back { position: absolute; inset: 0; background: linear-gradient(#BFE8FF, #E9F8FF 60%, #FFF6D8); }
+.gk-back i { position: absolute; inset: 0; opacity: 0; transition: opacity 1.2s; }
+.gk-b1 { background: linear-gradient(#FFB98A, #FFD9A8 55%, #FFEFC9); }
+.gk-b2 { background: radial-gradient(circle at 14% 16%, #fff 0 1.6px, transparent 2.6px), radial-gradient(circle at 34% 8%, #FFE9A6 0 2px, transparent 3px), radial-gradient(circle at 58% 20%, #fff 0 1.4px, transparent 2.4px), radial-gradient(circle at 76% 9%, #BFD4FF 0 1.8px, transparent 2.8px), radial-gradient(circle at 90% 24%, #fff 0 1.6px, transparent 2.6px), radial-gradient(circle at 46% 30%, #FFE9A6 0 1.4px, transparent 2.4px), linear-gradient(#27306B, #4A4F9A 60%, #7C6BB8); }
+.gk-b3 { background: linear-gradient(#FFD3E4, #FFF0C2 34%, #D4F3C8 62%, #CDE9FF); }
+.gk.bg1 .gk-b1, .gk.bg2 .gk-b2, .gk.bg3 .gk-b3 { opacity: 1; }
+.gk-floor { grid-row: 2 / -1; grid-column: 1 / -1; position: relative; background: #FFE7B0; border-top: 3px solid var(--ink); background-image: radial-gradient(circle, rgba(169, 115, 63, .16) 0 3px, transparent 4px); background-size: 46px 46px; }
+.gk.phone.wide .gk-floor { grid-row: 1 / -1; grid-column: 2; border-top: 0; border-left: 3px solid var(--ink); }
+
+/* なかまの ステージ */
+.gk-band { grid-area: band; position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 6px 12px 0; }
+.gk-top { flex: none; display: flex; align-items: center; gap: 10px; height: 70px; }
+.gk-sky { width: 66px; height: 66px; flex: none; border: 0; background: none; display: grid; place-items: center; }
+.gk-sky svg { grid-area: 1 / 1; width: 100%; height: 100%; }
+.gk-sky .gk-moon, .gk.bg2 .gk-sky .sticker { display: none; } .gk.bg2 .gk-sky .gk-moon { display: block; }
+.gk-flags { flex: 1; min-width: 0; height: 40px; align-self: flex-start; display: flex; justify-content: space-around; border-top: 3px solid var(--ink); overflow: hidden; }
+.gk-flags svg { width: 30px; height: 34px; flex: none; margin-top: -2px; }
+.gk-ctl { flex: none; display: flex; gap: 10px; }
+.gk-cbtn { position: relative; width: 66px; height: 66px; border-radius: 50%; border: 3px solid var(--ink); background: #fff; box-shadow: 3px 4px 0 var(--ink); display: grid; place-items: center; }
+.gk-cbtn > svg { width: 42px; height: 42px; }
+.gk-cbtn.on { background: #FFD84A; }
+.gk-cbtn:active { box-shadow: 1px 1px 0 var(--ink); }
+.gk-play { position: absolute; right: -5px; bottom: -4px; width: 26px; height: 26px; border-radius: 50%; background: #5DB548; border: 2.5px solid var(--ink); }
+.gk-play::after { content: ''; position: absolute; inset: 5px 4px 5px 7px; background: #fff; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.gk-cbtn.on .gk-play { background: #E8473B; } .gk-cbtn.on .gk-play::after { inset: 6px; clip-path: none; border-radius: 2px; }
+.gk-pals { flex: 1; min-height: 0; display: flex; justify-content: center; align-items: stretch; gap: 1.5%; }
+.gk-pal { flex: 0 1 168px; min-width: 0; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
+.gk-dance { position: relative; z-index: 1; flex: 1; min-height: 0; width: 100%; margin-bottom: -9px; display: flex; justify-content: center; align-items: flex-end; transform-origin: 50% 100%; will-change: transform; }
+.gk-hop { display: block; width: 100%; max-height: 100%; aspect-ratio: 1; transform-origin: 50% 100%; }
+.gk-hop .mascot { width: 100%; height: 100%; }
+.gk-box { flex: none; position: relative; width: 94%; height: clamp(24px, 20%, 44px); background: var(--c); border: 3px solid var(--ink); border-bottom: 0; border-radius: 14px 14px 0 0; }
+.gk-box::after { content: ''; position: absolute; left: 12%; right: 12%; top: 5px; height: 5px; border-radius: 4px; background: rgba(255, 255, 255, .55); }
+.gk-pal.lit .gk-box { background-image: linear-gradient(rgba(255, 255, 255, .5), rgba(255, 255, 255, .5)); }
+
+/* がっきの ばしょ */
+.gk-panel { position: relative; min-width: 0; min-height: 0; }
+.gk.phone .gk-panel { grid-area: panel; } .gk.phone .gk-panel:not(.show) { display: none; }
+.gk-xylo { grid-area: xylo; padding: 16px 20px 14px; }
+.gk-xy { position: relative; width: 100%; height: 100%; max-width: 900px; margin: 0 auto; display: flex; align-items: center; gap: 1.6%; cursor: pointer; }
+.gk-xy::before, .gk-xy::after { content: ''; position: absolute; left: -8px; right: -8px; top: 26%; height: 14px; background: #A9733F; border: 3px solid var(--ink); border-radius: 8px; }
+.gk-xy::after { top: auto; bottom: 26%; }
+.gk-col { position: relative; z-index: 1; flex: 1; min-width: 0; height: 100%; display: grid; place-items: center; }
+.gk-col::before, .gk-col::after { content: ''; position: absolute; z-index: 2; left: 50%; top: calc(26% + 2px); width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: #fff; border: 2.5px solid var(--ink); pointer-events: none; }
+.gk-col::after { top: auto; bottom: calc(26% + 2px); }
+.gk-bar { position: relative; width: 100%; height: var(--h); background: var(--c); border: 3px solid var(--ink); border-radius: 14px; box-shadow: 3px 4px 0 var(--ink); }
+.gk-bar::after { content: ''; position: absolute; inset: 0; border-radius: 10px; background: #fff; opacity: 0; }
+.gk-bar.lit::after { opacity: .5; }
+.gk-col.guide .gk-bar { box-shadow: 0 0 0 5px #FFD84A, 3px 4px 0 var(--ink); }
+.gk-hand { position: absolute; z-index: 3; left: 30%; top: 46%; width: 72px; height: 72px; pointer-events: none; animation: gk-hand 1.5s ease-in-out infinite; }
+.gk-hand svg { width: 100%; height: 100%; }
+@keyframes gk-hand { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-22px); } }
+
+.gk-drum { grid-area: drum; display: flex; align-items: flex-end; justify-content: center; gap: 2%; padding: 8px 14px 6px; }
+.gk-bell { grid-area: bell; display: flex; align-items: center; justify-content: center; gap: 2%; padding: 4px 14px 10px; }
+.gk-hit { position: relative; flex: 1 1 0; align-self: stretch; min-width: 0; min-height: 0; max-width: 320px; border: 0; background: none; transform-origin: 50% 80%; }
+.gk-hit svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.gk-big { flex-grow: 1.35; } .gk-small { align-self: flex-end; height: 78%; } .gk-cym { transform-origin: 50% 30%; }
+.gk-tam { flex-grow: 1.3; transform-origin: 50% 50%; } .gk-bl { max-width: 150px; transform-origin: 50% 8%; }
+.gk.phone .gk-drum { flex-wrap: wrap; align-content: center; gap: 12px 4%; } .gk.phone .gk-drum .gk-hit { flex: 1 1 40%; align-self: auto; height: 44%; } .gk.phone .gk-drum .gk-big { flex-basis: 70%; height: 50%; }
+.gk.phone .gk-bell { flex-wrap: wrap; align-content: center; gap: 12px 3%; } .gk.phone .gk-bell .gk-tam { flex: 1 1 80%; align-self: auto; height: 46%; } .gk.phone .gk-bell .gk-bl { flex: 1 1 26%; align-self: auto; height: 42%; }
+.gk.phone.wide .gk-drum .gk-hit, .gk.phone.wide .gk-bell .gk-hit { flex: 1 1 0; align-self: stretch; height: auto; }
+
+/* スマホ：えの タブで きりかえ */
+.gk-tabs { grid-area: tabs; display: none; position: relative; }
+.gk.phone .gk-tabs { display: flex; justify-content: center; gap: 12px; padding: 8px 12px 10px; }
+.gk-tab { flex: 1; max-width: 150px; height: 70px; border: 3px solid var(--ink); border-radius: 20px; background: #fff; box-shadow: 3px 4px 0 var(--ink); display: grid; place-items: center; }
+.gk-tab svg { height: 54px; width: 64px; }
+.gk-tab.on { background: #FFD84A; transform: translateY(-4px); }
+.gk.phone .gk-flags { display: none; } .gk.phone .gk-top { justify-content: space-between; }
+.gk.phone.wide .gk-pals { flex-wrap: wrap; } .gk.phone.wide .gk-pal { flex: 0 1 30%; height: 48%; }
+
+/* ふわっと のぼる おと・とんでくる おきゃくさん */
+.gk-fx { position: absolute; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
+.gk-note { position: absolute; width: 38px; height: 38px; transform: translate(-50%, -50%); will-change: transform, opacity; }
+.gk-note svg { width: 100%; height: 100%; }
+.gk-guest { position: absolute; left: 0; z-index: 6; width: 88px; height: 88px; border: 0; background: none; }
+.gk-guest svg { width: 100%; height: 100%; }
+.gk-art { width: 100%; height: 100%; }

@@ -1,0 +1,10 @@
+node_modules
+data
+docs
+tests
+*.log
+.git
+infra/node_modules
+infra/cdk.out
+infra/bin
+infra/lib

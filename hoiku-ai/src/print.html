@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>印刷</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" media="screen" href="https://fonts.googleapis.com/css2?family=Yomogi&family=Zen+Maru+Gothic:wght@500;700;900&display=swap">
+<style id="page-style"></style>
+<style>
+:root { --ink: #222; --line: #666; --soft: #f3f1ec; --pri: #23766a; --warn: #b8423a; }
+/* 画面だけの「おもちゃばこ」の質感（印刷物には使いません） */
+:root {
+  --tx-paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cg fill='%239A7552'%3E%3Ccircle cx='0' cy='150.4' r='0.5' opacity='0.11'/%3E%3Ccircle cx='102.2' cy='163.2' r='0.9' opacity='0.07'/%3E%3Ccircle cx='39.4' cy='56.2' r='0.9' opacity='0.08'/%3E%3Ccircle cx='252.6' cy='107.9' r='1' opacity='0.09'/%3E%3Ccircle cx='14' cy='24' r='0.9' opacity='0.14'/%3E%3Ccircle cx='2.6' cy='62.7' r='0.5' opacity='0.07'/%3E%3Ccircle cx='40' cy='84' r='0.5' opacity='0.14'/%3E%3Ccircle cx='257.9' cy='107.7' r='1.2' opacity='0.07'/%3E%3Ccircle cx='38.9' cy='148.1' r='1.1' opacity='0.15'/%3E%3Ccircle cx='153.8' cy='20' r='1.2' opacity='0.09'/%3E%3Ccircle cx='250.8' cy='205.6' r='1' opacity='0.05'/%3E%3Ccircle cx='212.7' cy='226.8' r='0.9' opacity='0.12'/%3E%3Ccircle cx='70.9' cy='61.6' r='0.6' opacity='0.13'/%3E%3Ccircle cx='221.9' cy='77.7' r='0.7' opacity='0.16'/%3E%3Ccircle cx='217.9' cy='200.7' r='1.2' opacity='0.13'/%3E%3Ccircle cx='222.5' cy='14.1' r='0.6' opacity='0.14'/%3E%3Ccircle cx='218.3' cy='241.2' r='0.6' opacity='0.06'/%3E%3Ccircle cx='97' cy='230.1' r='0.4' opacity='0.12'/%3E%3Ccircle cx='84.5' cy='251.1' r='0.7' opacity='0.11'/%3E%3Ccircle cx='75.9' cy='156.3' r='0.5' opacity='0.08'/%3E%3Ccircle cx='242.8' cy='131.1' r='0.6' opacity='0.08'/%3E%3Ccircle cx='108.9' cy='144.2' r='1.2' opacity='0.13'/%3E%3Ccircle cx='258.3' cy='172.3' r='1.1' opacity='0.12'/%3E%3Ccircle cx='55.2' cy='41.4' r='0.5' opacity='0.07'/%3E%3Ccircle cx='245.7' cy='25.5' r='0.6' opacity='0.16'/%3E%3Ccircle cx='116.4' cy='159.9' r='0.8' opacity='0.07'/%3E%3Ccircle cx='219.6' cy='223.6' r='1' opacity='0.09'/%3E%3Ccircle cx='107.5' cy='255.3' r='0.8' opacity='0.16'/%3E%3Ccircle cx='170.3' cy='179.1' r='0.8' opacity='0.06'/%3E%3Ccircle cx='238.5' cy='143.8' r='0.9' opacity='0.11'/%3E%3Ccircle cx='23.9' cy='76.7' r='0.4' opacity='0.16'/%3E%3Ccircle cx='83.9' cy='134.6' r='0.6' opacity='0.15'/%3E%3Ccircle cx='44.4' cy='210.7' r='1' opacity='0.14'/%3E%3Ccircle cx='209' cy='45.8' r='1' opacity='0.12'/%3E%3Ccircle cx='259.2' cy='200.3' r='0.4' opacity='0.07'/%3E%3Ccircle cx='21.1' cy='120.9' r='1' opacity='0.14'/%3E%3Ccircle cx='207.9' cy='235.4' r='1' opacity='0.14'/%3E%3Ccircle cx='6.6' cy='224.2' r='0.9' opacity='0.11'/%3E%3Ccircle cx='133.2' cy='103.2' r='1.1' opacity='0.11'/%3E%3Ccircle cx='135.3' cy='211.9' r='0.8' opacity='0.12'/%3E%3Ccircle cx='253.3' cy='186.5' r='1' opacity='0.10'/%3E%3Ccircle cx='88.5' cy='213.2' r='0.5' opacity='0.13'/%3E%3Ccircle cx='96.2' cy='240.2' r='0.9' opacity='0.12'/%3E%3Ccircle cx='27.6' cy='246.1' r='1.2' opacity='0.09'/%3E%3Ccircle cx='9.5' cy='161.5' r='0.8' opacity='0.10'/%3E%3Ccircle cx='50.5' cy='111.2' r='1' opacity='0.07'/%3E%3Ccircle cx='213.1' cy='151.6' r='0.5' opacity='0.15'/%3E%3Ccircle cx='0.4' cy='85.9' r='1' opacity='0.06'/%3E%3Ccircle cx='53.2' cy='210.8' r='0.5' opacity='0.11'/%3E%3Ccircle cx='108.3' cy='154.1' r='0.6' opacity='0.15'/%3E%3Ccircle cx='69.6' cy='110.9' r='1.2' opacity='0.10'/%3E%3Ccircle cx='56' cy='122.7' r='0.8' opacity='0.07'/%3E%3Ccircle cx='62.7' cy='251.8' r='1.2' opacity='0.11'/%3E%3Ccircle cx='72.9' cy='196.8' r='0.8' opacity='0.11'/%3E%3Ccircle cx='158.2' cy='124.4' r='1.2' opacity='0.08'/%3E%3Ccircle cx='164.4' cy='78' r='0.9' opacity='0.14'/%3E%3Ccircle cx='145.9' cy='225.5' r='0.4' opacity='0.07'/%3E%3Ccircle cx='102.6' cy='259.9' r='0.8' opacity='0.12'/%3E%3Ccircle cx='137.1' cy='174.3' r='0.8' opacity='0.15'/%3E%3Ccircle cx='152.5' cy='91.6' r='1.1' opacity='0.07'/%3E%3Ccircle cx='150.3' cy='71.9' r='0.9' opacity='0.12'/%3E%3Ccircle cx='99.3' cy='139.9' r='1.3' opacity='0.14'/%3E%3Ccircle cx='147.1' cy='103' r='0.4' opacity='0.05'/%3E%3Ccircle cx='72.9' cy='189.3' r='1.1' opacity='0.05'/%3E%3Ccircle cx='49.4' cy='43.4' r='0.8' opacity='0.05'/%3E%3Ccircle cx='131.8' cy='245.6' r='0.5' opacity='0.16'/%3E%3Ccircle cx='43.7' cy='144.3' r='0.9' opacity='0.11'/%3E%3Ccircle cx='252.9' cy='173.1' r='0.8' opacity='0.09'/%3E%3Ccircle cx='176.3' cy='59.9' r='0.7' opacity='0.09'/%3E%3Ccircle cx='83.8' cy='105.7' r='0.5' opacity='0.09'/%3E%3Ccircle cx='85.2' cy='35.3' r='0.7' opacity='0.14'/%3E%3Ccircle cx='241.4' cy='217.5' r='1' opacity='0.14'/%3E%3Ccircle cx='55.2' cy='31.9' r='1.2' opacity='0.15'/%3E%3Ccircle cx='222.4' cy='22.4' r='1.1' opacity='0.07'/%3E%3Ccircle cx='164.6' cy='160.3' r='0.7' opacity='0.11'/%3E%3Ccircle cx='92.3' cy='9.2' r='0.4' opacity='0.12'/%3E%3Ccircle cx='176.1' cy='46.4' r='1.1' opacity='0.14'/%3E%3Ccircle cx='103.5' cy='106.4' r='0.5' opacity='0.08'/%3E%3Ccircle cx='168.2' cy='14.5' r='1.3' opacity='0.10'/%3E%3Ccircle cx='186.3' cy='244.5' r='1.1' opacity='0.09'/%3E%3Ccircle cx='197.4' cy='177.3' r='1.2' opacity='0.14'/%3E%3Ccircle cx='162.2' cy='89.1' r='1.1' opacity='0.06'/%3E%3Ccircle cx='56.4' cy='44.2' r='0.5' opacity='0.10'/%3E%3Ccircle cx='186.2' cy='94.2' r='1' opacity='0.12'/%3E%3Ccircle cx='91.4' cy='244.2' r='0.8' opacity='0.06'/%3E%3Ccircle cx='16' cy='29.9' r='0.6' opacity='0.13'/%3E%3Ccircle cx='168.8' cy='87.6' r='0.9' opacity='0.08'/%3E%3Ccircle cx='223.3' cy='136.6' r='0.6' opacity='0.15'/%3E%3Ccircle cx='213.7' cy='69.6' r='1.2' opacity='0.14'/%3E%3Ccircle cx='10.7' cy='32.7' r='0.9' opacity='0.08'/%3E%3Ccircle cx='247.2' cy='46.6' r='0.7' opacity='0.13'/%3E%3Ccircle cx='143.9' cy='3.7' r='0.6' opacity='0.12'/%3E%3Ccircle cx='249.8' cy='33.2' r='0.7' opacity='0.10'/%3E%3Ccircle cx='209.4' cy='68.9' r='1.2' opacity='0.10'/%3E%3Ccircle cx='128.4' cy='62.3' r='1.3' opacity='0.05'/%3E%3Ccircle cx='233.6' cy='90.5' r='0.7' opacity='0.06'/%3E%3Ccircle cx='14.1' cy='13.3' r='1.3' opacity='0.16'/%3E%3Ccircle cx='248.8' cy='218.3' r='0.8' opacity='0.16'/%3E%3Ccircle cx='61.6' cy='19.8' r='0.4' opacity='0.07'/%3E%3Ccircle cx='208.6' cy='137.4' r='1' opacity='0.11'/%3E%3Ccircle cx='163.6' cy='135.8' r='1.2' opacity='0.11'/%3E%3Ccircle cx='120.6' cy='94.5' r='1.1' opacity='0.10'/%3E%3Ccircle cx='60.6' cy='187.7' r='0.5' opacity='0.08'/%3E%3Ccircle cx='65.4' cy='80.7' r='1' opacity='0.12'/%3E%3Ccircle cx='220.4' cy='240.1' r='1' opacity='0.11'/%3E%3Ccircle cx='157.9' cy='190.7' r='0.8' opacity='0.08'/%3E%3Ccircle cx='93' cy='209' r='0.8' opacity='0.05'/%3E%3Ccircle cx='90.4' cy='242.7' r='0.6' opacity='0.16'/%3E%3Ccircle cx='179.3' cy='219.1' r='0.9' opacity='0.05'/%3E%3Ccircle cx='71.3' cy='91.6' r='0.9' opacity='0.15'/%3E%3C/g%3E%3Cg fill='none' stroke='%239A7552' stroke-width='.8'%3E%3Cpath d='M228.5 216.9q2.9 6.1 6.4 9' opacity='.1'/%3E%3Cpath d='M108.8 106.8q-4.9 2.9 -10.8 2.1' opacity='.1'/%3E%3Cpath d='M170.1 64.8q1.1 6.9 2.3 10.7' opacity='.1'/%3E%3Cpath d='M92.4 72.8q-5 1.6 -11 -0.8' opacity='.1'/%3E%3Cpath d='M158.6 112.1q-1 6.9 -2.3 10.8' opacity='.1'/%3E%3Cpath d='M14.3 172.8q3.9 5.1 8.6 6.9' opacity='.1'/%3E%3Cpath d='M4.6 23q0.2 -3 0.5 -11' opacity='.1'/%3E%3Cpath d='M193.7 233.8q3.5 5.6 7.7 7.9' opacity='.1'/%3E%3Cpath d='M84.6 105.6q2.6 6.3 5.7 9.4' opacity='.1'/%3E%3Cpath d='M246.5 99.7q-5 1.5 -11 -1' opacity='.1'/%3E%3Cpath d='M91 140.9q4.5 4.2 9.9 4.9' opacity='.1'/%3E%3Cpath d='M27.9 48.1q2 6.6 4.5 10' opacity='.1'/%3E%3Cpath d='M247.5 62.2q-5 1.9 -11 -0.3' opacity='.1'/%3E%3Cpath d='M8.6 120.9q-2.1 -2.5 -4.7 -10' opacity='.1'/%3E%3Cpath d='M88.9 241.1q4.5 -0.1 10 -4.6' opacity='.1'/%3E%3Cpath d='M58.3 52.1q5 2.1 11 0.1' opacity='.1'/%3E%3C/g%3E%3C/svg%3E");
+  --tx-doodles: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='480' viewBox='0 0 480 480'%3E%3Cg fill='none' stroke='%238A6A4C' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' opacity='0.34'%3E%3Cpath d='M60 46l6 13 14 1-11 9 4 14-13-8-12 8 4-14-11-9 14-1z'/%3E%3Cpath d='M360 74c-8-12-26-4-18 10l18 16 18-16c8-14-10-22-18-10z'/%3E%3Cpath d='M222 214c0-6 8-6 8 0s-12 10-14 0 10-16 20-10 10 22-4 26-26-4-26-18'/%3E%3Cpath d='M96 326c6-8 16-8 22 0M94 314v.1M120 314v.1M86 326a21 21 0 1 0 42 0a21 21 0 1 0-42 0'/%3E%3Cpath d='M402 300l10 10M412 300l-10 10M407 296v18M398 305h18'/%3E%3Cpath d='M286 410c6-14 20-14 26 0M282 410h34M290 410l-6 10M308 410l6 10M288 420a4 4 0 1 0 1 0M310 420a4 4 0 1 0 1 0'/%3E%3Cpath d='M160 120q10-12 20 0t20 0'/%3E%3Cpath d='M420 172c-10 0-14-10-6-14 0-10 14-12 18-4 8-4 16 4 10 12 6 6-2 12-8 8-4 6-14 4-14-2z'/%3E%3Cpath d='M30 430v-26l14 6-14 6'/%3E%3Cpath d='M190 448a10 10 0 1 0 20 0a10 10 0 1 0-20 0M200 438v-6M200 464v-6M190 448h-6M216 448h-6'/%3E%3C/g%3E%3C/svg%3E");
+  --tx-rainbow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='14'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath d='M-6 3q15-2.6 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0' stroke='%23E8473B' stroke-width='2.1' stroke-dasharray='40 2 60 1.4'/%3E%3Cpath d='M-6 5.1q15-2.8000000000000003 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0' stroke='%23F5902A' stroke-width='2.1' stroke-dasharray='47 2 55 1.4'/%3E%3Cpath d='M-6 7.2q15-3 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0' stroke='%23F2B61F' stroke-width='2.1' stroke-dasharray='54 2 50 1.4'/%3E%3Cpath d='M-6 9.3q15-3.2 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0' stroke='%235DB548' stroke-width='2.1' stroke-dasharray='61 2 45 1.4'/%3E%3Cpath d='M-6 11.4q15-3.4000000000000004 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0' stroke='%2345A3E6' stroke-width='2.1' stroke-dasharray='68 2 40 1.4'/%3E%3C/g%3E%3C/svg%3E");
+  --tx-m-hatch: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cg stroke='%23000' stroke-linecap='round'%3E%3Cpath d='M-20 132l18.6 -24.4' stroke-width='3.1' opacity='0.90'/%3E%3Cpath d='M-14.1 139l29.4 -27.6' stroke-width='2.6' opacity='0.68'/%3E%3Cpath d='M27.8 109.3l13 -11.4' stroke-width='3.2' opacity='0.54'/%3E%3Cpath d='M54 60l10.7 -13.9' stroke-width='3.5' opacity='0.71'/%3E%3Cpath d='M84.7 80.7l8.7 -9.2' stroke-width='2.1' opacity='0.68'/%3E%3Cpath d='M-15.4 110.6l20.9 -28.3' stroke-width='2.1' opacity='0.57'/%3E%3Cpath d='M136.1 89l21.4 -29.1' stroke-width='2.6' opacity='0.79'/%3E%3Cpath d='M132.7 77.6l16.2 -14.8' stroke-width='3.4' opacity='0.70'/%3E%3Cpath d='M149.9 82.2l27.2 -26.4' stroke-width='2.2' opacity='0.48'/%3E%3Cpath d='M133.7 92.7l25.6 -21' stroke-width='1.8' opacity='0.63'/%3E%3Cpath d='M133.4 -3.1l13.4 -18.4' stroke-width='3.1' opacity='0.93'/%3E%3Cpath d='M125.4 149.3l27.9 -25.1' stroke-width='1.8' opacity='0.70'/%3E%3Cpath d='M-3.7 -2.3l20.3 -24.3' stroke-width='3.1' opacity='0.51'/%3E%3Cpath d='M108.1 140.6l14.2 -11.6' stroke-width='2.4' opacity='0.53'/%3E%3Cpath d='M-2.8 124.5l14.6 -10.3' stroke-width='3.6' opacity='0.75'/%3E%3Cpath d='M2.1 105.6l22.3 -25.2' stroke-width='1.8' opacity='0.79'/%3E%3Cpath d='M-8.8 67.2l24.7 -31.2' stroke-width='3.3' opacity='0.61'/%3E%3Cpath d='M34.2 136.9l17.2 -16' stroke-width='3' opacity='0.85'/%3E%3Cpath d='M108.8 144.3l8.8 -8.9' stroke-width='2.2' opacity='0.78'/%3E%3Cpath d='M106.9 69.2l20.8 -17.9' stroke-width='3.1' opacity='0.93'/%3E%3Cpath d='M-19.7 -13l8.6 -11' stroke-width='2.9' opacity='0.79'/%3E%3Cpath d='M87.7 27.3l34 -23.5' stroke-width='2.7' opacity='0.64'/%3E%3Cpath d='M32.3 148.2l19.2 -18.4' stroke-width='3.6' opacity='0.59'/%3E%3Cpath d='M136.1 82.5l24.3 -33.6' stroke-width='2.2' opacity='0.59'/%3E%3Cpath d='M87.6 148.8l10.9 -11.2' stroke-width='2.8' opacity='0.86'/%3E%3Cpath d='M15.5 4.5l24.2 -25.5' stroke-width='1.8' opacity='0.91'/%3E%3Cpath d='M113.9 35.7l24.3 -21.2' stroke-width='2.6' opacity='0.71'/%3E%3Cpath d='M76 60.2l24.3 -18.8' stroke-width='2.5' opacity='0.52'/%3E%3Cpath d='M123.6 -15.4l27.4 -27.1' stroke-width='1.9' opacity='0.76'/%3E%3Cpath d='M75.8 -13.6l23.8 -16.6' stroke-width='2.2' opacity='0.46'/%3E%3Cpath d='M97.2 141.6l25.6 -25.2' stroke-width='2.4' opacity='0.85'/%3E%3Cpath d='M141.7 149.4l22 -15.8' stroke-width='2.5' opacity='0.52'/%3E%3Cpath d='M15.5 147.7l19.4 -24' stroke-width='3.5' opacity='0.96'/%3E%3Cpath d='M93.1 4.4l11.7 -11.9' stroke-width='3.1' opacity='1.00'/%3E%3Cpath d='M103.7 42l24.5 -27.3' stroke-width='2.3' opacity='0.51'/%3E%3Cpath d='M96.9 28.4l19.4 -26' stroke-width='2' opacity='0.86'/%3E%3Cpath d='M84.7 72.4l15 -15.5' stroke-width='2.7' opacity='0.75'/%3E%3Cpath d='M12.8 53.8l25.4 -20.8' stroke-width='3' opacity='0.45'/%3E%3Cpath d='M46.3 8.2l9.9 -9.2' stroke-width='3.5' opacity='0.48'/%3E%3Cpath d='M134.3 110.2l26.9 -21.2' stroke-width='3.5' opacity='0.63'/%3E%3Cpath d='M46.8 94.6l15.9 -13.1' stroke-width='1.9' opacity='0.81'/%3E%3Cpath d='M146.7 44.5l27.8 -26.1' stroke-width='1.8' opacity='0.46'/%3E%3Cpath d='M-17.7 -19.8l8 -9.8' stroke-width='1.8' opacity='0.98'/%3E%3Cpath d='M67.7 48.2l19.3 -22.8' stroke-width='1.9' opacity='0.89'/%3E%3Cpath d='M117.4 124.6l25.2 -21.5' stroke-width='3.2' opacity='0.75'/%3E%3Cpath d='M141.1 123.8l23.7 -17.2' stroke-width='2.2' opacity='0.59'/%3E%3Cpath d='M-4.5 21.7l13.3 -16' stroke-width='2.3' opacity='0.59'/%3E%3Cpath d='M17.4 87.3l13.6 -18.6' stroke-width='1.8' opacity='0.87'/%3E%3Cpath d='M17.8 131.5l13.2 -13.2' stroke-width='3.1' opacity='0.81'/%3E%3Cpath d='M3.7 20.1l30.1 -21.2' stroke-width='2.4' opacity='0.72'/%3E%3Cpath d='M33.9 76l27.5 -19.8' stroke-width='2.2' opacity='0.54'/%3E%3Cpath d='M149 -17.8l17.5 -16.2' stroke-width='3.2' opacity='0.77'/%3E%3Cpath d='M11.6 139.1l13.8 -13.9' stroke-width='2.1' opacity='0.76'/%3E%3Cpath d='M95.1 137.2l25.2 -29.4' stroke-width='2.3' opacity='0.97'/%3E%3Cpath d='M146.1 86.8l30.2 -21.6' stroke-width='2.5' opacity='0.71'/%3E%3Cpath d='M98.1 4.6l24.8 -19.2' stroke-width='2.6' opacity='0.74'/%3E%3Cpath d='M4.6 102.7l11.8 -10.9' stroke-width='3.2' opacity='0.93'/%3E%3Cpath d='M32.1 -15l29.4 -23.6' stroke-width='2' opacity='0.83'/%3E%3Cpath d='M-7.4 2l16.9 -16' stroke-width='3.3' opacity='0.63'/%3E%3Cpath d='M99.5 32.5l25 -23.4' stroke-width='3.5' opacity='0.73'/%3E%3Cpath d='M21.4 35.9l8.1 -10.2' stroke-width='1.8' opacity='0.56'/%3E%3Cpath d='M127.1 38.1l18.2 -17' stroke-width='2.3' opacity='0.46'/%3E%3Cpath d='M146 62.6l20.4 -19.3' stroke-width='2.8' opacity='0.78'/%3E%3Cpath d='M118.3 71.4l24.2 -27.2' stroke-width='2.1' opacity='0.77'/%3E%3Cpath d='M110.2 -4.1l30.3 -24.8' stroke-width='2.9' opacity='0.93'/%3E%3Cpath d='M18.4 52.6l18.6 -23.6' stroke-width='3.4' opacity='0.67'/%3E%3Cpath d='M60 144.6l22.6 -18.6' stroke-width='2.7' opacity='0.89'/%3E%3Cpath d='M64.9 82.9l23.6 -29.2' stroke-width='3.5' opacity='0.55'/%3E%3Cpath d='M-4 120l12 -13.7' stroke-width='2.6' opacity='0.49'/%3E%3Cpath d='M125.4 16.7l20.6 -19.8' stroke-width='3.5' opacity='0.74'/%3E%3Cpath d='M-0.7 67l9.6 -9.8' stroke-width='3.3' opacity='0.62'/%3E%3Cpath d='M29.4 38l16.1 -13.6' stroke-width='3.6' opacity='0.61'/%3E%3Cpath d='M25 100.9l23.7 -32.2' stroke-width='3.3' opacity='0.81'/%3E%3Cpath d='M32 111.3l21.1 -24.5' stroke-width='3.5' opacity='0.89'/%3E%3Cpath d='M113.1 98.2l15.2 -19.1' stroke-width='3.1' opacity='0.73'/%3E%3Cpath d='M42.5 111l13.9 -9.6' stroke-width='3.3' opacity='0.69'/%3E%3Cpath d='M53.7 98.7l18.8 -20.7' stroke-width='3.4' opacity='0.86'/%3E%3Cpath d='M44.8 104.7l16.8 -12' stroke-width='3.2' opacity='0.80'/%3E%3Cpath d='M76 83.8l16 -21.8' stroke-width='2' opacity='0.93'/%3E%3Cpath d='M11.6 65.3l22.5 -28.7' stroke-width='2.3' opacity='0.67'/%3E%3C/g%3E%3C/svg%3E");
+  --tx-speck: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='70' height='70'%3E%3Cg fill='%23fff'%3E%3Ccircle cx='0' cy='29.4' r='0.9' opacity='0.77'/%3E%3Ccircle cx='59.6' cy='48.5' r='0.6' opacity='0.64'/%3E%3Ccircle cx='46.3' cy='21.1' r='1.1' opacity='0.58'/%3E%3Ccircle cx='42.4' cy='62.9' r='0.7' opacity='0.70'/%3E%3Ccircle cx='31.5' cy='14' r='1.1' opacity='0.68'/%3E%3Ccircle cx='59.8' cy='59.9' r='0.6' opacity='0.44'/%3E%3Ccircle cx='0' cy='49' r='0.7' opacity='0.35'/%3E%3Ccircle cx='57.1' cy='16.2' r='0.9' opacity='0.72'/%3E%3Ccircle cx='57.7' cy='16.4' r='0.5' opacity='0.59'/%3E%3Ccircle cx='31.4' cy='46.7' r='0.9' opacity='0.57'/%3E%3Ccircle cx='29.6' cy='38.2' r='1' opacity='0.61'/%3E%3Ccircle cx='65.8' cy='62.3' r='0.7' opacity='0.35'/%3E%3Ccircle cx='6.3' cy='24.3' r='1.1' opacity='0.54'/%3E%3Ccircle cx='12.7' cy='10.3' r='0.6' opacity='0.50'/%3E%3Ccircle cx='45.5' cy='23.7' r='0.8' opacity='0.61'/%3E%3Ccircle cx='36.5' cy='8.2' r='0.7' opacity='0.48'/%3E%3Ccircle cx='45.7' cy='59' r='1' opacity='0.51'/%3E%3Ccircle cx='44.9' cy='64.2' r='0.4' opacity='0.79'/%3E%3Ccircle cx='14.3' cy='53.1' r='0.9' opacity='0.38'/%3E%3Ccircle cx='32.6' cy='21.2' r='1' opacity='0.36'/%3E%3Ccircle cx='36.6' cy='18.2' r='0.7' opacity='0.75'/%3E%3Ccircle cx='40.2' cy='25.8' r='0.5' opacity='0.74'/%3E%3Ccircle cx='69' cy='7.2' r='0.4' opacity='0.78'/%3E%3Ccircle cx='8.8' cy='24.2' r='0.7' opacity='0.80'/%3E%3Ccircle cx='50' cy='61.5' r='0.4' opacity='0.71'/%3E%3Ccircle cx='67.9' cy='11.6' r='0.7' opacity='0.64'/%3E%3Ccircle cx='69.8' cy='60.4' r='1' opacity='0.74'/%3E%3Ccircle cx='62.7' cy='67.2' r='1' opacity='0.56'/%3E%3Ccircle cx='29.3' cy='11.1' r='0.6' opacity='0.75'/%3E%3Ccircle cx='10.8' cy='37.2' r='0.8' opacity='0.53'/%3E%3Ccircle cx='25.6' cy='9.8' r='0.5' opacity='0.70'/%3E%3Ccircle cx='48.9' cy='31.9' r='0.7' opacity='0.46'/%3E%3Ccircle cx='49.2' cy='17.9' r='0.4' opacity='0.78'/%3E%3Ccircle cx='63.6' cy='50.1' r='0.4' opacity='0.39'/%3E%3Ccircle cx='69.5' cy='58.5' r='0.6' opacity='0.79'/%3E%3Ccircle cx='24' cy='58.8' r='0.7' opacity='0.73'/%3E%3Ccircle cx='39.6' cy='44' r='0.9' opacity='0.66'/%3E%3Ccircle cx='38.9' cy='49.1' r='0.4' opacity='0.79'/%3E%3Ccircle cx='19.4' cy='13.6' r='0.6' opacity='0.51'/%3E%3Ccircle cx='20.6' cy='65.3' r='0.5' opacity='0.75'/%3E%3Ccircle cx='31.1' cy='27.1' r='0.5' opacity='0.48'/%3E%3Ccircle cx='51.6' cy='31' r='0.5' opacity='0.66'/%3E%3Ccircle cx='44.4' cy='46.8' r='0.7' opacity='0.36'/%3E%3Ccircle cx='27.8' cy='15.2' r='1' opacity='0.57'/%3E%3Ccircle cx='40.6' cy='35.9' r='0.7' opacity='0.73'/%3E%3Ccircle cx='6.1' cy='53.2' r='0.4' opacity='0.45'/%3E%3C/g%3E%3C/svg%3E");
+  --tx-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M3 6Q8 11.5 13 6' fill='none' stroke='%233B2A1F' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  --tx-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.5 12.5L10 18L20 5.5' fill='none' stroke='%233B2A1F' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --k-paper: #FFF8EC; --k-surface: #FFFDF8; --k-surface-2: #FBF0DF; --k-ink: #3B2A1F; --k-text: #33251B; --k-text-2: #5A4434;
+  --k-line-strong: #8C7360; --k-focus: #2457D6; --k-wax: #FFB547; --k-wax-2: #F08A1C; --k-wax-hover: #FFC066;
+  --k-danger: #B42318; --k-danger-soft: #FFE4DF; --k-nb-danger: #EBA79F; --k-note: #FFF6D8;
+  --f-round: "Zen Maru Gothic", "Hiragino Maru Gothic ProN", "BIZ UDPGothic", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --f-hand: "Yomogi", "Zen Maru Gothic", "Hiragino Maru Gothic ProN", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #e9e6df; color: var(--ink); font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "BIZ UDPGothic", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@media screen {
+  body { background-color: var(--k-paper); background-image: var(--tx-doodles), var(--tx-paper); background-size: 480px 480px, 260px 260px; }
+}
+
+/* ---------- ツールバー（画面だけ。印刷されません） ---------- */
+.toolbar {
+  position: sticky; top: 0; z-index: 10; padding: 12px 16px 24px;
+  font-family: var(--f-round); font-size: 15px; line-height: 1.6; font-weight: 500; letter-spacing: .02em; color: var(--k-text);
+  -webkit-font-smoothing: antialiased; color-scheme: light;
+  background: var(--k-paper) var(--tx-rainbow) left bottom / 240px 10px repeat-x;
+}
+.toolbar button, .toolbar input, .toolbar select { font: inherit; color: inherit; }
+.toolbar b { font-weight: 800; }
+.toolbar :focus-visible { outline: 3px solid var(--k-focus); outline-offset: 3px; }
+.tb-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tb-moja { width: 48px; height: 48px; flex: none; margin: -6px -2px -8px -6px; overflow: visible; }
+.toolbar h1 { font-size: 18px; font-weight: 900; margin: 0; min-width: 0; line-height: 1.45; letter-spacing: .04em; overflow-wrap: anywhere; text-wrap: balance; }
+.tb-say {
+  position: relative; flex: none; margin-left: 10px; padding: 3px 14px; border: 2px solid var(--k-ink); border-radius: 16px 14px 15px 12px;
+  background: var(--k-note); color: var(--k-text-2); font: 400 16px/1.4 var(--f-hand); letter-spacing: .02em; white-space: nowrap; transform: rotate(-2deg);
+}
+.tb-say::before { content: ""; position: absolute; left: -9px; top: 50%; width: 12px; height: 12px; margin-top: -6px; background: var(--k-note); border-left: 2px solid var(--k-ink); border-bottom: 2px solid var(--k-ink); transform: rotate(45deg); }
+.tb-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 10px; }
+.tb-row label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 700; }
+.tb-row input[type=number] { width: 84px; }
+.toolbar input[type=number], .toolbar select {
+  min-height: 44px; padding: 6px 10px; font-size: 16px; font-weight: 500; line-height: 1.5; color: var(--k-text);
+  border: 2px solid var(--k-line-strong); border-radius: 12px; background-color: #fff;
+}
+.toolbar select { -webkit-appearance: none; appearance: none; padding-right: 36px; background: #fff var(--tx-caret) right 10px center / 16px 16px no-repeat; }
+.toolbar input[type=number]:focus, .toolbar select:focus { border-color: var(--k-ink); outline: 3px solid var(--k-focus); outline-offset: 2px; }
+.toolbar input[type=checkbox] {
+  -webkit-appearance: none; appearance: none; width: 26px; height: 26px; flex: none; margin: 0 4px 0 0; border: 2.5px solid var(--k-ink); border-radius: 8px;
+  background: #fff; cursor: pointer; box-shadow: 2px 2px 0 var(--k-ink); vertical-align: middle;
+}
+.toolbar input[type=checkbox]:checked { background: var(--k-wax) var(--tx-check) center / 20px 20px no-repeat; }
+.toolbar input[type=checkbox]:focus-visible { outline: 3px solid var(--k-focus); outline-offset: 2px; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.seg button {
+  border: 2.5px solid var(--k-ink); background: var(--k-surface); padding: 8px 16px; min-height: 44px; cursor: pointer; font-size: 15px; font-weight: 800;
+  color: var(--k-text); border-radius: 999px; box-shadow: 2px 3px 0 var(--k-ink); letter-spacing: .03em;
+  transition: transform .12s, box-shadow .12s, background-color .15s; -webkit-tap-highlight-color: transparent;
+}
+.seg button:hover { background: var(--k-surface-2); }
+.seg button.on { background: var(--k-wax); color: var(--k-text); }
+.seg button.on::before { content: "✓ "; content: "✓ " / ""; font-weight: 900; }
+.seg button:active, .btn:active { transform: translate(2px, 3px); box-shadow: 0 0 0 var(--k-ink); }
+.btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 16px;
+  border: 2.5px solid var(--k-ink); border-radius: 14px; background: var(--k-surface); color: var(--k-text);
+  font-weight: 800; font-size: 15px; cursor: pointer; letter-spacing: .03em; box-shadow: 2px 3px 0 var(--k-ink);
+  transition: transform .12s, box-shadow .12s, background-color .15s; -webkit-tap-highlight-color: transparent;
+}
+.btn:hover { background: var(--k-surface-2); }
+.btn:disabled { opacity: .6; cursor: default; box-shadow: none; transform: none; }
+.btn.pri {
+  min-height: 52px; padding: 10px 22px; border-radius: 16px; font-size: 17px; font-weight: 900; letter-spacing: .06em;
+  background: var(--k-wax); color: var(--k-text); isolation: isolate; overflow: hidden; box-shadow: 2px 4px 0 var(--k-ink);
+}
+.btn.pri::before { /* ワックスの塗りあと（ふちだけ） */
+  content: ""; position: absolute; inset: 0; z-index: -1; background-color: var(--k-wax-2); opacity: .7;
+  -webkit-mask: var(--tx-m-hatch) 0 0 / 120px 120px, radial-gradient(farthest-side, transparent 58%, #000 100%); -webkit-mask-composite: source-in;
+  mask: var(--tx-m-hatch) 0 0 / 120px 120px, radial-gradient(farthest-side, transparent 58%, #000 100%); mask-composite: intersect;
+}
+.btn.pri::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--tx-speck) 0 0 / 70px 70px; opacity: .55; -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 100%); mask: radial-gradient(farthest-side, transparent 55%, #000 100%); }
+.btn.pri:hover { background-color: var(--k-wax-hover); }
+.btn.pri:active { box-shadow: 0 0 0 var(--k-ink); }
+.icon { width: 22px; height: 22px; display: inline-block; vertical-align: middle; flex: none; overflow: visible; }
+.icon .ic-wax { fill: #fff; opacity: .55; transform: translate(1.2px, 1.1px); }
+.icon .ic-ink { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.icon .ic-pass { fill: none; stroke: currentColor; stroke-width: .9; opacity: .32; stroke-linecap: round; stroke-linejoin: round; transform: translate(.6px, -.5px); }
+.hint { color: var(--k-text-2); font-size: 14px; font-weight: 500; line-height: 1.6; }
+.tb-row > .hint { flex: 1 1 260px; min-width: 0; }
+.warns {
+  margin-top: 12px; background: var(--k-danger-soft); color: var(--k-danger); border: 2px solid var(--k-nb-danger); border-radius: 14px;
+  padding: 10px 14px; font-size: 15px; line-height: 1.7; text-wrap: pretty;
+}
+.warns:empty { display: none; }
+.paste-list {
+  margin-top: 10px; display: grid; gap: 2px 18px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  max-height: 30vh; max-height: min(30vh, 250px); overflow: auto; padding: 4px 10px; border: 2px dashed var(--k-line-strong); border-radius: 14px; background: var(--k-surface);
+}
+.paste-list label { display: block; padding: 3px 0; font-size: 14.5px; font-weight: 500; line-height: 1.5; }
+.paste-list label b { font-weight: 800; }
+.paste-list .ps-size { display: inline-block; white-space: nowrap; }
+.paste-list input[type=number] { width: 68px; padding: 6px 6px 6px 8px; margin: 0 2px; vertical-align: middle; }
+/* スマホでは画面がうまらないよう、ツールバーは上に流れていきます */
+@media screen and (max-width: 640px), screen and (max-height: 560px) { .toolbar { position: relative; } }
+@media screen and (max-width: 640px) {
+  .toolbar { padding: 10px 12px 22px; }
+  .toolbar h1 { font-size: 16.5px; }
+  .tb-moja { width: 40px; height: 40px; }
+  .tb-say { display: none; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .tb-moja.hop { animation: tb-hop .5s cubic-bezier(.3, 1.6, .5, 1) both; }
+  @keyframes tb-hop { from { transform: translateY(10px) rotate(-12deg) scale(.7); opacity: 0; } to { transform: none; opacity: 1; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toolbar *, .toolbar *::before, .toolbar *::after { animation: none !important; transition: none !important; }
+}
+
+/* ---------- 用紙（ここから下は紙に印刷される見た目） ---------- */
+.pages { padding: 20px 0 48px; }
+.page { position: relative; background: #fff; margin: 0 auto 16px; box-shadow: 4px 5px 0 rgba(59,42,31,.16); outline: 1px solid rgba(59,42,31,.12); overflow: hidden; }
+/* 書類として（流し込み） */
+.sheet { background: #fff; margin: 0 auto; box-shadow: 4px 5px 0 rgba(59,42,31,.16); outline: 1px solid rgba(59,42,31,.12); font-size: 10.5pt; line-height: 1.6; }
+.sheet h1 { font-size: 17pt; margin: 0; }
+.doc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 4mm; }
+.doc-meta { font-size: 9.5pt; color: #444; margin-top: 2mm; }
+.stamps { border-collapse: collapse; font-size: 8pt; }
+.stamps th { border: 0.3mm solid var(--line); padding: 0.5mm 2mm; font-weight: 500; background: #f6f6f6; min-width: 17mm; }
+.stamps td { border: 0.3mm solid var(--line); height: 15mm; text-align: center; vertical-align: middle; }
+.stamp-mark { display: inline-block; border: 0.5mm solid #c4453c; color: #c4453c; border-radius: 50%; width: 13mm; height: 13mm; font-size: 7pt; line-height: 1.15; padding-top: 2.6mm; font-weight: 700; }
+table.ft { width: 100%; border-collapse: collapse; }
+table.ft > tbody > tr > th { width: 26mm; background: #f6f6f6; text-align: left; font-weight: 700; font-size: 9.5pt; vertical-align: top; }
+table.ft > tbody > tr > th, table.ft > tbody > tr > td { border: 0.3mm solid var(--line); padding: 1.6mm 2.4mm; white-space: pre-wrap; word-break: break-word; vertical-align: top; }
+table.inner { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+table.inner th, table.inner td { border: 0.25mm solid #999; padding: 1mm 1.6mm; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
+table.inner th { background: #f6f6f6; font-weight: 700; }
+table.inner td.rh { width: 9mm; text-align: center; font-weight: 700; background: #fafafa; }
+.letter .date { text-align: right; }
+.letter .from { text-align: right; margin: 2mm 0 6mm; }
+.letter .subject { text-align: center; font-size: 15pt; font-weight: 700; margin: 6mm 0; }
+.letter .body { white-space: pre-wrap; font-size: 11pt; line-height: 1.85; }
+.letter .box { border: 0.3mm solid var(--line); padding: 2mm 3mm; margin-top: 5mm; white-space: pre-wrap; }
+/* 園だより：クレヨンのガーランド・もじゃぽ・クレヨンの町（文字の枠の外だけ。影・フィルターなし） */
+.nl { color: #2B211A; }
+.nl-banner { position: relative; margin-bottom: 3.6mm; }
+.nl-moja { position: absolute; left: -1.5mm; top: -0.6mm; width: 48px; height: 48px; overflow: visible; }
+.nl-bunting { display: block; width: calc(100% - 14mm); height: 8.4mm; margin-left: 14mm; overflow: visible; }
+.nl-tr { display: flex; justify-content: space-between; align-items: flex-end; gap: 4mm; padding-left: 14mm; margin-top: 0.6mm; }
+.nl-tr .t { font-size: 22pt; font-weight: 800; line-height: 1.2; letter-spacing: .04em; min-width: 0; overflow-wrap: anywhere; }
+.nl-tr .t .v { font-size: 11pt; font-weight: 700; color: #3B2A1F; letter-spacing: .06em; margin-left: 3mm; white-space: nowrap; }
+.nl-from { text-align: right; font-size: 9.5pt; line-height: 1.4; flex: none; max-width: 60%; }
+.nl-tr .r0 { color: #A22D65; } .nl-tr .r1 { color: #9A4300; } .nl-tr .r2 { color: #2D6A1E; } .nl-tr .r3 { color: #145A92; } .nl-tr .r4 { color: #66399F; } .nl-tr .r5 { color: #B42318; }
+.nl-rule { display: block; width: 100%; height: 1.8mm; margin-top: 0.8mm; overflow: visible; }
+.nl-sec { break-inside: avoid; margin-bottom: 4mm; }
+.nl-sec h2 { font-size: 12pt; margin: 0 0 1.5mm; padding: 0.8mm 3mm; background: #f3f1ec; border-left: 1.6mm solid #c25483; color: #2B211A; }
+.nl-sec.nc0 h2 { background: #FFE5E0; border-left-color: #E8473B; }
+.nl-sec.nc1 h2 { background: #FFEBD6; border-left-color: #F5902A; }
+.nl-sec.nc2 h2 { background: #E6F6DA; border-left-color: #5DB548; }
+.nl-sec.nc3 h2 { background: #DFF1FD; border-left-color: #45A3E6; }
+.nl-sec.nc4 h2 { background: #F0E6FB; border-left-color: #9061CF; }
+.nl-sec.nc5 h2 { background: #FDE6F0; border-left-color: #EE6FA6; }
+.nl table.inner th { background: #FFF4C7; }
+.nl-sec .tx { white-space: pre-wrap; font-size: 10.5pt; line-height: 1.75; }
+.nl-cols { column-count: 2; column-gap: 7mm; }
+.nl-town { display: block; width: 100%; height: 11.8mm; margin-top: 2.5mm; break-inside: avoid; page-break-before: avoid; break-before: avoid; }
+/* 枠に合わせて */
+.fbox { position: absolute; overflow: hidden; }
+.fbox.frame { outline: 0.25mm solid #888; }
+.fbox .lbl { position: absolute; left: 0.6mm; top: 0.3mm; font-size: 6pt; color: #777; line-height: 1; }
+.fbox .tx { position: absolute; inset: 0.8mm; white-space: pre-wrap; word-break: break-word; line-height: 1.32; overflow: hidden; }
+.fbox.haslbl .tx { top: 3mm; }
+.fbox.over { box-shadow: 0 0 0 0.6mm var(--warn) inset; }
+.fbox table.inner { height: 100%; font-size: inherit; }
+.cut { position: absolute; outline: 0.25mm dashed #555; outline-offset: 0; }
+.cut .cap { position: absolute; left: 0; top: -3.6mm; font-size: 6.5pt; color: #666; white-space: nowrap; }
+.grid-line { position: absolute; background: rgba(53,103,181,.25); }
+.ruler-n { position: absolute; font-size: 5.5pt; color: #3567b5; }
+.tbox { position: absolute; outline: 0.3mm solid #3567b5; background: rgba(53,103,181,.06); font-size: 7pt; color: #1d3f78; padding: 0.5mm 1mm; overflow: hidden; }
+/* 位置の調整と倍率の補正をかける入れ物（WS-E） */
+.fit-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; }
+/* 位置合わせのテストの10cmの線（倍率をかけない。WS-E・spec 5.4） */
+.ruler { position: absolute; color: #000; z-index: 2; pointer-events: none; }
+.ruler-bar { display: block; overflow: visible; }
+.ruler-cap { display: inline-block; font-size: 8.5pt; font-weight: 700; white-space: nowrap; margin-bottom: 1mm; padding: 0 1mm; background: #fff; }
+.cross.center { width: 12mm; height: 12mm; z-index: 2; }
+.cross.center::before, .cross.center::after { background: #b8423a; }
+.cross { position: absolute; width: 8mm; height: 8mm; }
+.cross::before, .cross::after { content: ""; position: absolute; background: #000; }
+.cross::before { left: 50%; top: 0; bottom: 0; width: 0.2mm; }
+.cross::after { top: 50%; left: 0; right: 0; height: 0.2mm; }
+/* ---------- 確認印・透かし・版の帯・確認コード（WS-A。spec 1.1-12・5.4） ---------- */
+.wm { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 5; }
+.wm span { font: 900 64pt/1 "Hiragino Sans", "BIZ UDPGothic", "Noto Sans JP", sans-serif; letter-spacing: .3em; color: rgba(180, 35, 24, .16); transform: rotate(-30deg); white-space: nowrap; border: 1.2mm solid rgba(180, 35, 24, .16); padding: 4mm 10mm; border-radius: 6mm; }
+.doc-band { margin: 0 0 3mm; padding: 1.2mm 3mm; border: 0.4mm solid #b8423a; color: #8e2a22; font-size: 9.5pt; font-weight: 700; border-radius: 1.5mm; }
+.doc-foot { margin-top: 4mm; padding-top: 1.5mm; border-top: 0.25mm solid #999; font-size: 8.5pt; color: #333; display: flex; justify-content: space-between; gap: 4mm; }
+.stamp-rows { display: flex; flex-direction: column; gap: 1.5mm; align-items: flex-end; }
+.stamp-rows .cap { font-size: 7.5pt; color: #444; text-align: right; }
+.stamp-mark.made { border-color: #555; color: #333; }
+.stamp-mark .k { display: block; font-size: 6pt; line-height: 1; }
+.stamp-cell { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0.5mm; }
+.stamp-cap { display: block; max-width: 22mm; margin-top: 0.6mm; font-size: 6pt; line-height: 1.15; color: #8e2a22; font-weight: 700; }
+.archive-box { margin-top: 6mm; border: 0.4mm solid #444; padding: 2.5mm 3mm; font-size: 9.5pt; break-inside: avoid; }
+.archive-box h3 { margin: 0 0 2mm; font-size: 10.5pt; }
+.mark-check { background: #ffe2b8; outline: 0.3mm solid #c8771c; border-radius: 0.8mm; }
+.mark-pending { background: #dbeafe; outline: 0.3mm dashed #2f5fa8; border-radius: 0.8mm; }
+.marks-banner { margin-top: 12px; background: #fff3d6; color: #6b4a00; border: 2px solid #e5b24a; border-radius: 14px; padding: 8px 14px; font-size: 15px; font-weight: 700; }
+.marks-banner:empty { display: none; }
+@media print {
+  .marks-banner { display: none !important; }
+}
+@media print {
+  body { background: #fff; }
+  .toolbar { display: none !important; }
+  .pages { padding: 0; }
+  .page, .sheet { box-shadow: none; outline: 0; margin: 0; }
+  .sheet { padding: 0 !important; width: auto !important; }
+  .page { page-break-after: always; break-after: page; }
+  .page:last-child { page-break-after: auto; break-after: auto; }
+  .fbox.over { box-shadow: none; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media screen and (max-width: 820px) { .pages { overflow-x: auto; padding-left: 8px; padding-right: 8px; } }
+</style>
+</head>
+<body>
+<svg id="pr-sprite" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false"><defs><pattern id="tooth" width="9" height="9" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="2" r=".6" fill="#fff"/><circle cx="6" cy="1" r=".45" fill="#fff"/><circle cx="4.2" cy="5.6" r=".65" fill="#fff"/><circle cx="8" cy="7.4" r=".5" fill="#fff"/><circle cx="1" cy="7.8" r=".4" fill="#fff"/></pattern><g id="pr-h"><path d="M0 18L20 0L40 18Z" style="fill:var(--roof,#FF6B5B);stroke:var(--sc-line,#3B2A1F)" stroke-width="2" stroke-linejoin="round"/><rect x="5" y="17" width="30" height="24" style="fill:#FFF8E6;stroke:var(--sc-line,#3B2A1F)" stroke-width="2"/><rect x="16" y="27" width="8" height="14" rx="1" style="fill:var(--sc-door,#A9733F);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.6"/><rect x="9" y="22" width="6" height="6" style="fill:var(--sc-win,#DDF0FD);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.4"/><rect x="26" y="22" width="6" height="6" style="fill:var(--sc-win,#DDF0FD);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.4"/></g><g id="pr-t1"><path d="M0 0v14" style="stroke:var(--sc-trunk,#A9733F)" stroke-width="4" stroke-linecap="round"/><path d="M12 -9l-3 4-3-1 1 0 2 3-4 4-4-2 1-2 1 3-5 2-4-3 1-3 1 1-4 1-3-4 2-4 3 1-3 1-2-4 4-4 3 1-1 1-1-3 4-3 5 2-1 2-1-1 4-2 4 4-2 3-1 0 3-1 3 4" fill="none" style="stroke:var(--tc,#6CC24A)" stroke-width="2.2" stroke-linecap="round"/><circle cx="0" cy="-9" r="7" style="fill:var(--tc,#6CC24A)" opacity=".55"/></g><g id="pr-t2" transform="translate(-1 0)"><path d="M0 0v14" style="stroke:var(--sc-trunk,#A9733F)" stroke-width="4" stroke-linecap="round"/><path d="M12 -9l-3 4-3-1 1 0 2 3-4 4-4-2 1-2 1 3-5 2-4-3 1-3 1 1-3 1-4-4 2-4 3 1-3 1-2-4 3-4 4 1-1 1-1-3 4-3 5 2-1 3-1-2 4-2 4 4-1 3-2 0 3-1 3 4" fill="none" style="stroke:var(--tc,#6CC24A)" stroke-width="2.2" stroke-linecap="round"/><circle cx="0" cy="-9" r="7" style="fill:var(--tc,#6CC24A)" opacity=".55"/></g><g id="pr-fl"><path d="M0 0v7" stroke="#5DB548" stroke-width="1.6"/><circle cy="-2.6" r="2" transform="rotate(0)" style="fill:var(--fc,#FF7EAE)"/><circle cy="-2.6" r="2" transform="rotate(72)" style="fill:var(--fc,#FF7EAE)"/><circle cy="-2.6" r="2" transform="rotate(144)" style="fill:var(--fc,#FF7EAE)"/><circle cy="-2.6" r="2" transform="rotate(216)" style="fill:var(--fc,#FF7EAE)"/><circle cy="-2.6" r="2" transform="rotate(288)" style="fill:var(--fc,#FF7EAE)"/><circle r="1.4" fill="#FFD84A"/></g></defs><symbol id="m-mojapo" viewBox="0 0 120 120"><ellipse cx="60" cy="110" rx="24" ry="3.6" fill="#3B2A1F" opacity=".12"/><path d="M51 94l-1.5 10M69 94l1.5 10" stroke="#3B2A1F" stroke-width="3" stroke-linecap="round"/><ellipse cx="47" cy="106" rx="6.6" ry="3.7" fill="#F5902A" stroke="#3B2A1F" stroke-width="1.8"/><ellipse cx="73" cy="106" rx="6.6" ry="3.7" fill="#F5902A" stroke="#3B2A1F" stroke-width="1.8"/><circle cx="60" cy="64" r="33" fill="#FFF6DA"/><circle cx="60" cy="64" r="33" fill="url(#tooth)" opacity=".4"/><path d="M94.1 64l-1.9 3.5-3.2 0.2-0.1-1.8 3 0.2 1.8 3.5-2.2 3.5-3.4 0.2-0.3-1.9 2.8 0.2 1.6 3.4-2.4 3.5-3.6 0.1-0.5-2 2.6 0.1 1.4 3.4-2.6 3.3-3.8 0-0.7-2.1 2.4-0.1 1.2 3.3-2.7 3.1-4-0.1-0.8-2.3 2.3-0.2 1 3.1-2.8 3-4.1-0.3-0.9-2.4 2.1-0.4 1 2.9-2.9 2.9-4.2-0.5-1-2.5 2.1-0.6 0.9 2.8-3 2.7-4.2-0.6-1-2.8 2-0.7 0.9 2.6-3 2.6-4.2-0.8-1.1-2.9 2-0.9 0.8 2.4-3 2.3-4.2-1-1.1-3.1 2-1 0.9 2.1-3 2.2-4.2-1.2-1.1-3.3 2.1-1.3 0.9 2-2.9 2-4.2-1.4-0.9-3.5 2.1-1.5 1 1.8-2.8 1.8-4.1-1.6-0.8-3.6 2.2-1.6 1.1 1.7-2.7 1.6-3.9-1.7-0.8-3.8 2.4-1.7 1.2 1.5-2.6 1.5-3.8-1.8-0.6-3.9 2.5-1.9 1.4 1.4-2.4 1.4-3.6-1.9-0.5-4 2.8-2 1.5 1.3-2.2 1.3-3.4-2-0.2-4.1 3-2 1.8 1.2-2 1.3-3.2-2.1 0-4 3.2-2.1 2.1 1.3-1.8 1.2-2.9-2 0.2-4 3.4-2.1 2.3 1.4-1.6 1.3-2.7-2 0.5-4 3.6-1.9 2.4 1.4-1.4 1.4-2.5-1.8 0.6-3.9 3.7-1.9 2.6 1.5-1.2 1.6-2.5-1.8 0.8-3.8 3.9-1.7 2.7 1.6-1.1 1.7-2.3-1.7 0.9-3.6 4-1.6 2.8 1.8-1 1.8-2.1-1.4 1-3.5 4.1-1.4 2.9 1.9-0.9 2-2.1-1.2 1.1-3.3 4.2-1.2 3 2.2-0.9 2.1-2-1 1.1-3.1 4.2-1 3 2.3-0.8 2.4-2-0.9 1-2.9 4.3-0.8 3 2.5-0.9 2.5-2-0.7 1.1-2.7 4.2-0.7 3 2.7-0.9 2.7-2.1-0.6 1-2.5 4.2-0.5 2.9 2.8-0.9 2.9-2.2-0.4 1-2.3 4-0.4 2.9 3.1-1 3-2.3-0.2 0.8-2.2 4-0.1 2.7 3.2-1.2 3.2-2.4 0 0.6-2.1 3.8 0.1 2.5 3.3-1.4 3.4-2.6 0.1 0.5-2 3.6 0.1 2.3 3.5-1.5 3.5-2.8 0.1 0.3-1.9 3.3 0.2 2.2 3.5-1.8 3.5-3 0.2 0.1-1.8 3.2 0.2 2 3.5" fill="none" stroke="#E8473B" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity=".92"/><path d="M87.1 73.9l-3.4 0.9-1.2-1.6 2.1-0.4 1.9 2.7-1.6 3.6-3.7 0.8-1.3-1.7 1.9-0.6 1.7 2.6-1.9 3.5-3.8 0.7-1.5-1.9 1.7-0.7 1.5 2.5-2 3.2-3.9 0.5-1.7-2 1.6-0.9 1.3 2.2-2.1 3.1-4.1 0.3-1.8-2.3 1.5-1.1 1.3 2-2.2 2.9-4.2 0-1.9-2.5 1.5-1.3 1.2 1.8-2.2 2.6-4.2-0.2-1.9-2.7 1.5-1.6 1.2 1.6-2.2 2.4-4.2-0.4-1.8-2.9 1.5-1.8 1.3 1.4-2.2 2.1-4.1-0.6-1.8-3.1 1.6-2.1 1.4 1.2-2.1 1.9-3.9-0.8-1.7-3.3 1.7-2.3 1.6 1-1.9 1.8-3.9-1-1.5-3.6 1.9-2.4 1.8 0.8-1.8 1.6-3.6-1.1-1.3-3.7 2.1-2.5 1.9 0.7-1.5 1.5-3.4-1.2-1.1-3.8 2.3-2.6 2.1 0.7-1.2 1.4-3.2-1.3-0.9-3.8 2.6-2.6 2.3 0.6-1 1.4-2.9-1.3-0.6-3.8 2.8-2.6 2.6 0.6-0.8 1.5-2.6-1.2-0.4-3.7 3.1-2.6 2.9 0.8-0.6 1.5-2.4-1.1-0.2-3.6 3.3-2.4 3.1 0.9-0.3 1.7-2.3-0.9 0-3.4 3.5-2.3 3.2 1.1-0.2 1.9-2.1-0.8 0.1-3.3 3.6-2 3.3 1.2-0.1 2.1-2-0.6 0.3-3.1 3.6-1.8 3.4 1.4 0 2.3-2-0.4 0.4-2.9 3.6-1.6 3.5 1.6 0 2.5-1.9-0.2 0.3-2.6 3.7-1.4 3.5 1.9 0 2.7-1.9 0.1 0.3-2.4 3.6-1.2 3.5 2.1-0.1 3-2 0.3 0.3-2.2 3.5-1 3.4 2.3-0.2 3.2-2.1 0.5 0.1-2 3.5-0.7 3.2 2.5-0.3 3.4-2.3 0.6 0-1.8 3.2-0.5 3.1 2.6-0.5 3.6-2.5 0.8-0.2-1.6 3-0.5 2.8 2.8-0.7 3.7-2.7 0.9-0.5-1.6 2.8-0.3 2.5 2.8-1 3.7-2.9 1-0.8-1.5 2.6-0.4 2.3 2.9-1.3 3.7-3.2 1-0.9-1.6 2.3-0.4 2.1 2.9-1.5 3.6" fill="none" stroke="#F5902A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity=".92"/><path d="M73.4 84.2l-2.4-1.6 1.1-1.4 1.7 1.7-1.3 3.2-3.9 1-2.5-1.9 0.9-1.6 1.6 1.5-1.4 2.9-3.9 0.7-2.6-2.1 0.9-1.9 1.6 1.2-1.5 2.6-4 0.5-2.5-2.4 0.9-2.1 1.5 0.8-1.4 2.4-3.9 0.2-2.5-2.6 1-2.4 1.6 0.6-1.3 2.2-3.8 0-2.4-2.9 1.1-2.6 1.8 0.4-1.2 1.9-3.7-0.2-2.2-3.1 1.3-2.8 1.9 0.3-0.9 1.7-3.5-0.4-2-3.3 1.4-2.9 2.2 0.1-0.7 1.6-3.3-0.5-1.7-3.4 1.7-3 2.4 0-0.5 1.6-3-0.6-1.5-3.4 2-3.1 2.7 0-0.2 1.5-2.8-0.6-1.2-3.4 2.2-3 3 0 0 1.6-2.4-0.5-1-3.4 2.5-2.9 3.2 0.1 0.3 1.7-2.2-0.4-0.7-3.1 2.7-2.8 3.5 0.3 0.5 1.9-2-0.2-0.6-3 2.9-2.5 3.7 0.5 0.6 2.1-1.9 0-0.4-2.7 3.1-2.3 3.7 0.8 0.8 2.3-1.8 0.3-0.4-2.4 3.1-2.1 3.8 1 0.8 2.7-1.8 0.5-0.3-2.2 3-1.8 3.8 1.3 0.7 2.9-1.8 0.9-0.4-2 3-1.5 3.7 1.5 0.7 3.2-2 1-0.5-1.7 2.9-1.3 3.6 1.8 0.5 3.3-2.1 1.3-0.7-1.5 2.7-1.1 3.4 1.9 0.3 3.6-2.3 1.4-0.8-1.4 2.5-0.9 3.1 2.1 0.1 3.6-2.5 1.6-1.1-1.3 2.3-0.8 2.9 2.2-0.2 3.7-2.8 1.6-1.3-1.2 2-0.8 2.6 2.2-0.5 3.7-3 1.7-1.7-1.2 1.8-0.9 2.3 2.2-0.7 3.7-3.3 1.5-1.9-1.3 1.5-0.9 2.1 2-1 3.6-3.5 1.4-2.2-1.4 1.3-1.1 1.9 1.9-1.2 3.3-3.7 1.3" fill="none" stroke="#EDB11A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity=".92"/><path d="M59.1 83.7l0.2-2.1 1.5 0.5-0.7 2.3-3.6 1-3-1.9 0.2-2.4 1.6 0.1-0.7 2-3.5 0.7-2.9-2.3 0.3-2.7 1.7-0.2-0.5 1.8-3.3 0.3-2.7-2.5 0.5-3 1.9-0.4-0.2 1.5-3.1 0.1-2.4-2.8 0.8-3.1 2.2-0.6 0 1.3-2.7 0-2.1-2.9 1.1-3.2 2.6-0.7 0.3 1.3-2.4 0-1.8-2.9 1.5-3.2 2.8-0.7 0.7 1.3-2.1 0.1-1.5-2.8 1.7-3.2 3.1-0.5 0.9 1.4-1.9 0.1-1.2-2.6 1.9-3 3.4-0.5 1.1 1.7-1.6 0.3-1.1-2.5 2.2-2.8 3.6-0.2 1.3 1.8-1.4 0.6-0.9-2.2 2.3-2.5 3.8 0.1 1.4 2.1-1.3 0.9-0.8-1.9 2.4-2.2 3.8 0.4 1.5 2.5-1.3 1.2-0.8-1.5 2.4-1.9 3.7 0.7 1.5 2.8-1.4 1.5-0.9-1.2 2.2-1.6 3.6 1.1 1.3 3.1-1.6 1.8-1.1-1 2-1.3 3.4 1.3 1 3.3-1.8 2-1.3-0.8 1.7-1.1 3.1 1.4 0.8 3.5-2.1 2.1-1.6-0.6 1.4-1.1 2.8 1.5 0.5 3.5-2.4 2.2-2-0.6 1.2-1.1 2.5 1.6 0.1 3.5-2.7 2.1-2.3-0.7 0.9-1.1 2.1 1.4-0.1 3.4-3.1 2-2.5-0.9 0.6-1.3 1.9 1.2-0.4 3.2-3.3 1.8-2.7-1.1 0.3-1.5 1.8 1-0.6 3-3.4 1.5-2.9-1.3 0.2-1.8 1.6 0.7-0.7 2.7-3.5 1.3-3-1.6" fill="none" stroke="#5DB548" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity=".92"/><path d="M82.3 86.2l2.2 0.5 0.3 3.4-3.2 2.5-3.5-0.7-0.3-2 2.1 0.4 0.2 3.1-3.3 2.4-3.6-0.8-0.3-2.2 2 0.3 0.1 3-3.4 2.2-3.7-1.1-0.4-2.3 1.9 0.1 0.1 2.8-3.4 2-3.8-1.2-0.4-2.6 1.8-0.1 0.1 2.6-3.5 1.8-3.8-1.4-0.4-2.8 1.9-0.3 0 2.4-3.4 1.6-3.8-1.6-0.4-2.9 1.9-0.6 0.1 2.2-3.4 1.4-3.7-1.8-0.4-3.1 2-0.7 0.2 2-3.4 1.2-3.6-2-0.2-3.3 2-0.8 0.3 1.8-3.2 1.1-3.5-2.2-0.2-3.4 2.2-1 0.4 1.7-3.1 0.9-3.4-2.3 0-3.5 2.4-1.2 0.5 1.6-3 0.8-3.2-2.4 0.2-3.7 2.5-1.2 0.7 1.5-2.8 0.7-3.1-2.5 0.4-3.8" fill="none" stroke="#4470D0" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity=".92"/><path d="M27.5 56.5l2 1.1-1.5 1.2-2.7-1.9 0.1-3.8 3.2-2 2.2 1.2-1.3 1.2-2.5-1.8 0.3-3.8 3.4-1.9 2.4 1.2-1.2 1.3-2.4-1.7 0.6-3.7 3.5-1.8 2.5 1.3-1 1.4-2.2-1.6 0.6-3.6 3.7-1.7 2.6 1.4-0.9 1.5-2.1-1.5 0.8-3.4 3.8-1.6 2.8 1.5-0.8 1.7-2-1.4 0.9-3.3 3.9-1.4 2.9 1.7-0.7 1.8-1.9-1.2 0.9-3.1 4-1.3 2.9 1.9-0.6 2-1.8-1 1-2.9 4-1.1 3 2.1-0.6 2.2-1.8-0.8 1-2.7 4-0.9 3 2.3-0.6 2.4-1.9-0.6 1.1-2.5 3.9-0.7 3 2.5-0.7 2.6-1.9-0.4 1-2.3 3.9-0.5" fill="none" stroke="#9061CF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity=".92"/><path d="M82.6 35.7l-0.2 3.2-2.2 0.6 0-2 3.3-0.8 3.2 2.4-0.2 3.4-2.4 0.7-0.1-1.9 3.2-0.7 3 2.6-0.4 3.5-2.5 0.8-0.3-1.7 3.1-0.6 2.9 2.6-0.6 3.6-2.7 0.9-0.5-1.6 2.9-0.6 2.7 2.7-0.7 3.7-2.9 0.9-0.6-1.6 2.7-0.5 2.6 2.8-0.9 3.6-3 1-0.8-1.6 2.6-0.5 2.4 2.7-1.1 3.7-3.1 1-0.9-1.6 2.4-0.5 2.3 2.7-1.2 3.7-3.3 0.9-1.1-1.6 2.3-0.5 2.2 2.7" fill="none" stroke="#EE6FA6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity=".92"/><ellipse cx="60" cy="69" rx="16.5" ry="13" fill="#FFF6DA"/><ellipse cx="60" cy="69" rx="16.5" ry="13" fill="none" stroke="#EDB11A" stroke-width="1.2" stroke-dasharray="6 2 9 3" opacity=".7"/><path d="M60 31c-1-7 5-12 9-8c3 3-1 7-4 4c-2-2 1-5 3-4" stroke="#3B2A1F" stroke-width="2.1" fill="none" stroke-linecap="round"/><g style="opacity:var(--day,1)"><g transform="translate(85 36) rotate(38) scale(1)"><path d="M-3.6 -8 L0 -15 L3.6 -8Z" fill="#4470D0" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><rect x="-3.6" y="-8" width="7.2" height="17" rx="1.2" fill="#4470D0" stroke="#3B2A1F" stroke-width="1.5"/><rect x="-3.6" y="-4.5" width="7.2" height="8" fill="#fff" opacity=".8"/><path d="M-3.6 -4.5h7.2M-3.6 3.5h7.2" stroke="#3B2A1F" stroke-width="1"/></g></g><g style="opacity:var(--eo,1)"><ellipse cx="52.5" cy="66.5" rx="2.5" ry="3.4" fill="#3B2A1F"/><circle cx="53.3" cy="65.2" r="1" fill="#fff"/><ellipse cx="68.5" cy="66" rx="2.8" ry="3.9" fill="#3B2A1F"/><circle cx="69.4" cy="64.5" r="1.1" fill="#fff"/></g><g style="opacity:var(--eh,0)"><path d="M49.2 67.7Q52.5 62.7 55.8 67.7" fill="none" stroke="#3B2A1F" stroke-width="2.3" stroke-linecap="round"/><path d="M64.7 67.2Q68.5 61.7 72.3 67.2" fill="none" stroke="#3B2A1F" stroke-width="2.3" stroke-linecap="round"/></g><g style="opacity:var(--ec,0)"><path d="M49.2 65.9Q52.5 69.5 55.8 65.9" fill="none" stroke="#3B2A1F" stroke-width="2.1" stroke-linecap="round"/><path d="M64.7 65.4Q68.5 69.4 72.3 65.4" fill="none" stroke="#3B2A1F" stroke-width="2.1" stroke-linecap="round"/></g><path d="M43.9 71.6l-2.2 3.2 1.1 0.8 3-4.1 1.7 0.3-3.2 4.5 1.8 0.2 2.8-4 1.3 0.7-2.3 3.2" fill="none" stroke="#FF8FB1" stroke-width="1.25" stroke-linecap="round" opacity=".9"/><path d="M72.6 71.2l-1.9 2.6 1 1.3 3-4.2 1.5 0.3-3.1 4.4 1.5 0.4 3-4.2 1.2 0.7-2.5 3.5 1.9-0.5 1.4-2" fill="none" stroke="#FF8FB1" stroke-width="1.25" stroke-linecap="round" opacity=".9"/><path d="M56.2 73.6q3.8 5.4 7.8 0z" fill="#E8473B" stroke="#3B2A1F" stroke-width="1.6" stroke-linejoin="round"/><g style="opacity:var(--a0,1)"><path d="M29 70q-7 6-5 14" fill="none" stroke="#3B2A1F" stroke-width="8.4" stroke-linecap="round"/><path d="M29 70q-7 6-5 14" fill="none" stroke="#F5902A" stroke-width="5.4" stroke-linecap="round"/><path d="M91 70q7 6 5 14" fill="none" stroke="#3B2A1F" stroke-width="8.4" stroke-linecap="round"/><path d="M91 70q7 6 5 14" fill="none" stroke="#F5902A" stroke-width="5.4" stroke-linecap="round"/></g><g style="opacity:var(--a1,0)"><path d="M29 70q-7 6-5 14" fill="none" stroke="#3B2A1F" stroke-width="8.4" stroke-linecap="round"/><path d="M29 70q-7 6-5 14" fill="none" stroke="#F5902A" stroke-width="5.4" stroke-linecap="round"/><path d="M91 64q9-5 10-17" fill="none" stroke="#3B2A1F" stroke-width="8.4" stroke-linecap="round"/><path d="M91 64q9-5 10-17" fill="none" stroke="#F5902A" stroke-width="5.4" stroke-linecap="round"/><path d="M106 38q3 2 2 6M110 42q2 2 1 5" stroke="#3B2A1F" stroke-width="1.6" fill="none" stroke-linecap="round"/></g><g style="opacity:var(--a2,0)"><path d="M29 64q-9-5-10-17" fill="none" stroke="#3B2A1F" stroke-width="8.4" stroke-linecap="round"/><path d="M29 64q-9-5-10-17" fill="none" stroke="#F5902A" stroke-width="5.4" stroke-linecap="round"/><path d="M91 64q9-5 10-17" fill="none" stroke="#3B2A1F" stroke-width="8.4" stroke-linecap="round"/><path d="M91 64q9-5 10-17" fill="none" stroke="#F5902A" stroke-width="5.4" stroke-linecap="round"/></g><g style="opacity:var(--a3,0)"><path d="M29 70q-7 6-5 14" fill="none" stroke="#3B2A1F" stroke-width="8.4" stroke-linecap="round"/><path d="M29 70q-7 6-5 14" fill="none" stroke="#F5902A" stroke-width="5.4" stroke-linecap="round"/><path d="M90 72q5 10-7 16" fill="none" stroke="#3B2A1F" stroke-width="8.4" stroke-linecap="round"/><path d="M90 72q5 10-7 16" fill="none" stroke="#F5902A" stroke-width="5.4" stroke-linecap="round"/><g transform="translate(80 92) rotate(128) scale(0.95)"><path d="M-3.6 -8 L0 -15 L3.6 -8Z" fill="#EDB11A" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><rect x="-3.6" y="-8" width="7.2" height="17" rx="1.2" fill="#EDB11A" stroke="#3B2A1F" stroke-width="1.5"/><rect x="-3.6" y="-4.5" width="7.2" height="8" fill="#fff" opacity=".8"/><path d="M-3.6 -4.5h7.2M-3.6 3.5h7.2" stroke="#3B2A1F" stroke-width="1"/></g></g><g style="opacity:var(--night,0)" transform="translate(36 26) rotate(-8)"><path d="M0 18 C12 9 32 8 46 15 C42 2 24 -8 6 -8 C-2 -8 -8 -4 -10 0 C-4 2 -1 10 0 18Z" fill="#8EA2F2" stroke="#3B2A1F" stroke-width="1.9" stroke-linejoin="round"/><path d="M8 13 C12 4 10 -2 6 -6M20 10.5 C22 2 18 -4 14 -7M32 10.5 C32 4 28 -2 24 -6" stroke="#fff" stroke-width="2.6" stroke-linecap="round" opacity=".75" fill="none"/><path d="M-2 19 C14 9 32 9 48 16" stroke="#fff" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M-2 19 C14 9 32 9 48 16" stroke="#3B2A1F" stroke-width="1.4" stroke-linecap="round" fill="none" opacity=".6"/><circle cx="-10" cy="0" r="5.2" fill="#FFF7E0" stroke="#3B2A1F" stroke-width="1.7"/></g></symbol><symbol id="pr-bunting" viewBox="0 0 816 40"><path d="M-4 2Q102 16 204 2Q306 16 408 2Q510 16 612 2Q714 16 820 2" fill="none" stroke="#3B2A1F" stroke-width="1.6" stroke-linecap="round"/><path d="M-4 3.2Q103 15.4 204 3Q307 15.4 408 3Q511 15.4 612 3Q715 15.4 820 3" fill="none" stroke="#3B2A1F" stroke-width=".7" opacity=".45"/><path d="M12 4L38 7L26 27Z" fill="#FF8A7A"/><path d="M21 6l-5 8 3 3 6-12 4 0-7 14 4 0 6-12 2 3-4 8" stroke="#E8473B" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M12 4Q25.04 5.13 38 7Q32.29 17.18 26 27Q18.49 15.81 12 4Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="25" cy="12" r="2" fill="#fff" opacity=".85"/><path d="M49 8L75 9L62 30Z" fill="#FFC27A"/><path d="M59 8l-5 11 2 2 8-14 2 2-6 13 3 0 6-12 2 4-3 7" stroke="#F5902A" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M49 8Q61.98 9.01 75 9Q68.13 19.27 62 30Q55.21 19.17 49 8Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="62" cy="15" r="2" fill="#fff" opacity=".85"/><path d="M86 9L112 9L99 31Z" fill="#FFE07A"/><path d="M96 9l-5 10 2 3 7-14 3 1-7 14 4 0 6-11 2 3-3 7" stroke="#F2B61F" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M86 9Q99 9.34 112 9Q105.19 19.82 99 31Q92.97 19.72 86 9Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="99" cy="16" r="2" fill="#fff" opacity=".85"/><path d="M123 9L149 8L136 30Z" fill="#A6DE8A"/><path d="M133 9l-6 10 3 1 6-12 5 0-7 14 4 0 5-11 2 3-3 7" stroke="#5DB548" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M123 9Q136.01 8.81 149 8Q142.2 18.83 136 30Q129.81 19.31 123 9Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="136" cy="15" r="2" fill="#fff" opacity=".85"/><path d="M160 7L186 5L172 28Z" fill="#8FD3FF"/><path d="M170 6l-5 10 3 2 6-12 4 1-6 12 4 1 5-11 1 4-2 5" stroke="#45A3E6" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M160 7Q173.03 6.39 186 5Q178.73 16.34 172 28Q165.49 17.79 160 7Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="173" cy="13" r="2" fill="#fff" opacity=".85"/><path d="M216 4L242 7L230 27Z" fill="#C9A8F0"/><path d="M226 5l-6 11 3 2 7-14 3 1-7 14 3 1 7-14 2 3-5 10" stroke="#9061CF" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M216 4Q229.06 5 242 7Q235.7 16.82 230 27Q222.52 15.79 216 4Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="229" cy="12" r="2" fill="#fff" opacity=".85"/><path d="M253 8L279 9L266 30Z" fill="#FFA8CB"/><path d="M263 8l-5 11 2 2 7-14 4 1-7 13 3 1 6-12 2 4-3 7" stroke="#EE6FA6" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M253 8Q266.02 8.01 279 9Q272.05 19.22 266 30Q259.14 19.21 253 8Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="266" cy="15" r="2" fill="#fff" opacity=".85"/><path d="M290 9L316 9L303 31Z" fill="#FF8A7A"/><path d="M299 10l-4 8 2 4 7-13 3 1-6 13 3 1 6-13 2 4-3 7" stroke="#E8473B" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M290 9Q303 8.6 316 9Q309.19 19.82 303 31Q296.06 20.26 290 9Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="303" cy="16" r="2" fill="#fff" opacity=".85"/><path d="M327 9L353 8L340 30Z" fill="#FFC27A"/><path d="M336 9l-5 9 3 2 6-12 4 0-7 15 4 0 6-12 2 3-4 8" stroke="#F5902A" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M327 9Q339.99 8.15 353 8Q346.96 19.27 340 30Q333.18 19.7 327 9Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="340" cy="15" r="2" fill="#fff" opacity=".85"/><path d="M364 7L390 5L376 28Z" fill="#FFE07A"/><path d="M373 6l-5 9 3 3 6-13 3 1-6 13 3 1 6-12 2 2-4 9" stroke="#F2B61F" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M364 7Q377.04 6.57 390 5Q382.59 16.25 376 28Q370.42 17.26 364 7Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="377" cy="13" r="2" fill="#fff" opacity=".85"/><path d="M420 4L446 7L434 27Z" fill="#A6DE8A"/><path d="M430 5l-6 10 2 3 7-13 3 0-7 14 4 1 6-13 2 2-4 10" stroke="#5DB548" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M420 4Q432.96 5.88 446 7Q440.38 17.23 434 27Q426.73 15.67 420 4Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="433" cy="12" r="2" fill="#fff" opacity=".85"/><path d="M457 8L483 9L470 30Z" fill="#8FD3FF"/><path d="M467 8l-5 11 2 2 8-14 2 2-7 13 4 0 6-12 2 2-4 9" stroke="#45A3E6" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M457 8Q469.98 9.03 483 9Q476.11 19.26 470 30Q463.08 19.25 457 8Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="470" cy="15" r="2" fill="#fff" opacity=".85"/><path d="M494 9L520 9L507 31Z" fill="#C9A8F0"/><path d="M504 9l-5 10 2 3 7-13 3 1-6 13 3 0 6-11 2 3-3 6" stroke="#9061CF" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M494 9Q507 8.59 520 9Q513.88 20.22 507 31Q500.82 19.81 494 9Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="507" cy="16" r="2" fill="#fff" opacity=".85"/><path d="M531 9L557 8L544 30Z" fill="#FFA8CB"/><path d="M540 9l-5 9 3 3 6-12 4 0-7 13 4 0 6-11 2 2-4 9" stroke="#EE6FA6" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M531 9Q543.99 8.12 557 8Q550.2 18.83 544 30Q537.19 19.69 531 9Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="544" cy="15" r="2" fill="#fff" opacity=".85"/><path d="M568 7L594 5L580 28Z" fill="#FF8A7A"/><path d="M577 6l-5 10 3 3 7-14 3 1-7 14 4 0 6-12 2 2-5 9" stroke="#E8473B" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M568 7Q580.96 5.43 594 5Q586.53 16.22 580 28Q574.47 17.23 568 7Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="581" cy="13" r="2" fill="#fff" opacity=".85"/><path d="M624 4L650 7L638 27Z" fill="#FFC27A"/><path d="M633 5l-5 10 3 2 6-12 4 0-7 14 3 0 7-12 2 3-5 8" stroke="#F5902A" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M624 4Q636.96 5.82 650 7Q644.45 17.27 638 27Q631.3 15.32 624 4Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="637" cy="12" r="2" fill="#fff" opacity=".85"/><path d="M661 8L687 9L674 30Z" fill="#FFE07A"/><path d="M671 8l-5 10 3 3 6-13 3 1-6 13 3 0 6-12 2 4-3 7" stroke="#F2B61F" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M661 8Q673.99 8.8 687 9Q680.9 19.75 674 30Q667.06 19.26 661 8Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="674" cy="15" r="2" fill="#fff" opacity=".85"/><path d="M698 9L724 9L711 31Z" fill="#A6DE8A"/><path d="M707 9l-5 10 3 3 6-13 5 0-7 14 3 0 6-11 2 3-4 7" stroke="#5DB548" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M698 9Q711 8.43 724 9Q717.19 19.82 711 31Q704.91 19.76 698 9Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="711" cy="16" r="2" fill="#fff" opacity=".85"/><path d="M735 9L761 8L748 30Z" fill="#8FD3FF"/><path d="M744 9l-5 9 3 3 6-12 3 0-6 13 4 0 6-12 2 4-3 7" stroke="#45A3E6" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M735 9Q748.02 9.05 761 8Q754.96 19.27 748 30Q741.21 19.68 735 9Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="748" cy="15" r="2" fill="#fff" opacity=".85"/><path d="M772 7L798 5L784 28Z" fill="#C9A8F0"/><path d="M781 6l-5 9 3 3 6-13 3 1-7 14 4 0 6-13 3 3-4 9" stroke="#9061CF" stroke-width="2" fill="none" stroke-linecap="round" opacity=".85"/><path d="M772 7Q784.98 5.69 798 5Q791.5 16.8 784 28Q777.57 17.75 772 7Z" fill="none" stroke="#3B2A1F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="785" cy="13" r="2" fill="#fff" opacity=".85"/></symbol><symbol id="pr-town" viewBox="0 4 1140 72"><g transform="translate(40 10) scale(0.7)"><path d="M8 20C0 20 0 10 7 9C7 2 17 0 20 6C23 -1 35 0 35 9C42 9 43 20 36 20Z" style="fill:var(--sc-cloud,#fff);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.8" stroke-linejoin="round"/></g><g transform="translate(452 8) scale(0.6)"><path d="M8 20C0 20 0 10 7 9C7 2 17 0 20 6C23 -1 35 0 35 9C42 9 43 20 36 20Z" style="fill:var(--sc-cloud,#fff);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.8" stroke-linejoin="round"/></g><g transform="translate(760 12) scale(0.64)"><path d="M8 20C0 20 0 10 7 9C7 2 17 0 20 6C23 -1 35 0 35 9C42 9 43 20 36 20Z" style="fill:var(--sc-cloud,#fff);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.8" stroke-linejoin="round"/></g><g transform="translate(1000 8) scale(0.7)"><path d="M8 20C0 20 0 10 7 9C7 2 17 0 20 6C23 -1 35 0 35 9C42 9 43 20 36 20Z" style="fill:var(--sc-cloud,#fff);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.8" stroke-linejoin="round"/></g><g opacity=".9"><path d="M520 58a50 50 0 0 1 100 0" fill="none" style="stroke:var(--sc-rb0,#FF6B5B)" stroke-width="5.1" stroke-dasharray="18 2 30 1.6" stroke-linecap="round"/><path d="M526 58a44 44 0 0 1 88 0" fill="none" style="stroke:var(--sc-rb1,#FFB13D)" stroke-width="5.1" stroke-dasharray="21 2 28 1.6" stroke-linecap="round"/><path d="M532 58a38 38 0 0 1 76 0" fill="none" style="stroke:var(--sc-rb2,#FFD84A)" stroke-width="5.1" stroke-dasharray="24 2 26 1.6" stroke-linecap="round"/><path d="M538 58a32 32 0 0 1 64 0" fill="none" style="stroke:var(--sc-rb3,#6CC24A)" stroke-width="5.1" stroke-dasharray="27 2 24 1.6" stroke-linecap="round"/><path d="M544 58a26 26 0 0 1 52 0" fill="none" style="stroke:var(--sc-rb4,#45A3E6)" stroke-width="5.1" stroke-dasharray="30 2 22 1.6" stroke-linecap="round"/><path d="M550 58a20 20 0 0 1 40 0" fill="none" style="stroke:var(--sc-rb5,#9061CF)" stroke-width="5.1" stroke-dasharray="33 2 20 1.6" stroke-linecap="round"/></g><use href="#pr-h" transform="translate(14 20) scale(0.92)" style="--roof:#FF6B5B"/><use href="#pr-t1" transform="translate(72 43) scale(1.05)" style="--tc:#6CC24A"/><use href="#pr-t2" transform="translate(96 48) scale(0.75)" style="--tc:#93CE6E"/><g transform="translate(132 14) scale(0.86)"><path d="M-4 22L30 2L64 22Z" style="fill:var(--sc-roof2,#FF7EAE);stroke:var(--sc-line,#3B2A1F)" stroke-width="2.2" stroke-linejoin="round"/><rect x="2" y="21" width="56" height="30" rx="2" style="fill:var(--sc-wall2,#FFF3C9);stroke:var(--sc-line,#3B2A1F)" stroke-width="2.2"/><circle cx="30" cy="14" r="5" style="fill:#fff;stroke:var(--sc-line,#3B2A1F)" stroke-width="1.6"/><path d="M30 11v3h2.4" style="stroke:var(--sc-line,#3B2A1F)" stroke-width="1.4" fill="none"/><rect x="24" y="33" width="12" height="18" rx="6" style="fill:var(--sc-door,#A9733F);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.8"/><rect x="8" y="27" width="11" height="9" rx="2" style="fill:var(--sc-win,#DDF0FD);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.5"/><rect x="41" y="27" width="11" height="9" rx="2" style="fill:var(--sc-win,#DDF0FD);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.5"/><path d="M60 21V-6" style="stroke:var(--sc-line,#3B2A1F)" stroke-width="1.8"/><path d="M60 -6l12 4-12 4Z" style="fill:var(--sc-flag,#45A3E6);stroke:var(--sc-line,#3B2A1F)" stroke-width="1.4" stroke-linejoin="round"/></g><use href="#pr-t1" transform="translate(214 45) scale(0.95)" style="--tc:#93CE6E"/><use href="#pr-h" transform="translate(246 25) scale(0.8)" style="--roof:#45A3E6"/><use href="#pr-t2" transform="translate(298 47) scale(0.8)" style="--tc:#6CC24A"/><use href="#pr-h" transform="translate(330 23) scale(0.86)" style="--roof:#FFB13D"/><use href="#pr-t1" transform="translate(386 48) scale(0.7)" style="--tc:#93CE6E"/><use href="#pr-h" transform="translate(410 25) scale(0.8)" style="--roof:#FF7EAE"/><use href="#pr-t2" transform="translate(462 44) scale(1)" style="--tc:#6CC24A"/><use href="#pr-t1" transform="translate(664 43) scale(1.05)" style="--tc:#6CC24A"/><use href="#pr-h" transform="translate(690 23) scale(0.86)" style="--roof:#B38BEA"/><use href="#pr-t2" transform="translate(746 47) scale(0.8)" style="--tc:#93CE6E"/><use href="#pr-h" transform="translate(776 20) scale(0.92)" style="--roof:#45A3E6"/><use href="#pr-t1" transform="translate(834 44) scale(1)" style="--tc:#6CC24A"/><use href="#pr-h" transform="translate(862 24) scale(0.82)" style="--roof:#FF6B5B"/><use href="#pr-t2" transform="translate(916 48) scale(0.75)" style="--tc:#93CE6E"/><use href="#pr-h" transform="translate(940 22) scale(0.88)" style="--roof:#FFB13D"/><use href="#pr-t1" transform="translate(998 43) scale(1.05)" style="--tc:#6CC24A"/><use href="#pr-h" transform="translate(1026 24) scale(0.84)" style="--roof:#FF7EAE"/><use href="#pr-t2" transform="translate(1084 47) scale(0.8)" style="--tc:#93CE6E"/><use href="#pr-t1" transform="translate(1112 44) scale(1)" style="--tc:#6CC24A"/><path d="M0 58H1140" stroke="#3B2A1F" stroke-width="2"/><path d="M0 61h1140v15H0z" fill="#E8DCC6"/><path d="M8 68.5h18M40 68.5h18M72 68.5h18M104 68.5h18M136 68.5h18M168 68.5h18M200 68.5h18M232 68.5h18M264 68.5h18M296 68.5h18M328 68.5h18M360 68.5h18M392 68.5h18M424 68.5h18M456 68.5h18M488 68.5h18M520 68.5h18M552 68.5h18M584 68.5h18M616 68.5h18M648 68.5h18M680 68.5h18M712 68.5h18M744 68.5h18M776 68.5h18M808 68.5h18M840 68.5h18M872 68.5h18M904 68.5h18M936 68.5h18M968 68.5h18M1000 68.5h18M1032 68.5h18M1064 68.5h18M1096 68.5h18M1128 68.5h18" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><use href="#pr-fl" x="50" y="56" style="--fc:#FF7EAE"/><use href="#pr-fl" x="118" y="57" style="--fc:#FFD84A"/><use href="#pr-fl" x="196" y="56" style="--fc:#FF6B5B"/><use href="#pr-fl" x="318" y="57" style="--fc:#B38BEA"/><use href="#pr-fl" x="398" y="56" style="--fc:#FFD84A"/><use href="#pr-fl" x="490" y="56" style="--fc:#FF7EAE"/><use href="#pr-fl" x="508" y="57" style="--fc:#FFD84A"/><use href="#pr-fl" x="636" y="56" style="--fc:#FF6B5B"/><use href="#pr-fl" x="652" y="57" style="--fc:#B38BEA"/><use href="#pr-fl" x="760" y="56" style="--fc:#FFD84A"/><use href="#pr-fl" x="900" y="57" style="--fc:#FF7EAE"/><use href="#pr-fl" x="1060" y="56" style="--fc:#B38BEA"/><g transform="translate(600 45) scale(.42)"><path d="M6 40V30Q6 26 10 26H16L22 16H42L50 26H54Q58 26 58 30V40Q58 44 54 44H10Q6 44 6 40Z" transform="translate(1.6 2.3)" fill="#3B2A1F" stroke="#3B2A1F" stroke-width="7" stroke-linejoin="round" opacity=".14"/><path d="M6 40V30Q6 26 10 26H16L22 16H42L50 26H54Q58 26 58 30V40Q58 44 54 44H10Q6 44 6 40Z" style="fill:var(--rim,#fff);stroke:var(--rim,#fff)" stroke-width="7" stroke-linejoin="round"/><clipPath id="st-car-c"><path d="M6 40V30Q6 26 10 26H16L22 16H42L50 26H54Q58 26 58 30V40Q58 44 54 44H10Q6 44 6 40Z"/></clipPath><path d="M6 40V30Q6 26 10 26H16L22 16H42L50 26H54Q58 26 58 30V40Q58 44 54 44H10Q6 44 6 40Z" fill="#5B8DEF"/><g clip-path="url(#st-car-c)"><path d="M7.8 25.8l5.7-4.8 7.1-2.6-13.5 11.3 1.3 3.3 18.7-15.7 5.8-0.6-22.8 19.2 0.9 3.4 26.5-22.3 2.9 2-27.3 23 3.3 1.5 29.7-25 1.4 2.2-27.7 23.3 6-0.6 25.3-21.3 3.7 0.8-26 21.9 3.6 0.6 24.5-20.7 0.2 4.2-18.4 15.5 7-1.6 11.1-9.3" fill="none" stroke="#3E6CC9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/><path d="M6 40V30Q6 26 10 26H16L22 16H42L50 26H54Q58 26 58 30V40Q58 44 54 44H10Q6 44 6 40Z" fill="url(#tooth)" opacity=".6"/></g><path d="M24 19.5H31V26H19.5ZM34 19.5H40.5L45.5 26H34Z" fill="#DDF0FD" stroke="#3B2A1F" stroke-width="1.6" stroke-linejoin="round"/><circle cx="54" cy="32" r="2" fill="#FFE27A" stroke="#3B2A1F" stroke-width="1"/><path d="M6 40Q5.5 35 6 30Q6 26 10 26Q13 26.2 16 26Q18.58 20.75 22 16Q32 15.71 42 16Q45.69 21.25 50 26Q52 25.86 54 26Q58 26 58 30Q57.6 35 58 40Q58 44 54 44Q32 43.6 10 44Q6 44 6 40Z" fill="none" stroke="#3B2A1F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="18" cy="45" r="6.4" fill="#5B5450" stroke="#3B2A1F" stroke-width="2"/><circle cx="18" cy="45" r="2.4" fill="#fff"/><circle cx="46" cy="45" r="6.4" fill="#5B5450" stroke="#3B2A1F" stroke-width="2"/><circle cx="46" cy="45" r="2.4" fill="#fff"/></g></symbol></svg>
+<div class="toolbar" id="toolbar"></div>
+<div class="pages" id="pages"></div>
+<script>window.DATA = <?!= dataJson ?>;</script>
+<script>
+'use strict';
+const D = window.DATA;
+const R = D.record || null;
+const TPL = D.template;
+const P = TPL.print || {};
+const st = {
+  mode: D.mode === 'test' ? 'test' : (['sheet', 'form', 'paste'].indexOf(D.mode) >= 0 ? D.mode : 'sheet'),
+  onForm: true,               // 用紙に直接（枠線・項目名なし）
+  ox: Number(P.offsetX) || 0, oy: Number(P.offsetY) || 0,
+  scale: scaleOf(P.scale),     // 試し刷りで合わせた倍率の補正（0.95〜1.05。WS-E・spec 5.4）
+  ruler: true,                // 位置合わせのテスト：10cmの線
+  fontMax: Number(P.fontMax) || 10.5, fontMin: Number(P.fontMin) || 6,
+  sheetFont: 10.5,
+  pasteSel: {}, pasteSize: {}, pasteLabels: true,
+  grid: true
+};
+/** 倍率の補正：0.95〜1.05（サーバーの Templates.printScale と同じ）。数でないときは 1 */
+function scaleOf(v) { const n = Number(v); return v === '' || v === null || v === undefined || !isFinite(n) || n <= 0 ? 1 : Math.round(Math.min(1.05, Math.max(0.95, n)) * 1000) / 1000; }
+/** 用紙の枠の入れ物にかける位置の調整と倍率（用紙の左上を原点に、右・下へ動かしてから大きさを合わせる） */
+function layerTransform() { return `translate(${st.ox}mm, ${st.oy}mm) scale(${st.scale})`; }
+/** ツールバーの「倍率の補正」（%。用紙合わせ（かんたん）で保存した値） */
+function scaleInput() { return `<label>倍率の補正 <input type="number" step="0.1" min="95" max="105" id="o-scale" value="${(st.scale * 100).toFixed(1)}">%</label>`; }
+const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = s => document.querySelector(s);
+const DOW = '日月火水木金土';
+/* クレヨンの線のアイコン（アプリと同じ形） */
+const ICON_PRINT = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="ic-wax" d="M4 9h16v8H4z"/><path class="ic-ink" stroke-width="2.1" d="M7 9Q6.78 6 7 3Q12 2.63 17 3Q16.7 6 17 9M7 17Q5.5 17.13 4 17Q3.59 13 4 9Q12 9.24 20 9Q19.71 13 20 17Q18.5 17.15 17 17M7 14Q12 14.41 17 14Q17.3 17.5 17 21Q12 21.41 7 21Q6.62 17.5 7 14Z"/><path class="ic-pass" d="M7 9Q6.78 6 7 3Q12 2.63 17 3Q16.7 6 17 9M7 17Q5.5 17.13 4 17Q3.59 13 4 9Q12 9.24 20 9Q19.71 13 20 17Q18.5 17.15 17 17M7 14Q12 14.41 17 14Q17.3 17.5 17 21Q12 21.41 7 21Q6.62 17.5 7 14Z"/></svg>';
+function dateJa(v) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); if (!m) return v || ''; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return `${+m[1]}年${+m[2]}月${+m[3]}日（${DOW[d.getUTCDay()]}）`; }
+function val(f, v) {
+  if (v === undefined || v === null) return '';
+  if (f.type === 'date') return dateJa(v);
+  if (f.type === 'datetime') return v ? dateJa(String(v).slice(0, 10)) + ' ' + String(v).slice(11, 16) : '';
+  if (f.type === 'month') return String(v).replace(/^(\d{4})-(\d{2}).*$/, (a, y, m) => `${y}年${+m}月`);
+  if (f.type === 'weekStart') return v;
+  return String(v);
+}
+/** 週案の期間（WS-E）：はじめの日から、日ごとの表の行の数だけ。曜日はほんとうの曜日（例「11月30日（月）〜12月5日（土）」） */
+function weekLabel(v, rows) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || '');
+  if (!m) return v || '';
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  const e = new Date(d);
+  e.setUTCDate(e.getUTCDate() + Math.max(1, (rows && rows.length) || 6) - 1);
+  const md = x => `${x.getUTCMonth() + 1}月${x.getUTCDate()}日（${DOW[x.getUTCDay()]}）`;
+  return `${md(d)}〜${md(e)}`;
+}
+/** 日ごとの表（行の名前が決まっている表）の行 */
+function weekRows() { const t = (TPL.fields || []).find(x => x.type === 'table' && x.rows && x.rows.length); return t ? t.rows : null; }
+function fieldText(f, c) {
+  const v = c[f.key];
+  if (f.key === 'weekStart') return weekLabel(v, weekRows());
+  return val(f, v);
+}
+/** 表の列（WS-E）：振り返りで書く列（週案の「実際・変更」など）は、書いてあるときか振り返りの段階のときだけ（計画の表がせまくならないように） */
+function tableColumns(f, rows) {
+  const review = !!(R && R.stage === 'review');
+  return (f.columns || []).filter(c => c.stage !== 'review' || review || (rows || []).some(r => String((r || {})[c.key] || '').trim()));
+}
+/* 表の行と列（見直し1：アプリの js_core・サーバーの RecordSave.alignRows と同じ決まり）。
+   見出しの決まった表は書式の行の順に見出しで合わせる（上からの順番では合わせない）。今の書式にない行・列の文も落とさない */
+function rowKeyOf(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[０-９Ａ-Ｚａ-ｚ：／．－，＋]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[　 ]/g, ' ').replace(/[（(][^）)]*[）)]/g, '').replace(/曜日?$/, '').replace(/\s+/g, '');
+}
+function rowHasText(r) { return !!r && typeof r === 'object' && Object.keys(r).some(k => k !== 'row' && String(r[k] === null || r[k] === undefined ? '' : r[k]).trim()); }
+function alignRows(f, rows) {
+  rows = Array.isArray(rows) ? rows : [];
+  if (!f || !f.rows || !f.rows.length) return { rows, extra: [] };
+  const used = {};
+  const labelled = r => !!r && typeof r === 'object' && String(r.row === undefined || r.row === null ? '' : r.row).trim() !== '';
+  const out = f.rows.map((label, i) => {
+    const k = rowKeyOf(label);
+    let j = rows.findIndex((r, x) => !used[x] && labelled(r) && rowKeyOf(r.row) === k);
+    if (j < 0 && rows[i] && typeof rows[i] === 'object' && !used[i] && !labelled(rows[i])) j = i;
+    if (j < 0) return { row: label };
+    used[j] = true;
+    return Object.assign({}, rows[j], { row: label });
+  });
+  return { rows: out, extra: rows.filter((r, x) => !used[x] && rowHasText(r)).map(r => Object.assign({}, r, { row: String(r.row === undefined || r.row === null ? '' : r.row) })) };
+}
+const ORPHAN_COL = '（今の書式にない列）', ORPHAN_ROW = '（今の書式にない行）';
+function orphanCols(f, rows) {
+  const have = { row: true };
+  (f.columns || []).forEach(c => { have[c.key] = true; });
+  const names = {};
+  (f.retired || []).forEach(c => { if (c && c.key) names[c.key] = c.label; });
+  const out = [], seen = {};
+  rows.forEach(r => {
+    if (!r || typeof r !== 'object') return;
+    Object.keys(r).forEach(k => {
+      if (have[k] || seen[k] || !String(r[k] === null || r[k] === undefined ? '' : r[k]).trim()) return;
+      seen[k] = true;
+      out.push({ key: k, label: ORPHAN_COL + (names[k] || k) });
+    });
+  });
+  return out;
+}
+function innerTable(f, rows) {
+  rows = Array.isArray(rows) ? rows : [];
+  const fixed = !!(f.rows && f.rows.length);
+  if (!rows.length && !fixed) return '';
+  const al = fixed ? alignRows(f, rows) : { rows, extra: [] };
+  const data = al.rows.concat(al.extra.map(r => Object.assign({}, r, { row: ORPHAN_ROW + r.row })));
+  const cols = tableColumns(f, data).concat(orphanCols(f, data));
+  return `<table class="inner"><thead><tr>${fixed ? '<th></th>' : ''}${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${data.map(r => `<tr>${fixed ? `<td class="rh">${esc(r.row)}</td>` : ''}${cols.map(c => `<td>${mk(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+/** 文章を表示用に（「要確認」「確認中」の印に色をつける。spec 5.4） */
+function mk(s) {
+  return esc(s).replace(/[（(【]\s*要確認[^）)】\n]*[）)】]|※\s*要確認(?:\s*[：:][^\s。、）)】]*)?|要確認\s*[：:][^\n。）)】]*/g, m => `<span class="mark-check">${m}</span>`)
+    .replace(/[（(]\s*確認中[^）)\n]*[）)]/g, m => `<span class="mark-pending">${m}</span>`);
+}
+function paperSize(name, orientation) {
+  const s = D.papers[name] || D.papers.A4;
+  return orientation === 'landscape' ? { w: s.h, h: s.w } : { w: s.w, h: s.h };
+}
+function setPage(w, h, margin, extra) {
+  $('#page-style').textContent = `@page { size: ${w}mm ${h}mm; margin: ${margin || 0}; }` + (extra || '');
+}
+/** 枠に入るまで文字を小さくする */
+function fit(el, max, min) {
+  let size = max;
+  el.style.fontSize = size + 'pt';
+  let guard = 0;
+  while ((el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) && size > min && guard++ < 80) {
+    size = Math.round((size - 0.25) * 100) / 100;
+    el.style.fontSize = size + 'pt';
+  }
+  return el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1;
+}
+
+/* ---------- 書類として ---------- */
+function stampsHtml() {
+  // 確認印は、サーバーの Approval.stamps（1つの出どころ）。保護者向けの手紙・園だよりは、園の控えのときだけ
+  const S = (R && R.stamps) || {};
+  if (S.parents && !D.archive) return '';
+  const labels = (P.stamps && P.stamps.length) ? P.stamps : ['園長', '主任', '担任'];
+  // 印の丸：上の小さな字は「作成」「代」か役職の呼び名（副園長など・列の名前とちがうとき）。
+  // 丸の下に「修正して確認」「確認（園長作成のため）」「園長代理」（spec 1.1-2 の印のマス）
+  const mark = (x, lab) => {
+    const n = String(x.name || '').split(/\s|　/).filter(Boolean)[0] || '';
+    const title = String(x.title || '');
+    const k = x.created ? '作成' : x.mark === '代' ? '代' : title && String(lab || '').indexOf(title) < 0 ? title.slice(0, 4) : '';
+    const dele = /（([^（）]*代理)）$/.exec(String(x.label || ''));
+    const cap = [x.check || '', x.edited ? '修正して確認' : '', dele ? dele[1] : ''].filter(Boolean).join('・');
+    return `<span class="stamp-cell"><span class="stamp-mark${x.created ? ' made' : ''}">${k ? `<span class="k">${esc(k)}</span>` : ''}${esc(n.slice(0, 4))}<br>${esc(String(x.at || '').slice(5, 10).replace('-', '/'))}</span>${cap ? `<span class="stamp-cap">${esc(cap)}</span>` : ''}</span>`;
+  };
+  const table = (cells) => {
+    const cell = lab => {
+      let list = [];
+      if (/園長/.test(lab)) list = cells.director || [];
+      else if (/主任/.test(lab)) list = cells.leader || [];
+      else if (/担任|記録|作成/.test(lab) && cells.creator) list = [cells.creator];
+      return `<td>${list.map(x => mark(x, lab)).join(' ')}</td>`;
+    };
+    return `<table class="stamps"><tr>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${labels.map(cell).join('')}</tr></table>`;
+  };
+  const rows = S.rows || [];
+  if (rows.length) return `<div class="stamp-rows">${rows.map(r => `<div><div class="cap">${esc(r.label)}${r.done ? '' : '（まだ）'}</div>${table(r.cells || {})}</div>`).join('')}</div>`;
+  return table(S.cells || {});
+}
+/** 確認した人のコメント（確認印と同じ出どころ。メールアドレスはない） */
+function commentsHtml() {
+  const S = (R && R.stamps) || {};
+  return (S.items || []).filter(a => a.comment).map(a => `<div style="margin-top:3mm;font-size:9.5pt"><b>${esc(a.label || a.name)}より：</b>${esc(a.comment)}</div>`).join('');
+}
+/** 版の帯（確認した版を印刷・振り返りが確認前）と、下の「版3・確認コード」 */
+function bandHtml() {
+  const S = (R && R.stamps) || {};
+  // 保護者向けの手紙・園だよりには、園の中の版の知らせ（「版1（確認済み）・いまの版は訂正中」）を出さない（園の控えには出す。見直し1）。
+  // 画面では上の帯（bandNote）に出す
+  if (S.parents && !D.archive) return '';
+  return S.band ? `<div class="doc-band">${esc(S.band)}</div>` : '';
+}
+/** 保護者向けの書類の版の知らせ（画面だけ。紙には出さない） */
+function bandNote() {
+  const S = (R && R.stamps) || {};
+  return S.band && S.parents && !D.archive ? `<div class="marks-banner" role="status">${esc(S.band)}（保護者に配る紙には出しません）</div>` : '';
+}
+function footHtml() {
+  const S = (R && R.stamps) || {};
+  if (S.parents && !D.archive) return '';
+  return S.footer ? `<div class="doc-foot"><span>${esc(S.footer)}</span><span>${esc(D.facility && D.facility.name || '')}</span></div>` : '';
+}
+/** 園の控え（保護者向けの書類に、確認印と確認コードをつける） */
+function archiveHtml() {
+  const S = (R && R.stamps) || {};
+  if (!S.parents || !D.archive) return '';
+  return `<div class="archive-box"><h3>園の控え（確認印つき）</h3>${stampsHtml()}${commentsHtml()}<div style="margin-top:2mm">${esc(S.footer || '')}</div></div>`;
+}
+/** 確認前・下書きの透かし（確認が済んで、確認した版が今の版のときだけ出さない） */
+function watermarkHtml() {
+  const S = (R && R.stamps) || {};
+  return S.watermark ? `<div class="wm" aria-hidden="true"><span>${esc(S.watermark)}</span></div>` : '';
+}
+/** 「要確認」が残っているか（画面だけの知らせ） */
+function marksBanner() {
+  const t = JSON.stringify((R && R.content) || {});
+  const check = /[（(【]\s*要確認|※\s*要確認|要確認\s*[：:]/.test(t);
+  const pend = /[（(]\s*確認中/.test(t);
+  return check ? '要確認が残っています（オレンジの印）。確かめてから印刷してください。' : pend ? '「確認中」の項目があります（青の印）。' : '';
+}
+/* 園だよりのタイトル：一文字ずつクレヨンの色を変える（色はどれも白い紙で読める濃さ） */
+function crayonTitle(s) {
+  let n = 0;
+  return Array.from(String(s)).map(ch => /\s/.test(ch) ? esc(ch) : `<span class="r${n++ % 6}">${esc(ch)}</span>`).join('');
+}
+/**
+ * 園だよりの「各クラスの様子」（WS-E）：表の1列目を見出し、2列目からを文章にする（園が列の名前・キーを変えても出る）
+ */
+function classSections(sec) {
+  const c = R.content || {};
+  const f = (TPL.fields || []).find(x => x.key === 'classes' && x.type === 'table');
+  const cols = (f && f.columns) || [];
+  if (!cols.length) return '';
+  const head = cols.length > 1 ? cols[0].key : '';
+  const list = Array.isArray(c.classes) ? c.classes : [];
+  // 今の書式にない列の文も、その名前をつけて出す（見直し1）
+  const extra = orphanCols(f, list);
+  const body = (cols.length > 1 ? cols.slice(1) : cols).concat(extra);
+  return list.map(r => {
+    const text = body.map(col => { const t = String((r || {})[col.key] || '').trim(); return t && extra.indexOf(col) >= 0 ? col.label + '：' + t : t; }).filter(Boolean).join('\n');
+    return text ? sec(head ? (r[head] || '') : f.label, `<div class="tx">${mk(text)}</div>`) : '';
+  }).join('');
+}
+function renderSheet() {
+  const style = D.printStyle;
+  const c = R.content || {};
+  const fields = TPL.fields;
+  const land = R.docType === 'weekly';
+  const size = paperSize('A4', land ? 'landscape' : 'portrait');
+  const isNews = style === 'newsletter';
+  // 園だよりだけ、1ページ目の上の余白にガーランドを下げる（2ページ目からは同じ余白）
+  setPage(size.w, size.h, '11mm 12mm', isNews ? '@page :first { margin-top: 5mm; }' : '');
+  let h = '', oldBanner = '';
+  if (style === 'letter') {
+    const fac = D.facility || {};
+    const used = ['date', 'audience', 'subject', 'body', 'deadline', 'contact', 'kind'];
+    h = `<div class="letter"><div class="date">${esc(dateJa(c.date))}</div><div>${esc(c.audience || '')}</div>
+      <div class="from">${esc(fac.name || '')}${fac.director ? '<br>園長　' + esc(fac.director) : ''}</div>
+      <div class="subject">${esc(c.subject || R.title)}</div><div class="body">${mk(c.body || '')}</div>
+      ${c.deadline ? `<div class="box"><b>締切・期日：</b>${mk(c.deadline)}</div>` : ''}
+      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => `<div class="box"><b>${esc(f.label)}：</b>${f.type === 'table' ? innerTable(f, c[f.key]) : mk(val(f, c[f.key]))}</div>`).join('')}
+      ${c.contact ? `<div style="text-align:right;margin-top:8mm">お問い合わせ：${mk(c.contact)}</div>` : ''}</div>`;
+  } else if (isNews) {
+    const fac = D.facility || {};
+    const used = ['issueDate', 'volume', 'title', 'greeting', 'schedule', 'classes', 'closing'];
+    let ci = 0;
+    const sec = (title, inner) => inner ? `<div class="nl-sec nc${ci++ % 6}"><h2>${esc(title)}</h2>${inner}</div>` : '';
+    const lab = k => (fields.find(f => f.key === k) || {}).label || k;
+    // 前の見出し枠と同じ大きさ（町の絵を入れても紙が増えないかを確かめるのに使います）
+    oldBanner = `<div style="border:0.6mm solid;border-radius:4mm;padding:4mm 6mm;display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:5mm"><div><div style="font-size:22pt;font-weight:800">${esc(c.title || 'えんだより')}</div><div>${esc(c.volume || '')}</div></div><div style="text-align:right">${esc(fac.name || '')}<br>${esc(dateJa(c.issueDate))}</div></div>`;
+    h = `<div class="nl"><div class="nl-banner">
+        <svg class="nl-moja" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><use href="#m-mojapo"/></svg>
+        <svg class="nl-bunting" viewBox="0 0 816 40" preserveAspectRatio="xMinYMin meet" aria-hidden="true" focusable="false"><use href="#pr-bunting"/></svg>
+        <div class="nl-tr"><div class="t">${crayonTitle(c.title || 'えんだより')}${c.volume ? `<span class="v">${esc(c.volume)}</span>` : ''}</div><div class="nl-from">${esc(fac.name || '')}<br>${esc(dateJa(c.issueDate))}</div></div>
+        <svg class="nl-rule" viewBox="0 0 720 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M1 4.2C120 2.6 240 5.6 360 3.9S600 2.8 719 4.4" fill="none" stroke="#3B2A1F" stroke-width="1.8" stroke-linecap="round" vector-effect="non-scaling-stroke"/><path d="M4 5.6C130 4.3 250 6.6 362 5.3S604 4.5 716 6" fill="none" stroke="#3B2A1F" stroke-width=".8" stroke-linecap="round" opacity=".45" vector-effect="non-scaling-stroke"/></svg>
+      </div>
+      ${c.greeting ? `<div class="nl-sec"><div class="tx">${mk(c.greeting)}</div></div>` : ''}
+      ${sec(lab('schedule'), innerTable(fields.find(f => f.key === 'schedule') || { columns: [{ key: 'date', label: '日にち' }, { key: 'event', label: '行事' }] }, c.schedule))}
+      <div class="nl-cols">${classSections(sec)}
+      ${fields.filter(f => used.indexOf(f.key) < 0 && c[f.key]).map(f => sec(f.label, f.type === 'table' ? innerTable(f, c[f.key]) : `<div class="tx">${mk(val(f, c[f.key]))}</div>`)).join('')}</div>
+      ${c.closing ? `<div class="nl-sec" style="margin-top:4mm"><div class="tx">${mk(c.closing)}</div></div>` : ''}
+      <svg class="nl-town" viewBox="0 0 1140 72" aria-hidden="true" focusable="false"><use href="#pr-town"/></svg></div>`;
+  } else {
+    const fac = D.facility || {};
+    const writer = R.writerName || R.createdByName;
+    // 共有の端末で書いた記録を、あとで主任などが直した：「記入：山田 花子・直し：主任 美香」
+    const fix = R.writerName && Array.isArray(R.writerFix) && R.writerFix.length ? '・直し：' + R.writerFix.join('・') : '';
+    const meta = [fac.name, D.className, writer ? '記入：' + writer + fix : ''].filter(Boolean).join('　');
+    h = `<div class="doc-head"><div><h1>${esc(D.docLabel)}</h1><div class="doc-meta">${esc(R.title)}<br>${esc(meta)}</div></div>${stampsHtml()}</div>
+      <table class="ft"><tbody>${fields.map(f => {
+        if (f.type === 'table') return `<tr><th>${esc(f.label)}</th><td style="padding:1mm">${innerTable(f, c[f.key]) || ''}</td></tr>`;
+        return `<tr><th>${esc(f.label)}</th><td>${mk(fieldText(f, c))}</td></tr>`;
+      }).join('')}</tbody></table>
+      ${commentsHtml()}${footHtml()}`;
+  }
+  if (style === 'letter' || isNews) h += (R.stamps || {}).parents ? archiveHtml() : footHtml();
+  h = bandHtml() + h;
+  const inner = size.w - 24;
+  $('#pages').innerHTML = `${watermarkHtml()}<div class="sheet" style="width:${size.w}mm;padding:${isNews ? '5mm 12mm 11mm' : '11mm 12mm'};font-size:${st.sheetFont}pt"><div style="width:${inner}mm">${h}</div></div>`;
+  if (isNews) fitTown(inner, size.h - 22, oldBanner);
+  $('#warns').innerHTML = '';
+}
+/** 園だよりの下の町の絵：前の見た目（ピンクの見出し枠・町の絵なし）より紙が増えるときは描かない。
+ *  紙の高さの段組みに流し込み、印刷と同じように紙ごとに区切って枚数を数えます。 */
+function fitTown(w, h, oldBanner) {
+  const nl = document.querySelector('.nl'), town = nl && nl.querySelector('.nl-town');
+  if (!town) return;
+  const probe = document.createElement('div');
+  probe.setAttribute('aria-hidden', 'true');
+  probe.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;overflow:hidden;width:${w}mm;height:${h}mm;column-width:${w}mm;column-gap:0;column-fill:auto`;
+  nl.parentNode.appendChild(probe);
+  const sheets = node => { probe.innerHTML = ''; probe.appendChild(node); return Math.round(probe.scrollWidth / Math.max(1, probe.clientWidth)); };
+  const old = nl.cloneNode(true);
+  old.removeChild(old.querySelector('.nl-town'));
+  const ban = old.querySelector('.nl-banner');
+  ban.insertAdjacentHTML('beforebegin', oldBanner);
+  old.removeChild(ban);
+  const before = sheets(old), now = sheets(nl.cloneNode(true));
+  probe.parentNode.removeChild(probe);
+  if (now > before) town.style.display = 'none';
+}
+
+/* ---------- 用紙の枠に合わせて ---------- */
+function boxContent(b, c) {
+  const f = TPL.fields.find(x => x.key === b.field);
+  if (!f) return { html: '', label: b.field };
+  if (f.type === 'table') {
+    if (b.row !== null && b.row !== undefined) {
+      // 枠の行は書式の行の番号。内容の行は見出しで合わせて探す（見直し1：書式の行が変わっても、ちがう曜日の文を入れない）
+      const r = alignRows(f, c[f.key]).rows[b.row] || {};
+      const col = b.col ? [b.col] : f.columns.map(x => x.key);
+      const txt = col.map(k => r[k] || '').filter(Boolean).join('\n');
+      return { html: mk(txt), label: f.label + '：' + ((f.rows || [])[b.row] || '') + (b.col ? '・' + ((f.columns.find(x => x.key === b.col) || {}).label || '') : ''), table: false };
+    }
+    return { html: innerTable(f, c[f.key]), label: f.label, table: true };
+  }
+  return { html: mk(fieldText(f, c)), label: f.label };
+}
+function renderForm() {
+  const size = paperSize(P.paper, P.orientation);
+  setPage(size.w, size.h, '0');
+  const c = R ? R.content || {} : {};
+  const showFrame = !st.onForm, showLabel = !st.onForm;
+  const boxes = P.boxes || [];
+  // 透かし（下書き・確認前）は紙の前に置く（後ろに置くと .page:last-child に当たらず、透かしだけの紙がもう1枚出る。見直し1）
+  $('#pages').innerHTML = `${watermarkHtml()}<div class="page" style="width:${size.w}mm;height:${size.h}mm">${boxes.map((b, i) => {
+    const bc = boxContent(b, c);
+    return `<div class="fbox ${showFrame ? 'frame' : ''} ${showLabel ? 'haslbl' : ''}" data-i="${i}" style="left:${b.x + st.ox}mm;top:${b.y + st.oy}mm;width:${b.w}mm;height:${b.h}mm">${showLabel ? `<span class="lbl">${esc(bc.label)}</span>` : ''}<div class="tx">${bc.html}</div></div>`;
+  }).join('')}${showFrame && (R.stamps || {}).footer && !(R.stamps || {}).parents ? `<div style="position:absolute;left:8mm;right:8mm;bottom:4mm;font-size:7.5pt;color:#333">${esc(R.stamps.footer)}</div>` : ''}</div>`;
+  const warns = [];
+  document.querySelectorAll('.fbox').forEach(el => {
+    const b = boxes[+el.dataset.i];
+    const ok = fit(el.querySelector('.tx'), b.fontMax || st.fontMax, st.fontMin);
+    if (!ok) { el.classList.add('over'); warns.push(boxContent(b, c).label); }
+  });
+  $('#warns').innerHTML = warns.length ? `⚠ 文字を小さくしても入りきらない枠があります：<b>${warns.map(esc).join('、')}</b>。アプリに戻って、その項目の「枠に収まるよう短く」を使ってください。` : '';
+}
+
+/* ---------- 枠ごとに切り取って貼る ---------- */
+/** 切り取って貼る項目（WS-E）：どの項目も出す。日付・日時・月・選ぶ項目（場所・種類・けがの程度など）は、はじめはチェックなし */
+const PASTE_TYPED = ['date', 'datetime', 'month', 'select'];
+function pasteItems() {
+  const items = [];
+  TPL.fields.forEach(f => {
+    const typed = PASTE_TYPED.indexOf(f.type) >= 0;
+    const small = f.type === 'text' || typed;
+    // 大きさ：切り貼りで保存した大きさ（P.paste）→ 用紙の枠の大きさ → 項目の形ごとのはじめの大きさ
+    const box = (P.boxes || []).find(b => b.field === f.key && (b.row === null || b.row === undefined));
+    const ps = (P.paste || {})[f.key] || box;
+    items.push({ key: f.key, f, typed, w: ps ? ps.w : (f.type === 'table' ? 180 : small ? 80 : 120), h: ps ? ps.h : (f.type === 'table' ? 80 : small ? 10 : 40), hasBox: !!box });
+  });
+  return items;
+}
+function renderPasteList() {
+  const c = R.content || {};
+  const items = pasteItems();
+  if (!Object.keys(st.pasteSel).length) items.forEach(it => { const v = c[it.key]; st.pasteSel[it.key] = !it.typed && (Array.isArray(v) ? v.some(r => Object.keys(r).some(k => k !== 'row' && r[k])) : !!String(v || '').trim()); });
+  items.forEach(it => { if (!st.pasteSize[it.key]) st.pasteSize[it.key] = { w: it.w, h: it.h }; });
+  $('#paste-list').innerHTML = items.map(it => `<label><input type="checkbox" data-ps="${it.key}" ${st.pasteSel[it.key] ? 'checked' : ''}><b style="min-width:7em">${esc(it.f.label)}</b> <span class="ps-size">幅<input type="number" step="0.5" data-pw="${it.key}" value="${st.pasteSize[it.key].w}">×高さ<input type="number" step="0.5" data-ph="${it.key}" value="${st.pasteSize[it.key].h}">mm</span></label>`).join('');
+  document.querySelectorAll('[data-ps]').forEach(x => x.onchange = () => { st.pasteSel[x.dataset.ps] = x.checked; renderPaste(); });
+  document.querySelectorAll('[data-pw]').forEach(x => x.onchange = () => { st.pasteSize[x.dataset.pw].w = Number(x.value) || 10; renderPaste(); });
+  document.querySelectorAll('[data-ph]').forEach(x => x.onchange = () => { st.pasteSize[x.dataset.ph].h = Number(x.value) || 10; renderPaste(); });
+}
+function renderPaste() {
+  const size = paperSize('A4', 'portrait');
+  setPage(size.w, size.h, '0');
+  const c = R.content || {};
+  const items = pasteItems().filter(it => st.pasteSel[it.key]).map(it => Object.assign(it, st.pasteSize[it.key]));
+  const M = 10, GAP = 7, CAP = 4;
+  const pages = [[]];
+  let x = M, y = M + CAP, rowH = 0;
+  items.forEach(it => {
+    const w = Math.min(it.w, size.w - M * 2), h = Math.min(it.h, size.h - M * 2 - CAP);
+    if (x + w > size.w - M) { x = M; y += rowH + GAP + CAP; rowH = 0; }
+    if (y + h > size.h - M) { pages.push([]); x = M; y = M + CAP; rowH = 0; }
+    pages[pages.length - 1].push({ it, x, y, w, h });
+    x += w + GAP; rowH = Math.max(rowH, h);
+  });
+  $('#pages').innerHTML = watermarkHtml() + pages.map(pg => `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${pg.map((p, i) => {
+    const f = p.it.f;
+    const html = f.type === 'table' ? innerTable(f, c[f.key]) : mk(fieldText(f, c));
+    return `<div class="cut" style="left:${p.x}mm;top:${p.y}mm;width:${p.w}mm;height:${p.h}mm">${st.pasteLabels ? `<span class="cap">✂ ${esc(f.label)}（${p.w}×${p.h}mm）</span>` : ''}<div class="fbox" style="left:0;top:0;width:${p.w}mm;height:${p.h}mm" data-k="${esc(f.key)}"><div class="tx">${html}</div></div></div>`;
+  }).join('')}</div>`).join('');
+  const warns = [];
+  document.querySelectorAll('.cut .fbox').forEach(el => { if (!fit(el.querySelector('.tx'), st.fontMax, st.fontMin)) { el.classList.add('over'); warns.push((TPL.fields.find(f => f.key === el.dataset.k) || {}).label); } });
+  $('#warns').innerHTML = warns.length ? `⚠ 入りきらない項目があります：<b>${warns.map(esc).join('、')}</b>。枠を大きくするか、アプリで文章を短くしてください。` : '';
+}
+
+/* ---------- 位置合わせのテスト ---------- */
+function renderTest() {
+  const size = paperSize(P.paper, P.orientation);
+  setPage(size.w, size.h, '0');
+  let g = '';
+  if (st.grid) {
+    for (let x = 10; x < size.w; x += 10) g += `<div class="grid-line" style="left:${x}mm;top:0;width:0.15mm;height:${size.h}mm"></div><span class="ruler-n" style="left:${x + 0.5}mm;top:1mm">${x}</span>`;
+    for (let y = 10; y < size.h; y += 10) g += `<div class="grid-line" style="top:${y}mm;left:0;height:0.15mm;width:${size.w}mm"></div><span class="ruler-n" style="top:${y + 0.3}mm;left:1mm">${y}</span>`;
+  }
+  // 四すみの十字と枠は、用紙の枠に合わせて印刷するときと同じ位置の調整・倍率の補正をかける（.fit-layer）
+  const cr = [[5, 5], [size.w - 13, 5], [5, size.h - 13], [size.w - 13, size.h - 13]].map(p => `<div class="cross" style="left:${p[0]}mm;top:${p[1]}mm"></div>`).join('');
+  const lab = b => { const f = TPL.fields.find(x => x.key === b.field); if (!f) return b.field; return f.label + (b.row !== null && b.row !== undefined && f.rows ? '：' + f.rows[b.row] : '') + (b.col ? '・' + ((f.columns || []).find(c => c.key === b.col) || {}).label : ''); };
+  const boxes = (P.boxes || []).map(b => `<div class="tbox" style="left:${b.x}mm;top:${b.y}mm;width:${b.w}mm;height:${b.h}mm">${esc(lab(b))}<br>${b.w}×${b.h}mm</div>`).join('');
+  $('#pages').innerHTML = `<div class="page" style="width:${size.w}mm;height:${size.h}mm">${g}${st.ruler ? rulerHtml(size) : ''}<div class="fit-layer" style="transform:${layerTransform()}">${cr}${boxes}</div></div>`;
+  $('#warns').innerHTML = '';
+}
+/**
+ * 10cmの線（WS-E・spec 5.4 H6）：横と縦に100mmの線と1mmごとの目もり、まん中の十字。
+ * 倍率の補正はかけない（プリンターがどれだけ縮めたり広げたりするかを、定規で測るための線）
+ */
+function rulerHtml(size) {
+  const ticks = (vertical) => {
+    let t = '';
+    for (let i = 0; i <= 100; i++) {
+      const len = i % 10 === 0 ? 4 : i % 5 === 0 ? 2.8 : 1.7;
+      const w = i === 0 || i === 100 ? 0.35 : 0.15;
+      t += vertical ? `<line x1="1.2" y1="${i}" x2="${1.2 + len}" y2="${i}" stroke="#000" stroke-width="${w}"/>` : `<line x1="${i}" y1="1.2" x2="${i}" y2="${1.2 + len}" stroke="#000" stroke-width="${w}"/>`;
+      if (i % 10 === 0) t += vertical ? `<text x="7.2" y="${i + 0.9}" font-size="2.6">${i / 10}</text>` : `<text x="${i}" y="8.4" font-size="2.6" text-anchor="middle">${i / 10}</text>`;
+    }
+    return t;
+  };
+  const hx = Math.round((size.w - 100) / 2 * 10) / 10, vy = Math.round((size.h - 100) / 2 * 10) / 10;
+  const cap = 'ここが10cmになっていれば倍率100%';
+  return `<div class="ruler h" style="left:${hx}mm;top:20mm"><div class="ruler-cap">${cap}</div>
+      <svg class="ruler-bar" data-ruler="h" width="100mm" height="9mm" viewBox="0 0 100 9" aria-label="横の10cmの線"><rect x="0" y="0" width="100" height="1.2" fill="#000"/>${ticks(false)}</svg></div>
+    <div class="ruler v" style="left:8mm;top:${vy - 6}mm"><div class="ruler-cap">たても10cm</div><svg class="ruler-bar" data-ruler="v" width="9mm" height="100mm" viewBox="0 0 9 100" aria-label="縦の10cmの線"><rect x="0" y="0" width="1.2" height="100" fill="#000"/>${ticks(true)}</svg></div>
+    <div class="cross center" style="left:${size.w / 2 - 6}mm;top:${size.h / 2 - 6}mm" aria-hidden="true"></div>`;
+}
+/** 用紙の枠に合わせて（WS-E）：枠を入れ物（.fit-layer）に入れて、位置の調整（translate）と倍率の補正（scale）をかける */
+function scaleForm() {
+  const page = document.querySelector('#pages .page');
+  if (!page) return;
+  const boxes = P.boxes || [];
+  const layer = document.createElement('div');
+  layer.className = 'fit-layer';
+  layer.style.transform = layerTransform();
+  page.querySelectorAll('.fbox[data-i]').forEach(el => {
+    const b = boxes[+el.dataset.i];
+    if (b) { el.style.left = b.x + 'mm'; el.style.top = b.y + 'mm'; }
+    layer.appendChild(el);
+  });
+  page.insertBefore(layer, page.firstChild);
+}
+
+/* ---------- ツールバー ---------- */
+function toolbar() {
+  const modes = R ? [['sheet', '書類として（A4）'], ['form', '用紙の枠に合わせて'], ['paste', '枠ごとに切り取って貼る']] : [['test', '位置合わせのテスト']];
+  // 保護者向けの手紙・園だより：園の控え（確認印つき）も選べる（WS-A）
+  if (R && (R.stamps || {}).parents) modes.splice(1, 0, ['archive', '園の控え（確認印つき）']);
+  const cur = D.archive && st.mode === 'sheet' ? 'archive' : st.mode;
+  const hasBoxes = (P.boxes || []).length > 0;
+  let opts = '';
+  if (st.mode === 'sheet') {
+    opts = `<label>文字の大きさ <select id="o-font"><option value="9.5" ${st.sheetFont === 9.5 ? 'selected' : ''}>小さめ</option><option value="10.5" ${st.sheetFont === 10.5 ? 'selected' : ''}>ふつう</option><option value="12" ${st.sheetFont === 12 ? 'selected' : ''}>大きめ</option></select></label>`;
+  } else if (st.mode === 'form') {
+    opts = hasBoxes ? `<div class="seg" role="group" aria-label="印刷する紙"><button data-on="1" class="${st.onForm ? 'on' : ''}" aria-pressed="${st.onForm}">用紙に直接印刷（文字だけ）</button><button data-on="0" class="${!st.onForm ? 'on' : ''}" aria-pressed="${!st.onForm}">白い紙に印刷（枠と項目名あり）</button></div>
+      <label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label>${scaleInput()}
+      <label>最大の文字 <input type="number" step="0.5" id="o-fmax" value="${st.fontMax}">pt</label>
+      ${D.canSaveBoxes ? '<button class="btn" id="o-save">この位置の調整を書式に保存</button>' : ''}` : '<b style="color:#b8423a">この書式には印刷の枠がありません。「書式の登録」で枠を設定してください。</b>';
+  } else if (st.mode === 'paste') {
+    opts = `<label><input type="checkbox" id="o-cap" ${st.pasteLabels ? 'checked' : ''}>項目名と大きさを枠の外に書く</label><label>最大の文字 <input type="number" step="0.5" id="o-fmax" value="${st.fontMax}">pt</label>
+      ${D.canSaveBoxes ? '<button class="btn" id="o-savesize">この大きさを書式に保存</button>' : ''}<span class="hint">週案簿の枠の大きさを定規で測って入れてください。点線で切って貼ります。</span>`;
+  } else {
+    opts = `<label>位置の調整 右へ <input type="number" step="0.5" id="o-ox" value="${st.ox}">mm</label><label>下へ <input type="number" step="0.5" id="o-oy" value="${st.oy}">mm</label>${scaleInput()}<label><input type="checkbox" id="o-grid" ${st.grid ? 'checked' : ''}>方眼（10mmごと）</label><label><input type="checkbox" id="o-ruler" ${st.ruler ? 'checked' : ''}>10cmの線</label>
+      ${D.canSaveBoxes ? '<button class="btn" id="o-save">この位置の調整を書式に保存</button>' : ''}
+      <span class="hint">白い紙に印刷し、まず10cmの線を定規で測ります（10cmでなければ、印刷の設定の倍率を100%に）。次に実際の用紙と重ねて光にすかしてずれを測り、「位置の調整」に入れます。</span>`;
+  }
+  $('#toolbar').innerHTML = `<div class="tb-head"><svg class="tb-moja${toolbar.drawn ? '' : ' hop'}" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><use href="#m-mojapo"/></svg><h1>印刷：${esc(R ? R.title : TPL.name)}</h1><span class="tb-say" aria-hidden="true">きれいに でますように！</span></div>
+    <div class="tb-row"><div class="seg" role="group" aria-label="印刷のしかた">${modes.map(m => `<button data-mode="${m[0]}" class="${cur === m[0] ? 'on' : ''}" aria-pressed="${cur === m[0]}">${m[1]}</button>`).join('')}</div>
+      <button class="btn pri" id="o-print">${ICON_PRINT}印刷する</button><span class="hint">印刷の設定で「倍率：100%（実際のサイズ）」「余白：なし」を選んでください。PDFに保存もできます。</span></div>
+    <div class="tb-row">${opts}</div>
+    ${st.mode === 'paste' ? '<div class="paste-list" id="paste-list"></div>' : ''}
+    <div class="warns" id="warns" role="status"></div>
+    ${R ? `<div class="marks-banner" role="status">${esc(marksBanner())}</div>${bandNote()}` : ''}
+    <p class="hint" style="margin:8px 0 0">ブラウザのメニューからではなく、この画面の『印刷する』を押してください。</p>`;
+  toolbar.drawn = true;
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+    D.archive = b.dataset.mode === 'archive';
+    st.mode = D.archive ? 'sheet' : b.dataset.mode;
+    draw();
+  });
+  document.querySelectorAll('[data-on]').forEach(b => b.onclick = () => { st.onForm = b.dataset.on === '1'; draw(); });
+  const on = (id, ev, fn) => { const e = document.getElementById(id); if (e) e[ev] = fn; };
+  on('o-print', 'onclick', () => window.print());
+  on('o-font', 'onchange', e => { st.sheetFont = Number(e.target.value); draw(); });
+  on('o-ox', 'onchange', e => { st.ox = Number(e.target.value) || 0; draw(); });
+  on('o-oy', 'onchange', e => { st.oy = Number(e.target.value) || 0; draw(); });
+  on('o-fmax', 'onchange', e => { st.fontMax = Number(e.target.value) || 10.5; draw(); });
+  on('o-grid', 'onchange', e => { st.grid = e.target.checked; draw(); });
+  on('o-cap', 'onchange', e => { st.pasteLabels = e.target.checked; draw(); });
+  on('o-ruler', 'onchange', e => { st.ruler = e.target.checked; draw(); });
+  on('o-scale', 'onchange', e => { st.scale = scaleOf(Number(e.target.value) / 100); draw(); });
+  on('o-save', 'onclick', () => saveTemplate({ offsetX: st.ox, offsetY: st.oy, scale: st.scale }));
+  // 切り貼りの大きさだけを保存する（用紙の枠 boxes は足さない・変えない。見直し1：前は枠のない項目に、用紙の左上の枠を作っていた）
+  on('o-savesize', 'onclick', () => {
+    const paste = {};
+    Object.keys(st.pasteSize).forEach(k => {
+      if (!st.pasteSel[k]) return;
+      paste[k] = { w: st.pasteSize[k].w, h: st.pasteSize[k].h };
+    });
+    saveTemplate({ paste });
+  });
+}
+function saveTemplate(extra) {
+  if (!window.google || !google.script) return;
+  const btns = document.querySelectorAll('#o-save, #o-savesize');
+  btns.forEach(b => { b.disabled = true; b.textContent = '保存しています…'; });
+  google.script.run.withSuccessHandler(r => {
+    const res = JSON.parse(r);
+    btns.forEach(b => { b.disabled = false; b.textContent = res.ok ? '✓ 書式に保存しました' : '保存できませんでした'; });
+    if (res.ok) {
+      P.offsetX = res.data.print.offsetX; P.offsetY = res.data.print.offsetY; P.boxes = res.data.print.boxes; P.scale = res.data.print.scale; P.paste = res.data.print.paste;
+      // ほかの人が先にこの書式を保存していたら、「（別保存）」の書式に保存されている。次からはそちらに保存する
+      if (res.data.conflict) { TPL.id = res.data.id; btns.forEach(b => { b.textContent = '✓ 別保存の書式に保存しました'; }); alert('この書式は、開いているあいだにほかの人が保存していました。上書きせずに「' + res.data.name + '」として保存しました。'); }
+      TPL.version = res.data.version;
+    }
+    else alert(res.error);
+  }).withFailureHandler(e => { alert('保存できませんでした：' + (e.message || e)); btns.forEach(b => b.disabled = false); })
+    .api('templates.boxes', Object.assign({ id: TPL.id, version: TPL.version }, extra));
+}
+function draw() {
+  toolbar();
+  if (st.mode === 'sheet') renderSheet();
+  else if (st.mode === 'form') { if ((P.boxes || []).length) { renderForm(); scaleForm(); } else $('#pages').innerHTML = ''; }
+  else if (st.mode === 'paste') { renderPasteList(); renderPaste(); }
+  else renderTest();
+}
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw); else draw();
+// 戻るボタンで前の印刷画面がそのまま出たとき（確認印が古いままにならないように）読み直す
+window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+</script>
+</body>
+</html>

@@ -1,0 +1,1591 @@
+<script>
+/* ===== 書式の登録・クラスと職員・園の資料 ===== */
+
+/* ---------- 書式の一覧 ---------- */
+route('/templates', '書式の登録', async (el) => {
+  if (!can('manageTemplates')) { el.innerHTML = '<div class="notice warn">書式の登録は主任・園長・本部が使えます。</div>'; return; }
+  const list = await call('templates.list', {});
+  S.boot.templates = list.map(t => Object.assign({}, S.boot.templates.find(x => x.id === t.id) || {}, t));
+  const types = docTypeOrder(); // 書類の順番は「書類をつくる」と同じ（js_core の DOC_GROUPS。WS-D）
+  el.innerHTML = `
+    <div class="notice" style="margin-bottom:14px">${icon('layout')}<div>今使っている週案簿・日誌などの用紙に合わせて、<b>項目の名前</b>と<b>印刷する枠の位置</b>を登録できます。用紙の写真を撮れば、AIが読み取って案を作ります。<br><span class="small">「必須」の項目は法人として必ず記録する項目です。名前は変えられますが、消すことはできません。</span></div></div>
+    <div class="btn-row" style="margin-bottom:14px"><button class="btn btn-primary" id="tp-new">${icon('plus')}新しい書式を作る</button></div>
+    ${types.map(t => {
+      const items = list.filter(x => x.docType === t);
+      return `<div class="section"><h2 class="section-title"><span class="ti" style="background:${DOC_LOOK[t].color};width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:#fff">${icon(DOC_LOOK[t].icon)}</span>${esc(docLabel(t))}</h2>
+        <div class="list">${items.length ? items.map(x => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(x.name)} <span class="chip">${esc(facName(x.facilityId))}</span>${x.isDefault ? '<span class="chip fav">いつも使う</span>' : ''}${x.conflictOf ? '<span class="chip copy">別保存</span>' : ''}${(x.print && x.print.boxes && x.print.boxes.length) ? '<span class="chip std">印刷枠あり</span>' : ''}</div>
+          <div class="m">項目 ${x.fields.length}・更新 ${esc(fmtAt(x.updatedAt))}</div></div>
+          <div class="btn-row">${x.facilityId === 'ALL' && !can('manageCorp') ? '' : `<button class="btn btn-sm" data-edit="${esc(x.id)}">${icon('edit')}編集</button>`}
+          ${x.facilityId === 'ALL' ? `<button class="btn btn-sm" data-dup="${esc(x.id)}">${icon('copy')}園用に作る</button>` : ''}
+          ${!x.isDefault && x.facilityId !== 'ALL' ? `<button class="btn btn-sm btn-ghost" data-def="${esc(x.id)}">いつも使う</button>` : ''}</div></div>`).join('') : `<div class="item" style="cursor:default"><div class="body"><div class="m">まだ書式がありません（標準の項目で作れます）</div></div><button class="btn btn-sm" data-newtype="${t}">${icon('plus')}作る</button></div>`}</div></div>`;
+    }).join('')}`;
+  $$('[data-edit]', el).forEach(b => b.onclick = () => go('/template/' + b.dataset.edit));
+  $$('[data-def]', el).forEach(b => b.onclick = async () => { try { await run('templates.default', { id: b.dataset.def }, '設定しています…'); await refreshTemplates(); render('/templates'); } catch (e) { showError(e); } });
+  $$('[data-dup]', el).forEach(b => b.onclick = async () => {
+    const fid = await chooseFacility('どの園の書式にしますか？');
+    if (!fid) return;
+    try { const t = await run('templates.duplicate', { id: b.dataset.dup, facilityId: fid }, '書式を作っています…'); await refreshTemplates(); go('/template/' + t.id); } catch (e) { showError(e); }
+  });
+  const newTpl = async (docType) => {
+    const m = UI.modal('新しい書式を作る', `
+      <div class="field"><label>書類の種類</label><select class="input" id="nt-type">${types.map(t => `<option value="${t}" ${t === docType ? 'selected' : ''}>${esc(docLabel(t))}</option>`).join('')}</select></div>
+      <div class="field"><label>使う園</label><select class="input" id="nt-fac">${facilityOptions(user().facilityId, { all: can('manageCorp') })}</select></div>
+      <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="nt-ok">作る</button></div>`);
+    $('#nt-ok', m.el).onclick = () => {
+      const t = $('#nt-type', m.el).value, fid = $('#nt-fac', m.el).value;
+      const base = resolveTemplate(t, fid);
+      S.pending = { template: Object.assign(JSON.parse(JSON.stringify(base)), { id: '', facilityId: fid, name: docLabel(t) + '（' + facName(fid) + '）', isDefault: true }) };
+      m.close();
+      go('/template/new');
+    };
+  };
+  $('#tp-new').onclick = () => newTpl('weekly');
+  $$('[data-newtype]', el).forEach(b => b.onclick = () => newTpl(b.dataset.newtype));
+});
+
+async function refreshTemplates() {
+  const list = await call('templates.list', {});
+  S.boot.templates = list;
+}
+function chooseFacility(title) {
+  const facs = S.boot.facilities || [];
+  if (facs.length === 1) return Promise.resolve(facs[0].id);
+  return new Promise(res => {
+    const m = UI.modal(title, `<div class="field"><select class="input" id="cf-f">${facilityOptions(user().facilityId)}</select></div><div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="cf-ok">決める</button></div>`, { onClose: () => res(null) });
+    $('#cf-ok', m.el).onclick = () => { const v = $('#cf-f', m.el).value; m.el.remove(); res(v); };
+  });
+}
+
+/* ---------- 書式の編集 ---------- */
+const T = {};
+const FIELD_TYPES = { text: '1行の文字', textarea: '文章', date: '日付', datetime: '日時', month: '年月', time: '時刻', number: '数字', select: '選ぶ（選択肢）', table: '表' };
+
+route('/template/:id', '書式の編集', async (el, p) => {
+  if (p.id === 'new') {
+    const pend = S.pending || {};
+    S.pending = null;
+    if (!pend.template) { go('/templates', { replace: true }); return; }
+    T.tpl = pend.template;
+  } else {
+    T.tpl = await call('templates.get', { id: p.id });
+  }
+  T.tab = T.tab && p.id !== 'new' ? T.tab : 'fields';
+  T.sel = -1;
+  T.bg = '';
+  if (T.tpl.print && T.tpl.print.bgFileId) call('templates.bg', { id: T.tpl.id }).then(r => { T.bg = r.dataUrl; if (T.tab === 'print') TplEditor.drawPaper(); }).catch(() => {});
+  TplEditor.render(el);
+});
+
+const TplEditor = {
+  /* ----- WS-A：独自の書式の確認の流れ・振り返りで書く項目（計画と振り返りのある週案・月案・行事） ----- */
+  routeHtml(t) {
+    if (t.docType !== 'custom') return '';
+    const opts = [['', '法人の決まり（設定の「確認の流れ」の「その他の書類」）'], ['any', '主任か園長のどちらか1人が確認したら完了'], ['director', '園長が確認したら完了（主任は途中で確認できます）'], ['both', '主任と園長の両方が確認したら完了']];
+    return `<div class="field" style="margin-top:8px"><label for="te-route">この書式の書類の確認の流れ</label><select class="input" id="te-route">${opts.map(o => `<option value="${o[0]}" ${String(t.route || '') === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
+      <div class="tiny">保健日誌・延長保育日誌など、書式ごとに変えられます。作った人は、自分の書類を確認できません。変えると、確認待ちの書類は新しい流れで数え直します（前の流れの段で受けた確認は数えません）。</div></div>`;
+  },
+  /* ----- WS-B：独自の書式の見られる範囲（spec 1.2・2.4。担当クラスの書類にすると、作るときにクラスを選ぶ） ----- */
+  viewHtml(t) {
+    if (t.docType !== 'custom') return '';
+    const v = t.view === 'class' ? 'class' : 'facility';
+    const opts = [['facility', '園全体の書類（園の職員みんなが見られる）'], ['class', '担当クラスの書類（そのクラスの担任と主任・園長が見られる。作るときにクラスを選ぶ）']];
+    return `<div class="field" style="margin-top:8px"><label for="te-view">この書式の書類を見られる人</label><select class="input" id="te-view">${opts.map(o => `<option value="${o[0]}" ${v === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
+      <div class="tiny">保健日誌・個人の記録など、担当クラスの先生だけに見せたい書式は「担当クラスの書類」にします。</div></div>`;
+  },
+  twoStage() { return (((S.boot.docTypes || {})[T.tpl.docType] || {}).stages || []).length > 0; },
+  reviewCols(x) { return (x.columns || []).filter(c => c.stage === 'review'); },
+  reviewChip(x) {
+    if (!TplEditor.twoStage()) return '';
+    if (x.stage === 'review') return ' <span class="chip tf-review">振り返りで書く</span>';
+    const cols = TplEditor.reviewCols(x);
+    return cols.length ? ` <span class="chip tf-review">振り返りの列：${esc(cols.map(c => c.label).join('・'))}</span>` : '';
+  },
+  /** 「振り返りで書く項目」の説明（計画の確認のあとでも書ける項目・列） */
+  reviewNote() {
+    if (!TplEditor.twoStage()) return '';
+    const f = T.tpl.fields || [];
+    const names = f.filter(x => x.stage === 'review').map(x => x.label)
+      .concat(f.filter(x => x.type === 'table' && TplEditor.reviewCols(x).length).map(x => x.label + 'の「' + TplEditor.reviewCols(x).map(c => c.label).join('」「') + '」'));
+    return `<div class="notice" style="margin-bottom:12px">${icon('book')}<div><b>振り返りで書く項目</b><br><span class="small">${names.length ? esc(names.join('、')) : 'まだありません'}。計画を確認したあとでも書け、計画の確認印はそのままです（雨や体調で変えたことも、ここに書きます）。項目の「変更」で決められます。</span></div></div>`;
+  },
+  reviewFieldHtml(x) {
+    if (!TplEditor.twoStage()) return '';
+    const std = ((S.boot.docTypes[T.tpl.docType] || {}).fields || []).find(s => s.key === x.key) || {};
+    const fixed = std.stage === 'review';
+    const cols = x.type === 'table' ? (x.columns || []) : [];
+    const stdCols = (std.columns || []).filter(c => c.stage === 'review').map(c => c.key);
+    return `<label class="check"><input type="checkbox" id="ef-review" ${x.stage === 'review' ? 'checked' : ''} ${fixed ? 'disabled' : ''}>振り返りで書く項目にする（計画の確認のあとに書く。計画の確認印はそのまま）</label>
+      ${fixed ? '<div class="tiny">法人の標準の「振り返りで書く項目」です。</div>' : ''}
+      ${cols.length ? `<div class="field"><div class="label">振り返りで書く列</div><div class="tf-cols">${cols.map(c => `<label class="check"><input type="checkbox" data-revcol="${esc(c.key)}" ${c.stage === 'review' ? 'checked' : ''} ${stdCols.indexOf(c.key) >= 0 ? 'disabled' : ''}>${esc(c.label)}</label>`).join('')}</div>
+        <div class="tiny">「実際・変更」のように、計画のあとで書く列に印をつけます。新しく足した列は、保存してからもう一度「変更」で選べます。</div></div>` : ''}`;
+  },
+  reviewFieldRead(x, root, revCols) {
+    if (!TplEditor.twoStage()) return;
+    const box = $('#ef-review', root);
+    if (box && !box.disabled) { if (box.checked) x.stage = 'review'; else delete x.stage; }
+    if (x.type === 'table' && Array.isArray(x.columns)) {
+      const locked = $$('[data-revcol]:disabled', root).map(c => c.dataset.revcol);
+      x.columns.forEach(c => { if (revCols.indexOf(c.key) >= 0 || locked.indexOf(c.key) >= 0) c.stage = 'review'; else delete c.stage; });
+    }
+  },
+
+  render(el) {
+    const t = T.tpl;
+    el.innerHTML = `
+      <div class="card">
+        <div class="row">
+          <div class="field" style="flex:2 1 260px"><label for="te-name">書式の名前</label><input class="input" id="te-name" value="${esc(t.name)}"></div>
+          <div class="field"><div class="label">種類・使う園</div><div style="min-height:46px;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="chip">${esc(docLabel(t.docType))}</span><span class="chip">${esc(facName(t.facilityId))}</span></div></div>
+        </div>
+        <label class="check"><input type="checkbox" id="te-def" ${t.isDefault ? 'checked' : ''}>この園でいつも使う書式にする</label>
+        ${TplEditor.routeHtml(t)}
+        ${TplEditor.viewHtml(t)}
+      </div>
+      <div class="tabs" style="margin-top:14px"><button data-tab="fields">${icon('file')}項目</button><button data-tab="print">${icon('print')}印刷の枠</button><button data-tab="ai">${icon('sparkle')}用紙の写真から読み取る</button></div>
+      <div id="te-body"></div>
+      <div class="actionbar">${t.id ? `<button class="btn" id="te-hist">${icon('history')}変更の記録</button><button class="btn btn-danger" id="te-del">${icon('trash')}削除</button>` : ''}<span class="spacer"></span><button class="btn btn-primary" id="te-save">${icon('check')}保存する</button></div>`;
+    $('#te-name').oninput = e => { T.tpl.name = e.target.value; S.dirty = true; };
+    $('#te-def').onchange = e => { T.tpl.isDefault = e.target.checked; S.dirty = true; };
+    const rt = $('#te-route'); if (rt) rt.onchange = e => { T.tpl.route = e.target.value; S.dirty = true; };
+    const vw = $('#te-view'); if (vw) vw.onchange = e => { T.tpl.view = e.target.value; S.dirty = true; };
+    $$('[data-tab]', el).forEach(b => b.onclick = () => { T.tab = b.dataset.tab; TplEditor.renderTab(); });
+    $('#te-save').onclick = () => TplEditor.save();
+    const h = $('#te-hist'); if (h) h.onclick = () => HistoryView.open('templates', t.id, t.name, () => render('/template/' + t.id));
+    const d = $('#te-del'); if (d) d.onclick = async () => {
+      if (!(await UI.confirm('この書式を削除しますか？', 'この書式で作った記録は消えません。「削除したもの」から元に戻せます。', '削除する', true))) return;
+      try { await run('templates.delete', { id: t.id }, '削除しています…'); await refreshTemplates(); S.dirty = false; go('/templates'); } catch (e) { showError(e); }
+    };
+    TplEditor.renderTab();
+  },
+  renderTab() {
+    $$('.tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === T.tab));
+    tabsToOn();
+    const body = $('#te-body');
+    if (T.tab === 'fields') TplEditor.renderFields(body);
+    else if (T.tab === 'print') TplEditor.renderPrint(body);
+    else TplEditor.renderAi(body);
+  },
+
+  /* 項目 */
+  renderFields(body) {
+    const f = T.tpl.fields;
+    body.innerHTML = `<p class="small muted">園の用紙にある欄の名前に変えたり、欄を足したりできます。並び順は入力画面と書類の印刷に使われます。</p>
+      ${TplEditor.reviewNote()}
+      <div class="field-list">${f.map((x, i) => `<div class="fl-item">
+        <div class="grow"><b>${esc(x.label)}</b> ${x.required ? '<span class="chip req">必須</span>' : ''}${x.locked ? '<span class="chip std">法人の標準項目</span>' : ''}${TplEditor.reviewChip(x)}<div class="tiny">${esc(FIELD_TYPES[x.type] || x.type)}${x.type === 'table' ? '（' + (x.columns || []).map(c => c.label).join('・') + (x.rows ? '／行：' + x.rows.join('・') : '') + '）' : ''}${x.type === 'select' ? '（' + (x.options || []).join('・') + '）' : ''}</div></div>
+        <button class="btn btn-sm btn-ghost" data-up="${i}" ${i ? '' : 'disabled'} aria-label="上へ">${icon('up')}</button><button class="btn btn-sm btn-ghost" data-down="${i}" ${i < f.length - 1 ? '' : 'disabled'} aria-label="下へ">${icon('down')}</button>
+        <button class="btn btn-sm" data-edit="${i}">${icon('edit')}変更</button></div>`).join('')}</div>
+      <button class="btn" id="tf-add">${icon('plus')}項目を足す</button>`;
+    $$('[data-up]', body).forEach(b => b.onclick = () => { const i = +b.dataset.up; [f[i - 1], f[i]] = [f[i], f[i - 1]]; S.dirty = true; TplEditor.renderFields(body); });
+    $$('[data-down]', body).forEach(b => b.onclick = () => { const i = +b.dataset.down; [f[i + 1], f[i]] = [f[i], f[i + 1]]; S.dirty = true; TplEditor.renderFields(body); });
+    $$('[data-edit]', body).forEach(b => b.onclick = () => TplEditor.editField(+b.dataset.edit));
+    $('#tf-add').onclick = () => { f.push({ key: 'f' + uid(), label: '新しい項目', type: 'textarea' }); S.dirty = true; TplEditor.editField(f.length - 1, true); };
+  },
+  editField(i, isNew) {
+    const x = T.tpl.fields[i];
+    const m = UI.modal(isNew ? '項目を足す' : '項目を変える', `
+      <div class="field"><label>項目の名前（用紙での呼び方）</label><input class="input" id="ef-label" value="${esc(x.label)}"></div>
+      <div class="field"><label>入力のしかた</label><select class="input" id="ef-type" ${x.locked ? 'disabled' : ''}>${Object.keys(FIELD_TYPES).map(k => `<option value="${k}" ${k === x.type ? 'selected' : ''}>${esc(FIELD_TYPES[k])}</option>`).join('')}</select>${x.locked ? '<div class="tiny">法人の標準項目のため、入力のしかたは変えられません。</div>' : ''}</div>
+      <div class="field" id="ef-opt-wrap"><label>選択肢（1行に1つ）</label><textarea class="input" id="ef-opt" rows="4">${esc((x.options || []).join('\n'))}</textarea></div>
+      <div id="ef-table-wrap"><div class="field"><label>表の列（1行に1つ）</label><textarea class="input" id="ef-cols" rows="3">${esc((x.columns || []).map(c => c.label).join('\n'))}</textarea></div>
+        <div class="field"><label>決まった行の見出し（例：月 火 水…。空欄なら行を自由に足せます）</label><input class="input" id="ef-rows" value="${esc((x.rows || []).join(' '))}"></div></div>
+      <div class="field"><label>入力のヒント（任意）</label><input class="input" id="ef-hint" value="${esc(x.hint || '')}" placeholder="例：在籍○名／出席○名"></div>
+      <div class="field"><label>AIへの書き方のお願い（任意）</label><input class="input" id="ef-ai" value="${esc(x.aiHint || '')}" placeholder="例：箇条書きで3つまで"></div>
+      <label class="check"><input type="checkbox" id="ef-req" ${x.required ? 'checked' : ''} ${x.locked ? 'disabled' : ''}>必ず書く項目にする</label>
+      ${TplEditor.reviewFieldHtml(x)}
+      <div class="btn-row end" style="margin-top:12px">${x.locked ? '<span class="tiny" style="margin-right:auto">法人の標準項目は消せません</span>' : `<button class="btn btn-danger" id="ef-del" style="margin-right:auto">${icon('trash')}この項目を消す</button>`}<button class="btn" data-close>やめる</button><button class="btn btn-primary" id="ef-ok">決める</button></div>`);
+    const sync = () => { const ty = $('#ef-type', m.el).value; $('#ef-opt-wrap', m.el).hidden = ty !== 'select'; $('#ef-table-wrap', m.el).hidden = ty !== 'table'; };
+    $('#ef-type', m.el).onchange = sync; sync();
+    const del = $('#ef-del', m.el);
+    if (del) del.onclick = () => { T.tpl.fields.splice(i, 1); T.tpl.print.boxes = (T.tpl.print.boxes || []).filter(b => b.field !== x.key); S.dirty = true; m.close(); TplEditor.renderTab(); };
+    $('#ef-ok', m.el).onclick = () => {
+      x.label = $('#ef-label', m.el).value.trim() || x.label;
+      if (!x.locked) { x.type = $('#ef-type', m.el).value; x.required = $('#ef-req', m.el).checked; }
+      x.hint = $('#ef-hint', m.el).value.trim();
+      x.aiHint = $('#ef-ai', m.el).value.trim();
+      const revCols = $$('[data-revcol]:checked', m.el).map(c => c.dataset.revcol);
+      if (x.type === 'select') x.options = $('#ef-opt', m.el).value.split('\n').map(s => s.trim()).filter(Boolean);
+      if (x.type === 'table' && !x.locked) {
+        x.columns = TplEditor.columnKeys(x.columns || [], $('#ef-cols', m.el).value.split('\n').map(s => s.trim()).filter(Boolean));
+        const rows = $('#ef-rows', m.el).value.split(/[\s,、]+/).filter(Boolean);
+        x.rows = rows.length ? rows : undefined;
+      } else if (x.type === 'table' && x.locked) {
+        const labels = $('#ef-cols', m.el).value.split('\n').map(s => s.trim()).filter(Boolean);
+        x.columns = x.columns.map((c, j) => Object.assign({}, c, { key: c.key, label: labels[j] || c.label }));
+      }
+      TplEditor.reviewFieldRead(x, m.el, revCols);
+      S.dirty = true; m.close(); TplEditor.renderTab();
+    };
+  },
+
+  /**
+   * 表の列のキー（見直し1）：同じ名前の列はそのキー。名前だけ変えた列（同じ場所で、前の名前がもうない）は前のキーのまま
+   * （記録に書いた文がその列に残る）。新しい列は、前に使ったキーと重ならない新しいキー（消した列の文が、新しい列に出ないように）
+   */
+  columnKeys(old, labels) {
+    const used = {};
+    const keys = labels.map(lab => { const o = old.find(c => c.label === lab && !used[c.key]); if (o) { used[o.key] = true; return o.key; } return ''; });
+    labels.forEach((lab, j) => {
+      const o = old[j];
+      if (keys[j] || !o || used[o.key] || labels.indexOf(o.label) >= 0) return;
+      used[o.key] = true;
+      keys[j] = o.key;
+    });
+    return labels.map((lab, j) => {
+      const o = old.find(c => c.key === keys[j]);
+      return Object.assign({}, o || {}, { key: keys[j] || TplEditor.newKey('c', old), label: lab });
+    });
+  },
+  /** 前の書式（列・前に消した列 retired）と重ならないキー */
+  newKey(prefix, old) {
+    let k;
+    do { k = prefix + uid().replace(/[^a-z0-9]/g, ''); } while ((old || []).some(c => c.key === k));
+    return k;
+  },
+  /**
+   * 「用紙から書式を作る」の結果を、今の書式に当てる（見直し1）：同じ項目（キーか名前が同じ・入力のしかたも同じ）は今のキーのまま、
+   * 表の列も名前で今のキーに合わせる。今の書式で使っているキーを、ちがう項目・列に使わない（記録に書いた文が、ちがう欄に出ないように）
+   */
+  mapFields(oldFields, newFields) {
+    const std = ((S.boot.docTypes[T.tpl.docType] || {}).fields || []).map(f => f.key);
+    const norm = s => String(s || '').replace(/\s+/g, '');
+    const usedF = {};
+    return (newFields || []).map(nf => {
+      const f = JSON.parse(JSON.stringify(nf));
+      let of = (oldFields || []).find(o => !usedF[o.key] && o.key === f.key && o.type === f.type && (std.indexOf(o.key) >= 0 || norm(o.label) === norm(f.label)));
+      if (!of) of = (oldFields || []).find(o => !usedF[o.key] && norm(o.label) === norm(f.label) && o.type === f.type);
+      if (of) {
+        usedF[of.key] = true;
+        f.key = of.key;
+        if (f.type === 'table') {
+          const oc = (of.columns || []).concat(of.retired || []);
+          const used = {};
+          f.columns = (f.columns || []).map(c => {
+            const o = oc.find(x => !used[x.key] && norm(x.label) === norm(c.label));
+            if (o) { used[o.key] = true; return Object.assign({}, c, { key: o.key }); }
+            return Object.assign({}, c, { key: oc.some(x => x.key === c.key) ? TplEditor.newKey('c', oc) : c.key });
+          });
+          if (of.retired) f.retired = of.retired;
+        }
+      } else if ((oldFields || []).some(o => o.key === f.key)) {
+        f.key = TplEditor.newKey('f', oldFields);
+      }
+      return f;
+    });
+  },
+
+  /* 印刷の枠 */
+  boxFieldOptions(sel) {
+    let h = '';
+    T.tpl.fields.forEach(f => {
+      const v = `${f.key}||`;
+      h += `<option value="${esc(v)}" ${sel === v ? 'selected' : ''}>${esc(f.label)}${f.type === 'table' ? '（表全体）' : ''}</option>`;
+      if (f.type === 'table' && f.rows) {
+        f.rows.forEach((r, ri) => f.columns.forEach(c => {
+          const vv = `${f.key}|${ri}|${c.key}`;
+          h += `<option value="${esc(vv)}" ${sel === vv ? 'selected' : ''}>　${esc(f.label)}：${esc(r)}・${esc(c.label)}</option>`;
+        }));
+      }
+    });
+    return h;
+  },
+  boxLabel(b) {
+    const f = T.tpl.fields.find(x => x.key === b.field);
+    if (!f) return b.field;
+    if (b.row !== null && b.row !== undefined && f.rows) return f.label + '：' + f.rows[b.row] + (b.col ? '・' + ((f.columns.find(c => c.key === b.col) || {}).label || '') : '');
+    return f.label;
+  },
+  renderPrint(body) {
+    const p = T.tpl.print = T.tpl.print || {};
+    p.boxes = p.boxes || [];
+    body.innerHTML = `
+      <p class="small muted">今使っている用紙の、文字を書く欄の位置と大きさ（mm）を登録します。枠はドラッグで動かし、右下の角で大きさを変えられます。用紙の写真を背景にすると合わせやすくなります。</p>
+      <div class="row">
+        <div class="field"><label>用紙</label><select class="input" id="pp-paper">${Object.keys(S.boot.papers).map(k => `<option ${k === p.paper ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+        <div class="field"><label>向き</label><select class="input" id="pp-or"><option value="portrait" ${p.orientation !== 'landscape' ? 'selected' : ''}>縦</option><option value="landscape" ${p.orientation === 'landscape' ? 'selected' : ''}>横</option></select></div>
+        <div class="field"><label>文字の大きさ（最大pt）</label><input class="input" type="number" step="0.5" id="pp-font" value="${esc(p.fontMax || 10.5)}"></div>
+        <div class="field"><label>位置の調整 右へ（mm）</label><input class="input" type="number" step="0.5" id="pp-ox" value="${esc(p.offsetX || 0)}"></div>
+        <div class="field"><label>位置の調整 下へ（mm）</label><input class="input" type="number" step="0.5" id="pp-oy" value="${esc(p.offsetY || 0)}"></div>
+      </div>
+      <div class="btn-row" style="margin-bottom:10px">
+        <button class="btn" id="pp-add">${icon('plus')}枠を足す</button>
+        <button class="btn" id="pp-bg">${icon('camera')}用紙の写真を背景にする</button>
+        ${T.bg ? `<button class="btn btn-ghost" id="pp-bgoff">背景を消す</button>` : ''}
+        <button class="btn" id="pp-test" ${T.tpl.id ? '' : 'disabled title="先に保存してください"'}>${icon('print')}位置合わせのテスト印刷</button>
+        <button class="btn" id="pp-fit">${icon('layout')}用紙合わせ（かんたん）</button>
+      </div>
+      <div class="paper-wrap"><div class="paper" id="pp-paperbox"></div></div>
+      <div id="pp-selpanel" style="margin-top:12px"></div>
+      <h3 class="section-title" style="margin-top:16px">枠の一覧</h3>
+      <div class="table-wrap"><table class="tbl"><thead><tr><th>項目</th><th>左</th><th>上</th><th>幅</th><th>高さ</th></tr></thead><tbody id="pp-list"></tbody></table></div>`;
+    const num = id => Number($(id).value) || 0;
+    $('#pp-paper').onchange = e => { p.paper = e.target.value; S.dirty = true; TplEditor.drawPaper(); };
+    $('#pp-or').onchange = e => { p.orientation = e.target.value; S.dirty = true; TplEditor.drawPaper(); };
+    $('#pp-font').onchange = () => { p.fontMax = num('#pp-font'); S.dirty = true; };
+    $('#pp-ox').onchange = () => { p.offsetX = num('#pp-ox'); S.dirty = true; };
+    $('#pp-oy').onchange = () => { p.offsetY = num('#pp-oy'); S.dirty = true; };
+    $('#pp-add').onclick = () => {
+      const used = p.boxes.map(b => b.field);
+      const f = T.tpl.fields.find(x => used.indexOf(x.key) < 0) || T.tpl.fields[0];
+      p.boxes.push({ id: 'b' + uid(), field: f.key, row: null, col: null, x: 15, y: 15, w: 80, h: 30 });
+      T.sel = p.boxes.length - 1; S.dirty = true; TplEditor.drawPaper();
+    };
+    $('#pp-bg').onclick = async () => {
+      const f = await pickFile('image/*', { maxPx: 1600 });
+      if (!f) return;
+      T.bg = f.dataUrl;
+      TplEditor.renderPrint(body);
+      if (T.tpl.id) { try { await call('templates.bg.save', { id: T.tpl.id, dataUrl: f.dataUrl }); } catch (e) { /* 背景の保存は任意 */ } }
+      else T.pendingBg = f.dataUrl;
+    };
+    const off = $('#pp-bgoff'); if (off) off.onclick = () => { T.bg = ''; T.tpl.print.bgFileId = ''; S.dirty = true; TplEditor.renderPrint(body); };
+    $('#pp-test').onclick = async () => {
+      if (S.dirty && !(await TplEditor.save(true))) return;
+      UI.openTab(`${S.boot.app.url}?page=print&template=${encodeURIComponent(T.tpl.id)}&mode=test`, 'テスト印刷を開く');
+    };
+    $('#pp-fit').onclick = () => PaperFit.open();
+    TplEditor.drawPaper();
+  },
+  paperSize() {
+    const p = T.tpl.print;
+    const s = S.boot.papers[p.paper] || S.boot.papers.A4;
+    return p.orientation === 'landscape' ? { w: s.h, h: s.w } : { w: s.w, h: s.h };
+  },
+  drawPaper() {
+    const box = $('#pp-paperbox');
+    if (!box) return;
+    const size = TplEditor.paperSize();
+    const avail = Math.min(($('.paper-wrap') || box.parentElement).clientWidth - 24, 900);
+    const k = avail / size.w;
+    T.k = k;
+    box.style.width = size.w * k + 'px';
+    box.style.height = size.h * k + 'px';
+    box.style.backgroundImage = T.bg ? `url(${T.bg})` : 'none';
+    box.style.opacity = '1';
+    const boxes = T.tpl.print.boxes;
+    box.innerHTML = boxes.map((b, i) => `<div class="pbox ${i === T.sel ? 'sel' : ''}" data-i="${i}" style="left:${b.x * k}px;top:${b.y * k}px;width:${b.w * k}px;height:${b.h * k}px">${esc(TplEditor.boxLabel(b))}<span class="rz" data-rz="${i}"></span></div>`).join('');
+    $('#pp-list').innerHTML = boxes.map((b, i) => `<tr class="click" data-sel="${i}" ${i === T.sel ? 'style="background:var(--accent-soft)"' : ''}><td>${esc(TplEditor.boxLabel(b))}</td><td>${b.x}</td><td>${b.y}</td><td>${b.w}</td><td>${b.h}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">まだ枠がありません。「枠を足す」か「用紙の写真から読み取る」で作れます。</td></tr>';
+    $$('[data-sel]').forEach(tr => tr.onclick = () => { T.sel = +tr.dataset.sel; TplEditor.drawPaper(); });
+    $$('.pbox', box).forEach(el => el.addEventListener('pointerdown', TplEditor.drag));
+    TplEditor.drawSel();
+  },
+  drawSel() {
+    const panel = $('#pp-selpanel');
+    const b = T.tpl.print.boxes[T.sel];
+    if (!b) { panel.innerHTML = '<p class="tiny">枠を押すと、ここで細かく調整できます。</p>'; return; }
+    const v = `${b.field}|${b.row === null || b.row === undefined ? '' : b.row}|${b.col || ''}`;
+    panel.innerHTML = `<div class="card" style="padding:12px"><div class="row">
+      <div class="field" style="flex:2 1 220px"><label>この枠に入れる項目</label><select class="input" id="sb-field">${TplEditor.boxFieldOptions(v)}</select></div>
+      ${['x', 'y', 'w', 'h'].map(k => `<div class="field" style="flex:1 1 80px"><label>${{ x: '左から', y: '上から', w: '幅', h: '高さ' }[k]}（mm）</label><input class="input" type="number" step="0.5" data-bk="${k}" value="${b[k]}"></div>`).join('')}
+      </div><button class="btn btn-danger btn-sm" id="sb-del">${icon('trash')}この枠を消す</button></div>`;
+    $('#sb-field').onchange = e => { const [f, r, c] = e.target.value.split('|'); b.field = f; b.row = r === '' ? null : +r; b.col = c || null; S.dirty = true; TplEditor.drawPaper(); };
+    $$('[data-bk]', panel).forEach(inp => inp.onchange = () => { b[inp.dataset.bk] = Math.max(0, Number(inp.value) || 0); S.dirty = true; TplEditor.drawPaper(); });
+    $('#sb-del').onclick = () => { T.tpl.print.boxes.splice(T.sel, 1); T.sel = -1; S.dirty = true; TplEditor.drawPaper(); };
+  },
+  drag(ev) {
+    const el = ev.currentTarget;
+    const i = +el.dataset.i;
+    const b = T.tpl.print.boxes[i];
+    const resize = !!ev.target.dataset.rz;
+    T.sel = i;
+    $$('.pbox').forEach(x => x.classList.toggle('sel', x === el));
+    const k = T.k, sx = ev.clientX, sy = ev.clientY;
+    const o = { x: b.x, y: b.y, w: b.w, h: b.h };
+    const size = TplEditor.paperSize();
+    el.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+    const r1 = v => Math.round(v * 2) / 2;
+    const move = e => {
+      const dx = (e.clientX - sx) / k, dy = (e.clientY - sy) / k;
+      if (resize) { b.w = Math.max(5, r1(Math.min(o.w + dx, size.w - b.x))); b.h = Math.max(5, r1(Math.min(o.h + dy, size.h - b.y))); }
+      else { b.x = Math.max(0, r1(Math.min(o.x + dx, size.w - b.w))); b.y = Math.max(0, r1(Math.min(o.y + dy, size.h - b.h))); }
+      el.style.left = b.x * k + 'px'; el.style.top = b.y * k + 'px'; el.style.width = b.w * k + 'px'; el.style.height = b.h * k + 'px';
+    };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); S.dirty = true; TplEditor.drawPaper(); };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  },
+
+  /* 用紙の写真から読み取る */
+  renderAi(body) {
+    const p = T.tpl.print;
+    body.innerHTML = `<div class="card">
+      <h2>${icon('camera')}今使っている用紙をAIに読み取ってもらう</h2>
+      <ol class="small" style="padding-left:1.3em;line-height:1.9;margin-top:0"><li>何も書いていない用紙を、真上から、用紙全体が入るように撮ります（PDFやスキャンでもかまいません）。</li><li>用紙のサイズと向きを選んで「AIで読み取る」を押します。</li><li>読み取った項目と枠の位置を確かめて、「この内容を使う」を押します。あとから「項目」「印刷の枠」で直せます。</li></ol>
+      <div class="row"><div class="field"><label>用紙</label><select class="input" id="ai-paper">${Object.keys(S.boot.papers).map(k => `<option ${k === p.paper ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+      <div class="field"><label>向き</label><select class="input" id="ai-or"><option value="portrait" ${p.orientation !== 'landscape' ? 'selected' : ''}>縦</option><option value="landscape" ${p.orientation === 'landscape' ? 'selected' : ''}>横</option></select></div></div>
+      ${S.boot.settings.aiFiles ? `<div class="btn-row"><button class="btn" id="ai-photo">${icon('camera')}写真・PDFを選ぶ</button><span id="ai-file" class="small muted"></span></div>
+      <p class="pii-note" id="ai-consent">${icon('shield')}<span>選んだ写真・PDFは、そのままAIの会社（GPT・Gemini）に送られます（名前の置き換えはされません）。記入していない用紙を使ってください。<button type="button" class="pii-link" data-policy>AIの利用ルール</button></span></p>`
+        : `<p class="small muted" id="ai-consent">写真・PDFをAIで読むことは、法人の設定で止められています。下の説明の文から書式を作れます。</p>`}
+      <div class="field" style="margin-top:12px"><label for="ai-text">用紙についての説明（任意）</label><textarea class="input" id="ai-text" rows="3" placeholder="例：上の段にねらい、真ん中に月〜土の表、下に反省欄がある週案簿です"></textarea></div>
+      <button class="btn btn-primary btn-lg" id="ai-go">${icon('sparkle')}AIで読み取る</button>
+      <div id="ai-result" style="margin-top:14px"></div></div>`;
+    let file = null;
+    const ph = $('#ai-photo');
+    if (ph) ph.onclick = async () => {
+      file = await pickFile('image/*,application/pdf,.heic,.heif', { maxMb: 15 });
+      $('#ai-file').textContent = file ? file.name + ' を選びました' : '';
+    };
+    $('#ai-go').onclick = async () => {
+      const text = $('#ai-text').value;
+      if (!file && !text.trim()) { UI.toast('用紙の写真を選ぶか、説明を書いてください。', true); return; }
+      try {
+        // 写真を選んで（すぐ下の「写真はそのままAIの会社に送られます」を見て）「AIで読み取る」を押した＝送ってよい（consent。spec 1.3）
+        const res = await run('templates.ai', { docType: T.tpl.docType, facilityId: T.tpl.facilityId, paper: $('#ai-paper').value, orientation: $('#ai-or').value, text, files: file ? [{ dataUrl: file.dataUrl, name: file.name }] : [], consent: !!file }, 'AIが用紙を読み取っています…\n1分ほどかかることがあります');
+        const r = res.template;
+        $('#ai-result').innerHTML = `<div class="notice ok">${icon('check')}<div><b>読み取りました：${esc(r.name)}</b><br>項目 ${r.fields.length}つ・印刷の枠 ${r.print.boxes.length}つ
+          ${res.addedLocked && res.addedLocked.length ? `<br>法人の標準項目のうち、用紙になかった「${res.addedLocked.map(esc).join('」「')}」を足しました（印刷は書類の形式で出せます）。` : ''}
+          ${res.notes ? `<br><span class="small">AIからのメモ：${esc(res.notes)}</span>` : ''}</div></div>
+          <div class="field-list" style="margin-top:10px">${r.fields.map(f => `<div class="fl-item"><div class="grow"><b>${esc(f.label)}</b> ${f.locked ? '<span class="chip std">標準</span>' : ''}<div class="tiny">${esc(FIELD_TYPES[f.type] || f.type)}</div></div></div>`).join('')}</div>
+          <div class="btn-row"><button class="btn btn-primary" id="ai-use">${icon('check')}この内容を使う</button></div>`;
+        $('#ai-use').onclick = () => {
+          // 今の書式で書いた記録の文が、ちがう欄に出ないように、同じ項目・列は今のキーのまま（見直し1）
+          const keyMap = {}, colMap = {};
+          const mapped = TplEditor.mapFields(T.tpl.fields, r.fields);
+          r.fields.forEach((f, i) => {
+            keyMap[f.key] = mapped[i].key;
+            colMap[f.key] = {};
+            (f.columns || []).forEach((c, j) => { colMap[f.key][c.key] = ((mapped[i].columns || [])[j] || {}).key || c.key; });
+          });
+          T.tpl.fields = mapped;
+          (r.print.boxes || []).forEach(b => { if (b.col && colMap[b.field]) b.col = colMap[b.field][b.col] || b.col; if (keyMap[b.field]) b.field = keyMap[b.field]; });
+          T.tpl.print = Object.assign({}, T.tpl.print, { paper: r.print.paper, orientation: r.print.orientation, boxes: r.print.boxes });
+          if (!T.tpl.id || /（.*）$/.test(T.tpl.name)) T.tpl.name = r.name || T.tpl.name;
+          if (file && /^data:image/.test(file.dataUrl)) { T.bg = file.dataUrl; T.pendingBg = file.dataUrl; }
+          S.dirty = true;
+          T.tab = 'print';
+          TplEditor.render($('#view'));
+          UI.toast('読み取った内容を入れました。枠の位置を確かめて保存してください。');
+        };
+      } catch (e) { if (e && e.code === 'FILE_AI_OFF') S.boot.settings.aiFiles = false; showError(e); }
+    };
+  },
+
+  async save(quiet) {
+    try {
+      const res = await run('templates.save', { template: T.tpl }, '保存しています…');
+      const wasNew = !T.tpl.id || !!res.conflict;
+      T.tpl = res;
+      S.dirty = false;
+      if (res.conflict) {
+        const c = res.conflict;
+        const who = c.savedByMe ? 'あなた（別の画面やタブ）' : (c.savedBy || 'ほかの人') + 'さん';
+        const m = UI.modal('ほかの人が先に保存していました', `<p>${esc(who)}が <b>${esc(fmtAt(c.savedAt))}</b> に、この書式を先に保存していました。</p>
+          <p>あなたの変更は上書きせずに、<b>「${esc(res.name)}」</b>として同じ園に保存しました。いつも使う書式は変わっていません。</p>
+          <div class="btn-row end" style="margin-top:12px"><button class="btn" id="tc-orig">${icon('file')}元の書式を開く</button><button class="btn btn-primary" data-close>${icon('check')}別保存を見る</button></div>`);
+        $('#tc-orig', m.el).onclick = () => { m.close(); go('/template/' + c.originalId); };
+      }
+      if (T.pendingBg) { try { await call('templates.bg.save', { id: res.id, dataUrl: T.pendingBg }); } catch (e) { /* 任意 */ } T.pendingBg = null; }
+      await refreshTemplates();
+      if (res.addedLocked && res.addedLocked.length) UI.toast('法人の標準項目「' + res.addedLocked.join('」「') + '」は消せないため、戻しました。');
+      else if (!quiet && !res.conflict) UI.toast('書式を保存しました。');
+      if (wasNew) { const path = '/template/' + res.id; S.stack[S.stack.length - 1] = path; try { google.script.history.replace({ path }, {}, path); } catch (e) { /* なし */ } }
+      TplEditor.render($('#view'));
+      return true;
+    } catch (e) { showError(e); return false; }
+  }
+};
+
+/* ---------- 用紙合わせ（かんたん）（WS-E・spec 5.4 H6） ----------
+   1. 白い紙に試し刷り（ブラウザごとの印刷の設定）→ 2. 10cmの線を測る（9.9〜10.1cm なら倍率の補正を決める。それ以外は設定を直して刷り直し）
+   → 3. 実際の用紙と重ねたずれ（mm）。保存は印刷の枠の保存（templates.boxes）と同じで、書式の print.scale・offsetX・offsetY だけを書く */
+const PaperFit = {
+  /** いま使っているブラウザ（印刷の設定の案内を合わせる） */
+  browser() {
+    const ua = navigator.userAgent || '';
+    if (/CriOS|FxiOS|EdgiOS/.test(ua)) return 'safari'; // iPhone・iPad のブラウザは、印刷は Safari と同じ
+    if (/Edg\//.test(ua)) return 'edge';
+    if (/Chrome\//.test(ua)) return 'chrome';
+    if (/Safari\//.test(ua)) return 'safari';
+    return '';
+  },
+  async open() {
+    if (T.tpl.builtin || !T.tpl.id || String(T.tpl.id).indexOf('builtin-') === 0) {
+      UI.alert('用紙合わせ（かんたん）', '標準の書式は変えられません。「書式の登録」で園の書式を作って（または複製して）から、用紙に合わせてください。');
+      return;
+    }
+    if (S.dirty && !(await TplEditor.save(true))) return;
+    const p = T.tpl.print || {};
+    const st = { scale: Number(p.scale) || 1, ox: Number(p.offsetX) || 0, oy: Number(p.offsetY) || 0 };
+    const b = PaperFit.browser();
+    const on = (...k) => k.indexOf(b) >= 0 ? ' class="on"' : '';
+    const m = UI.modal('用紙合わせ（かんたん）', `
+      <p class="small">今使っている日誌・週案などの用紙に、ずれずに印刷できるように合わせます。白い紙と定規を用意してください。プリンターや用紙を変えたときも、もう一度合わせます。</p>
+      <div class="calib-steps">
+        <div class="calib-step"><h3>試し刷り</h3>
+          <p class="small" style="margin:0">「試し刷りを開く」で開いた画面の「印刷する」を押して、白い紙に印刷します。印刷の設定は次のとおりにします。</p>
+          <ul class="small">
+            <li${on('chrome', 'edge')}><b>Chrome・Edge</b>：「詳細設定」で「倍率：カスタム100・余白：なし・ヘッダーとフッター：オフ」</li>
+            <li${on('safari')}><b>Safari</b>（iPhone・iPad・Mac）：「拡大縮小 100%」</li>
+          </ul>
+          ${b ? `<p class="tiny" style="margin:0">いまお使いのブラウザ：<b>${b === 'edge' ? 'Edge' : b === 'chrome' ? 'Chrome' : 'Safari'}</b></p>` : ''}
+          <div class="btn-row" style="margin-top:8px"><button class="btn" id="pf-test">${icon('print')}試し刷りを開く</button></div>
+        </div>
+        <div class="calib-step"><h3>10cmの線は何cmでしたか</h3>
+          <p class="small" style="margin:0 0 6px">試し刷りの「ここが10cmになっていれば倍率100%」の線を、定規で測って入れます。</p>
+          <div class="row"><div class="field" style="flex:0 1 180px;margin:0"><label for="pf-cm">測った長さ（cm）</label><input class="input" type="number" inputmode="decimal" step="0.01" min="5" max="15" id="pf-cm" placeholder="例：9.95"></div>
+            <button class="btn" id="pf-check" style="flex:0 0 auto;margin-bottom:2px">${icon('check')}たしかめる</button></div>
+          <div class="calib-result" id="pf-cm-res" role="status"></div>
+        </div>
+        <div class="calib-step"><h3>実際の用紙と重ねて、右・下に何mmずれていましたか</h3>
+          <p class="small" style="margin:0 0 6px">試し刷りを実際の用紙に重ねて光にすかし、試し刷りの四すみの十字や枠が、用紙の枠から右・下にどれだけずれているかを測ります。左・上にずれていたときは、マイナス（−2 など）で入れます。ずれていなければ 0 のままにします。</p>
+          <div class="row"><div class="field" style="flex:0 1 140px;margin:0"><label for="pf-dx">右へ（mm）</label><input class="input" type="number" inputmode="decimal" step="0.5" id="pf-dx" value="0"></div>
+            <div class="field" style="flex:0 1 140px;margin:0"><label for="pf-dy">下へ（mm）</label><input class="input" type="number" inputmode="decimal" step="0.5" id="pf-dy" value="0"></div></div>
+          <p class="tiny" style="margin:6px 0 0" id="pf-now"></p>
+        </div>
+      </div>
+      <div class="btn-row end" style="margin-top:14px"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="pf-save">${icon('check')}この合わせ方を保存する</button></div>`, { wide: true });
+    const now = () => {
+      const dx = Number($('#pf-dx', m.el).value) || 0, dy = Number($('#pf-dy', m.el).value) || 0;
+      const ox = PaperFit.round(st.ox - dx), oy = PaperFit.round(st.oy - dy);
+      $('#pf-now', m.el).textContent = `保存すると、印刷の位置の調整は「右へ ${ox}mm・下へ ${oy}mm」、倍率の補正は ${(st.scale * 100).toFixed(1)}% になります。`;
+      return { ox, oy };
+    };
+    now();
+    $('#pf-dx', m.el).oninput = now;
+    $('#pf-dy', m.el).oninput = now;
+    $('#pf-test', m.el).onclick = () => UI.openTab(`${S.boot.app.url}?page=print&template=${encodeURIComponent(T.tpl.id)}&mode=test`, '試し刷りを開く');
+    $('#pf-check', m.el).onclick = () => {
+      const r = PaperFit.measure($('#pf-cm', m.el).value);
+      const box = $('#pf-cm-res', m.el);
+      box.innerHTML = `<div class="notice ${r.ok ? 'ok' : 'warn'}" style="margin-top:8px">${icon(r.ok ? 'check' : 'alert')}<div class="small">${esc(r.message)}</div></div>`;
+      if (r.ok) st.scale = r.scale;
+      now();
+    };
+    $('#pf-save', m.el).onclick = async () => {
+      // 測った長さが入っていれば、保存の前にもう一度たしかめる（9.9〜10.1cm でなければ保存しない）
+      const cm = $('#pf-cm', m.el).value;
+      if (String(cm).trim() !== '') {
+        const r = PaperFit.measure(cm);
+        if (!r.ok) { $('#pf-check', m.el).click(); $('#pf-cm', m.el).focus(); return; }
+        st.scale = r.scale;
+      }
+      const pos = now();
+      try {
+        const res = await run('templates.boxes', { id: T.tpl.id, version: T.tpl.version, scale: st.scale, offsetX: pos.ox, offsetY: pos.oy }, '保存しています…');
+        m.close();
+        T.tpl = res;
+        S.dirty = false;
+        await refreshTemplates();
+        if (res.conflict) UI.alert('ほかの人が先に保存していました', `この書式は、開いているあいだにほかの人が保存していました。上書きせずに「${esc(res.name)}」として保存しました。`);
+        else UI.toast('用紙合わせを保存しました。もう一度試し刷りして、10cmの線と枠の位置を確かめてください。');
+        if (res.conflict) go('/template/' + res.id); else TplEditor.render($('#view'));
+      } catch (e) { showError(e); }
+    };
+  },
+  round(v) { return Math.round((Number(v) || 0) * 10) / 10; },
+  /**
+   * 10cmの線を測った長さ（cm）→ { ok, scale, cm, message }。9.9〜10.1cm なら倍率の補正（10 ÷ 測った長さ。0.95〜1.05）を決める。
+   * 試し刷りの10cmの線には倍率の補正をかけないので、いつも 10 ÷ 測った長さ（前の補正にかけ合わせない）
+   */
+  measure(v) {
+    const cm = Number(String(v || '').replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)));
+    if (!String(v || '').trim() || !isFinite(cm) || cm <= 0) return { ok: false, message: '測った長さを数字で入れてください（例：9.95）。' };
+    if (cm < 9.9 || cm > 10.1) return { ok: false, cm, message: '倍率が100%になっていません。設定を直して、もう一度試し刷りしてください。' };
+    const scale = Math.round(Math.min(1.05, Math.max(0.95, 10 / cm)) * 1000) / 1000;
+    const message = scale === 1 ? 'ぴったりです。倍率の補正はいりません（100%）。' : `プリンターが少し${cm < 10 ? '小さく' : '大きく'}印刷しています。倍率の補正を ${(scale * 100).toFixed(1)}% にします。`;
+    return { ok: true, scale, cm, message };
+  }
+};
+
+/* ---------- クラス・職員・園児・園 ---------- */
+const MASTER_TABS = [
+  { id: 'classes', label: 'クラス', show: () => can('manageClasses') },
+  { id: 'users', label: '職員', show: () => can('manageUsers') },
+  { id: 'children', label: '園児（名前の置き換え用）', show: () => can('manageChildren') },
+  { id: 'facilities', label: '園', show: () => can('manageFacilities') || user().role === 'director' }
+];
+route('/master', 'クラス・職員', async (el) => { const t = MASTER_TABS.find(x => x.show()); go('/master/' + (t ? t.id : 'classes'), { replace: true }); });
+route('/master/:tab', 'クラス・職員', async (el, p) => {
+  const tabs = MASTER_TABS.filter(t => t.show());
+  if (!tabs.length) { el.innerHTML = '<div class="notice warn">この画面は主任・園長・本部・管理者が使えます。</div>'; return; }
+  const tab = tabs.find(t => t.id === p.tab) ? p.tab : tabs[0].id;
+  const data = await call('master.load');
+  S.master = data;
+  let fid = S.masterFac || user().facilityId || (data.facilities[0] || {}).id || '';
+  const facSel = data.facilities.length > 1 && tab !== 'facilities';
+  // 主任・園長：自分の「不在のあいだ確認を任せる」（spec 4.2。職員を扱えない主任もここから）
+  const me = (data.users || []).find(u => u.email === user().email);
+  const myAway = me ? AwayEditor.list(me.away).filter(a => !a.ended && String(a.until) >= todayIso()) : [];
+  const awayCard = ['leader', 'director'].includes(user().role) && me ? `<div class="away-me"><div class="grow small">${icon('user')}<span>${myAway.length ? '不在のあいだの確認を任せています：' + myAway.map(a => esc(fmtMd(a.from) + '〜' + fmtMd(a.until) + ' ' + AwayEditor.who(a.to, data.users))).join('、') : '研修や休みのあいだ、確認（承認）をほかの人に任せられます。'}</span></div>
+    <button class="btn btn-sm" id="ms-away">${icon('calendar')}不在のあいだ確認を任せる</button></div>` : '';
+  el.innerHTML = `<div class="tabs">${tabs.map(t => `<button data-tab="${t.id}" class="${t.id === tab ? 'on' : ''}">${esc(t.label)}</button>`).join('')}</div>
+    ${awayCard}
+    ${facSel ? `<div class="field" style="max-width:360px"><label>園</label><select class="input" id="ms-fac">${data.facilities.map(f => `<option value="${esc(f.id)}" ${f.id === fid ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>` : ''}
+    <div id="ms-body"></div>`;
+  const aw = $('#ms-away', el); if (aw) aw.onclick = () => AwayEditor.open(user().email, () => render('/master/' + tab));
+  $$('[data-tab]', el).forEach(b => b.onclick = () => go('/master/' + b.dataset.tab, { replace: true }));
+  const fs = $('#ms-fac'); if (fs) fs.onchange = () => { S.masterFac = fs.value; Master.draw(tab, fs.value); };
+  Master.draw(tab, fid);
+});
+
+/**
+ * 担当する園・確認できる範囲を選ぶ部品：すべての園 ／ 選んだ園だけ（いくつでも）／ なし
+ * 保存してある値（* か、園IDのカンマ区切り）をそのまま表せるので、開いて保存しただけで範囲が変わることはない
+ */
+/**
+ * 園の選び方（担当する園・利用記録を確認できる範囲）。corp：「本部の書類」も選べる（担当する園。「本部」と書く。
+ * サーバーの Auth.parseRecordScope が本部の書類 ALL として読む。「ALL」だけを送ると「すべて」になるので「本部」で送る。見直し1・G2）
+ */
+function scopePickHtml(id, value, noneLabel, labelId, corp) {
+  const v = String(value == null ? '' : value).trim();
+  const all = v === '*' || v === 'ALL' || v === 'すべて';
+  const ids = all ? [] : v.split(/[,、\s]+/).filter(Boolean);
+  const mode = all ? 'all' : ids.length ? 'pick' : (noneLabel ? 'none' : 'all');
+  const modes = [['all', 'すべての園'], ['pick', '選んだ園だけ']].concat(noneLabel ? [['none', noneLabel]] : []);
+  const facs = S.master.facilities;
+  const isCorp = x => x === '本部' || x === 'ALL';
+  const keep = ids.filter(x => !facs.some(f => f.id === x) && !(corp && isCorp(x)));
+  return `<div class="scope-pick" id="${id}" data-mode="${mode}" data-keep="${esc(keep.join(','))}">
+    <div class="seg" role="group" aria-labelledby="${labelId}">${modes.map(x => `<button type="button" data-sm="${x[0]}" class="${mode === x[0] ? 'on' : ''}" aria-pressed="${mode === x[0]}">${esc(x[1])}</button>`).join('')}</div>
+    <div class="scope-facs" ${mode === 'pick' ? '' : 'hidden'}>${facs.map(f => `<label class="check"><input type="checkbox" data-sf="${esc(f.id)}" ${ids.indexOf(f.id) >= 0 ? 'checked' : ''}>${esc(f.name)}</label>`).join('')}${corp ? `
+      <label class="check"><input type="checkbox" data-sf="本部" ${ids.some(isCorp) ? 'checked' : ''}>本部の書類（園長会・法人研修・法人のお知らせ）</label>` : ''}${keep.length ? `<p class="tiny">今は一覧にない園（${esc(keep.join('、'))}）も入っています。そのまま残します。</p>` : ''}</div>
+  </div>`;
+}
+function scopePickBind(root) {
+  $$('.scope-pick', root).forEach(p => $$('[data-sm]', p).forEach(b => b.onclick = () => {
+    p.dataset.mode = b.dataset.sm;
+    $$('[data-sm]', p).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    $('.scope-facs', p).hidden = b.dataset.sm !== 'pick';
+  }));
+}
+/** 選んだ値（* / 園IDのカンマ区切り / 空欄）。「選んだ園だけ」で1つも選んでいなければ null */
+function scopePickValue(p) {
+  if (!p) return '';
+  if (p.dataset.mode === 'all') return '*';
+  if (p.dataset.mode === 'none') return '';
+  const ids = $$('[data-sf]:checked', p).map(c => c.dataset.sf).concat((p.dataset.keep || '').split(',').filter(Boolean));
+  return ids.length ? ids.join(',') : null;
+}
+
+/* ---------- 職員の登録・変更の画面の項目 ----------
+   職員の画面（Master.editUser）は、項目の一覧（UserFormFields）から組み立てます。流れ（WS）ごとに1つの関数が項目を返し、
+   各流れは自分の関数の中だけを書きかえます。項目は order の小さい順に並び、group: 'admin' の項目は「管理者だけが設定できること」の中に入ります。
+   項目：{ id, order, group?, show?（false なら出さない）, html(it, f) → HTML, read(m, payload, f)（送る値を payload に足す。false で保存しない）, bind(m, it, f)? }
+   it は開いた職員（新しいときは初めの値）、f は { item, fid, approving, isAdmin, roles, cls, myCls, self, roleFixed, canAct } */
+const UserFormFields = [userFieldsBase, userFieldsA, userFieldsB, userFieldsC, userFieldsE];
+
+/** 担当クラスの選び方：「すべてのクラス」（*）か、その園のクラス（いくつでも） */
+const ALL_CLASSES_LABEL = 'すべてのクラス（フリー・延長保育・看護師など）';
+function userClassesHtml(fid, picked) {
+  const all = picked.indexOf('*') >= 0;
+  const cls = (S.master.classes || []).filter(c => c.facilityId === fid);
+  return `<label class="check"><input type="checkbox" data-cls="*" ${all ? 'checked' : ''}>${esc(ALL_CLASSES_LABEL)}</label>
+    <div class="cls-picks">${cls.map(c => `<label class="check"><input type="checkbox" data-cls="${esc(c.id)}" ${!all && picked.indexOf(c.id) >= 0 ? 'checked' : ''} ${all ? 'disabled' : ''}>${esc(c.name)}</label>`).join('') || '<span class="tiny">この園にクラスがありません</span>'}</div>`;
+}
+function userClassesBind(box) {
+  const allBox = $('[data-cls="*"]', box);
+  if (!allBox) return;
+  allBox.onchange = () => $$('.cls-picks [data-cls]', box).forEach(c => { c.disabled = allBox.checked; if (allBox.checked) c.checked = false; });
+}
+function userClassesValue(box) {
+  const allBox = $('[data-cls="*"]', box);
+  if (allBox && allBox.checked) return '*';
+  return $$('.cls-picks [data-cls]:checked', box).map(c => c.dataset.cls).join(',');
+}
+
+/** 今までの項目 */
+function userFieldsBase(it, f) {
+  const scopeToast = () => { UI.toast('「選んだ園だけ」のときは、園を1つ以上選んでください。', true); return false; };
+  const roleOf = m => $('#mu-role', m.el).value;
+  return [
+    { id: 'email', order: 10, html: () => `<div class="field"><label for="mu-email">メールアドレス（Googleアカウント）</label><input class="input" id="mu-email" type="email" autocomplete="off" value="${esc(it.email || '')}" ${f.item ? 'readonly' : ''} placeholder="example@your-corp.jp"></div>`,
+      read: (m, p) => { p.email = $('#mu-email', m.el).value; } },
+    { id: 'name', order: 20, html: () => `<div class="field"><label for="mu-name">氏名（姓と名の間に空白）</label><input class="input" id="mu-name" value="${esc(it.name || '')}" placeholder="例：田中 美香"></div>`,
+      read: (m, p) => { p.name = $('#mu-name', m.el).value; } },
+    { id: 'roleFac', order: 30, html: () => `<div class="row"><div class="field"><label for="mu-role">役割</label><select class="input" id="mu-role" ${f.roleFixed ? 'disabled aria-describedby="mu-role-note"' : ''}>${f.roles.map(r => `<option value="${r}" ${r === it.role ? 'selected' : ''}>${esc(S.boot.roles[r].label)}</option>`).join('')}</select>${f.roleFixed ? `<div class="tiny" id="mu-role-note">${f.self ? '自分の役割は変えられません。' : 'この役割は本部・管理者が変えます。'}</div>` : ''}</div>
+      <div class="field"><label for="mu-fac">所属する園</label><select class="input" id="mu-fac" ${(f.self && !f.isAdmin) || f.moveOnly ? 'disabled aria-describedby="mu-fac-note"' : ''}>${S.master.facilities.map(x => `<option value="${esc(x.id)}" ${x.id === it.facilityId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}${f.isAdmin ? `<option value="" ${!it.facilityId ? 'selected' : ''}>（本部・どの園にも所属しない）</option>` : ''}</select>${f.moveOnly ? '<div class="tiny" id="mu-fac-note">ほかの園へは、下の「異動する」で移ります（前の園の共有を外すため）。</div>' : ''}</div></div>`,
+      read: (m, p) => { p.role = roleOf(m); p.facilityId = $('#mu-fac', m.el).value; } },
+    { id: 'classes', order: 40, html: () => `<div class="field" id="mu-cls-field"><div class="label" id="mu-cls-l">担当クラス</div><div id="mu-cls" role="group" aria-labelledby="mu-cls-l">${userClassesHtml(it.facilityId || f.fid, f.myCls)}</div>
+        <div class="tiny">延長保育やフリーの先生・看護師などは「すべてのクラス」を選びます。担当クラスのない人（栄養士・事務など）は、園全体の書類だけを見て作れます。</div></div>`,
+      bind: (m) => {
+        const box = $('#mu-cls', m.el);
+        userClassesBind(box);
+        // 所属する園を変えたら、その園のクラスを出し直す（ほかの園のクラスは選べない）
+        $('#mu-fac', m.el).addEventListener('change', () => { box.innerHTML = userClassesHtml($('#mu-fac', m.el).value, $('[data-cls="*"]', box).checked ? ['*'] : []); userClassesBind(box); });
+        const sync = () => { $('#mu-cls-field', m.el).hidden = ['hq', 'admin'].indexOf(roleOf(m)) >= 0; };
+        $('#mu-role', m.el).addEventListener('change', sync); sync();
+      },
+      read: (m, p) => { p.classIds = ['hq', 'admin'].indexOf(p.role) >= 0 ? '' : userClassesValue($('#mu-cls', m.el)); } },
+    // 状態：v6 では、ここで選ばずに手続きのボタン（異動・停止・退職・再開）で変える（停止・再開は master.transition だけ）
+    { id: 'status', order: 50, html: () => userStatusHtml(it, f), bind: (m) => userStatusBind(m, it, f),
+      read: (m, p) => { if (f.approving) p.status = 'active'; } },
+    { id: 'scope', group: 'admin', order: 10, show: f.isAdmin,
+      html: () => `<div class="field" id="mu-scope-field"><div class="label" id="mu-scope-l">担当する園（記録を扱う範囲）</div>${scopePickHtml('mu-scope', f.item ? it.scope : '*', '担当する園なし', 'mu-scope-l', true)}
+        <div class="tiny">本部・経営の人と管理者が、記録を見られる園です。「すべての園」には本部の書類も入ります。「選んだ園だけ」のときは、本部の書類（園長会・法人研修・法人のお知らせ）を見る・作る人は「本部の書類」にもチェックを入れます。「担当する園なし」は記録を扱わない人（IT担当の管理者など）です。本部の人の「所属する園」は、ここに入れないと記録も、職員・クラス・園児の名簿も扱えません。</div>
+        <div class="notice warn small" id="mu-scope-own" hidden>${icon('alert')}<div>この人の「所属する園」が、担当する園に入っていません。このままでは、所属する園の記録・職員・園児を見られません。</div></div></div>`,
+      bind: (m) => {
+        // 本部の人の「所属する園」が担当する園に入っていないとき（前の版では所属する園も見られた。v6 は担当する園だけ。見直し1・G2）
+        const own = () => {
+          const fac = $('#mu-fac', m.el).value, sc = scopePickValue($('#mu-scope', m.el));
+          const out = roleOf(m) === 'hq' && !!fac && sc !== '*' && String(sc || '').split(',').indexOf(fac) < 0;
+          $('#mu-scope-own', m.el).hidden = !out;
+        };
+        const sync = () => { $('#mu-scope-field', m.el).hidden = ['hq', 'admin'].indexOf(roleOf(m)) < 0; own(); };
+        $('#mu-role', m.el).addEventListener('change', sync);
+        $('#mu-fac', m.el).addEventListener('change', own);
+        $('#mu-scope', m.el).addEventListener('click', () => setTimeout(own, 0));
+        sync();
+      },
+      read: (m, p) => { if (['hq', 'admin'].indexOf(p.role) < 0) return; const sc = scopePickValue($('#mu-scope', m.el)); if (sc === null) return scopeToast(); p.scope = sc; } },
+    { id: 'auditor', group: 'admin', order: 20, show: f.isAdmin,
+      html: () => `<div id="mu-aud-field"><label class="check"><input type="checkbox" id="mu-aud" ${it.auditor === true || String(it.auditor).toUpperCase() === 'TRUE' ? 'checked' : ''}>利用記録（AIへの指示・相談の内容）を確認できる人に指名する</label>
+        <div class="tiny" id="mu-aud-note">利用記録の確認は、園長・本部・管理者だけに任せられます。園長は自分の園だけです。</div>
+        <div class="field" id="mu-audscope-field"><div class="label" id="mu-audscope-l">確認できる範囲</div>${scopePickHtml('mu-audscope', it.auditScope || '*', '', 'mu-audscope-l')}</div></div>`,
+      bind: (m) => {
+        const sync = () => {
+          const ok = ['director', 'hq', 'admin'].indexOf(roleOf(m)) >= 0;
+          const c = $('#mu-aud', m.el);
+          c.disabled = !ok;
+          if (!ok) c.checked = false;
+          $('#mu-audscope-field', m.el).hidden = !c.checked;
+        };
+        $('#mu-role', m.el).addEventListener('change', sync);
+        $('#mu-aud', m.el).addEventListener('change', sync);
+        sync();
+      },
+      read: (m, p) => {
+        const au = scopePickValue($('#mu-audscope', m.el));
+        const on = $('#mu-aud', m.el).checked;
+        if (on && ['director', 'hq', 'admin'].indexOf(p.role) < 0) { UI.toast('利用記録の確認は、園長・本部・管理者だけに任せられます。', true); return false; }
+        if (au === null && on) return scopeToast();
+        p.auditor = on;
+        if (au !== null) p.auditScope = au;
+      } }
+  ];
+}
+function userFieldsA(it, f) { return []; } // WS-A fills this in
+
+/**
+ * 職員の状態と手続きのボタン（spec 4.3・V6）：異動する／利用を止める（休職など）／退職する／利用を再開する（管理者だけ）。
+ * どのボタンも、先に何が起きるか（master.transition dryRun）を見せてから行う
+ */
+function userStatusHtml(it, f) {
+  if (!f.item || f.approving) return '';
+  const st = it.status || 'active';
+  const left = String(it.leftAt || '').slice(0, 10);
+  const label = { active: '利用中', pending: '申請中', stopped: '利用を止めています' }[st] || st;
+  const future = left && left >= todayIso() && st === 'active';
+  // 異動先に選べる園がない人（園長・1つの園だけを担当する本部）には「異動する」を出さない（選べない画面にしない）
+  const canMove = Transition.destinations(it).length > 0;
+  let kinds = !f.canAct ? [] : st === 'stopped' ? (f.isAdmin ? ['resume'] : []) : st === 'active' ? ['move', 'stop', 'leave'] : [];
+  if (!canMove) kinds = kinds.filter(k => k !== 'move');
+  const moveNote = f.canAct && st === 'active' && !canMove && ['staff', 'leader', 'director'].includes(it.role) ? '<div class="tiny" style="margin-top:6px">ほかの園への異動は、本部・管理者が行います。</div>' : '';
+  return `<div class="field" id="mu-status"><div class="label">状態</div>
+    <div class="user-state"><span class="st-text ${st === 'active' ? 'ok' : st === 'stopped' ? 'st-bad' : 'st-warn'}">${esc(label)}</span>${left ? `<span class="tiny">${future ? '契約の終わりの日（この日まで使えます）' : '退職の日'}：${esc(fmtDate(left))}</span>` : ''}${it.movedAt ? `<span class="tiny">異動した日：${esc(fmtDate(String(it.movedAt).slice(0, 10)))}</span>` : ''}</div>
+    ${kinds.length ? `<div class="btn-row" style="margin-top:8px">${kinds.map(k => `<button type="button" class="btn btn-sm ${k === 'stop' || k === 'leave' ? 'btn-danger' : ''}" data-tr="${k}">${icon(TRANSITIONS[k].icon)}${esc(TRANSITIONS[k].button)}</button>`).join('')}</div>${moveNote}
+      <div class="tiny" style="margin-top:6px">手続きは、この画面の「保存」とは別に、すぐに行います。</div>`
+      : `<div class="tiny" style="margin-top:6px">${f.self ? '自分の手続きはできません。ほかの管理者に頼んでください。' : st === 'stopped' ? '利用を再開できるのは管理者です。' : 'この職員の手続きは、本部・管理者が行います。'}</div>`}</div>`;
+}
+/** 職員の変更の画面の、いまの入力（手続きの前に、保存していない変更がないかをくらべる） */
+function userFormState(m) {
+  const box = $('.away-box', m.el);
+  return JSON.stringify($$('input, select, textarea', m.el).filter(x => !x.closest('.away-add')).map(x => x.type === 'checkbox' || x.type === 'radio' ? x.checked : x.value))
+    + (box && box._dirty ? '|away' : '');
+}
+function userStatusBind(m, it, f) {
+  // ほかの項目の準備（bind）がすんだあとの入力を、はじめの形として覚える
+  setTimeout(() => { m._start = userFormState(m); }, 0);
+  $$('[data-tr]', m.el).forEach(b => b.onclick = async () => {
+    // 保存していない変更があるときは、先に知らせる（手続きのあとはこの画面を閉じるため、変更が消える）
+    if (m._start !== undefined && userFormState(m) !== m._start) {
+      const go = await UI.confirm('保存していない変更があります', 'このまま手続きをすると、この画面で変えた内容（名前・担当クラスなど）は保存されません。先に「保存」を押すときは「やめる」を選んでください。', '変更を保存せずに手続きへ', true);
+      if (!go) return;
+    }
+    Transition.open(it, b.dataset.tr, () => { m.close(); render('/master/users'); });
+  });
+}
+
+/**
+ * v6 の職員の項目（spec 2.4・4.3）：役職の呼び名・共有アカウント・契約の終わりの日・不在のあいだ確認を任せる・この人に見える範囲を見る。
+ * 管理者だけ：確認できる園（代理で確認するとき）
+ */
+function userFieldsB(it, f) {
+  const on = v => v === true || String(v).toUpperCase() === 'TRUE';
+  const roleOf = m => $('#mu-role', m.el).value;
+  const awayOk = !!f.item && !f.approving && ['leader', 'director'].indexOf(it.role) >= 0;
+  const previewOk = !!f.item && !f.approving && it.status !== 'pending' && (f.isAdmin || (user().role === 'director' && !f.self && it.facilityId === user().facilityId && ['staff', 'leader'].indexOf(it.role) >= 0));
+  return [
+    { id: 'title', order: 60, html: () => `<div class="field"><label for="mu-title">役職の呼び名（印に出ます）</label><input class="input" id="mu-title" maxlength="20" value="${esc(it.title || '')}" placeholder="例：副園長／乳児主任" aria-describedby="mu-title-h"><div class="tiny" id="mu-title-h">確認印に役割の代わりに出ます（例：「副園長 花子」）。空欄なら役割の名前です。</div></div>`,
+      read: (m, p) => { p.title = $('#mu-title', m.el).value; } },
+    { id: 'shared', order: 62, html: () => `<div class="field" id="mu-shared-field"><label class="check"><input type="checkbox" id="mu-shared" ${on(it.shared) ? 'checked' : ''} aria-describedby="mu-shared-note">共有アカウント（クラスのiPadなど）</label>
+        <div class="notice warn small" id="mu-shared-note" ${on(it.shared) ? '' : 'hidden'}>${icon('alert')}<div>共有アカウントでは、だれが書いたかを毎回えらびます。確認（承認）はできません。役割は「保育者」だけにできます。</div></div></div>`,
+      bind: (m) => {
+        const c = $('#mu-shared', m.el), note = $('#mu-shared-note', m.el);
+        c.onchange = () => { note.hidden = !c.checked; };
+      },
+      read: (m, p) => {
+        p.shared = $('#mu-shared', m.el).checked;
+        if (p.shared && p.role !== 'staff') { UI.toast('共有アカウント（クラスのiPadなど）は「保育者」の役割だけにできます。', true); return false; }
+      } },
+    // 自分の契約の終わりの日は変えられない（過去の日にすると自分が使えなくなる。サーバーも断る）。
+    // 契約の終わりの日を過ぎた人の日をのばす・消すのは、再開と同じく管理者だけ（サーバーが断る）。
+    // 園長・本部は過ぎた日を入れられない（保存したとたんに使えなくなり、自分では戻せない。サーバーも LEFT_PAST で断る）。
+    // 管理者が過ぎた日を入れるときは、保存の前に確かめる（Master.editUser の保存）
+    { id: 'leftAt', order: 64, html: () => `<div class="field"><label for="mu-left">契約の終わりの日（パート・派遣）</label><input class="input" type="date" id="mu-left" value="${esc(String(it.leftAt || '').slice(0, 10))}" aria-describedby="mu-left-h" ${f.self ? 'disabled' : ''} ${!f.self && !f.isAdmin ? `min="${esc(todayIso())}"` : ''}>
+        <div class="tiny" id="mu-left-h">${f.self ? '自分の契約の終わりの日は変えられません。変えるときは本部・管理者に頼んでください。' : 'この日まで使えます。次の日の朝に、毎晩の自動処理が利用を止めて、ドライブの共有を外します。今日で辞める人・もう辞めた人は「退職する」を使ってください。'}</div></div>`,
+      read: (m, p) => {
+        if (f.self) return;
+        p.leftAt = $('#mu-left', m.el).value;
+        const changed = p.leftAt !== String(it.leftAt || '').slice(0, 10);
+        if (!f.isAdmin && changed && p.leftAt && p.leftAt < todayIso()) {
+          UI.toast('契約の終わりの日に、過ぎた日は入れられません。もう辞めた人は「退職する」を使ってください。', true);
+          $('#mu-left', m.el).focus();
+          return false;
+        }
+      } },
+    { id: 'away', order: 66, show: awayOk,
+      html: () => `<div class="field" id="mu-away-field"><div class="label" id="mu-away-l">不在のあいだ確認を任せる</div>${AwayEditor.html(it, S.master.users || [])}</div>`,
+      bind: (m) => {
+        // 一覧の下の「保存」は、この画面の「保存」と同じ（ほかの項目もいっしょに保存する）
+        AwayEditor.bind($('#mu-away-field', m.el), it, S.master.users || [], { save: () => $('#mu-ok', m.el).click() });
+        const sync = () => { $('#mu-away-field', m.el).hidden = ['leader', 'director'].indexOf(roleOf(m)) < 0; };
+        $('#mu-role', m.el).addEventListener('change', sync); sync();
+      },
+      // 主任・園長のときだけ送る（ほかの役割に変えたときは、サーバーが任せを終わりにする）
+      read: (m, p) => { if (['leader', 'director'].indexOf(p.role) < 0) return; const list = AwayEditor.read($('#mu-away-field', m.el)); if (list === false) return false; p.away = list; } },
+    { id: 'preview', order: 70, show: previewOk,
+      html: () => `<div class="field"><button type="button" class="btn" id="mu-preview">${icon('search')}この人に見える範囲を見る</button><div class="tiny">役割・担当クラスを変えたときは、保存してから見てください。</div></div>`,
+      bind: (m) => { $('#mu-preview', m.el).onclick = () => AccessPreview.open(it.email); } },
+    { id: 'approveScope', group: 'admin', order: 30, show: f.isAdmin,
+      html: () => `<div class="field" id="mu-approve-field"><div class="label" id="mu-approve-l">確認できる園（代理で確認するとき）</div>${approvePickHtml('mu-approve', it.approveScope || '', 'mu-approve-l')}
+        <div class="tiny">本部・管理者が、園の確認（承認）を代わりにするときだけ選びます。「本部の書類」は、園長会・法人研修の記録や法人全体のお知らせの確認です。「担当する園」（記録を扱う範囲）にない園・本部の書類は、選んでも確認しません（記録を開けないため）。本部の書類を確認する人は、「担当する園」でも「本部の書類」を選んでください。</div></div>`,
+      bind: (m) => { scopePickBind($('#mu-approve-field', m.el)); const sync = () => { $('#mu-approve-field', m.el).hidden = ['hq', 'admin'].indexOf(roleOf(m)) < 0; }; $('#mu-role', m.el).addEventListener('change', sync); sync(); },
+      read: (m, p) => {
+        if (['hq', 'admin'].indexOf(p.role) < 0) { if (it.approveScope) p.approveScope = ''; return; }
+        const v = approvePickValue($('#mu-approve', m.el));
+        if (v === null) { UI.toast('「確認できる園」で「選んだ園だけ」のときは、園か本部の書類を1つ以上選んでください。', true); return false; }
+        p.approveScope = v;
+      } }
+  ];
+}
+function userFieldsC(it, f) { return []; } // WS-C fills this in
+function userFieldsE(it, f) { return []; } // WS-E fills this in
+
+/** 確認できる園（approveScope）：すべての園と本部（*）／選んだ園と本部の書類（園ID・ALL のカンマ区切り）／なし（空欄） */
+function approvePickHtml(id, value, labelId) {
+  const v = String(value == null ? '' : value).trim();
+  const all = v === '*';
+  const ids = all ? [] : v.split(/[,、\s]+/).filter(Boolean);
+  const mode = all ? 'all' : ids.length ? 'pick' : 'none';
+  const facs = S.master.facilities;
+  const keep = ids.filter(x => x !== 'ALL' && !facs.some(f => f.id === x));
+  const modes = [['none', 'なし'], ['pick', '選んだ園だけ'], ['all', 'すべての園と本部の書類']];
+  return `<div class="scope-pick" id="${id}" data-mode="${mode}" data-keep="${esc(keep.join(','))}">
+    <div class="seg" role="group" aria-labelledby="${labelId}">${modes.map(x => `<button type="button" data-sm="${x[0]}" class="${mode === x[0] ? 'on' : ''}" aria-pressed="${mode === x[0]}">${esc(x[1])}</button>`).join('')}</div>
+    <div class="scope-facs" ${mode === 'pick' ? '' : 'hidden'}>${facs.map(f => `<label class="check"><input type="checkbox" data-sf="${esc(f.id)}" ${ids.indexOf(f.id) >= 0 ? 'checked' : ''}>${esc(f.name)}</label>`).join('')}
+      <label class="check"><input type="checkbox" data-sf="ALL" ${ids.indexOf('ALL') >= 0 ? 'checked' : ''}>本部の書類（園長会・法人研修・法人のお知らせ）</label>${keep.length ? `<p class="tiny">今は一覧にない園（${esc(keep.join('、'))}）も入っています。そのまま残します。</p>` : ''}</div>
+  </div>`;
+}
+function approvePickValue(p) {
+  if (!p) return '';
+  if (p.dataset.mode === 'all') return '*';
+  if (p.dataset.mode === 'none') return '';
+  const ids = $$('[data-sf]:checked', p).map(c => c.dataset.sf).concat((p.dataset.keep || '').split(',').filter(Boolean));
+  return ids.length ? ids.join(',') : null;
+}
+
+/* ---------- 不在のあいだ確認を任せる（users.away。spec 1.1-3・4.2） ----------
+   主任・園長が、研修・休みのあいだの確認を、同じ園の主任・園長か、その園を担当する本部の人に任せる。
+   職員の画面（園長・本部・管理者）と、自分の分（AwayEditor.open。主任・園長）から使う。保存は master.user（away か awayOnly） */
+const AwayEditor = {
+  list(v) {
+    let a = v;
+    if (typeof a === 'string') { try { a = JSON.parse(a || '[]'); } catch (e) { a = []; } }
+    return Array.isArray(a) ? a.filter(x => x && x.to) : [];
+  },
+  /** 任せられる人：同じ園の利用中の主任・園長、その園を担当する本部（共有アカウント・本人・止めた人・契約の終わった人はのぞく） */
+  eligible(target, users) {
+    const fid = target.facilityId, today = todayIso();
+    const ok = u => {
+      if (!u || u.deleted || u.email === target.email || (u.status || 'active') !== 'active') return false;
+      if (u.shared === true || String(u.shared).toUpperCase() === 'TRUE') return false;
+      const left = String(u.leftAt || '').slice(0, 10);
+      if (left && left < today) return false;
+      if ((u.role === 'leader' || u.role === 'director') && u.facilityId === fid) return true;
+      if (u.role === 'hq') { const sc = String(u.scope || '').trim(); return sc === '*' || sc.split(/[,、\s]+/).indexOf(fid) >= 0; }
+      return false;
+    };
+    return users.filter(ok).sort((a, b) => (a.role === 'hq') - (b.role === 'hq'));
+  },
+  who(email, users) {
+    const u = users.find(x => x.email === email);
+    if (!u) return email;
+    const role = u.title || ((S.boot.roles[u.role] || {}).label || '');
+    return (role ? role + ' ' : '') + (u.name || email);
+  },
+  html(target, users) {
+    return `<div class="away-box" data-email="${esc(target.email)}"><div class="away-list"></div>
+      <div class="away-add card">
+        <div class="row"><div class="field"><label for="aw-from">いつから</label><input class="input" type="date" id="aw-from" value="${esc(todayIso())}"></div>
+          <div class="field"><label for="aw-until">いつまで</label><input class="input" type="date" id="aw-until" value="${esc(addDays(todayIso(), 2))}"></div></div>
+        <div class="field"><label for="aw-to">任せる人</label><select class="input" id="aw-to"><option value="">選んでください</option>${AwayEditor.eligible(target, users).map(u => `<option value="${esc(u.email)}">${esc(AwayEditor.who(u.email, users))}</option>`).join('')}</select>
+          <div class="tiny">同じ園の主任・園長か、その園を担当する本部の人に任せられます。</div></div>
+        <div class="field"><label for="aw-reason">理由（任意）</label><input class="input" id="aw-reason" maxlength="100" placeholder="例：研修・休み"></div>
+        <button type="button" class="btn" id="aw-add" data-unsaved-focus>${icon('plus')}この期間を足す</button>
+      </div></div>`;
+  },
+  /** 保存していない変更（足した期間・取り消す期間）があるか */
+  pending(box) { return (box._away || []).some(a => a._new || a._del); },
+  /**
+   * 保存していない変更を、閉じる前に聞けるようにしるす（UI.modal の data-unsaved。見直し3・G3：
+   * 足した期間・取り消した期間は、×・やめる・Esc で聞かれずに消えていた）。
+   * 任せる人を選んだまま「この期間を足す」を押していないときも聞く
+   */
+  mark(box) {
+    const p = AwayEditor.pending(box);
+    box._dirty = p;
+    const sel = $('#aw-to', box);
+    let q = '', body = '';
+    if (p) {
+      q = '任せる期間を保存しないで閉じますか？';
+      body = '「保存」を押すまで、任せる期間は決まりません。閉じると、足した期間・取り消した期間は元にもどります。';
+    } else if (sel && sel.value) {
+      q = '任せる期間を足さないで閉じますか？';
+      body = '任せる人を選びましたが、まだ足していません。「この期間を足す」と「保存」を押すまで、任せる期間は決まりません。';
+    }
+    box.setAttribute('data-unsaved', q);
+    box.setAttribute('data-unsaved-body', body);
+  },
+  /** ほかの（取り消していない・終わっていない）任せと期間が重なるか */
+  clash(list, a) {
+    const today = todayIso();
+    return list.some(x => x !== a && !x.ended && !x._del && String(x.until) >= today && !(a.until < x.from || a.from > x.until));
+  },
+  /**
+   * 一覧を描く（取り消せるのは、終わっていない分）。
+   * 保存していない期間には「いま任せています」を出さない：足した期間は「まだ保存していません」、取り消した期間は線を引いて
+   * 「保存すると取り消します」と「もどす」。保存していない変更があるあいだは、一覧のすぐ下に「保存」を出す（見直し3・G3）
+   */
+  draw(box, users) {
+    const list = box._away;
+    const today = todayIso();
+    const live = list.filter(a => !a.ended && String(a.until) >= today);
+    const past = list.filter(a => a.ended || String(a.until) < today);
+    const state = a => a._new ? '<span class="chip aw-new">まだ保存していません</span>'
+      : a._del ? '<span class="chip aw-del">保存すると取り消します</span>'
+      : String(a.from) <= today ? '<span class="chip ok">いま任せています</span>' : '';
+    const pending = AwayEditor.pending(box);
+    $('.away-list', box).innerHTML = (live.length ? live.map(a => {
+      const i = list.indexOf(a), d = esc(fmtMd(a.from));
+      return `<div class="away-item${a._del ? ' is-del' : ''}"><div class="grow"><b>${d}〜${esc(fmtMd(a.until))}</b>：${esc(AwayEditor.who(a.to, users))}${a.reason ? `<div class="tiny">${esc(a.reason)}</div>` : ''}${state(a)}</div>
+        ${a._del ? `<button type="button" class="btn btn-sm btn-ghost" data-aw-undo="${i}" aria-label="${d}からの任せを取り消すのをやめる">${icon('undo')}もどす</button>`
+          : `<button type="button" class="btn btn-sm btn-ghost" data-aw-del="${i}" aria-label="${d}からの任せを取り消す">${icon('x')}取り消す</button>`}</div>`;
+    }).join('')
+      : '<p class="tiny" style="margin:0 0 8px">いま任せている期間はありません。</p>')
+      + (pending ? `<div class="away-unsaved" role="status">${icon('alert')}<div class="grow"><b>まだ保存していません。</b>「保存」を押すと、任せる期間が決まります。</div>${box._save ? `<button type="button" class="btn btn-sm btn-primary" data-aw-save data-unsaved-focus>${icon('check')}保存</button>` : ''}</div>` : '')
+      + (past.length ? `<details class="tiny"><summary>終わった任せ（${past.length}件）</summary>${past.map(a => `<div>${esc(fmtMd(a.from))}〜${esc(fmtMd(a.until))}：${esc(AwayEditor.who(a.to, users))}</div>`).join('')}</details>` : '');
+    AwayEditor.mark(box);
+    const again = sel => { AwayEditor.draw(box, users); const b = $(sel, box); if (b) { try { b.focus({ preventScroll: true }); } catch (e) { b.focus(); } } };
+    // 足しただけの期間は、そのまま消す。保存した期間は、保存するまで線を引いて残す（「もどす」で戻せる）
+    $$('[data-aw-del]', box).forEach(b => b.onclick = () => {
+      const i = +b.dataset.awDel, a = list[i];
+      if (a._new) { list.splice(i, 1); again('#aw-to'); return; }
+      a._del = true; again(`[data-aw-undo="${i}"]`);
+    });
+    $$('[data-aw-undo]', box).forEach(b => b.onclick = () => {
+      const i = +b.dataset.awUndo, a = list[i];
+      if (AwayEditor.clash(list, a)) { UI.toast('あとから足した任せと期間が重なっています。先にそちらを取り消してください。', true); return; }
+      a._del = false; again(`[data-aw-del="${i}"]`);
+    });
+    const sv = $('[data-aw-save]', box);
+    if (sv) sv.onclick = () => { if (box._save) box._save(); };
+  },
+  /** opts.save：一覧の下の「保存」を押したときにすること（シートの「保存」と同じ） */
+  bind(root, target, users, opts) {
+    const box = $('.away-box', root);
+    box._away = AwayEditor.list(target.away).map(a => Object.assign({}, a));
+    box._save = opts && opts.save;
+    AwayEditor.draw(box, users);
+    $('#aw-to', box).addEventListener('change', () => AwayEditor.mark(box));
+    $('#aw-add', box).onclick = () => {
+      const a = { to: $('#aw-to', box).value, from: $('#aw-from', box).value, until: $('#aw-until', box).value, reason: $('#aw-reason', box).value.trim() };
+      if (!a.to) { UI.toast('任せる人を選んでください。', true); return; }
+      if (!a.from || !a.until) { UI.toast('任せる期間（いつから・いつまで）を入れてください。', true); return; }
+      if (a.from > a.until) { UI.toast('「いつから」と「いつまで」が逆になっています。', true); return; }
+      if (a.until < todayIso()) { UI.toast('終わりの日が過ぎています。', true); return; }
+      if (AwayEditor.clash(box._away, a)) { UI.toast('ほかの任せと期間が重なっています。期間を分けてください。', true); return; }
+      a._new = true; // 保存するまで「まだ保存していません」（「いま任せています」は保存したものだけ）
+      box._away.push(a);
+      $('#aw-to', box).value = ''; $('#aw-reason', box).value = '';
+      AwayEditor.draw(box, users);
+      // 足した期間と、そのすぐ下の「保存」が見えるようにする
+      const note = $('.away-unsaved', box) || $$('.away-item', box).pop();
+      if (note) { try { note.scrollIntoView({ block: 'nearest' }); } catch (e) { /* なし */ } }
+      UI.toast('足しました。「保存」を押すと決まります。');
+    };
+  },
+  /** 送る一覧（足しかけの入力が残っていたら知らせて止める。取り消した期間は送らない） */
+  read(root) {
+    const box = $('.away-box', root);
+    if ($('#aw-to', box).value) { UI.toast('「この期間を足す」を押してから保存してください。', true); return false; }
+    return box._away.filter(a => !a._del).map(a => ({ to: a.to, from: a.from, until: a.until, reason: a.reason || '', at: a.at, by: a.by, ended: a.ended }));
+  },
+  /** 自分の分だけを開いて保存する（主任・園長。master.user { awayOnly }） */
+  async open(email, after) {
+    try {
+      const d = S.master && S.master.users && S.master.users.length ? S.master : await call('master.load');
+      const me = (d.users || []).find(u => u.email === (email || user().email)) || Object.assign({}, user(), { away: (user().away || []) });
+      const m = UI.modal('不在のあいだ確認を任せる', `<p class="small muted" style="margin-top:0">研修や休みで確認（承認）できないあいだ、ほかの人に確認を任せます。任せているあいだ、あなたには確認のお知らせが届きません。</p>
+        <div id="aw-self">${AwayEditor.html(me, d.users || [])}</div>
+        <div class="btn-row end" style="margin-top:12px"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="aw-save">${icon('check')}保存</button></div>`);
+      AwayEditor.bind($('#aw-self', m.el), me, d.users || [], { save: () => $('#aw-save', m.el).click() });
+      $('#aw-save', m.el).onclick = async () => {
+        const list = AwayEditor.read($('#aw-self', m.el));
+        if (list === false) return;
+        try {
+          const r = await run('master.user', { awayOnly: true, item: { email: me.email, away: list } }, '保存しています…');
+          m.close();
+          UI.toast('不在のあいだの任せを保存しました。');
+          coverageAlert(r.coverageWarnings);
+          after && after(r);
+        } catch (e) { showError(e); }
+      };
+    } catch (e) { showError(e); }
+  }
+};
+
+/** 保存したあと、確認する人がいない書類ができていたら知らせる（spec 1.1-4・3.2 coverageWarnings） */
+function coverageAlert(list) {
+  if (!list || !list.length) return;
+  UI.alert('確認する人がいない書類があります', `<p class="small">次の書類は、いま確認（承認）できる人がいません。提出はできますが、確認されないままになります。主任・園長を登録するか、「確認の流れ」を見直してください。</p>
+    <ul class="small" style="padding-left:1.2em;margin:0">${list.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`);
+}
+
+/* ---------- 職員の手続き：異動・停止・退職・再開（master.transition。spec 1.4・4.3・V6） ---------- */
+const TRANSITIONS = {
+  move: { button: '異動する', title: '異動する', ok: '異動する', icon: 'next' },
+  stop: { button: '利用を止める（休職など）', title: '利用を止める（休職など）', ok: '止める', icon: 'x' },
+  leave: { button: '退職する', title: '退職する', ok: '退職の手続きをする', icon: 'undo' },
+  resume: { button: '利用を再開する', title: '利用を再開する', ok: '再開する', icon: 'check' }
+};
+const Transition = {
+  /** 異動先に選べる園（自分が扱える園のうち、いまの園でないもの。園長は自分の園だけなので、ない） */
+  destinations(u) {
+    return ((S.master && S.master.facilities) || []).filter(f => f.id !== u.facilityId && f.id !== 'ALL');
+  },
+  /** 手続きの画面。先に dryRun で「何が起きるか」を出し、押したら行う。共有がのこったら shares.step で外しきる */
+  open(u, kind, done) {
+    const T0 = TRANSITIONS[kind];
+    const facs = Transition.destinations(u);
+    const today = todayIso();
+    const m = UI.modal(T0.title + '：' + (u.name || u.email), `
+      ${kind === 'move' ? `<div class="field"><label for="tr-fac">異動先の園</label><select class="input" id="tr-fac"><option value="">選んでください</option>${facs.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select></div>
+        <div class="field"><div class="label" id="tr-cls-l">異動先の担当クラス</div><div id="tr-cls" role="group" aria-labelledby="tr-cls-l"><span class="tiny">先に異動先の園を選んでください。</span></div></div>` : ''}
+      ${kind === 'leave' ? `<div class="field"><label for="tr-left">退職の日（契約の終わりの日）</label><input class="input" type="date" id="tr-left" value="${esc(String(u.leftAt || '').slice(0, 10) > today ? String(u.leftAt).slice(0, 10) : today)}"><div class="tiny">今日なら、すぐ利用を止めます。先の日付なら、その日まで使えて、次の日の朝に毎晩の自動処理が止めます。</div></div>` : ''}
+      ${kind !== 'resume' ? `<div class="field"><label for="tr-note">メモ（任意・変更の記録に残ります）</label><input class="input" id="tr-note" maxlength="40" placeholder="${kind === 'stop' ? '例：育児休業' : kind === 'move' ? '例：4月の異動' : '例：契約の終わり'}"></div>` : ''}
+      <div id="tr-prev" class="tr-prev" aria-live="polite"><div class="empty small"><div class="spinner"></div></div></div>
+      <div class="btn-row end" style="margin-top:12px"><button class="btn" data-close>やめる</button><button class="btn ${kind === 'stop' || kind === 'leave' ? 'btn-danger' : 'btn-primary'}" id="tr-ok" disabled>${esc(T0.ok)}</button></div>`);
+    const payload = () => {
+      const p = { email: u.email, kind };
+      if (kind === 'move') { p.facilityId = $('#tr-fac', m.el).value; const box = $('#tr-cls', m.el); p.classIds = $('[data-cls]', box) ? userClassesValue(box) : ''; }
+      if (kind === 'leave') p.leftAt = $('#tr-left', m.el).value;
+      const n = $('#tr-note', m.el); if (n && n.value.trim()) p.note = n.value.trim();
+      return p;
+    };
+    let seq = 0;
+    const preview = async () => {
+      const box = $('#tr-prev', m.el), ok = $('#tr-ok', m.el);
+      ok.disabled = true;
+      if (kind === 'move' && !$('#tr-fac', m.el).value) { box.innerHTML = ''; return; }
+      const my = ++seq;
+      box.innerHTML = '<div class="empty small"><div class="spinner"></div></div>';
+      try {
+        const r = await call('master.transition', Object.assign(payload(), { dryRun: true }));
+        if (my !== seq || !document.contains(box)) return;
+        box.innerHTML = `<div class="notice ${kind === 'resume' ? '' : 'warn'}">${icon('alert')}<div><b>${esc(T0.ok === '止める' ? '止めると、こうなります' : 'こうなります')}</b><ul class="small" style="margin:4px 0 0;padding-left:1.2em">${r.preview.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div></div>`;
+        ok.disabled = false;
+      } catch (e) {
+        if (my !== seq || !document.contains(box)) return;
+        box.innerHTML = `<div class="notice danger">${icon('alert')}<div class="small">${esc(e.message)}</div></div>`;
+      }
+    };
+    if (kind === 'move') {
+      $('#tr-fac', m.el).onchange = () => {
+        const box = $('#tr-cls', m.el), fid = $('#tr-fac', m.el).value;
+        box.innerHTML = fid ? userClassesHtml(fid, []) : '<span class="tiny">先に異動先の園を選んでください。</span>';
+        userClassesBind(box);
+        preview();
+      };
+    }
+    if (kind === 'leave') $('#tr-left', m.el).onchange = preview;
+    $('#tr-ok', m.el).onclick = async () => {
+      const p = payload();
+      if (kind === 'leave' && !/^\d{4}-\d{2}-\d{2}$/.test(p.leftAt || '')) { UI.toast('退職の日を入れてください。', true); return; }
+      try {
+        const r = await run('master.transition', p, T0.ok === '止める' ? '利用を止めています…' : '手続きをしています…');
+        m.close();
+        let toast = r.toast || '手続きをしました。';
+        let failed = r.failed || 0;
+        if (r.remaining > 0) {
+          // のこりを shares.step で外しきる。そのあいだに外せなかった共有も数えて、知らせの文を最後の数にする（見直し2・G2）
+          const s = await ShareSteps.run(r.revoked, r.remaining, { email: u.email }, r.failed);
+          toast = toast.replace(/共有していたファイル \d+件の共有を外しました。/, '').replace(/のこり \d+件は、このあと外します。/, '');
+          if (s.failedText !== null) { if (r.failedText) toast = toast.replace(r.failedText, ''); failed = s.failed; }
+          toast += (s.done ? '共有していたファイル ' + s.done + '件の共有を外しました。' : '') + (s.left ? 'のこり ' + s.left + '件は、毎晩の自動処理が外します。' : '') + (s.failedText || '');
+        }
+        // 外せなかった共有があるときは、消える知らせではなくシートで（止めた人がファイルを開けるままかもしれないため。見直し1・2・G2）
+        ShareSteps.tell(toast, failed);
+        done && done(r);
+        // 手続きで、確認する人がいない書類ができた（職員の情報の保存と同じ知らせ。spec 1.1-4。見直し1）
+        coverageAlert(r.coverageWarnings);
+      } catch (e) { showError(e); }
+    };
+    preview();
+  }
+};
+
+/**
+ * のこった共有を shares.step で外しきる（職員の手続き・/shares の「この人の共有をすべて外す」・設定の見える範囲・今までの共有を調べる）
+ * と、その結果の知らせ。外せなかった共有があれば、消える知らせではなくシートで出す（見直し1・2・G2）
+ */
+const ShareSteps = {
+  /**
+   * 「ドライブの共有を外しています（12件中 8件）」→ { done（外した数）, left（のこり）, failed（外せなかった数）, failedText }。
+   * revoked・remaining・failed0 は、先に呼んだ操作（手続き・shares.revoke など）の結果。外せなかった共有は次の shares.step がもう一度外すので、
+   * shares.step の failed は足さずに、どれかで外せなかったら最後の stuck（外せなかったまま残っている数）と failedText を返す。
+   * shares.step が1回も答えなかったとき failedText は null（先の操作の知らせのまま）
+   */
+  async run(revoked, remaining, p, failed0) {
+    const total = (revoked || 0) + (remaining || 0) + (failed0 || 0);
+    let done = revoked || 0, left = remaining || 0, idle = 0, seen = failed0 || 0, last = null;
+    const msg = () => `ドライブの共有を外しています（${total}件中 ${Math.min(done, total)}件）`;
+    UI.loading(msg());
+    try {
+      while (left > 0 && idle < 2) {
+        const r = await call('shares.step', p || {});
+        done += r.done || 0;
+        left = r.remaining || 0;
+        seen += r.failed || 0;
+        last = r;
+        idle = r.done ? 0 : idle + 1;
+        const el = $('#overlay-msg'); if (el) el.textContent = msg();
+      }
+    } catch (e) { console.error(e); }
+    finally { UI.loading(false); }
+    const known = !!last && typeof last.stuck === 'number';
+    const failed = !seen ? 0 : known ? last.stuck : seen;
+    return { done: Math.min(done, total), left, failed, failedText: known ? (failed ? last.failedText || '' : '') : null };
+  },
+  /** 知らせる：外せなかった共有があればシート（/shares へのボタンつき）、なければ消える知らせ */
+  tell(text, failed) {
+    if (!(failed > 0)) { UI.toast(text); return; }
+    const toShares = can('settings') && S.route !== '/shares';
+    UI.alert('ドライブの共有を外せなかったものがあります', `<p class="tr-failed" style="margin:0">${esc(text)}</p>`,
+      toShares ? [{ label: 'とじる' }, { label: 'ドライブの共有を開く', primary: true, fn: () => go('/shares') }] : [{ label: 'わかりました', primary: true }]);
+  }
+};
+
+/* ---------- この人に見える範囲（access.preview。spec 1.2・V7） ----------
+   PC・タブレットは表（書類の種類・見られる範囲・件数）。スマホ（はば 600px より下）は、件数が横にすべらせずに見えるように、
+   書類の種類ごとのカード（種類と範囲／見る n・直す n）にする（どちらを出すかは CSS の .ap-wide・.ap-cards） */
+const AccessPreview = {
+  range(r) { return esc(r.facilityName) + (r.className ? '・' + esc(r.className) : r.classId ? '' : '<span class="tiny">（園全体）</span>'); },
+  counts(r) { return `見る <b>${r.view}</b>${r.edit ? '・直す <b>' + r.edit + '</b>' : ''}${r.approve ? '・確認 <b>' + r.approve + '</b>' : ''}`; },
+  /** 見られる理由の札（担当クラス・園全体の書類・自分で作った・前のクラス（12/1まで）・進級（前の年度）など。サーバーの Access と同じ決まり） */
+  why(r) { return (r.reasons || []).length ? `<span class="ap-why-list">${r.reasons.map(x => `<span class="ap-why">${esc(x)}</span>`).join('')}</span>` : ''; },
+  async open(email) {
+    try {
+      const d = await run('access.preview', { email }, '見える範囲を調べています…');
+      const u = d.user;
+      const sv = d.staffView === 'facility' ? '同じ園のすべての記録' : '担当クラスの書類と、園全体の書類';
+      const rows = d.rows || [];
+      UI.modal(u.name + 'さんに見える範囲', `
+        <div class="ap-head small">
+          <div><b>${esc(u.title || u.roleLabel)}</b>${u.facilityName ? '・' + esc(u.facilityName) : ''}${u.shared ? '・<span class="chip">共有アカウント</span>' : ''}</div>
+          ${u.role === 'staff' ? `<div>担当クラス：${esc((u.classNames || []).join('、') || 'なし（園全体の書類だけ）')}</div>
+            ${(u.pastClasses || []).length ? `<div>前に担当したクラス：${esc(u.pastClasses.map(x => x.className + '（' + (x.from ? fmtDate(x.from) + '〜' : '') + fmtDate(x.until) + 'まで）').join('、'))}</div>` : ''}
+            <div class="tiny">設定「保育者が見られる記録の範囲」：${esc(sv)}</div>` : ''}
+          ${['hq', 'admin'].indexOf(u.role) >= 0 ? `<div>記録を扱う範囲：${esc((u.recordScope || []).join('、') || 'なし')}</div>${u.hqReadOnly ? '<div class="tiny">本部の方は、園の記録は見ることだけできます（設定で変えられます）。</div>' : ''}` : ''}
+        </div>
+        ${d.stoppedNote ? `<div class="notice warn small" style="margin:10px 0">${icon('alert')}<div>${esc(d.stoppedNote)}</div></div>` : ''}
+        <ul class="stat-line ap-total"><li>見られる <b>${d.total.view}件</b></li><li>直せる <b>${d.total.edit}件</b></li><li>確認できる <b>${d.total.approve}件</b></li></ul>
+        ${rows.length ? `<div class="table-wrap ap-wide"><table class="tbl ap-tbl"><thead><tr><th>書類の種類</th><th>見られる範囲</th><th>件数</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.docLabel)}</b></td><td>${AccessPreview.range(r)}${AccessPreview.why(r)}</td><td class="nw">${AccessPreview.counts(r)}</td></tr>`).join('')}</tbody></table></div>
+          <ul class="ap-cards" aria-label="書類の種類ごとの件数">${rows.map(r => `<li><div class="ap-c-main"><b>${esc(r.docLabel)}</b><div class="tiny">${AccessPreview.range(r)}</div>${AccessPreview.why(r)}</div><div class="ap-c-n">${AccessPreview.counts(r)}</div></li>`).join('')}</ul>
+          <p class="tiny">札は、見られるわけです（担当クラス・園全体の書類・自分で作った・前のクラス・進級 など）。</p>`
+          : '<div class="empty small">見られる記録はありません。</div>'}
+        <h3>見られない記録の例</h3>
+        ${(d.hidden || []).length ? `<ul class="small ap-hidden">${d.hidden.map(h => `<li>${esc(fmtDate(h.date))}・${esc(h.facilityName)}・${esc(h.docLabel)}${h.className ? '・' + esc(h.className) : ''}：${esc(h.title)}</li>`).join('')}</ul>`
+          : '<p class="small muted">あなたが見られる記録のうち、この人が見られないものはありません。</p>'}
+        <p class="tiny">この確かめは操作記録に残ります。件数は今ある記録の数です（削除したものはのぞく）。</p>
+        <div class="btn-row end"><button class="btn btn-primary" data-close>とじる</button></div>`, { wide: true });
+    } catch (e) { showError(e); }
+  }
+};
+
+/* ---------- 職員・クラス・園の一覧に出す v6 の項目（WS-B） ---------- */
+function isOn(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
+function userClassText(u) {
+  const ids = u.classIds ? String(u.classIds).split(',').filter(Boolean) : [];
+  if (ids.indexOf('*') >= 0) return 'すべてのクラス';
+  return ids.map(id => ((S.master.classes || []).find(c => c.id === id) || {}).name || className(id)).filter(Boolean).join('、');
+}
+function userStateHtml(u) {
+  const st = u.status || 'active';
+  const left = String(u.leftAt || '').slice(0, 10);
+  const text = st === 'stopped' ? '<span class="st-text st-bad">止めています</span>' : st === 'pending' ? '<span class="st-text st-warn">申請中</span>' : '<span class="st-text ok">利用中</span>';
+  return text + (left && st === 'active' ? `<div class="tiny">${esc(fmtDate(left))}まで</div>` : '');
+}
+/** 職員の一覧（スマホ）：横にすべらせなくても「変更」まで届くように、1人ずつのカードにする（表はタブレット・PC） */
+function userCardsHtml(rows, roleLabel) {
+  return `<div class="list mu-cards">${rows.map(u => `<div class="item mu-card"><div class="body">
+      <div class="t">${esc(u.name)}${isOn(u.shared) ? ' <span class="tiny">（共有アカウント）</span>' : ''}</div>
+      <div class="m">${esc(u.title || roleLabel(u.role))}${userClassText(u) ? '・' + esc(userClassText(u)) : ''}</div>
+      <div class="tiny">${esc(u.email)}</div>
+      <div class="mu-card-st">${userStateHtml(u)}</div></div>
+    <button class="btn btn-sm" data-e="${esc(u.email)}" aria-label="${esc(u.name)}を変更">${icon('edit')}変更</button></div>`).join('') || '<div class="empty small">この園には、まだ職員がいません。「職員を足す」から登録します（本人がアプリを開いて申請することもできます）。</div>'}</div>`;
+}
+function promotesNames(c) {
+  const ids = String(c.promotesTo || '').split(',').filter(Boolean);
+  return ids.map(id => ((S.master.classes || []).find(x => x.id === id) || {}).name).filter(Boolean).join('、');
+}
+/** クラスの変更：進級先のクラス（同じ園のほかのクラス。園長・管理者だけが変えられる） */
+function promotesHtml(it, fid) {
+  const others = (S.master.classes || []).filter(c => c.facilityId === (it.facilityId || fid) && c.id !== it.id);
+  const picked = String(it.promotesTo || '').split(',').filter(Boolean);
+  const canSet = ['director', 'admin'].indexOf(user().role) >= 0;
+  if (!others.length) return '';
+  if (!canSet) return `<div class="field"><div class="label">進級先のクラス</div><div class="small">${esc(promotesNames(it) || 'まだ決めていません')}</div><div class="tiny">進級先のクラスは、園長・管理者が決めます。</div></div>`;
+  return `<div class="field" id="me-promotes"><div class="label" id="me-promotes-l">進級先のクラス（4月から上がるクラス）</div>
+    <div role="group" aria-labelledby="me-promotes-l">${others.map(c => `<label class="check"><input type="checkbox" data-pt="${esc(c.id)}" ${picked.indexOf(c.id) >= 0 ? 'checked' : ''}>${esc(c.name)}${c.age ? '（' + esc(c.age) + '）' : ''}</label>`).join('')}</div>
+    <div class="tiny">進級先の担任が、前の年度のこのクラスの記録を見られるようになります。</div></div>`;
+}
+const OPEN_DAYS = '月火水木金土日祝'.split('');
+function openDaysText(v) {
+  const s = String(v || '').trim() || '月火水木金';
+  const days = OPEN_DAYS.filter(d => d !== '祝' && s.indexOf(d) >= 0).join('・');
+  return days + (s.indexOf('祝') >= 0 ? '（祝日も開く）' : '（祝日は休み）');
+}
+/** 園の変更：保育日（開いている曜日。今日の引き継ぎの「前の保育日」に使う） */
+function openDaysHtml(it) {
+  const s = String(it.openDays || '').trim() || '月火水木金';
+  return `<div class="field" id="me-open"><div class="label" id="me-open-l">保育日（開いている曜日）</div>
+    <div class="od-picks" role="group" aria-labelledby="me-open-l">${OPEN_DAYS.map(d => `<label class="check"><input type="checkbox" data-od="${d}" ${s.indexOf(d) >= 0 ? 'checked' : ''}>${d === '祝' ? '祝日も開く' : d}</label>`).join('')}</div>
+    <div class="tiny">「今日の引き継ぎ」が、前の保育日の日誌を出すのに使います。休園日（年末年始など）は「アプリの設定」の「休園日・保育日」で決めます。</div></div>`;
+}
+
+/**
+ * 姓と名の間に空白がない名前（サーバーの Mask.unsplit と同じ決まり。見直し1・G2）。
+ * 空白・「・」がなく、漢字のあとにかなが続く形（「田村ゆうと」）でもない3文字以上の名前は、
+ * 名前だけ・名字だけの書き方（「ゆうとくん」）を置き換えられず、フルネームとふりがなだけが置き換わる
+ */
+function nameUnsplit(name) {
+  const s = String(name || '').trim();
+  if (s.length < 3 || /[\s\u3000\u30FB\uFF65]/.test(s)) return false;
+  return !/^[\u3400-\u9FFF\u3005]+([\u3041-\u3096\u30FC]+|[\u30A1-\u30FA\u30FC]+)$/.test(s);
+}
+/** staff：職員の名前（例を「田中先生」「田中 美香」にする。職員の画面・「AIでまとめて登録」でも知らせる。見直し2・G2） */
+function unsplitText(names, staff) {
+  const list = names.slice(0, 5).map(n => esc(n)).join('、') + (names.length > 5 ? ` ほか${names.length - 5}人` : '');
+  const eg = staff ? ['「田中先生」「美香先生」', '田中 美香'] : ['「ゆうとくん」', '田村 悠斗'];
+  return `<b>姓と名の間に空白がない名前があります（${names.length}人：${list}）。</b>このままでは、名前だけ・名字だけの書き方（${eg[0]}など）はAIに送る前に置き換えられず、フルネームだけが置き換わります。姓と名の間に空白を入れてください（例：${eg[1]}）。`;
+}
+const Master = {
+  draw(tab, fid) {
+    const d = S.master;
+    const body = $('#ms-body');
+    const aiBtn = tab !== 'facilities' ? `<button class="btn" id="ms-ai">${icon('sparkle')}AIでまとめて登録</button>` : '';
+    const roleLabel = r => (S.boot.roles[r] || {}).label || r;
+    if (tab === 'classes') {
+      const rows = d.classes.filter(c => c.facilityId === fid);
+      body.innerHTML = `<div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}クラスを足す</button>${aiBtn}</div>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>クラス名</th><th>年齢</th><th>担任</th><th>人数</th><th>進級先のクラス</th><th></th></tr></thead><tbody>${rows.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.age)}</td><td>${esc(c.teachers)}</td><td>${esc(c.count)}</td><td class="small">${esc(promotesNames(c))}</td><td><button class="btn btn-sm" data-e="${esc(c.id)}">${icon('edit')}変更</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">まだクラスがありません。</td></tr>'}</tbody></table></div>
+        <p class="tiny">「進級先のクラス」を決めると、4月から進級先の担任が、前の年度のこのクラスの記録を見られます（決められるのは園長・管理者）。</p>`;
+    } else if (tab === 'users') {
+      const rows = d.users.filter(u => u.facilityId === fid || (!u.facilityId && ['hq', 'admin'].includes(u.role)) || (u.status === 'pending' && !u.facilityId));
+      // スマホ（はば 600px より下）は1人ずつのカード、タブレット・PCは表（WS-B）
+      const phoneList = !!(window.matchMedia && window.matchMedia('(max-width: 599px)').matches);
+      const pend = rows.filter(u => u.status === 'pending');
+      // 導入の準備「1人1アカウントにする」：管理者が一覧を見て確かめたら押す（settings.save { confirm: 'accounts' }。WS-B）
+      const accTodo = user().role === 'admin' && (S.boot.setup || []).some(x => x.key === 'accounts' && !x.done);
+      const sharedN = d.users.filter(u => isOn(u.shared) && u.status !== 'stopped').length;
+      // 姓と名の間に空白がない職員の名前（共有アカウントは人ではないので置き換えない・知らせない。見直し2・G2）
+      const flat = rows.filter(u => !isOn(u.shared) && nameUnsplit(u.name));
+      body.innerHTML = `${accTodo ? `<div class="notice" id="ms-accounts" style="margin-bottom:14px">${icon('user')}<div class="grow"><b>導入の準備：1人1アカウントにする</b>
+          <div class="small">職員は、1人ずつ自分のGoogleアカウントで使います（だれが書いた・確認したかを残すため）。クラスのiPadなどで使うアカウントは「共有アカウント」にします（役割は保育者だけ・確認はできません）。いま共有アカウントは ${sharedN}件です。</div>
+          <div class="small">下の一覧がそうなっていれば、押してください。</div>
+          <div class="btn-row" style="margin-top:8px"><button class="btn" id="ms-acc-ok">${icon('check')}確かめた（1人1アカウントになっている）</button></div></div></div>` : ''}${pend.length ? `<div class="card" style="margin-bottom:14px;border-color:var(--accent)"><h2>${icon('user')}利用の申請（${pend.length}件）</h2>${pend.map(u => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(u.name)}</div><div class="m">${esc(u.email)}・${esc(roleLabel(u.role))}${u.note ? '・' + esc(u.note) : ''}</div></div><button class="btn btn-primary btn-sm" data-ok="${esc(u.email)}">確かめて承認</button></div>`).join('')}</div>` : ''}
+        ${flat.length ? `<div class="notice warn" id="ms-unsplit" style="margin-bottom:12px">${icon('alert')}<div class="small">${unsplitText(flat.map(u => u.name), true)}</div></div>` : ''}
+        <div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}職員を足す</button>${aiBtn}</div>
+        ${phoneList ? userCardsHtml(rows.filter(u => u.status !== 'pending'), roleLabel) : `<div class="table-wrap mu-table"><table class="tbl"><thead><tr><th>氏名</th><th>役割</th><th>担当クラス</th><th>状態</th>${user().role === 'admin' ? '<th>利用記録の確認</th>' : ''}<th></th></tr></thead><tbody>${rows.filter(u => u.status !== 'pending').map(u => `<tr><td><b>${esc(u.name)}</b><div class="tiny">${esc(u.email)}</div></td><td>${esc(roleLabel(u.role))}${u.title ? `<div class="tiny">${esc(u.title)}</div>` : ''}${isOn(u.shared) ? '<div><span class="chip">共有アカウント</span></div>' : ''}</td><td>${esc(userClassText(u))}</td><td>${userStateHtml(u)}</td>${user().role === 'admin' ? `<td>${u.auditor ? '✅ ' + esc(u.auditScope === '*' ? 'すべての園' : String(u.auditScope || '').split(',').map(facName).join('、')) : ''}</td>` : ''}<td><button class="btn btn-sm" data-e="${esc(u.email)}">${icon('edit')}変更</button></td></tr>`).join('')}</tbody></table></div>`}
+        ${user().role === 'admin' ? '<p class="tiny">「利用記録の確認」は、AIへの指示や相談の内容を確認できる人です。法人が指名する経営層に、担当する園の範囲で設定してください。</p>' : ''}`;
+      $$('[data-ok]', body).forEach(b => b.onclick = () => Master.editUser(d.users.find(u => u.email === b.dataset.ok), fid, true));
+      const accOk = $('#ms-acc-ok', body);
+      if (accOk) accOk.onclick = async () => {
+        try {
+          await run('settings.save', { values: {}, confirm: 'accounts' }, '保存しています…');
+          (S.boot.setup || []).forEach(x => { if (x.key === 'accounts') x.done = true; });
+          const card = $('#ms-accounts', body);
+          if (card) card.hidden = true;
+          UI.toast('「1人1アカウントにする」を済みにしました。');
+        } catch (e) { showError(e); }
+      };
+    } else if (tab === 'children') {
+      const rows = d.children.filter(c => c.facilityId === fid);
+      const flat = rows.filter(c => nameUnsplit(c.name));
+      body.innerHTML = `<div class="notice" style="margin-bottom:12px">${icon('shield')}<div class="small">登録した名前は、入力した文章をAIに送る前に [子ども1] のような記号に置き換えるために使います。呼び名（「はなちゃん」の「はな」など）も入れておくと確実です。名字だけ・名前だけの書き方は、あとに「ちゃん・くん・さん・先生」などがつくとき（「はなちゃん」「蓮くん」）に置き換えます。つかないとき（「はなが」）は、3文字以上の名前だけを置き換えます。登録していない名前や、写真・PDF・録音の中の名前は置き換えられず、そのままAIに送られます。</div></div>
+        ${flat.length ? `<div class="notice warn" id="ms-unsplit" style="margin-bottom:12px">${icon('alert')}<div class="small">${unsplitText(flat.map(c => c.name))}</div></div>` : ''}
+        <div class="btn-row" style="margin-bottom:10px"><button class="btn btn-primary" id="ms-add">${icon('plus')}園児を足す</button>${aiBtn}</div>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>名前</th><th>ふりがな</th><th>呼び名</th><th>クラス</th><th></th></tr></thead><tbody>${rows.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.kana)}</td><td>${esc(c.nickname)}</td><td>${esc(className(c.classId))}</td><td><button class="btn btn-sm" data-e="${esc(c.id)}">${icon('edit')}変更</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">まだ登録がありません。</td></tr>'}</tbody></table></div>`;
+    } else {
+      body.innerHTML = `<div class="btn-row" style="margin-bottom:10px">${can('manageFacilities') ? `<button class="btn btn-primary" id="ms-add">${icon('plus')}園を足す</button>` : ''}</div>
+        <div class="list">${d.facilities.map(f => `<div class="item" style="cursor:default"><div class="body"><div class="t">${esc(f.name)} <span class="chip">${esc(f.kind || '')}</span></div><div class="m">${esc(f.address || '')} ${esc(f.tel || '')}${f.director ? '・園長 ' + esc(f.director) : ''}</div>${f.policy ? `<div class="s">${esc(f.policy)}</div>` : ''}<div class="tiny">保育日：${esc(openDaysText(f.openDays))}・園ID：${esc(f.id)}</div></div><button class="btn btn-sm" data-e="${esc(f.id)}">${icon('edit')}変更</button></div>`).join('') || '<div class="empty">まだ園がありません。</div>'}</div>`;
+    }
+    const add = $('#ms-add'); if (add) add.onclick = () => Master.edit(tab, null, fid);
+    const ai = $('#ms-ai'); if (ai) ai.onclick = () => Master.aiImport(tab, fid);
+    $$('[data-e]', body).forEach(b => b.onclick = () => {
+      const list = d[tab];
+      const item = list.find(x => (x.id || x.email) === b.dataset.e);
+      Master.edit(tab, item, fid);
+    });
+  },
+  edit(tab, item, fid) {
+    if (tab === 'users') return Master.editUser(item, fid);
+    const defs = {
+      classes: [['name', 'クラス名', 'text', '例：ひよこ組'], ['age', '年齢', 'text', '例：0歳児'], ['teachers', '担任', 'text', '例：山田、佐藤'], ['count', '人数', 'number', ''], ['order', '並び順', 'number', '小さいほど上']],
+      children: [['name', '名前（姓と名の間に空白）', 'text', '例：山田 はな'], ['kana', 'ふりがな', 'text', '例：やまだ はな'], ['nickname', '呼び名（カンマ区切り）', 'text', '例：はなちゃん, はーちゃん'], ['classId', 'クラス', 'class', '']],
+      facilities: [['name', '園名', 'text', ''], ['kind', '種別', 'text', '例：保育園／認定こども園／小規模保育'], ['address', '住所', 'text', ''], ['tel', '電話番号', 'text', ''], ['director', '園長名', 'text', ''], ['policy', '保育方針・大切にしていること（AIが書類を作るときに参考にします）', 'textarea', ''], ['order', '並び順', 'number', '']]
+    }[tab];
+    const it = Object.assign({}, item || {});
+    const extra = tab === 'classes' ? promotesHtml(it, fid) : tab === 'facilities' ? openDaysHtml(it) : '';
+    const m = UI.modal((item ? '変更：' : '追加：') + ({ classes: 'クラス', children: '園児', facilities: '園' })[tab], defs.map(d => `<div class="field"><label>${esc(d[1])}</label>${d[2] === 'textarea' ? `<textarea class="input" data-f="${d[0]}" rows="4">${esc(it[d[0]] || '')}</textarea>` : d[2] === 'class' ? `<select class="input" data-f="${d[0]}">${(S.master.classes.filter(c => c.facilityId === fid)).map(c => `<option value="${esc(c.id)}" ${c.id === it.classId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : `<input class="input" type="${d[2]}" data-f="${d[0]}" value="${esc(it[d[0]] === undefined || it[d[0]] === null ? '' : it[d[0]])}" placeholder="${esc(d[3])}">`}</div>`).join('') + extra +
+      `<div class="btn-row end">${item ? `<button class="btn" id="me-hist" style="margin-right:auto">${icon('history')}変更の記録</button><button class="btn btn-danger" id="me-del">${icon('trash')}削除</button>` : ''}<button class="btn" data-close>やめる</button><button class="btn btn-primary" id="me-ok">保存</button></div>`);
+    $('#me-ok', m.el).onclick = async () => {
+      $$('[data-f]', m.el).forEach(x => { it[x.dataset.f] = x.value; });
+      if (tab !== 'facilities') it.facilityId = it.facilityId || fid;
+      // 進級先のクラス（園長・管理者だけが送る）・保育日（WS-B）
+      const pt = $('#me-promotes', m.el); if (pt) it.promotesTo = $$('[data-pt]:checked', pt).map(c => c.dataset.pt).join(',');
+      const od = $('#me-open', m.el);
+      if (od) { it.openDays = $$('[data-od]:checked', od).map(c => c.dataset.od).join(''); if (!/[月火水木金土日]/.test(it.openDays)) { UI.toast('開いている曜日を1つ以上選んでください。', true); return; } }
+      try {
+        await run({ classes: 'master.class', children: 'master.child', facilities: 'master.facility' }[tab], { item: it }, '保存しています…');
+        m.close(); UI.toast('保存しました。');
+        await Master.reloadBoot();
+        render('/master/' + tab);
+      } catch (e) { showError(e); }
+    };
+    const del = $('#me-del', m.el);
+    if (del) del.onclick = async () => {
+      if (!(await UI.confirm('削除しますか？', '「削除したもの」から元に戻せます。', '削除する', true))) return;
+      try { await run('master.delete', { kind: tab, id: item.id }, '削除しています…'); m.close(); await Master.reloadBoot(); render('/master/' + tab); } catch (e) { showError(e); }
+    };
+    const hist = $('#me-hist', m.el);
+    // 変更の記録へ移る前も、×と同じに、保存していない変更があれば聞く（見直し3・G3）
+    if (hist) hist.onclick = () => m.askClose(() => HistoryView.open(tab, item.id, item.name, () => render('/master/' + tab)));
+  },
+  editUser(item, fid, approving) {
+    const it = Object.assign({ role: 'staff', status: 'active', facilityId: fid }, item || {});
+    if (approving) it.status = 'active';
+    const isAdmin = user().role === 'admin';
+    const can = Object.keys(S.boot.roles).filter(r => isAdmin || (user().role === 'hq' ? r !== 'admin' && r !== 'hq' : ['staff', 'leader'].includes(r)));
+    // 自分の役割と、自分では設定できない役割の人は、今の役割のまま（選べない）。
+    // 園長が自分を開くと「保育者・主任」しか選べず、保存すると保育者に下がっていた不具合を直す（サーバーも断る。WS-B）
+    const self = !!item && item.email === user().email;
+    const roleFixed = !!item && !approving && (self || !can.includes(it.role));
+    const roles = roleFixed ? [it.role] : can;
+    const cls = S.master.classes.filter(c => c.facilityId === (it.facilityId || fid));
+    const myCls = it.classIds ? String(it.classIds).split(',') : [];
+    // 手続き（異動・停止・退職・再開）ができるか：自分ではなく、自分が役割を決められる人（サーバーの決まりと同じ）
+    const canAct = !!item && !approving && !self && (isAdmin || can.includes(it.role));
+    // 利用中の園の職員の園を変えるのは「異動する」で（前の園の共有を外し、前の園・異動した日を残すため）
+    const moveOnly = canAct && it.status === 'active' && ['staff', 'leader', 'director'].includes(it.role);
+    const f = { item, fid, approving, isAdmin, roles, roleFixed, self, cls, myCls, canAct, moveOnly };
+    // 項目の一覧（UserFormFields）から組み立てる。group: 'admin' の項目は「管理者だけが設定できること」の中に並べる
+    const fields = [].concat(...UserFormFields.map(fn => fn(it, f) || [])).filter(x => x.show !== false).sort((a, b) => a.order - b.order);
+    const main = fields.filter(x => x.group !== 'admin'), adm = fields.filter(x => x.group === 'admin');
+    const m = UI.modal(approving ? '利用の申請を承認' : item ? '職員の変更' : '職員を足す', `
+      ${main.map(x => x.html(it, f)).join('\n      ')}
+      ${adm.length ? `<div class="card" style="background:var(--surface-2);box-shadow:none"><h3 style="margin-top:0">管理者だけが設定できること</h3>
+        ${adm.map(x => x.html(it, f)).join('\n        ')}</div>` : ''}
+      <div class="btn-row end" style="margin-top:12px">${item && !approving ? `<button class="btn" id="mu-hist" style="margin-right:auto">${icon('history')}変更の記録</button><button class="btn btn-danger" id="mu-del">${icon('trash')}削除</button>` : ''}<button class="btn" data-close>やめる</button><button class="btn btn-primary" id="mu-ok">${approving ? '承認する' : '保存'}</button></div>`);
+    scopePickBind(m.el);
+    fields.forEach(x => { if (x.bind) x.bind(m, it, f); });
+    $('#mu-ok', m.el).onclick = async () => {
+      // 各項目が送る値を足す。false を返した項目があれば（入れ方の注意を出して）保存しない
+      // 役割と園は先に入れる（ほかの項目が、役割で送るかどうかを決めるため。管理者の項目は order の順で先に読まれる）
+      const payload = { role: $('#mu-role', m.el).value, facilityId: $('#mu-fac', m.el).value };
+      for (const x of fields) { if (x.read && x.read(m, payload, f) === false) return; }
+      // 契約の終わりの日に過ぎた日（入れられるのは管理者だけ）：保存したとたんに使えなくなり、ドライブの共有も外れるので確かめる
+      if (payload.leftAt && payload.leftAt < todayIso() && payload.leftAt !== String(it.leftAt || '').slice(0, 10)) {
+        const go = await UI.confirm('過ぎた日を入れようとしています', '保存すると、この人はすぐにアプリを使えなくなり、ドライブの共有も外れます。日付をまちがえていないか確かめてください。もう辞めた人は「退職する」を使うと、何が変わるかを先に見られます。', '過ぎた日で保存する', true);
+        if (!go) return;
+      }
+      try {
+        const r = await run('master.user', { item: payload }, '保存しています…');
+        m.close(); UI.toast(approving ? '承認しました。' : '保存しました。');
+        if (payload.email === user().email) await Master.reloadBoot();
+        render('/master/users');
+        coverageAlert(r && r.coverageWarnings);
+      } catch (e) { showError(e); }
+    };
+    const del = $('#mu-del', m.el);
+    if (del) del.onclick = async () => {
+      if (!(await UI.confirm('この職員を削除しますか？', 'アプリが使えなくなります。「削除したもの」から元に戻せます。', '削除する', true))) return;
+      try { await run('master.delete', { kind: 'users', id: item.email }, '削除しています…'); m.close(); render('/master/users'); } catch (e) { showError(e); }
+    };
+    const hist = $('#mu-hist', m.el);
+    // 変更の記録へ移る前も、×と同じに、保存していない変更（書いた文・任せる期間）があれば聞く（見直し3・G3）
+    if (hist) hist.onclick = () => m.askClose(() => HistoryView.open('users', item.email, item.name, () => render('/master/users')));
+  },
+  async reloadBoot() {
+    try { const b = await call('boot'); Object.assign(S.boot, b); } catch (e) { /* 次回開いたときに反映 */ }
+  },
+  aiImport(kind, fid) {
+    const label = { classes: 'クラス', users: '職員', children: '園児' }[kind];
+    const cols = { classes: [['name', 'クラス名'], ['age', '年齢'], ['teachers', '担任'], ['count', '人数']], users: [['name', '氏名'], ['email', 'メール'], ['role', '役割'], ['className', '担当クラス']], children: [['name', '名前'], ['kana', 'ふりがな'], ['nickname', '呼び名'], ['className', 'クラス']] }[kind];
+    const m = UI.modal(label + 'をAIでまとめて登録', `
+      <p class="small muted">名簿や一覧表の文章（Excelからコピーしたものでもかまいません）を貼り付けるか、名簿の写真・ファイルを選んでください。AIが表にまとめるので、確かめてから登録します。</p>
+      <textarea class="input" id="ai-src" rows="7" placeholder="例：\nひよこ組 0歳児 6名 担任 山田・佐藤\nりす組 1歳児 12名 担任 田中"></textarea>
+      <div class="btn-row" style="margin-top:8px"><button class="btn" id="ai-f">${icon('camera')}写真・ファイルを選ぶ</button><span class="small muted" id="ai-fn"></span></div>
+      ${kind === 'classes' ? '' : `<p class="pii-note">${icon('shield')}<span>AIで名簿を読み取るときは、名前やメールアドレスがそのままAIに送られます。気になる場合は「${esc(label)}を足す」から1人ずつ登録してください。<button type="button" class="pii-link" data-policy>AIの利用ルール</button></span></p>`}
+      <div class="btn-row end" style="margin-top:12px"><button class="btn btn-primary" id="ai-run">${icon('sparkle')}AIで表にする</button></div>
+      <div id="ai-prev"></div>`, {
+      wide: true,
+      // 外側を押しても閉じない（書く欄があるので UI.modal が決める）。読み取った表・貼り付けた文・選んだ写真があるときは、閉じる前に聞く
+      // （表は、もう一度AIに名簿を送らないと戻らない。見直し2・G3）
+      confirmClose: () => $('#ai-prev [data-r]', m.el) ? { q: '読み取った表を消しますか？', body: '閉じると、読み取った表は残りません。もう一度読み取るときは、名簿をまたAIに送ります。' }
+        : $('#ai-src', m.el).value.trim() ? '貼り付けた内容を消しますか？' : files.length ? '選んだ写真・ファイルを外しますか？' : ''
+    });
+    let files = [];
+    $('#ai-f', m.el).onclick = async () => {
+      const f = await pickFile('image/*,application/pdf,.heic,.heif,.csv,.txt,.xlsx,.xls', { maxMb: 10 });
+      if (!f) return;
+      // 名簿の写真・PDF は、読み取るときに（毎回確かめてから）そのまま送る。Excel・CSV・テキストは、ドライブで文字にする（AIには送らない）
+      if (FileChoice.isMedia(f)) { files = [{ dataUrl: f.dataUrl, name: f.name }]; $('#ai-fn', m.el).textContent = f.name; }
+      else {
+        try {
+          const r = await run('ai.extract', { dataUrl: f.dataUrl, name: f.name, mode: 'drive' }, '読み込んでいます…');
+          // 読み取りに失敗した・文字がなかったときは、貼り付けた文を空で上書きしない（わけと次にすることを出す。見直し3・G3）
+          if (r && r.failed) { UI.toast('読み取りに失敗しました。少し待ってから、もう一度お試しください。', true); return; }
+          if (!String((r && r.text) || '').trim()) { FileChoice.empty(f, 'drive', S.boot.settings.aiRoster ? '中が画像のときは、名簿を写真かPDFにして選び、「AIで表にする」を押してください。名簿の文を貼り付けることもできます。' : '名簿の文を貼り付けるか、「' + label + 'を足す」から1人ずつ登録してください。'); return; }
+          const src = $('#ai-src', m.el); src.value = r.text; autosize(src); src.dispatchEvent(new Event('input', { bubbles: true })); FileChoice.sheetNote(r);
+        } catch (e) { showError(e); }
+      }
+    };
+    $('#ai-run', m.el).onclick = async () => {
+      if (!S.boot.settings.aiRoster) { UI.toast('名簿をAIで読み取ることは、法人の設定で止められています。「' + label + 'を足す」から登録してください。', true); return; }
+      if (!$('#ai-src', m.el).value.trim() && !files.length) { UI.toast('名簿や一覧の文章を貼り付けるか、写真を選んでください。', true); return; }
+      if (!(await Consent.roster())) return;
+      try {
+        const res = await run('master.ai', { kind, text: $('#ai-src', m.el).value, files, facilityId: fid, consent: true }, 'AIが表にまとめています…');
+        const rows = res.rows;
+        // 園児も職員も、姓と名の間に空白がない名前を知らせる（見直し2・G2：前は園児だけ）
+        const flatNames = kind === 'children' || kind === 'users' ? rows.map(r => r.name).filter(nameUnsplit) : [];
+        $('#ai-prev', m.el).innerHTML = `<h3>読み取った${label}（${rows.length}件）</h3>${res.notes ? `<p class="tiny">${esc(res.notes)}</p>` : ''}
+          ${flatNames.length ? `<div class="notice warn" id="ai-unsplit" style="margin:8px 0">${icon('alert')}<div class="small">${unsplitText(flatNames, kind === 'users')}登録する前に、下の表で直せます。</div></div>` : ''}
+          <div class="table-wrap"><table class="tbl"><thead><tr><th></th>${cols.map(c => `<th>${esc(c[1])}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr><td><input type="checkbox" data-row="${i}" checked></td>${cols.map(c => `<td><input class="input" style="min-height:36px;padding:4px 8px;font-size:14px" data-r="${i}" data-c="${c[0]}" value="${esc(r[c[0]] || '')}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+          <div class="btn-row end" style="margin-top:10px"><button class="btn btn-primary" id="ai-save">${icon('check')}チェックした${label}を登録する</button></div>`;
+        $('#ai-save', m.el).onclick = async () => {
+          $$('[data-r]', m.el).forEach(inp => { rows[+inp.dataset.r][inp.dataset.c] = inp.value; });
+          const pick = $$('[data-row]:checked', m.el).map(c => rows[+c.dataset.row]);
+          try {
+            const r = await run('master.bulk', { kind, rows: pick, facilityId: fid }, '登録しています…');
+            m.close();
+            UI.alert('登録しました', `${r.ok}件を登録しました。${r.errors.length ? `<br><br>登録できなかったもの：<ul>${r.errors.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`);
+            await Master.reloadBoot();
+            render('/master/' + kind);
+          } catch (e) { showError(e); }
+        };
+      } catch (e) { if (e && e.code === 'ROSTER_AI_OFF') S.boot.settings.aiRoster = false; showError(e); }
+    };
+  }
+};
+
+/* ---------- 園の資料 ---------- */
+route('/materials', '園の資料', async (el) => {
+  el.innerHTML = `<div class="notice" style="margin-bottom:12px">${icon('folder')}<div class="small">保育方針、年間計画、行事予定、マニュアル、過去のおたよりなどを登録しておくと、書類を作るときや相談するときにAIが参考にします。</div></div>
+    <div class="filters"><input class="input" id="mt-q" type="search" placeholder="ことばで探す"><select class="input" id="mt-cat"><option value="">すべての分類</option>${S.boot.materialCategories.map(c => `<option>${esc(c)}</option>`).join('')}</select><button class="btn btn-primary" id="mt-add">${icon('plus')}資料を登録</button></div>
+    <div id="mt-list" class="list"></div>`;
+  const load = async () => {
+    const box = $('#mt-list');
+    try {
+      const list = await call('materials.list', { q: $('#mt-q').value, category: $('#mt-cat').value });
+      box.innerHTML = list.length ? list.map(x => `<button class="item" data-id="${esc(x.id)}"><span class="ti" style="background:var(--c-brown)">${icon('folder')}</span><div class="body"><div class="t">${esc(x.title)} <span class="chip">${esc(x.category)}</span>${x.facilityId === 'ALL' ? '<span class="chip std">法人共通</span>' : ''}</div><div class="s">${esc(x.summary || '')}</div><div class="m">${esc(facName(x.facilityId))}・${x.length}字・${esc(fmtAt(x.updatedAt))}</div></div></button>`).join('') : `<div class="empty">${icon('folder')}<p>${$('#mt-q').value || $('#mt-cat').value ? '見つかりませんでした。ことばや分類を変えてみてください。' : 'まだ資料がありません。「資料を登録」から、保育方針や年間計画などを登録できます。'}</p></div>`;
+      $$('[data-id]', box).forEach(b => b.onclick = () => Materials.open(b.dataset.id, load));
+    } catch (e) { box.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`; }
+  };
+  $('#mt-q').oninput = debounce(load, 400);
+  $('#mt-cat').onchange = load;
+  $('#mt-add').onclick = () => Materials.edit(null, load);
+  load();
+});
+const Materials = {
+  async open(id, after) {
+    try {
+      const m0 = await run('materials.get', { id }, '開いています…');
+      const m = UI.modal(m0.title, `<div class="btn-row" style="margin-bottom:8px"><span class="chip">${esc(m0.category)}</span><span class="chip">${esc(facName(m0.facilityId))}</span></div>
+        ${m0.summary ? `<div class="notice small" style="margin-bottom:10px">${icon(m0.summaryBy === 'ai' ? 'sparkle' : 'file')}<div><b>${m0.summaryBy === 'ai' ? 'AIの要約' : '要約'}</b>：${esc(m0.summary)}</div></div>` : ''}
+        <div class="prewrap small" style="max-height:50vh;overflow:auto;background:var(--surface-2);padding:12px;border-radius:10px">${esc(m0.text)}</div>
+        <div class="btn-row end" style="margin-top:12px"><button class="btn" id="mo-copy">${icon('copy')}コピー</button><button class="btn" id="mo-use">${icon('chat')}この資料について相談</button>${m0.canEdit ? `<button class="btn" id="mo-hist">${icon('history')}変更の記録</button><button class="btn btn-danger" id="mo-del">${icon('trash')}削除</button><button class="btn btn-primary" id="mo-edit">${icon('edit')}変更</button>` : ''}</div>`, { wide: true });
+      $('#mo-copy', m.el).onclick = () => UI.copy(m0.text);
+      $('#mo-use', m.el).onclick = () => { m.close(); S.pending = { consultText: '「' + m0.title + '」の資料について相談です。\n\n' }; go('/consult/new'); };
+      const ed = $('#mo-edit', m.el); if (ed) ed.onclick = () => { m.close(); Materials.edit(m0, after); };
+      const hs = $('#mo-hist', m.el); if (hs) hs.onclick = () => { m.close(); HistoryView.open('materials', m0.id, m0.title, after); };
+      const dl = $('#mo-del', m.el); if (dl) dl.onclick = async () => {
+        if (!(await UI.confirm('この資料を削除しますか？', '「削除したもの」から元に戻せます。', '削除する', true))) return;
+        try { await run('materials.delete', { id: m0.id }, '削除しています…'); m.close(); after && after(); } catch (e) { showError(e); }
+      };
+    } catch (e) { showError(e); }
+  },
+  /**
+   * 資料の登録・変更（WS-C。spec 1.3・4.1）。「保存する」はAIを呼ばない。「AIで要約して保存」だけが本文を（名前を置き換えて）AIの会社に送る。
+   * AIの要約のある資料の本文を変えて「保存する」を押したら、要約も直すかを聞く
+   */
+  edit(item, after) {
+    const it = Object.assign({ category: S.boot.materialCategories[0], facilityId: user().facilityId }, item || {});
+    const st = S.boot.settings;
+    const canAi = !!(st.aiSummary && st.aiReady);
+    // 本文のはじめから作った要約（summaryBy: text）は欄に出さない（本文を変えたら作り直される）
+    const sum0 = it.summaryBy === 'text' ? '' : String(it.summary || '');
+    const m = UI.modal(item ? '資料の変更' : '資料を登録', `
+      <div class="field"><label for="me-title">タイトル</label><input class="input" id="me-title" value="${esc(it.title || '')}" placeholder="例：2026年度 年間行事予定"></div>
+      <div class="row"><div class="field"><label for="me-cat">分類</label><select class="input" id="me-cat">${S.boot.materialCategories.map(c => `<option ${c === it.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      <div class="field"><label for="me-fac">どの園の資料</label><select class="input" id="me-fac">${facilityOptions(it.facilityId, { all: can('manageCorp') })}</select></div></div>
+      <div class="field"><label for="me-text">内容</label><textarea class="input" id="me-text" rows="10" placeholder="文章を貼り付けるか、下のボタンでファイル・写真から読み込みます">${esc(it.text || '')}</textarea>
+        <div class="btn-row" style="margin-top:6px"><button class="btn btn-sm" id="me-file">${icon('camera')}ファイル・写真から読み込む</button><button class="btn btn-sm" id="me-mic" data-mic>${icon('mic')}話して入力</button></div>${piiNote()}</div>
+      <div class="field"><label for="me-sum">要約（一覧に出る短い説明）${it.summaryBy === 'ai' && sum0 ? ' <span class="chip std">AIの要約</span>' : ''}</label><textarea class="input" id="me-sum" rows="2" placeholder="空欄なら、本文のはじめを使います">${esc(sum0)}</textarea></div>
+      <div class="field"><label for="me-tags">タグ（任意・検索用）</label><input class="input" id="me-tags" value="${esc(it.tags || '')}" placeholder="例：運動会, 安全"></div>
+      <div class="save-choice"><button class="btn" data-close>やめる</button>
+        ${canAi ? `<div class="ai-col"><button class="btn" id="me-ai">${icon('sparkle')}AIで要約して保存</button><p class="tiny">本文をAIの会社に送って要約を作ります（${MaskOff.on() ? '名前の置き換えはオフです。名前もそのまま送られます' : '登録した名前は記号に置き換えます'}）。</p></div>`
+          : (st.aiSummary ? '' : '<p class="tiny" style="flex-basis:100%;text-align:right;margin:0">AIで要約することは、法人の設定で止められています。</p>')}
+        <button class="btn btn-primary" id="me-ok">${icon('check')}保存する</button></div>`, { wide: true, onClose: () => Voice.stop() });
+    const ta = $('#me-text', m.el);
+    const sumEl = $('#me-sum', m.el);
+    $('#me-file', m.el).onclick = async () => {
+      const r = await FileChoice.read({ purpose: '園の資料として登録', facilityId: $('#me-fac', m.el).value });
+      if (!r) return;
+      ta.value = (ta.value ? ta.value + '\n\n' : '') + r.text; autosize(ta);
+      if (!$('#me-title', m.el).value) $('#me-title', m.el).value = r.name.replace(/\.[^.]+$/, '');
+      // 読み込んだ文も、書いたのと同じに扱う（閉じる前に聞く。見直し2・G3）
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    $('#me-mic', m.el).onclick = () => Voice.toggle(ta, null, $('#me-mic', m.el));
+    const save = async (useAi) => {
+      // 話している途中で押しても、話した分まで本文に入れてから保存する（録音は文字になるまで待つ。見直し1・G2）
+      if (!(await Voice.settle())) return;
+      const payload = Object.assign({}, it, { title: $('#me-title', m.el).value, category: $('#me-cat', m.el).value, facilityId: $('#me-fac', m.el).value, text: ta.value, tags: $('#me-tags', m.el).value, summary: sumEl.value.trim() });
+      delete payload.canEdit;
+      // AIの要約のまま本文だけ変えたとき：要約も直すか聞く（要約を自分で書きかえたときは聞かない）
+      if (!useAi && item && canAi && it.summaryBy === 'ai' && item.text !== ta.value && payload.summary === sum0.trim()) {
+        const again = await Consent.choose('本文を変えました。要約も直しますか？', `<p class="small" style="margin-top:0">いまの要約：${esc(sum0)}</p><p class="tiny">「AIで要約し直す」は、本文をAIの会社に送って要約を作ります（${MaskOff.on() ? '名前の置き換えはオフです' : '登録した名前は記号に置き換えます'}）。</p>`,
+          [{ key: 'keep', label: '要約はそのまま' }, { key: 'ai', label: 'AIで要約し直す', primary: true }]);
+        if (!again) return; // ×で閉じたら、まだ保存しない（書いた内容は画面に残っている）
+        useAi = again === 'ai';
+      }
+      // 「AIで要約して保存」でも、書いてある要約は送る（AIで要約できなかったとき、サーバーがそれを残す。できたら AI の要約になる）
+      try {
+        const res = await run('materials.save', useAi ? { item: payload, aiSummary: true } : { item: payload },
+          useAi ? (MaskOff.on() ? 'AIで要約しています…' : 'AIで要約しています（名前は記号に置き換えて送ります）…') : '保存しています…');
+        m.close();
+        if (res && res.summaryNote) UI.toast('保存しました。' + res.summaryNote, true); else UI.toast(useAi ? '保存しました。AIが要約を作りました。' : '保存しました。');
+        after && after();
+      } catch (e) { showError(e); }
+    };
+    $('#me-ok', m.el).onclick = () => save(false);
+    const ai = $('#me-ai', m.el); if (ai) ai.onclick = () => save(true);
+  }
+};
+/* この行までが js_manage。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_manage'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_manage = '6.0.0';
+</script>
