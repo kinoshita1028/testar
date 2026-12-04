@@ -1,1 +1,108 @@
-/* あそびば：animals */
+/* あそびば：どうぶつ ひろば（animals）。大きさは --u（JS が画面に合わせて決める）を もとにする。 */
+.zoo {
+  --u: 100px; --ink: #3B2A1F;
+  position: absolute; inset: 0; z-index: 0; clip-path: inset(-240px 0 0 0); cursor: pointer;
+  background: #BFE8FF;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+.zoo svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+
+/* 空：ひるの上に、ゆうがた・よる・あさを ゆっくり重ねる。上の帯のうしろまで のばす */
+.zoo-sky { position: absolute; left: 0; right: 0; top: -240px; height: calc(46% + 250px); background: linear-gradient(#9FDBFF, #CDEEFF 62%, #EAF8FF); pointer-events: none; }
+.zoo-sky i { position: absolute; inset: 0; opacity: 0; transition: opacity 1.6s ease; }
+.zoo-sky .eve { background: linear-gradient(#F7A35E, #FFC98F 55%, #FFE7B8); }
+.zoo-sky .night { background: linear-gradient(#1F2A66, #36459A 60%, #5B6BC4); }
+.zoo-sky .dawn { background: linear-gradient(#FFB9A6, #FFD9B0 55%, #FFF1C4); }
+.zoo[data-sky="eve"] .eve, .zoo[data-sky="night"] .night, .zoo[data-sky="dawn"] .dawn { opacity: 1; }
+.play-top h1 { transition: color 1.2s; }
+.play.zoo-dark .play-top h1 { color: #FFF8E6; }
+
+.zoo .zoo-hill { position: absolute; left: 0; top: 42%; width: 100%; height: 58%; z-index: 8; }
+/* 時間で かわる明るさ。けしきの上に うすい色をかける（空のものは その上） */
+.zoo-tint { position: absolute; inset: 0; z-index: 250; pointer-events: none; opacity: 0; background: #16205C; transition: opacity 1.6s ease; }
+.zoo[data-sky="eve"] .zoo-tint { background: #FF8A3C; opacity: .14; }
+.zoo[data-sky="night"] .zoo-tint { opacity: .42; }
+.zoo[data-sky="dawn"] .zoo-tint { background: #FFB36B; opacity: .1; }
+
+/* ---------- 「もの」：左上を原点にして transform で置く。下のまんなか（zoo-b）か まんなか（zoo-c）が基準 ---------- */
+.zoo-o { position: absolute; left: 0; top: 0; --w: 1; --h: 1; width: calc(var(--u) * var(--w)); height: calc(var(--u) * var(--h)); margin-left: calc(var(--u) * var(--w) * -.5); }
+.zoo-b { margin-top: calc(var(--u) * var(--h) * -1); }
+.zoo-c { margin-top: calc(var(--u) * var(--h) * -.5); }
+.zoo-in { width: 100%; height: 100%; transform-origin: 50% 100%; }
+.zoo-c > .zoo-in { transform-origin: 50% 50%; }
+
+.zoo-sun { --w: 1.3; --h: 1.3; z-index: 260; }
+.zoo-sun svg { position: absolute; inset: 0; transition: opacity 1.2s ease; }
+.zoo-sun .zoo-moonpic, .zoo-sun .zoo-wow, .zoo-sun.wow .zoo-smile { opacity: 0; }
+.zoo-sun.wow .zoo-wow { opacity: 1; }
+.zoo[data-sky="night"] .zoo-sunpic { opacity: 0; } .zoo[data-sky="night"] .zoo-moonpic { opacity: 1; }
+.zoo-star { --w: .8; --h: .8; z-index: 258; opacity: 0; pointer-events: none; transition: opacity 1.6s ease; min-width: 64px; min-height: 64px; }
+.zoo-star .zoo-in { padding: 22%; }
+.zoo[data-sky="night"] .zoo-star { opacity: 1; pointer-events: auto; }
+.zoo-cloud { --w: 1.8; --h: 1.08; z-index: 6; }
+.zoo-cl { fill: #fff; transition: fill .4s; } .zoo-cloud.wet .zoo-cl { fill: #B9C7DE; }
+.zoo-rb { --w: 5; --h: 2.6; z-index: 5 !important; pointer-events: none; opacity: 0; }
+.zoo-rb.on { opacity: 1; } .zoo-rb.on svg path { pointer-events: stroke; }
+.zoo-shoot { --w: .9; --h: .9; z-index: 262; }
+.zoo-bal { --w: 1; --h: 1.1; z-index: 264; }
+.zoo-bf { --w: .72; --h: .6; z-index: 266; min-width: 64px; }
+.zoo-wings { transform-box: fill-box; transform-origin: 50% 50%; }
+
+.zoo-tree { --w: 2.3; --h: 2.9; }
+.zoo-trunk { position: absolute; inset: 0; }
+.zoo-canopy { position: absolute; left: 0; top: 0; width: 100%; height: 66%; transform-origin: 50% 100%; }
+.zoo-slot { position: absolute; width: 22%; aspect-ratio: 1; margin: -11% 0 0 -11%; }
+.zoo-slot.off { visibility: hidden; }
+.zoo-bush { --w: 1.9; --h: 1.2; }
+/* しげみの うしろの はりねずみ：下に はみ出さないように 切りぬく */
+.zoo-pclip { position: absolute; left: 0; right: 0; top: -70%; bottom: 12%; overflow: hidden; }
+.zoo-peek { position: absolute; left: 26%; width: 46%; bottom: 25%; aspect-ratio: 80 / 60; transform: translateY(110%); }
+.zoo-bush .zoo-bushpic { position: absolute; inset: 0; }
+.zoo-pond { --w: 3; --h: 1.2; }
+.zoo-frog { position: absolute; left: 8%; bottom: 24%; width: 25%; aspect-ratio: 64 / 56; }
+.zoo-frog.r { left: 64%; bottom: 50%; }
+.zoo-hole { --w: 1.2; --h: 1.3; }
+.zoo-hole svg { position: absolute; left: 0; bottom: 0; height: 37%; }
+.zoo-hole .zoo-hole-f { z-index: 2; }
+.zoo-mclip { position: absolute; left: 14%; right: 14%; top: 0; bottom: 16%; overflow: hidden; border-radius: 0 0 50% 50% / 0 0 18% 18%; z-index: 1; }
+.zoo-mole { position: absolute; left: 6%; right: 6%; bottom: 0; aspect-ratio: 1; transform: translateY(105%); }
+.zoo-mole svg { position: static; height: 100%; }
+.zoo-grass { --w: .5; --h: .36; pointer-events: none; }
+.zoo-fl { --w: .8; --h: .8; min-width: 64px; }
+.zoo-fl .zoo-in { padding: 10% 10% 0; }
+.zoo-ap { --w: .78; --h: .78; min-width: 64px; }
+.zoo-ap .zoo-in { padding: 14% 14% 0; }
+.zoo-fr { --w: .8; --h: .8; min-width: 64px; }
+.zoo-fr .zoo-in { padding: 12% 12% 0; }
+
+.zoo-a { will-change: transform; }
+.zoo-a::before, .zoo-ap::before, .zoo-fr::before { content: ""; position: absolute; left: 18%; right: 18%; bottom: -5%; height: 14%; border-radius: 50%; background: rgba(59, 42, 31, .2); }
+.zoo-a.clip { overflow: hidden; }
+.zoo-o.up { z-index: 240 !important; }
+.zoo-o.up::before { opacity: .4; }
+
+.zoo-ducks { --w: 3.6; --h: .8; pointer-events: none; }
+.zoo-ducks .zoo-in { display: flex; align-items: flex-end; flex-direction: row-reverse; justify-content: space-between; }
+.zoo-duck { display: block; width: 19%; aspect-ratio: 1; pointer-events: auto; min-width: 48px; }
+.zoo-duck.big { width: 27%; }
+
+/* ---------- かけら ---------- */
+.zoo-fx { position: absolute; inset: 0; z-index: 300; pointer-events: none; }
+.zoo-p { position: absolute; --s: .44; width: calc(var(--u) * var(--s)); height: calc(var(--u) * var(--s)); margin: calc(var(--u) * var(--s) * -.5) 0 0 calc(var(--u) * var(--s) * -.5); }
+.zoo-p.s { --s: .26; }
+.zoo-p.bird { --s: .7; } .zoo-p.bird i { display: block; width: 100%; height: 100%; }
+.zoo-p.fish { --s: .8; height: calc(var(--u) * .5); }
+.zoo-p.drop { --s: .12; height: calc(var(--u) * .2); border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; background: #6CC0F2; border: 2px solid var(--ink); }
+.zoo-p.seed { --s: .13; border-radius: 50%; background: #A9733F; border: 2px solid var(--ink); }
+.zoo-p.dust { --s: .3; border-radius: 50%; background: rgba(255, 255, 255, .75); }
+.zoo-p.leaf { --s: .2; border-radius: 80% 10% 80% 10%; background: #5DB548; border: 2px solid var(--ink); }
+.zoo-p.ring { --s: 1; height: calc(var(--u) * .4); margin-top: calc(var(--u) * -.2); border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(59, 42, 31, .35); }
+.zoo-p.txt { width: auto; height: auto; margin: 0; white-space: nowrap; font: 400 calc(var(--u) * .3) / 1 var(--f-pop); color: #33251B; text-shadow: 0 2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff, 0 -2px 0 #fff; }
+
+/* はじめの ひとこと（さわったら きえる） */
+.zoo-hint { position: absolute; left: 50%; top: 26%; transform: translateX(-50%); z-index: 310; pointer-events: none; display: grid; justify-items: center; gap: 6px; }
+.zoo-hint span { padding: 8px 22px; border-radius: 999px; background: #fff; border: 3px solid var(--ink); box-shadow: 4px 5px 0 var(--ink); font: 400 clamp(20px, 5vw, 30px) / 1.3 var(--f-pop); color: #33251B; white-space: nowrap; }
+.zoo-hint i { display: block; width: 64px; height: 64px; }
+
+/* あそびばの入口のカードの絵 */
+.zoo-art { display: block; width: 100%; height: 100%; }

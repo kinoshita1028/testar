@@ -1,1 +1,49 @@
-/* ふだんの画面の ちいさな しかけ */
+/* ふだんの画面の ちいさな しかけ（surprise.js）。
+   どれも さわれない・一瞬だけ・場所を取らない（まわりの部品は 1px も動かさない）。 */
+#sp-layer { position: fixed; inset: 0; z-index: 35; pointer-events: none; overflow: hidden; display: block; }
+#sp-layer > i, .sp-scene > i, .sp-steam { position: absolute; display: block; font-style: normal; }
+#sp-layer .sticker, #sp-layer .mascot, .sp-scene .sticker { display: block; width: 100%; height: 100%; }
+
+/* 旗：本物の旗と同じ絵を その場に重ねて、大きく はためかせる */
+.sp-flag { width: 40px; height: 30px; background: var(--bunting) 0 0 / 120px 30px repeat-x; clip-path: polygon(0 3px, 36px 2px, 17px 30px); transform-origin: 17px 5px; animation: sp-flag .7s cubic-bezier(.3, 1.5, .5, 1) both; }
+@keyframes sp-flag { 0% { transform: scale(1) rotate(0); } 25% { transform: scale(1.5) rotate(-16deg); } 55% { transform: scale(1.32) rotate(12deg); } 80% { transform: scale(1.15) rotate(-5deg); } 100% { transform: scale(1) rotate(0); } }
+
+/* ホームの絵の上（文字や なかまの下）に重ねる */
+.sp-scene { position: absolute; inset: 0; display: block; pointer-events: none; overflow: hidden; }
+.sp-sun { animation: sp-spin .9s cubic-bezier(.3, 1.4, .5, 1) both; }
+.sp-cloud { animation: sp-squish .52s cubic-bezier(.3, 1.6, .5, 1) both; }
+.sp-drop { background: #45A3E6; border-radius: 50% 50% 50% 50% / 64% 64% 36% 36%; box-shadow: 0 0 0 1.5px #3B2A1F; animation: sp-drop .8s ease-in both; }
+.sp-win { background: #FFD84A; border-radius: 1px; box-shadow: 0 0 6px 2px rgba(255, 216, 74, .85); animation: sp-glow 2.5s ease-in-out both; }
+.sp-pop { animation: sp-rise 1.1s ease-out both; }
+.sp-fall { animation: sp-fall .95s cubic-bezier(.5, 0, .7, 1) both; }
+.sp-dot { border-radius: 50%; box-shadow: 0 0 0 1.5px #3B2A1F; animation: sp-dot 1s cubic-bezier(.3, 1.6, .5, 1) both; }
+.sp-bloom { transform-origin: 50% 90%; animation: sp-bloom .85s cubic-bezier(.3, 1.6, .5, 1) both; }
+/* でんしゃの けむり */
+.sp-steam { bottom: 30px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--ink, #3B2A1F); pointer-events: none; animation: sp-steam .95s ease-out both; }
+/* なにもない所の きらきら */
+.sp-doodle { width: 40px; height: 40px; margin: -20px 0 0 -20px; animation: sp-doodle .95s ease-out both; }
+/* 画面のはしから のぞく なかま（さわると ひっこむ） */
+.sp-peek { overflow: hidden; pointer-events: auto; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+#sp-layer .sp-peek .mascot { width: 64px; height: 64px; transition: transform .5s cubic-bezier(.3, 1.3, .5, 1); }
+.sp-peek.right .mascot { transform: translateX(105%) rotate(-14deg); } .sp-peek.right.in .mascot { transform: translateX(14%) rotate(-14deg); }
+.sp-peek.left .mascot { transform: translateX(-105%) rotate(14deg); } .sp-peek.left.in .mascot { transform: translateX(-32%) rotate(14deg); }
+.sp-peek.bottom .mascot { transform: translateY(105%); } .sp-peek.bottom.in .mascot { transform: translateY(6%); }
+
+@keyframes sp-spin { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(190deg) scale(1.3); } 100% { transform: rotate(360deg) scale(1); } }
+@keyframes sp-squish { 0% { transform: scale(1); } 35% { transform: scale(1.3, .72); } 70% { transform: scale(.92, 1.16); } 100% { transform: scale(1); } }
+@keyframes sp-drop { 0% { transform: translateY(0) scale(.5); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(400%) scale(1); opacity: 0; } }
+@keyframes sp-glow { 0% { opacity: 0; } 12% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes sp-rise { 0% { transform: translateY(40%) scale(.3); opacity: 0; } 25% { transform: translateY(-20%) scale(1.15); opacity: 1; } 100% { transform: translateY(-150%) scale(.9); opacity: 0; } }
+@keyframes sp-fall { 0% { transform: translateY(0) rotate(0); opacity: 0; } 12% { opacity: 1; } 62% { transform: translateY(240%) rotate(40deg); } 76% { transform: translateY(190%) rotate(70deg); } 90% { transform: translateY(240%) rotate(90deg); opacity: 1; } 100% { transform: translateY(240%) rotate(90deg); opacity: 0; } }
+@keyframes sp-dot { 0% { transform: translateY(60%) scale(0); opacity: 0; } 30% { transform: translateY(-40%) scale(1.3); opacity: 1; } 70% { transform: none; opacity: 1; } 100% { transform: scale(.6); opacity: 0; } }
+@keyframes sp-bloom { 0% { transform: scale(.5); opacity: 0; } 30% { transform: scale(1.45) rotate(-10deg); opacity: 1; } 60% { transform: scale(1.1) rotate(8deg); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
+@keyframes sp-steam { 0% { transform: translateY(0) scale(.4); opacity: 0; } 25% { opacity: .95; } 100% { transform: translateY(-34px) scale(1.5); opacity: 0; } }
+@keyframes sp-doodle { 0% { transform: scale(.2) rotate(-30deg); opacity: 0; } 30% { transform: scale(1.25) rotate(8deg); opacity: 1; } 100% { transform: scale(.8) rotate(30deg) translateY(-14px); opacity: 0; } }
+
+/* 動きを減らす設定：ゆらさず、そっと出て消えるだけ */
+@media (prefers-reduced-motion: reduce) {
+  .sp-flag, .sp-sun, .sp-cloud, .sp-bloom, .sp-fall, .sp-dot, .sp-pop, .sp-drop, .sp-doodle { animation: sp-glow .8s ease both; }
+}
+/* しずかモードでは 何も出さない（念のため、残っていても見せない）。印刷にも出さない */
+html.quiet #sp-layer, html.quiet .sp-scene, html.quiet .sp-steam { display: none !important; }
+@media print { #sp-layer, .sp-scene, .sp-steam { display: none !important; } }

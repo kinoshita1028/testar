@@ -1,1 +1,153 @@
-/* あそびば：hub */
+/* あそびば：入口（hub）。カードも まわりの絵も、さわると こたえる。
+   古い .play-hub / .play-card には頼らない（ここだけで見た目がそろう）。 */
+.hub {
+  --ink: #3B2A1F; --top-h: clamp(56px, 7.6vh, 112px);
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+/* 空の色：ひる（もとの色）の上に、ゆうがた・よるを ゆっくり重ねる。上の帯のうしろまで のばす */
+.hub-fx { position: absolute; left: 0; right: 0; top: -140px; bottom: 0; opacity: 0; transition: opacity 1.8s ease; pointer-events: none; z-index: 0; }
+.hub-eve { background: linear-gradient(#FFC58A, #FFE0B5 55%, #FFF3D6); }
+.hub-night { background: linear-gradient(#3C4899, #6A78CC 58%, #A7B2EC); }
+.hub[data-sky="eve"] .hub-eve, .hub[data-sky="night"] .hub-night { opacity: 1; }
+.play.hub-dark .play-top h1 { color: #FFF8E6; }
+.play-top h1 { transition: color 1.2s; }
+
+/* 見出しの文字も はねる */
+.hub-title { cursor: pointer; touch-action: none; }
+.hub-title span { display: inline-block; }
+.hub-title.hop span { animation: hub-hop .5s cubic-bezier(.3, 1.6, .5, 1) both; animation-delay: calc(var(--i) * 70ms); }
+
+/* ---------- 上の空：おひさま・くも・ほし・のぞく なかま ---------- */
+.hub-top { position: relative; flex: none; height: var(--top-h); z-index: 1; }
+.hub-toy { position: absolute; cursor: pointer; touch-action: none; }
+.hub-toy .sticker, .hub-toy .mascot, .hub-toy svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+.hub-sun { left: max(10px, 3%); top: 50%; width: calc(var(--top-h) + 8px); height: calc(var(--top-h) + 8px); min-width: 64px; min-height: 64px; margin-top: calc(var(--top-h) * -.5 - 4px); display: grid; place-items: center; }
+.hub-sun > span { position: relative; display: block; width: 86%; height: 86%; animation: hub-sway 5s ease-in-out infinite; }
+.hub-sun .hub-moon, .hub-sun .sticker { position: absolute; inset: 0; transition: opacity 1.2s, transform 1.2s; }
+.hub-sun .hub-moon { opacity: 0; transform: scale(.6) rotate(-30deg); }
+.hub[data-sky="night"] .hub-sun .sticker { opacity: 0; transform: scale(.6) rotate(40deg); }
+.hub[data-sky="night"] .hub-sun .hub-moon { opacity: 1; transform: none; }
+.hub-sun.spin { animation: hub-spin .8s cubic-bezier(.3, 1.4, .5, 1); }
+.hub-cloud { --cl: min(76px, calc(var(--top-h) - 6px)); top: 0; width: calc(var(--cl) * 1.32); height: var(--cl); padding: 3px 6px; animation: hub-float 9s ease-in-out infinite; }
+.hub-cloud.c1 { left: 30%; } .hub-cloud.c2 { left: 54%; top: calc(var(--top-h) - var(--cl) - 2px); animation-duration: 12s; animation-delay: -4s; display: none; }
+.hub-cloud.puff .sticker { animation: hub-squish .5s cubic-bezier(.3, 1.6, .5, 1); }
+.hub[data-sky="night"] .hub-cloud .sticker { opacity: .8; }
+.hub-star { width: 64px; height: 64px; padding: 16px; opacity: 0; pointer-events: none; transition: opacity 1.4s; }
+.hub-star.s1 { left: 20%; top: 36%; } .hub-star.s2 { left: 46%; top: -6%; } .hub-star.s3 { left: 62%; top: 30%; }
+.hub[data-sky="night"] .hub-star { opacity: 1; pointer-events: auto; }
+.hub-star .sticker { animation: hub-twinkle 2.6s ease-in-out infinite; } .hub-star.s2 .sticker { animation-delay: -1s; } .hub-star.s3 .sticker { animation-delay: -1.8s; }
+.hub-star.twinkle { animation: hub-boing .5s cubic-bezier(.3, 1.6, .5, 1); }
+/* なかまは カードのうしろから 顔を出す（帯の下で切って、うしろにいるように見せる） */
+.hub-peek { --pw: max(72px, calc(var(--top-h) * 1.2)); right: max(10px, 6%); bottom: 0; width: var(--pw); height: 100%; overflow: hidden; }
+.hub-peekin { position: absolute; left: 0; right: 0; bottom: -30%; height: var(--pw); transition: transform .4s cubic-bezier(.3, 1.3, .5, 1); animation: hub-peekbob 3.4s ease-in-out infinite; }
+.hub-peek.joy .hub-peekin { animation: hub-joy .6s cubic-bezier(.3, 1.6, .5, 1); }
+.hub-peek.down .hub-peekin { transform: translateY(105%); animation: none; }
+
+/* ---------- カード ---------- */
+.hub-grid {
+  position: relative; z-index: 2; flex: 1 1 0; min-height: 0; margin: 2px 14px 6px;
+  display: grid; grid-template-columns: repeat(var(--cols, 2), var(--cw, minmax(0, 1fr))); grid-auto-rows: var(--ch, minmax(0, 1fr)); gap: var(--gap, 12px);
+  justify-content: center; align-content: center;
+}
+.hub-card {
+  position: relative; min-width: 0; min-height: 0; margin: 0; padding: 6px 6px 8px; border-radius: 26px; border: 3.5px solid var(--ink);
+  background: #FFFDF6; background: color-mix(in srgb, var(--pc) 30%, #fff); box-shadow: 4px 6px 0 var(--ink), inset 0 0 0 4px rgba(255, 255, 255, .55);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; overflow: hidden;
+  font: inherit; color: #33251B; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent;
+}
+/* 色の帯：色を混ぜられない古い端末でも、カードごとの色が分かる */
+.hub-card::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--fs, 20px) * 1.5 + 12px); background: var(--pc); opacity: .5; }
+.hub-card::after { content: ""; position: absolute; left: 50%; top: calc(50% - var(--fs, 20px) * .75); width: calc(var(--art, 96px) * .98); height: calc(var(--art, 96px) * .98); transform: translate(-50%, -50%); border-radius: 50%; background: rgba(255, 255, 255, .7); }
+.hub-card:active { box-shadow: 2px 3px 0 var(--ink), inset 0 0 0 4px rgba(255, 255, 255, .55); }
+.hub-card:focus-visible { outline: 4px solid #4470D0; outline-offset: 3px; }
+.hub-card b { position: relative; z-index: 1; font-family: var(--f-pop); font-weight: 400; font-size: var(--fs, 20px); line-height: 1.5; letter-spacing: .04em; white-space: nowrap; -webkit-text-stroke: .4px currentColor; }
+.hub-art { position: relative; z-index: 1; flex: none; width: var(--art, 96px); height: var(--art, 96px); animation: hub-bob 3.2s ease-in-out infinite; animation-delay: calc(var(--i) * -.45s); }
+.hub-card:nth-child(3n+2) .hub-art { animation-name: hub-rock; animation-duration: 3.8s; }
+.hub-card:nth-child(3n) .hub-art { animation-name: hub-breathe; animation-duration: 3.4s; }
+/* 絵は 104px の箱のまま、箱ごと大きさを合わせる（どの遊びの絵でも まん中に入る） */
+.hub-card .pc-art { position: absolute; left: 50%; top: 50%; width: 104px; height: 104px; margin: -52px 0 0 -52px; display: grid; place-items: center; transform: scale(var(--k, .92)); pointer-events: none; }
+.hub-card .pc-art > svg, .hub-card .pc-art > img { max-width: 100%; max-height: 100%; }
+.hub-card .pc-art > .mascot { width: 100%; height: 100%; }
+.hub-card.tap { animation: hub-tap .36s cubic-bezier(.3, 1.5, .5, 1); }
+.hub-card.going { animation: hub-go .3s cubic-bezier(.3, 1.5, .5, 1) forwards; z-index: 3; }
+.hub-card.going .hub-art { animation: hub-boing .3s cubic-bezier(.3, 1.6, .5, 1); }
+
+/* ---------- 下の原っぱ：花と、おとな向けの小さな案内 ---------- */
+.hub-bottom { position: relative; flex: none; z-index: 1; min-height: clamp(72px, 9vh, 96px); padding: 6px 12px 8px; display: flex; align-items: flex-end; justify-content: center; }
+.hub-hill { position: absolute; left: 0; right: 0; bottom: calc(-1 * env(safe-area-inset-bottom)); width: 100%; height: calc(100% + 10px + env(safe-area-inset-bottom)); }
+.hub-flower { bottom: 0; width: 64px; height: 64px; padding: 9px; transform-origin: 50% 90%; }
+.hub-flower .sticker { animation: hub-rock 4s ease-in-out infinite; transform-origin: 50% 90%; }
+.hub-flower.f1 { left: 2%; } .hub-flower.f2 { left: 14%; bottom: 7px; } .hub-flower.f3 { left: 27%; }
+.hub-flower.f4 { right: 27%; bottom: 6px; } .hub-flower.f5 { right: 14%; } .hub-flower.f6 { right: 2%; bottom: 7px; }
+.hub-flower.f2 .sticker, .hub-flower.f5 .sticker { animation-delay: -1.3s; } .hub-flower.f3 .sticker, .hub-flower.f6 .sticker { animation-delay: -2.4s; }
+.hub-flower.boing { animation: hub-boing .5s cubic-bezier(.3, 1.6, .5, 1); }
+/* おとな向け：小さく、まん中の下に。花とは重ならない幅にする */
+.hub:not(.kids) .hub-flower { display: none; }
+.hub:not(.kids) .hub-flower.f1, .hub:not(.kids) .hub-flower.f6 { display: block; bottom: auto; top: -11px; }
+.hub-adult { position: relative; z-index: 2; width: 100%; max-width: 640px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.hub-kidsbtn { min-height: 36px; padding: 4px 14px; border-radius: 999px; border: 2px solid var(--ink); background: #fff; box-shadow: 2px 3px 0 var(--ink); font: 700 13px/1.2 var(--f-body); color: #4a3a2e; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; touch-action: manipulation; }
+.hub-kidsbtn:active { transform: translate(1px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.hub-kidsbtn .icon { width: 16px; height: 16px; }
+.hub-adult p { margin: 0; padding: 5px 10px; border-radius: 12px; background: rgba(255, 255, 255, .86); font: 600 11px/1.5 var(--f-body); color: #5b4a3d; text-align: left; }
+.hub-adult p b { font-weight: 800; }
+
+/* ---------- さわった所に出る小さな絵・ふうせん ---------- */
+.hub-pops { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.hub-pop { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; animation: hub-pop 1.1s ease-out both; }
+.hub-pop .sticker { display: block; width: 100%; height: 100%; }
+.hub-pop.tiny { width: 26px; height: 26px; margin: -13px 0 0 -13px; }
+.hub-pop.big { width: 96px; height: 96px; margin: -74px 0 0 -48px; animation: hub-arch 2.1s ease-out both; }
+.hub-pop.twinkle { animation-name: hub-twpop; }
+.hub-pop.drop { width: 10px; height: 14px; margin: 0 0 0 -5px; background: #45A3E6; border: 2px solid var(--ink); border-radius: 50% 50% 50% 50% / 64% 64% 36% 36%; animation: hub-drop .75s ease-in both; }
+.hub-pop.bug { width: 30px; height: 30px; animation: hub-crawl 2.7s linear both; }
+.hub-balloon { z-index: 3; bottom: -96px; width: 76px; height: 92px; margin-left: -38px; padding: 6px; animation: hub-rise 12s linear both; }
+.hub-balloon > span { display: block; width: 100%; height: 100%; animation: hub-sway 2.6s ease-in-out infinite; transform-origin: 50% 100%; }
+
+@keyframes hub-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes hub-rock { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes hub-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes hub-sway { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+@keyframes hub-float { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(18px); } }
+@keyframes hub-spin { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(200deg) scale(1.22); } 100% { transform: rotate(360deg) scale(1); } }
+@keyframes hub-squish { 0% { transform: scale(1); } 35% { transform: scale(1.25, .7); } 70% { transform: scale(.9, 1.15); } 100% { transform: scale(1); } }
+@keyframes hub-twinkle { 0%, 100% { transform: scale(.8) rotate(-8deg); opacity: .75; } 50% { transform: scale(1.1) rotate(8deg); opacity: 1; } }
+@keyframes hub-boing { 0% { transform: scale(1); } 35% { transform: scale(1.3) rotate(-8deg); } 65% { transform: scale(.92) rotate(5deg); } 100% { transform: scale(1); } }
+@keyframes hub-hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-12px) rotate(-6deg); } 70% { transform: translateY(2px); } }
+@keyframes hub-peekbob { 0%, 100% { transform: translateY(6%); } 50% { transform: translateY(-3%); } }
+@keyframes hub-joy { 0% { transform: translateY(0); } 40% { transform: translateY(-24%) rotate(-8deg); } 70% { transform: translateY(4%) rotate(5deg); } 100% { transform: translateY(0); } }
+@keyframes hub-tap { 0% { transform: scale(1); } 30% { transform: scale(.93); } 70% { transform: scale(1.05); } 100% { transform: scale(1); } }
+@keyframes hub-go { to { transform: scale(1.07) rotate(-2deg); } }
+@keyframes hub-pop { 0% { transform: translateY(6px) scale(.3); opacity: 0; } 25% { transform: translateY(-6px) scale(1.15); opacity: 1; } 100% { transform: translateY(-46px) scale(.9); opacity: 0; } }
+@keyframes hub-twpop { 0% { transform: scale(.2) rotate(-30deg); opacity: 0; } 30% { transform: scale(1.3) rotate(10deg); opacity: 1; } 100% { transform: scale(.7) rotate(40deg); opacity: 0; } }
+@keyframes hub-arch { 0% { transform: translateY(20px) scale(.3); opacity: 0; } 20% { transform: none; opacity: 1; } 80% { transform: none; opacity: 1; } 100% { transform: translateY(-10px) scale(1.05); opacity: 0; } }
+@keyframes hub-drop { 0% { transform: translateY(0) scale(.6); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(46px) scale(1); opacity: 0; } }
+@keyframes hub-crawl { 0% { transform: translateX(0); opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { transform: translateX(110px); opacity: 0; } }
+@keyframes hub-rise { to { transform: translateY(var(--rise, -900px)); } }
+
+/* ---------- 画面の大きさごと ---------- */
+@media (min-width: 600px) { .hub-cloud.c2 { display: block; } }
+@media (min-width: 720px) {
+  .hub { --top-h: clamp(64px, 10.5vh, 124px); }
+  .hub-grid { margin: 4px 28px 10px; }
+  .hub-card { border-radius: 32px; box-shadow: 5px 7px 0 var(--ink), inset 0 0 0 5px rgba(255, 255, 255, .55); }
+  .hub-adult { flex-direction: row; gap: 12px; } .hub-kidsbtn { flex: none; } .hub-adult p { font-size: 12px; }
+  .hub:not(.kids) .hub-flower.f1, .hub:not(.kids) .hub-flower.f6 { top: auto; bottom: 8px; }
+  .hub-flower { width: 72px; height: 72px; }
+}
+@media (min-width: 1100px) { .hub:not(.kids) .hub-flower.f2, .hub:not(.kids) .hub-flower.f5 { display: block; } }
+@media (max-width: 480px) { .hub.kids .hub-flower.f2, .hub.kids .hub-flower.f5 { display: none; } .hub.kids .hub-flower.f3 { left: 24%; } .hub.kids .hub-flower.f4 { right: 24%; } }
+/* よこ向きのスマホ：空の帯は たたんで、カードに場所をゆずる */
+@media (max-height: 520px) {
+  .hub { --top-h: 0px; } .hub-top { display: none; } .hub-bottom { min-height: 0; padding: 2px 12px 4px; } .hub.kids .hub-bottom { min-height: 26px; }
+  .hub-adult { flex-direction: row; } .hub-adult p { font-size: 10.5px; line-height: 1.35; } .hub-flower { display: none !important; }
+}
+
+/* しずかモード・動きを減らす設定：ゆれは止めて、さわった印だけ そっと出す */
+html.quiet .hub-pop { animation: none !important; opacity: .92; }
+html.quiet .hub-pop.drop { transform: translateY(18px); }
+@media (prefers-reduced-motion: reduce) {
+  .hub-art, .hub-sun > span, .hub-cloud, .hub-star .sticker, .hub-peekin, .hub-flower .sticker { animation: none; }
+  .hub-pop { animation: none; opacity: .92; }
+}

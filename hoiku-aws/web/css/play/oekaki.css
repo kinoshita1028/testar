@@ -1,1 +1,99 @@
-/* あそびば：oekaki */
+/* あそびば：おえかき（ゆびで かく かみ と、クレヨンの はこ） */
+.oek { position: absolute; inset: 0; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); --ink: #3B2A1F; --k: 1;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.oek.wide { grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; }
+.oek button { font: inherit; color: inherit; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.oek svg { display: block; pointer-events: none; }
+
+/* かみ */
+.oek-wrap { position: relative; min-width: 0; min-height: 0; padding: 8px 10px 6px calc(10px + env(safe-area-inset-left)); }
+.oek.wide .oek-wrap { padding: 8px 6px calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); }
+.oek-paper { position: relative; width: 100%; height: 100%; background: #fff; border: 3px solid var(--ink); border-radius: 18px; box-shadow: 4px 5px 0 var(--ink); overflow: hidden; cursor: crosshair; }
+.oek.night .oek-paper { background: #1B2247; }
+.oek-paint, .oek-fx { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.oek-fx, .oek-page, .oek-guide, .oek-sky, .oek-hint, .oek-sweep { pointer-events: none; }
+.oek-sky { position: absolute; inset: 0; opacity: 0; background:
+  radial-gradient(circle at 12% 18%, #fff 0 1.6px, transparent 2.4px), radial-gradient(circle at 78% 12%, #FFE9A6 0 2px, transparent 3px), radial-gradient(circle at 42% 30%, #fff 0 1.2px, transparent 2px),
+  radial-gradient(circle at 90% 46%, #fff 0 1.6px, transparent 2.4px), radial-gradient(circle at 24% 62%, #BFD4FF 0 1.8px, transparent 2.6px), radial-gradient(circle at 62% 74%, #fff 0 1.4px, transparent 2.2px),
+  radial-gradient(circle at 8% 88%, #FFE9A6 0 1.6px, transparent 2.4px), radial-gradient(circle at 84% 90%, #fff 0 1.2px, transparent 2px), radial-gradient(circle at 52% 8%, #BFD4FF 0 1.4px, transparent 2.2px); }
+.oek.night .oek-sky { opacity: .9; }
+.oek-page { position: absolute; inset: 4%; }
+.oek-pg { width: 100%; height: 100%; opacity: .92; }
+.oek-guide { position: absolute; inset: 0; display: none; background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(144, 97, 207, .32) 0 .35deg, transparent .35deg 30deg); -webkit-mask: radial-gradient(circle at 50% 50%, #000 0, transparent 72%); mask: radial-gradient(circle at 50% 50%, #000 0, transparent 72%); }
+.oek.kal .oek-guide { display: block; }
+.oek.night .oek-guide { background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(255, 255, 255, .34) 0 .35deg, transparent .35deg 30deg); }
+
+/* はじめの あんない（さわると きえる） */
+.oek-hint { position: absolute; left: 0; right: 0; top: 34%; display: grid; justify-items: center; gap: 6px; }
+.oek-hint b { font: 400 clamp(20px, 3.4vmin, 30px)/1.3 var(--f-pop); color: #8A7260; background: #FFF6D8; border-radius: 999px; padding: 6px 18px; }
+.oek-hand { width: 72px; height: 72px; animation: oek-hand 2.6s ease-in-out infinite; }
+.oek-hand svg { width: 100%; height: 100%; }
+@keyframes oek-hand { 0% { transform: translate(-70px, 0) rotate(-8deg); } 25% { transform: translate(-25px, -26px) rotate(0); } 50% { transform: translate(20px, 8px) rotate(6deg); } 75% { transform: translate(64px, -22px) rotate(0); } 100% { transform: translate(-70px, 0) rotate(-8deg); } }
+
+/* ふきとる くまさん */
+.oek-sweep { position: absolute; left: 0; top: 0; width: 130px; height: 130px; display: none; will-change: transform; }
+.oek-sweep.go { display: block; }
+.oek-sweep .mascot { width: 100%; height: 100%; }
+.oek-sweep i { position: absolute; left: -34px; bottom: 4px; width: 78px; height: 78px; }
+.oek-sweep i svg { width: 100%; height: 100%; }
+
+/* のぞきに くる おともだち */
+.oek-peek { position: absolute; width: 112px; height: 112px; padding: 0; border: 0; background: none; transition: transform .45s cubic-bezier(.3, 1.5, .5, 1); z-index: 3; }
+.oek-peek .mascot { width: 100%; height: 100%; pointer-events: none; }
+.oek-peek.b { bottom: -18px; left: var(--p); transform: translateY(110%); }
+.oek-peek.l { left: -22px; top: var(--p); transform: translateX(-110%) rotate(90deg); }
+.oek-peek.r { right: -22px; top: var(--p); transform: translateX(110%) rotate(-90deg); }
+.oek-peek.b.in { transform: translateY(0); } .oek-peek.l.in { transform: translateX(0) rotate(90deg); } .oek-peek.r.in { transform: translateX(0) rotate(-90deg); }
+
+/* おとなの ちいさな ボタン・もどす */
+.oek-save { position: absolute; right: 18px; top: 16px; width: 36px; height: 36px; padding: 7px; border-radius: 50%; border: 2px solid rgba(59, 42, 31, .35); background: rgba(255, 255, 255, .7); color: rgba(59, 42, 31, .55); z-index: 4; transition: background .7s linear, color .2s; }
+.oek-save svg { width: 100%; height: 100%; }
+.oek-save.hold { background: #FFD84A; color: #3B2A1F; }
+.oek-tip { position: absolute; right: 60px; top: 20px; padding: 4px 12px; border-radius: 999px; background: #3B2A1F; color: #fff; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 4; white-space: nowrap; }
+.oek-tip.show { opacity: .92; }
+.oek-undo { position: absolute; left: 50%; bottom: 22px; transform: translate(-50%, 160%); opacity: 0; pointer-events: none; transition: transform .3s cubic-bezier(.3, 1.5, .5, 1), opacity .2s; z-index: 4; white-space: nowrap; }
+.oek-undo.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+
+/* どうぐ：クレヨンの はこ と ボタン */
+.oek-tools { position: relative; display: grid; gap: 13px; padding: 6px calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); min-width: 0; }
+.oek-pens { position: relative; display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); height: clamp(66px, 9.5vh, 96px); max-width: 860px; width: 100%; margin: 4px auto 0; padding: 0 6px; }
+.oek-pens::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 44%; background: #F7C531; border: 3px solid var(--ink); border-radius: 14px; box-shadow: 3px 4px 0 var(--ink); pointer-events: none; }
+.oek-pen { position: relative; min-width: 0; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+.oek-pen .oek-cr { position: absolute; inset: 0; margin: auto; height: 100%; width: 100%; max-width: 46px; transition: transform .16s cubic-bezier(.3, 1.5, .5, 1); transform-origin: 50% 100%; }
+.oek-pen.on .oek-cr { transform: translateY(-16%) scale(var(--k)); }
+.oek.night .oek-pen[data-t="c7"] { --c: #fff !important; }
+.oek-acts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; height: clamp(64px, 8.5vh, 84px); max-width: 620px; width: 100%; margin: 0 auto; }
+.oek-act { min-width: 0; padding: 5px; border: 3px solid var(--ink); border-radius: 20px; background: #fff; box-shadow: 3px 4px 0 var(--ink); display: grid; place-items: center; }
+.oek-act > svg, .oek-cur { width: 100%; height: 100%; max-width: 62px; max-height: 62px; }
+.oek-cur { display: grid; place-items: center; } .oek-cur svg { width: 100%; height: 100%; }
+.oek-act.on { background: #FFD84A; transform: translateY(-4px); }
+.oek-act:active { transform: translate(2px, 3px); box-shadow: 1px 1px 0 var(--ink); }
+
+/* よこむき：どうぐは みぎがわ */
+.oek.wide .oek-tools { grid-template: minmax(0, 1fr) / auto auto; align-items: stretch; min-height: 0; gap: 14px; padding: 8px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) 8px; }
+.oek.wide .oek-pens { grid-template-columns: none; grid-template-rows: repeat(10, minmax(0, 1fr)); width: 128px; height: auto; min-height: 0; max-width: none; margin: 0 0 0 8px; padding: 6px 0; }
+.oek.wide .oek-pens::after { left: auto; top: 0; bottom: 0; right: 0; width: 40%; height: auto; }
+.oek.wide .oek-pen { min-height: 0; }
+.oek.wide .oek-pen .oek-cr { position: absolute; left: 50%; top: 50%; right: auto; bottom: auto; width: 50px; height: 118px; margin: -59px 0 0 -25px; max-width: none; transform: rotate(-90deg); transform-origin: 50% 50%; }
+.oek.wide .oek-pen.on .oek-cr { transform: translateX(-18px) rotate(-90deg) scale(var(--k)); }
+.oek.wide .oek-acts { grid-template-columns: none; grid-template-rows: repeat(5, minmax(0, 84px)); align-content: center; width: 84px; height: auto; min-height: 0; margin: 0; gap: 12px; }
+@media (max-height: 560px) {
+  .oek.wide .oek-pens { grid-template-rows: repeat(5, minmax(0, 1fr)); grid-auto-flow: column; width: 150px; }
+  .oek.wide .oek-pens::after { display: none; }
+  .oek.wide .oek-pen .oek-cr { width: 26px; height: 64px; margin: -32px 0 0 -13px; }
+  .oek.wide .oek-acts { grid-template-rows: repeat(5, minmax(0, 1fr)); width: 64px; gap: 6px; }
+}
+
+/* スタンプ・かみを えらぶ ひきだし */
+.oek-tray { position: absolute; left: 10px; right: 10px; bottom: calc(clamp(66px, 9.5vh, 96px) + clamp(64px, 8.5vh, 84px) + 42px + env(safe-area-inset-bottom)); margin: 0 auto; max-width: 520px; padding: 10px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+  background: #FFF8E6; border: 3px solid var(--ink); border-radius: 22px; box-shadow: 4px 5px 0 var(--ink); z-index: 6; }
+.oek-tray[hidden] { display: none; }
+.oek.wide .oek-tray { left: auto; right: calc(264px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); width: min(460px, 60%); margin: 0; }
+.oek-tray button { aspect-ratio: 1; min-width: 0; padding: 4px; border: 3px solid transparent; border-radius: 16px; background: #fff; display: grid; place-items: center; }
+.oek-tray button.on { border-color: var(--ink); background: #FFD84A; }
+.oek-tray button svg { width: 100%; height: 100%; }
+.oek-tray .oek-th { border-color: var(--ink); background: #fff; } .oek-tray .oek-th.n { background: #1B2247; }
+.oek-tray .oek-th.on { box-shadow: 0 0 0 4px #FFD84A; }
+.oek-tray .oek-th.n::after { content: ''; width: 34%; height: 34%; border-radius: 50%; box-shadow: inset -9px -4px 0 #F7C531; transform: rotate(-20deg); }
+.oek-pgs { stroke-width: 16; }
+.oek-art { width: 100%; height: 100%; }

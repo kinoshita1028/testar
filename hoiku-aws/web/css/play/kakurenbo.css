@@ -1,1 +1,172 @@
-/* あそびば：kakurenbo */
+/* あそびば：kakurenbo（かくれんぼ／いない いない ばあ） */
+.kk { position: absolute; inset: 0; overflow: hidden; display: flex; flex-direction: column; color: #33251B; --sz: 150px; --cols: 2; --bsz: 300px; --sky1: #BFE8FF; --sky2: #EAF8FF; --gr1: #A5DF83; --gr2: #7CC95B; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.kk button { border: 0; background: none; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.kk svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+
+/* 場面：0 ひるの庭／1 おへや／2 ゆうがたの庭 */
+.kk-sky { position: absolute; inset: 0; background: linear-gradient(var(--sky1), var(--sky2) 62%); }
+.kk-ground { position: absolute; left: -5%; right: -5%; bottom: 0; height: 74%; background: linear-gradient(var(--gr1), var(--gr2) 70%); border-top: 3px solid #3B2A1F; border-radius: 50% 50% 0 0 / 40px 40px 0 0; }
+.kk[data-s="1"] .kk-sky { background: radial-gradient(circle, #FFD3A0 5px, transparent 6px) 0 0 / 46px 46px, radial-gradient(circle, #FFD3A0 5px, transparent 6px) 23px 23px / 46px 46px, #FFF1D6; }
+.kk[data-s="1"] .kk-ground { left: 0; right: 0; height: 70%; border-radius: 0; background: repeating-linear-gradient(90deg, #E6BC84 0 86px, #CFA066 86px 89px); }
+.kk[data-s="2"] { --sky1: #FF9E7A; --sky2: #FFDCA8; --gr1: #86C36C; --gr2: #5FA255; }
+.kk[data-mode="baa"] .kk-sky { background: radial-gradient(circle, rgba(255, 255, 255, .6) 10px, transparent 11px) 0 0 / 68px 68px, linear-gradient(#FFDDEA, #FFF3D6); }
+.kk[data-mode="baa"] .kk-ground { display: none; }
+
+.kk-top { position: relative; z-index: 2; flex: none; height: clamp(76px, 12%, 112px); display: flex; align-items: center; gap: clamp(8px, 3vw, 28px); padding: 6px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
+.kk-bg { flex: none; height: 100%; min-height: 64px; aspect-ratio: 1; }
+.kk-gap { flex: 1; }
+.kk .kk-mode { flex: none; width: clamp(64px, 15vmin, 78px); aspect-ratio: 1; padding: 6px; border-radius: 50%; background: #fff; border: 3px solid #3B2A1F; box-shadow: 3px 4px 0 #3B2A1F; }
+.kk .kk-mode:active { transform: translate(2px, 3px); box-shadow: 1px 1px 0 #3B2A1F; }
+
+.kk-bg-sun.go svg, .kk-bg-star.go svg { animation: kk-spin .9s cubic-bezier(.3, 1.3, .5, 1); }
+.kk-bg-moon.go svg { animation: kk-rock .9s ease-in-out; transform-origin: 50% 0; }
+.kk-bg-window.go svg { animation: kk-pop .4s; }
+.kk-bg-bird.go .kk-birdy { animation: kk-birdhop 1s ease-in-out; }
+.kk-bg-bird.go .kk-wing { animation: kk-flap .16s 6 alternate; transform-origin: 38px 54px; }
+.kk-ch { transform-origin: 50px 60px; }
+.kk-bg-clock.go .kk-ch { animation: kk-spin 1s ease-in-out; }
+.kk-bg-clock.go .kk-ch2 { animation-duration: 1.2s; }
+.kk-bg-clock.go .kk-cuckoo { animation: kk-cuckoo 1.1s ease-in-out; }
+.kk-wsky { fill: #BFE8FF; transition: fill .4s; }
+.kk-wday, .kk-wnight { transition: opacity .4s; } .kk-wnight { opacity: 0; }
+.kk-bg.night .kk-wsky { fill: #2B3A7A; } .kk-bg.night .kk-wday { opacity: 0; } .kk-bg.night .kk-wnight { opacity: 1; }
+
+.kk-body { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.kk-field { flex: 1; min-height: 0; display: grid; place-items: center; }
+.kk-grid { width: calc(var(--cols) * var(--sz)); display: flex; flex-wrap: wrap; justify-content: center; }
+
+/* かくれる場所。--u は絵の 1 めもり（絵は 120 めもり四方） */
+.kk-spot { --u: calc(var(--sz) * .0075); position: relative; flex: none; width: var(--sz); height: var(--sz); }
+.kk-in { position: absolute; inset: 5%; transform: rotate(var(--rot, 0deg)); }
+.kk-spot:active .kk-in { transform: rotate(var(--rot, 0deg)) scale(.96); }
+.kk-back, .kk-cov { position: absolute; inset: 0; }
+.kk-cov { transform-origin: 50% 100%; transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); animation: kk-breathe 3.2s ease-in-out var(--dl, 0s) infinite alternate; }
+.kk-spot.open .kk-cov { animation: none; }
+.kk-clip { position: absolute; left: -15%; right: -15%; top: calc(-40 * var(--u)); bottom: calc(3 * var(--u)); overflow: hidden; pointer-events: none; }
+.kk-who { position: absolute; left: calc(44.5 * var(--u)); top: 0; width: calc(67 * var(--u)); height: calc(67 * var(--u)); --my: var(--hy); --mx: 0; --ms: 1; transform-origin: 50% 100%; transform: translate(calc(var(--mx) * var(--u)), calc((var(--my) + 40) * var(--u))) rotate(0deg) scale(var(--ms)); transition: transform .45s cubic-bezier(.3, 1.7, .5, 1); }
+.kk-spot.open .kk-who { --my: var(--oy); --mx: var(--ox, 0); --ms: 1.25; }
+/* ときどき、耳や足が ちらっと のぞく */
+.kk-spot.peek .kk-who { animation: kk-peek var(--pd, 4s) ease-in-out var(--dl, 0s) infinite; }
+.kk-k-hat.peek .kk-who, .kk-k-curtain.peek .kk-who { animation: none; }
+@keyframes kk-peek {
+  0%, 52%, 100% { transform: translate(0, calc((var(--hy) + 40) * var(--u))) rotate(0deg) scale(1); }
+  60%, 92% { transform: translate(calc(var(--px, 0) * var(--u)), calc((var(--py) - var(--ct, 0) + 40) * var(--u))) rotate(0deg) scale(1); }
+  68%, 84% { transform: translate(calc(var(--px, 0) * var(--u)), calc((var(--py) - var(--ct, 0) + 40) * var(--u))) rotate(-6deg) scale(1); }
+  76% { transform: translate(calc(var(--px, 0) * var(--u)), calc((var(--py) - var(--ct, 0) + 40) * var(--u))) rotate(6deg) scale(1); }
+}
+.kk-k-bush { --hy: 56; --py: 35; --oy: 4; }
+.kk-k-box { --hy: 58; --py: 33; --oy: 6; }
+.kk-k-pot { --hy: 62; --py: 38; --oy: 8; }
+.kk-k-basket { --hy: 64; --py: 50; --oy: 8; }
+.kk-k-hat { --hy: 42; --oy: 38; }
+.kk-k-curtain { --hy: 36; --oy: 33; }
+.kk-k-cloud { --hy: 38; --py: 23; --oy: 32; }
+.kk-k-tree { --hy: 10; --py: 36; --px: 15; --oy: 42; --ox: 33; }
+
+.kk-p1, .kk-p2 { transition: transform .4s cubic-bezier(.3, 1.6, .5, 1), opacity .3s; }
+.kk-k-bush.open .kk-cov { transform: scale(1.06, .8); animation: kk-rustle .5s; }
+.kk-k-box .kk-p1 { transform-origin: 14px 56px; } .kk-k-box .kk-p2 { transform-origin: 106px 56px; }
+.kk-k-box.open .kk-p1 { transform: rotate(-120deg); } .kk-k-box.open .kk-p2 { transform: rotate(120deg); }
+.kk-k-pot .kk-p1 { transform-origin: 36px 62px; } .kk-k-pot.open .kk-p1 { transform: rotate(-42deg); }
+.kk-k-basket .kk-p1 { transform-origin: 60px 50px; } .kk-k-basket.open .kk-p1 { transform: translate(38px, -34px) rotate(40deg); }
+.kk-k-hat .kk-p1 { transform-origin: 60px 60px; } .kk-k-hat.open .kk-p1 { transform: translate(30px, -54px) rotate(30deg); }
+.kk-k-curtain .kk-p1 { transform-origin: 16px 60px; } .kk-k-curtain .kk-p2 { transform-origin: 104px 60px; }
+.kk-k-curtain.open .kk-p1, .kk-k-curtain.open .kk-p2 { transform: scaleX(.16); }
+.kk-k-cloud.open .kk-p1 { transform: translate(66px, -10px); opacity: .9; }
+.kk-k-tree .kk-p1 { transform-origin: 60px 80px; } .kk-k-tree.open .kk-p1 { animation: kk-rustle .6s; }
+.kk-k-hat.peek .kk-p1 { transform-origin: 14px 100px; animation: kk-hatpeek var(--pd, 4s) ease-in-out var(--dl, 0s) infinite; }
+.kk-k-basket.peek .kk-p1 { animation: kk-lidpeek var(--pd, 4s) ease-in-out var(--dl, 0s) infinite; }
+.kk-k-curtain.peek .kk-p1, .kk-k-curtain.peek .kk-p2 { animation: kk-curpeek var(--pd, 4s) ease-in-out var(--dl, 0s) infinite; }
+@keyframes kk-hatpeek { 0%, 52%, 100% { transform: rotate(0deg); } 60%, 92% { transform: rotate(-15deg); } 76% { transform: rotate(-9deg); } }
+@keyframes kk-lidpeek { 0%, 52%, 100% { transform: translate(0, 0) rotate(0deg); } 60%, 92% { transform: translate(0, -13px) rotate(-5deg); } 76% { transform: translate(0, -10px) rotate(4deg); } }
+@keyframes kk-curpeek { 0%, 52%, 100% { transform: scaleX(1); } 60%, 92% { transform: scaleX(.84); } 76% { transform: scaleX(.76); } }
+.kk-spot.nudge .kk-in { animation: kk-nudge .3s; }
+.kk-spot.giggle .kk-in { animation: kk-giggle .7s; }
+.kk-hand { position: absolute; left: 50%; top: 56%; width: 40%; max-width: 76px; aspect-ratio: 1; z-index: 3; pointer-events: none; animation: kk-tap 1s ease-in-out infinite alternate; }
+.kk-hint { position: absolute; left: 50%; top: clamp(76px, 12%, 112px); z-index: 5; margin: 0; padding: 3px 16px; transform: translate(-50%, -40%); border-radius: 99px; background: #fff; border: 3px solid #3B2A1F; box-shadow: 3px 4px 0 #3B2A1F; font: 400 clamp(16px, 3.6vmin, 22px)/1.5 var(--f-pop); white-space: nowrap; pointer-events: none; }
+
+/* てまえ：見つかった なかまの席と、ボール */
+.kk-front { flex: none; height: clamp(92px, 15%, 146px); display: flex; align-items: flex-end; justify-content: center; gap: clamp(2px, 1.5vw, 18px); padding: 0 max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+.kk-slot { position: relative; flex: none; width: clamp(64px, 15vw, 112px); aspect-ratio: 1; }
+.kk-slot::before { content: ""; position: absolute; inset: 18% 12% 6%; border-radius: 50%; border: 3px dashed rgba(59, 42, 31, .42); background: rgba(255, 255, 255, .38); }
+.kk-slot.in::before { display: none; }
+.kk-slot .mascot { position: relative; transform-origin: 50% 100%; }
+.kk-slot.in .mascot { animation: kk-dance .5s ease-in-out infinite alternate; }
+.kk-slot.in:nth-child(odd) .mascot { animation-delay: -.25s; }
+.kk.party .kk-slot.in .mascot { animation: kk-partyjump .4s ease-in-out infinite alternate; }
+.kk-slot.land { animation: kk-pop .5s cubic-bezier(.3, 1.6, .5, 1); }
+.kk-slot.nudge { animation: kk-nudge .3s; }
+.kk-slot.bye { animation: kk-bye .5s ease-in var(--bd, 0s) forwards; }
+.kk-toy { flex: none; width: clamp(64px, 11vw, 84px); aspect-ratio: 1; padding: 6px; }
+.kk .kk-toy { padding: 6px; }
+.kk-toy.go svg { animation: kk-ball .9s ease-in-out; }
+
+/* えんしゅつ（とびだすもの・ふきだし・紙ふぶき） */
+.kk-fx { position: absolute; inset: 0; z-index: 6; overflow: hidden; pointer-events: none; }
+.kk-fxi { position: absolute; display: block; }
+.kk-bottom { transform-origin: 50% 100%; }
+.kk-cf { border-radius: 3px; }
+.kk-say { display: grid; place-items: center; border-radius: 50%; background: #FFD84A; border: 3px solid #3B2A1F; box-shadow: 3px 4px 0 #3B2A1F; }
+.kk-say b { font: 400 clamp(20px, 4.6vmin, 32px)/1 var(--f-pop); white-space: nowrap; }
+.kk-call { position: absolute; inset: 0; z-index: 7; display: grid; place-items: center; background: rgba(255, 246, 216, .86); animation: kk-fade .3s; }
+.kk-callbox { display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; }
+.kk-callbox .mascot { width: clamp(110px, 26vmin, 200px); height: clamp(110px, 26vmin, 200px); transform-origin: 50% 100%; animation: kk-dance .4s ease-in-out infinite alternate; }
+.kk-callbox b, .kk-word b { display: inline-block; padding: 4px 22px; border-radius: 24px; background: #fff; border: 3px solid #3B2A1F; box-shadow: 4px 5px 0 #3B2A1F; font: 400 clamp(26px, 6.5vmin, 50px)/1.35 var(--f-pop); white-space: nowrap; }
+.kk-callbox.pop, .kk-word.pop { animation: kk-pop .4s cubic-bezier(.3, 1.6, .5, 1); }
+
+/* いない いない ばあ */
+.kk-baa { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(6px, 2vh, 18px); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.kk-big { position: relative; flex: none; width: var(--bsz); height: var(--bsz); }
+.kk-big.nudge { animation: kk-nudge .3s; }
+.kk-bigm, .kk-hide { position: absolute; inset: 0; display: block; }
+.kk-bigm { transform-origin: 50% 92%; animation: kk-breathe 2.4s ease-in-out infinite alternate; }
+.kk-bigm .mascot, .kk-acc { position: absolute; inset: 0; }
+.kk-hide { z-index: 2; transition: transform .2s; }
+.kk-h1, .kk-h2 { transition: transform .4s cubic-bezier(.3, 1.5, .5, 1), opacity .35s; }
+.kk-t-hands .kk-h1 { transform-origin: 30px 100px; } .kk-t-hands .kk-h2 { transform-origin: 90px 100px; }
+.kk-big.show .kk-t-hands .kk-h1 { transform: translate(-24px, 16px) rotate(-30deg); }
+.kk-big.show .kk-t-hands .kk-h2 { transform: translate(24px, 16px) rotate(30deg); }
+.kk-big.show .kk-t-cloth .kk-h1 { transform: translate(calc(var(--dir, 1) * 130px), -40px) rotate(calc(var(--dir, 1) * 35deg)); opacity: 0; }
+.kk-t-curtain .kk-h1 { transform-origin: 2px 60px; } .kk-t-curtain .kk-h2 { transform-origin: 118px 60px; }
+.kk-big.show .kk-t-curtain .kk-h1, .kk-big.show .kk-t-curtain .kk-h2 { transform: scaleX(.1); }
+.kk-bigm.m-jump { animation: kk-mjump .8s cubic-bezier(.3, 1.4, .5, 1); }
+.kk-bigm.m-spin { transform-origin: 50% 56%; animation: kk-mspin .9s cubic-bezier(.3, 1.2, .5, 1); }
+.kk-bigm.m-wide { animation: kk-mwide .8s ease-in-out; }
+.kk-bigm.m-tilt { animation: kk-mtilt .9s ease-in-out; }
+.kk-bigm.m-zoom { animation: kk-mzoom .7s cubic-bezier(.3, 1.5, .5, 1); }
+.kk-bigm.m-shake { animation: kk-mshake .7s linear; }
+
+@keyframes kk-breathe { from { transform: scale(1, 1); } to { transform: scale(1.025, .975); } }
+@keyframes kk-rustle { 0%, 100% { transform: rotate(0deg); } 20% { transform: rotate(-6deg); } 40% { transform: rotate(6deg); } 60% { transform: rotate(-4deg); } 80% { transform: rotate(3deg); } }
+@keyframes kk-nudge { 0%, 100% { transform: scale(1); } 40% { transform: scale(.92, 1.06); } 70% { transform: scale(1.05, .96); } }
+@keyframes kk-giggle { 0%, 100% { transform: rotate(0deg); } 15%, 45%, 75% { transform: rotate(-5deg) scale(1.04); } 30%, 60%, 90% { transform: rotate(5deg) scale(1.04); } }
+@keyframes kk-tap { from { transform: translate(-50%, 12px); } to { transform: translate(-50%, -4px) scale(.94); } }
+@keyframes kk-dance { from { transform: rotate(-7deg) translateY(0); } to { transform: rotate(7deg) translateY(-6%); } }
+@keyframes kk-partyjump { from { transform: translateY(0) scale(1.06, .94); } to { transform: translateY(-22%) scale(.96, 1.06); } }
+@keyframes kk-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.14); } 100% { transform: scale(1); } }
+@keyframes kk-bye { to { transform: translateY(-60%) scale(.3); opacity: 0; } }
+@keyframes kk-ball { 0%, 100% { transform: translateY(0) rotate(0deg); } 20% { transform: translateY(-70%) rotate(90deg); } 40% { transform: translateY(0) rotate(180deg); } 58% { transform: translateY(-38%) rotate(250deg); } 76% { transform: translateY(0) rotate(310deg); } 88% { transform: translateY(-14%) rotate(340deg); } }
+@keyframes kk-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes kk-rock { 0%, 100% { transform: rotate(0deg); } 25% { transform: rotate(-16deg); } 50% { transform: rotate(13deg); } 75% { transform: rotate(-7deg); } }
+@keyframes kk-birdhop { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(6px, -22px) rotate(-8deg); } 50% { transform: translate(-4px, -8px) rotate(6deg); } 75% { transform: translate(2px, -18px) rotate(-4deg); } }
+@keyframes kk-flap { from { transform: rotate(0deg); } to { transform: rotate(-50deg); } }
+@keyframes kk-cuckoo { 0%, 100% { transform: translateY(0); } 25%, 75% { transform: translateY(-32px); } 50% { transform: translateY(-25px); } }
+@keyframes kk-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes kk-mjump { 0% { transform: translateY(0) scale(1); } 20% { transform: translateY(0) scale(1.12, .84); } 50% { transform: translateY(-15%) scale(.94, 1.1); } 80% { transform: translateY(0) scale(1.06, .93); } 100% { transform: translateY(0) scale(1); } }
+@keyframes kk-mspin { 0% { transform: rotate(0deg) scale(1); } 65% { transform: rotate(360deg) scale(1.12); } 100% { transform: rotate(360deg) scale(1); } }
+@keyframes kk-mwide { 0%, 100% { transform: scale(1); } 30% { transform: scale(1.38, .72); } 62% { transform: scale(.86, 1.16); } }
+@keyframes kk-mtilt { 0%, 100% { transform: rotate(0deg); } 20% { transform: rotate(-16deg); } 45% { transform: rotate(14deg); } 70% { transform: rotate(-9deg); } }
+@keyframes kk-mzoom { 0% { transform: scale(.6); } 45% { transform: scale(1.26); } 100% { transform: scale(1); } }
+@keyframes kk-mshake { 0%, 100% { transform: translateX(0) rotate(0deg); } 12%, 37%, 62%, 87% { transform: translateX(-4%) rotate(-3deg); } 25%, 50%, 75% { transform: translateX(4%) rotate(3deg); } }
+
+/* カードの絵 */
+.kk-art { width: 100%; height: 100%; }
+
+/* しずかモード・動きを減らす設定：ゆれは止め、とびだす動きは やさしく */
+.quiet .kk-cov, .quiet .kk-bigm, .quiet .kk-slot.in .mascot, .quiet .kk-callbox .mascot, .quiet .kk-hand { animation: none; }
+.quiet .kk-bigm[class*="m-"] { animation: kk-pop .5s ease-out; }
+.quiet .kk.party .kk-slot.in .mascot { animation: kk-dance .8s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  .kk-cov, .kk-bigm, .kk-slot.in .mascot, .kk-callbox .mascot, .kk-hand { animation: none; }
+  .kk-bigm[class*="m-"] { animation: kk-pop .5s ease-out; }
+}

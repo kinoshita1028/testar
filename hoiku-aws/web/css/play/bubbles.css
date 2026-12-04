@@ -1,1 +1,83 @@
-/* あそびば：bubbles */
+/* あそびば：しゃぼんだま（bubbles）。大きさは --u（JS が画面に合わせて決める）を もとにする。 */
+.sbn {
+  --u: 80px; --ink: #3B2A1F;
+  position: absolute; inset: 0; z-index: 0; clip-path: inset(-240px 0 0 0); cursor: pointer;
+  background: #D9F1FF;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+.sbn svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.sbn-in { width: 100%; height: 100%; }
+
+/* 空：ひるの上に、ゆうがた・たそがれを ゆっくり重ねる。上の帯のうしろまで のばす */
+.sbn-sky { position: absolute; left: 0; right: 0; top: -240px; bottom: 0; background: linear-gradient(#9FDBFF, #CFEFFF 55%, #F3FBFF); pointer-events: none; }
+.sbn-sky i { position: absolute; inset: 0; opacity: 0; transition: opacity 1.6s ease; }
+.sbn-sky .eve { background: linear-gradient(#FFB98A, #FFD9B0 50%, #FFF0CF); }
+.sbn-sky .dusk { background:
+  radial-gradient(circle at 12% 34%, #fff 0 2px, transparent 3px), radial-gradient(circle at 31% 46%, #fff 0 1.5px, transparent 2.5px), radial-gradient(circle at 48% 31%, #fff 0 2px, transparent 3px),
+  radial-gradient(circle at 66% 42%, #fff 0 1.5px, transparent 2.5px), radial-gradient(circle at 83% 36%, #fff 0 2px, transparent 3px), radial-gradient(circle at 92% 52%, #fff 0 1.5px, transparent 2.5px),
+  linear-gradient(#4B4FA8, #8A7FD0 55%, #D9B8E8); }
+.sbn[data-sky="eve"] .eve, .sbn[data-sky="dusk"] .dusk { opacity: 1; }
+.play.sbn-dark .play-top h1 { color: #FFF8E6; }
+
+.sbn-sun { position: absolute; right: max(10px, 4%); top: 2%; width: calc(var(--u) * 1.5); height: calc(var(--u) * 1.5); z-index: 2; }
+.sbn-cloud { position: absolute; left: 0; top: 0; width: calc(var(--u) * 2); height: calc(var(--u) * 1.2); margin: calc(var(--u) * -.6) 0 0 calc(var(--u) * -1); z-index: 2; }
+.sbn-puff, .sbn-cloud.blow .sbn-smile { opacity: 0; } .sbn-cloud.blow .sbn-puff { opacity: 1; }
+
+.sbn .sbn-hill { position: absolute; left: 0; bottom: 0; width: 100%; height: calc(var(--u) * 1.7 + env(safe-area-inset-bottom)); z-index: 3; }
+.sbn-fl { position: absolute; bottom: calc(var(--u) * 1.15 + env(safe-area-inset-bottom)); width: calc(var(--u) * .9); height: calc(var(--u) * .9); min-width: 64px; min-height: 64px; margin-left: calc(var(--u) * -.45); z-index: 4; }
+.sbn-fl .sbn-in { transform-origin: 50% 100%; padding: 8%; }
+.sbn-fl.f0 { left: 9%; } .sbn-fl.f1 { left: 63%; } .sbn-fl.f2 { left: 86%; bottom: calc(var(--u) * 1.3 + env(safe-area-inset-bottom)); }
+
+.sbn-who { position: absolute; left: max(84px, 20%); bottom: calc(var(--u) * .28 + env(safe-area-inset-bottom)); width: calc(var(--u) * 1.9); height: calc(var(--u) * 1.9); z-index: 5; }
+.sbn-who .sbn-in { position: relative; transform-origin: 50% 100%; }
+.sbn-pic { position: absolute; inset: 0; }
+.sbn-wand { position: absolute; right: -34%; top: 12%; width: 56%; height: 56%; transform-origin: 20% 90%; }
+
+/* ---------- しゃぼんだま：うすい にじ色の ふち と、白い ひかり ---------- */
+.sbn-field, .sbn-fall, .sbn-fx { position: absolute; inset: 0; pointer-events: none; }
+.sbn-field { z-index: 6; } .sbn-fall { z-index: 7; } .sbn-fx { z-index: 10; }
+.sbn-b {
+  position: absolute; left: 0; top: 0; border-radius: 50%; box-sizing: border-box; border: 2px solid rgba(59, 42, 31, .58);
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .12) 0 56%, rgba(255, 255, 255, .5) 100%);
+}
+.sbn-b::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; opacity: .88;
+  background: conic-gradient(from var(--h, 0deg), #FF8FB1, #FFD86B, #9BE8A0, #7FCBFF, #C9A7FF, #FF8FB1);
+  -webkit-mask: radial-gradient(circle, transparent 50%, #000 74%); mask: radial-gradient(circle, transparent 50%, #000 74%);
+}
+.sbn-b > i { position: absolute; left: 17%; top: 13%; width: 27%; height: 16%; border-radius: 50%; background: rgba(255, 255, 255, .95); transform: rotate(-36deg); }
+.sbn-b > i::after { content: ""; position: absolute; left: 190%; top: 330%; width: 34%; height: 50%; border-radius: 50%; background: rgba(255, 255, 255, .8); }
+.sbn-g { position: absolute; left: 21%; top: 21%; width: 58%; height: 58%; }
+
+/* おたのしみ：パラシュートで おりてくる */
+.sbn-f { position: absolute; left: 0; top: 0; width: calc(var(--u) * 1.1); height: calc(var(--u) * 1.6); margin: calc(var(--u) * -1.6) 0 0 calc(var(--u) * -.55); pointer-events: auto; min-width: 64px; }
+.sbn-f.m { width: calc(var(--u) * 1.3); height: calc(var(--u) * 1.9); margin: calc(var(--u) * -1.9) 0 0 calc(var(--u) * -.65); }
+.sbn-para { position: absolute; left: 0; top: 0; width: 100%; height: 44%; transform-origin: 50% 100%; transition: opacity .4s, transform .4s; }
+.sbn-item { position: absolute; left: 14%; right: 14%; bottom: 0; aspect-ratio: 1; transform-origin: 50% 100%; }
+.sbn-f.m .sbn-item { left: 6%; right: 6%; }
+.sbn-f.landed .sbn-para { opacity: 0; transform: scale(.3) rotate(40deg); }
+
+/* ---------- ボタン ---------- */
+.sbn-blow {
+  position: absolute; right: calc(14px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 8;
+  width: calc(var(--u) * 1.3); height: calc(var(--u) * 1.3); min-width: 78px; min-height: 78px; padding: 10px; border-radius: 50%;
+  border: 3px solid var(--ink); background: #FFD84A; box-shadow: 4px 5px 0 var(--ink); cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent;
+}
+.sbn-mic { position: absolute; left: calc(12px + env(safe-area-inset-left)); bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 8; touch-action: none; opacity: .85; -webkit-tap-highlight-color: transparent; }
+.sbn-mic .icon { pointer-events: none; }
+.sbn-mic.on { background: #9BE8A0; opacity: 1; box-shadow: 3px 4px 0 var(--ink), 0 0 0 6px rgba(93, 181, 72, .3); }
+
+/* ---------- かけら ---------- */
+.sbn-p { position: absolute; }
+.sbn-p.drop { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #BDE6FF; border: 2px solid rgba(59, 42, 31, .55); box-sizing: border-box; }
+.sbn-p.ring { border-radius: 50%; border: 3px solid #fff; box-sizing: border-box; }
+.sbn-p.gust { width: calc(var(--u) * 1.4); height: 6px; margin: -3px 0 0 calc(var(--u) * -.7); border-radius: 3px; background: #fff; box-shadow: 0 0 0 2px rgba(59, 42, 31, .25); }
+
+.sbn-say { position: absolute; left: 50%; bottom: calc(var(--u) * 2.4 + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 11; pointer-events: none; padding: 8px 20px; border-radius: 999px; background: #fff; border: 3px solid var(--ink); box-shadow: 3px 4px 0 var(--ink); font: 400 clamp(18px, 4.4vw, 26px) / 1.3 var(--f-pop); color: #33251B; white-space: nowrap; }
+.sbn-say[hidden] { display: none; }
+.sbn-hint { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); z-index: 11; pointer-events: none; display: grid; justify-items: center; gap: 4px; }
+.sbn-hint span { padding: 8px 22px; border-radius: 999px; background: #fff; border: 3px solid var(--ink); box-shadow: 4px 5px 0 var(--ink); font: 400 clamp(20px, 5vw, 30px) / 1.3 var(--f-pop); color: #33251B; white-space: nowrap; }
+.sbn-hint i { display: block; width: 64px; height: 64px; }
+
+/* あそびばの入口のカードの絵 */
+.sbn-art { display: block; width: 100%; height: 100%; }

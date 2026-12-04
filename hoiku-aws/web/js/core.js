@@ -227,8 +227,10 @@ export const Shell = {
     $('#toybox').style.pointerEvents = 'auto';
     $('#toybox').addEventListener('click', (e) => { const m = e.target.closest('.mascot'); if (!m) return; m.classList.remove('poke'); void m.getBoundingClientRect(); m.classList.add('poke'); burst(e.clientX, e.clientY, 8); });
     Shell.mounted = true;
+    // かざりの小さな しかけ（旗・おひさま・でんしゃ など）。読みこめなくても、仕事の画面はそのまま使える
+    import('./surprise.js').then((m) => m.startSurprise()).catch(() => {});
   },
-  unmount() { Shell.mounted = false; },
+  unmount() { Shell.mounted = false; import('./surprise.js').then((m) => m.stopSurprise()).catch(() => {}); },
   mark(path, title) {
     const top = '/' + (path.split('/')[1] || '');
     $$('.side-link, .bottomnav button').forEach((b) => b.classList.toggle('on', b.dataset.path === top || (b.dataset.path === '/menu' && !$$('.bottomnav button').some((x) => x.dataset.path === top) && b.closest('.bottomnav'))));
