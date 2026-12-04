@@ -109,11 +109,10 @@ export function fakeAi(): Ai {
 function fakeAnswer(sys: string, q: string): string {
   const srcs = [...sys.matchAll(/\[(\d+)\] 資料「([^」]+)」（([^）]*)）\n([\s\S]*?)(?=\n\[\d+\] 資料「|\n=== 資料ここまで|$)/g)].map((m) => ({ n: m[1]!, title: m[2]!, loc: m[3]!, body: m[4]!.trim() }));
   const head = '（これは見本の返事です。AI のキーを設定すると、本物の AI が答えます）\n\n';
-  const cls = /担当クラス：([^\n]+)/.exec(sys)?.[1]?.trim() ?? '';
-  if (/雨|室内|あそび|遊び|アイデア/.test(q)) {
-    return head + `${cls && !cls.startsWith('（') ? `${cls}に合わせた、` : ''}室内でできる あそびのアイデアです。\n\n1. **新聞紙あそび**\n・ねらい：ちぎる・丸める感触を楽しむ\n・準備：新聞紙、大きなポリ袋\n・進め方：ちぎる → 雨のように降らせる → 袋に集めて大きなボールにする\n\n2. **サーキットあそび**\n・ねらい：体をたっぷり動かす\n・準備：マット、巧技台、トンネル\n・進め方：くぐる・のぼる・とぶ を順番に。待つ場所に目印を置く\n\n3. **まねっこリズム**\n・ねらい：音楽に合わせて表現を楽しむ\n・進め方：動物になりきって歩く・止まる・ねむる\n\n気をつけること：ぶつからない広さをとり、1 つ 15〜20 分を目安に切りかえます。`;
-  }
-  const words = [...new Set(q.match(/[一-龠々]{2,}|[ァ-ヶー]{2,}/g) ?? [])].filter((w) => !/^(今年度|今年|担当|場合|方法|対応)$/.test(w));
+  if (/雨|室内|あそび|遊び|アイデア/.test(q)) return head + playIdeas(sys, q);
+  // 「おたのしみ会」のような ひらがなの行事名や、かぎかっこで囲んだ名前も、さがす言葉にする
+  const named = [...q.matchAll(/「([^」]{2,40})」/g)].flatMap((m) => [m[1]!, m[1]!.replace(/[（(].*$/, '')]).filter((w) => w.length >= 2);
+  const words = [...new Set([...named, ...(q.match(/[一-龠々]{2,}|[ァ-ヶー]{2,}|[ぁ-んー]{3,}[一-龠々]{1,3}/g) ?? [])])].filter((w) => !/^(今年度|今年|担当|場合|方法|対応|準備|手順|資料)$/.test(w));
   const rows = srcs.flatMap((s) => s.body.split('\n').map((l) => ({ n: s.n, line: l.trim() })).filter((r) => r.line));
   const df = (w: string) => rows.filter((r) => r.line.includes(w)).length || 1;
   const scored = rows.map((r) => ({ ...r, score: words.reduce((a, w) => a + (r.line.includes(w) ? 1 / df(w) + 0.01 : 0), 0) })).filter((r) => r.score > 0);
@@ -130,4 +129,35 @@ function fakeAnswer(sys: string, q: string): string {
     return t;
   }
   return head + '登録されている資料からは確認できませんでした。\n\n一般的には、子どもの様子をよく見て、園の決まりに沿って主任・園長に相談しながら進めるのがおすすめです。';
+}
+
+/** 見本の返事：あそびのアイデア。質問や担当クラスから、年齢と人数を読み取って合わせる。 */
+function playIdeas(sys: string, q: string): string {
+  const parse = (line: string) => line.trim().startsWith('（') ? [] : [...line.matchAll(/([^、（）]+)（([^）]*)）|([^、（）]+)/g)].map((m) => { const d = m[2] ?? ''; return { name: (m[1] ?? m[3] ?? '').trim(), age: /(\d)\s*歳/.exec(d)?.[1] ?? '', n: Number(/(\d+)\s*人/.exec(d)?.[1] ?? 0) }; }).filter((c) => c.name && !c.name.startsWith('（'));
+  const mine = parse(/担当クラス：([^\n]*)/.exec(sys)?.[1] ?? ''); const all = parse(/園のクラス：([^\n]*)/.exec(sys)?.[1] ?? '');
+  const t = q.normalize('NFKC'); const qAge = /(\d)\s*歳/.exec(t)?.[1] ?? ''; const qN = Number(/(\d{1,3})\s*人/.exec(t)?.[1] ?? 0);
+  const named = [...all, ...mine].find((c) => t.includes(c.name));
+  const pick = named ?? (qAge ? [...mine, ...all].find((c) => c.age === qAge) ?? null : mine[0] ?? null);
+  const age = qAge || pick?.age || ''; const n = qN || (pick && (!qAge || pick.age === qAge) ? pick.n : 0);
+  const who = [pick && (!qAge || pick.age === qAge) ? pick.name : '', [age ? `${age}歳児` : '', n ? `${n}人` : ''].filter(Boolean).join('・')].filter(Boolean);
+  const lead = who.length ? `${who[0]}${who[1] ? (who.length > 1 && who[0] !== who[1] ? `（${who[1]}）` : '') : ''}に合わせた、室内でできる あそびのアイデアです。` : '室内でできる あそびのアイデアです（3〜5歳児を想定しました。年齢や人数を教えてもらえると、もっと合わせられます）。';
+  const groups = n > 10 ? Math.ceil(n / 6) : 1; const per = n ? Math.ceil(n / groups) : 0;
+  const split = n ? (groups > 1 ? `${n}人なので、${groups}つのグループ（${per}人くらいずつ）に分けると、待つ時間が短くなります。` : `${n}人なので、みんなで いっしょに楽しめます。`) : '';
+  const a = Number(age || 3);
+  const ideas: [string, string, string, string][] = a <= 1
+    ? [['ふれあいあそび', '保育者とのやりとりを楽しむ', '手あそびの歌、やわらかいマット', 'ひざの上でゆらゆら → 「いない いない ばあ」 → くすぐりあそび'],
+      ['感触あそび', 'さわった感じのちがいを楽しむ', `ふわふわの布、プチプチのシート、ぬれてもよい敷物${n ? `（布は ${n} 枚あると取り合いになりません）` : ''}`, 'さわる → にぎる → ひっぱる。口に入れても安全な物だけを出す'],
+      ['トンネルくぐり', 'はいはい・よちよちで体を動かす', 'マットのお山、段ボールのトンネル', '保育者が出口で名前を呼んで迎える']]
+    : a === 2
+      ? [['新聞紙びりびり', '指先を使い、音と感触を楽しむ', `新聞紙${n ? `（1人 2 枚として ${n * 2} 枚）` : ''}、大きなポリ袋`, 'やぶる → 雨のように降らせる → 袋に集めて大きなボールにする'],
+        ['マットのお山のぼり', 'のぼる・すべるで全身を動かす', 'マット、巧技台（低め）', '1 方向に進む道を作り、順番を待つ場所に目印を置く'],
+        ['まねっこあそび', '保育者や友だちのまねを楽しむ', 'なし（音楽があるとよい）', 'うさぎ・ぞう・かえる になって歩く → 止まる → ねむる']]
+      : a === 3
+        ? [['新聞紙あそび', 'ちぎる・丸める感触を楽しみ、友だちと同じあそびを味わう', `新聞紙${n ? `（1人 2 枚として ${n * 2} 枚）` : ''}、大きなポリ袋`, 'ちぎる → 雨のように降らせる → 袋に集めて大きなボールにする'],
+          ['サーキットあそび', '体をたっぷり動かす', 'マット、巧技台、トンネル', `くぐる・のぼる・とぶ を順番に。${groups > 1 ? `${groups}つのグループで、コースと見るところを交代する` : '待つ場所に目印を置く'}`],
+          ['まねっこリズム', '音楽に合わせて表現を楽しむ', 'ピアノか音源', '動物になりきって歩く・止まる・ねむる']]
+        : [['新聞紙でつくる', '友だちと考えを出し合って作る', `新聞紙${n ? `（1人 3 枚として ${n * 3} 枚）` : ''}、テープ`, `${groups > 1 ? `${groups}つのグループで` : 'みんなで'}「いちばん高いタワー」を作る → 見せ合う`],
+          ['室内サーキット', 'ルールを守って体を動かす', 'マット、巧技台、フープ、平均台', '子どもとコースを考える。タイムではなく「できたこと」を伝え合う'],
+          ['ジェスチャーゲーム', '体で表し、当てっこを楽しむ', 'お題カード', `${groups > 1 ? 'グループごとに' : '順番に'}お題を演じ、ほかの子が当てる`]];
+  return `${lead}\n\n${ideas.map(([title, aim, prep, how], i) => `${i + 1}. **${title}**\n・ねらい：${aim}\n・準備：${prep}\n・進め方：${how}`).join('\n\n')}\n\n気をつけること：${split}ぶつからない広さをとり、${a <= 2 ? '1 つ 10 分くらい' : '1 つ 15〜20 分'}を目安に切りかえます。`;
 }

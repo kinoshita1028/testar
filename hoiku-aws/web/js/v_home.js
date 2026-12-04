@@ -32,6 +32,29 @@ const tile = (path, ic, color, label, sub, badge) => `<button class="tile" data-
 const docItem = (d, who) => `<button class="item" data-go="/docs/${d.id}"><span class="ti" style="background:var(--cr-green)">${icon('doc')}</span><span class="body"><span class="t">${esc(d.title)} ${statusChip({ status: d.status, statusLabel: { draft: '下書き', returned: '差し戻し', requested: '確認待ち', recheck: '再確認待ち' }[d.status] })}</span><span class="m">${who ? esc(d.writer) + (d.nursery ? '・' + esc(d.nursery) : '') + '・' : ''}${esc(fmtWhen(d.updated_at))}</span></span>${icon('next')}</button>`;
 const convItem = (c) => `<button class="item" data-go="/consult/${c.id}"><span class="ti" style="background:var(--cr-indigo)">${icon('chat')}</span><span class="body"><span class="t">${esc(c.title || '（相談）')}</span><span class="m">${esc(fmtWhen(c.updated_at))}</span></span>${icon('next')}</button>`;
 
+/** これからの行事（園長・主任）：年間計画の資料から読み取った、この先 6 週間の予定 */
+function eventsCard(d) {
+  if (!Array.isArray(d.events)) return '';
+  const head = `<h3 class="section-title">${icon('calendar')}これからの行事</h3>`;
+  if (!d.events.length) return `<section class="section">${head}<p class="muted small quiet-line">${d.hasPlan ? 'この先 6 週間に、年間計画の行事は見つかりませんでした。' : '年間計画（日付と行事の表）を資料に登録すると、ここに これからの行事が出ます。'}${d.hasPlan ? '' : ` <button class="linklike" data-go="/materials">資料を登録する</button>`}</p></section>`;
+  const days = (iso) => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(S.today + 'T00:00:00Z')) / 86400000);
+  const soon = (n) => (n === 0 ? 'きょう' : n === 1 ? 'あした' : `あと ${n} 日`);
+  return `<section class="section">${head}<div class="ev-list">${d.events.map((e) => { const n = days(e.date); const q = `${fmtDate(e.date).replace(/（.*/, '')}の「${e.name}」に向けて、いまから準備しておくことを教えて。担当や手順が資料にあれば、それも教えて。`;
+    return `<div class="ev ${n <= 7 ? 'near' : ''}"><div class="ev-date"><b>${esc(fmtDate(e.date))}</b><small>${soon(n)}</small></div>
+      <div class="ev-body"><b>${esc(e.name)}</b><small>${e.person ? `担当：${esc(e.person)}` : '担当：資料に書かれていません'}${e.note ? `・${esc(e.note)}` : ''}</small>
+        <button class="linklike ev-src" data-go="/materials/${e.materialId}">${icon('book')}<span>${esc(e.materialTitle)}</span></button></div>
+      <button class="btn btn-sm ev-ask" data-q="${esc(q)}">${icon('chat')}準備を AI に相談</button></div>`; }).join('')}</div>
+    <p class="tiny ev-foot">年間計画の資料から、日付のある行を読み取っています。変更があったときは、資料のファイルを入れ替えてください。</p></section>`;
+}
+/** 園長・主任：まだ整っていないものがあれば、次にすることを知らせる */
+function leaderTodo(c) {
+  const todo = [];
+  if (!c.classes) todo.push(['/people?t=classes', '今年度のクラスを登録する（年齢・人数・担任）']);
+  if (c.staff <= 1) todo.push(['/people', '職員を登録する']);
+  if (!c.materials) todo.push(['/materials', '資料を登録する（年間計画・マニュアルなど）']);
+  return todo.length ? `<div class="notice small home-todo">${icon('bulb')}<div><b>はじめの準備</b><br>${todo.map(([p, t]) => `<button class="linklike" data-go="${p}">・${esc(t)}</button>`).join('<br>')}</div></div>` : '';
+}
+
 function unlockCard(unlocks) {
   const open = unlocks.filter((u) => u.open).length;
   return `<section class="section"><h3 class="section-title">${icon('sparkle')}つかうほど ひらく</h3>
@@ -60,14 +83,18 @@ export async function homeView(_p, view) {
     html += `<div class="tiles home-tiles">${tile('/docs/new', 'edit', 'green', '書類をつくる', 'メモから、園の書式に記入')}${tile('/play', 'sparkle', 'pink', 'あそびば', '子どもと さわって あそぶ')}</div>`;
   } else if (role === 'leader') {
     html += askCard('資料から確認する', '行事の日程・担当・手順などを、園と法人の資料から確かめます。どの資料に書いてあったかも分かります。', '例：今年度の避難訓練はいつ？担当は？');
+    html += leaderTodo(d.counts) + eventsCard(d);
     html += `<section class="section"><h3 class="section-title">${icon('stamp')}確認待ちの書類${d.reviews.length ? `<span class="badge">${d.reviews.length}</span>` : ''}</h3>${d.reviews.length ? `<div class="list">${d.reviews.map((r) => docItem(r, true)).join('')}</div>` : `<p class="muted small quiet-line">いま、確認を待っている書類はありません。</p>`}</section>`;
     html += `<div class="tiles home-tiles">${tile('/docs/new', 'edit', 'green', '書類をつくる', 'メモから、園の書式に記入')}${tile('/materials', 'folder', 'brown', '資料', `${d.counts.materials} 件を AI が読めます`)}${tile('/people', 'users', 'purple', 'クラスと職員', `${d.counts.classes} クラス・${d.counts.staff} 人`)}${tile('/play', 'sparkle', 'pink', 'あそびば', '子どもと さわって あそぶ')}</div>`;
   } else {
     const c = d.counts; const todo = [];
-    if (!c.nurseries) todo.push(['/people', '園とクラスを登録する']);
+    if (!c.nurseries) todo.push(['/people?t=nurseries', '園を登録する（そのあと、クラスと職員）']);
+    if (c.nurseries && c.classes === 0) todo.push(['/people?t=classes', '今年度のクラスを登録する（年齢・人数・担任）']);
     if (c.staff <= 1) todo.push(['/people', '職員を登録する']);
     if (!c.materials) todo.push(['/materials', '資料を登録する（年間計画・マニュアルなど）']);
     if (!c.templates) todo.push(['/templates', '書式を登録する（園の日誌など）']);
+    // 相談履歴を読める人は、代表管理者が決めるまで だれもいない
+    if (S.me.isOwner && c.auditors === 0) todo.push(['/settings', '相談履歴を読める人を決める（設定のいちばん下）']);
     html += `<section class="entry"><h2 class="entry-title">${icon('folder')}資料と書式を整える</h2><p class="entry-lead">ここで登録した資料を AI が読み、登録した書式に そのまま記入します。園の人がすぐ使えるように整えましょう。</p>
       ${todo.length ? `<div class="notice small">${icon('bulb')}<div><b>はじめの準備</b><br>${todo.map(([p, t]) => `<button class="linklike" data-go="${p}">・${esc(t)}</button>`).join('<br>')}</div></div>` : ''}
       <div class="hq-rows">
@@ -84,10 +111,12 @@ export async function homeView(_p, view) {
   if (!S.org.settings.unlockAll) html += unlockCard(d.unlocks);
   view.innerHTML = html;
 
+  // 画面の入れ物（view）は使い回すので、ほかの画面へ行くときに この聞き耳を外す（外さないと、戻るたびに重なって 2 回動く）
+  const ac = new AbortController();
   view.addEventListener('click', (e) => {
     const g = e.target.closest('[data-go]'); if (g) { g.classList.add('tapped'); return go(g.dataset.go); }
     const s = e.target.closest('[data-q]'); if (s) return ask(s.dataset.q);
-  });
+  }, { signal: ac.signal });
   $('#ask')?.addEventListener('submit', (e) => { e.preventDefault(); const q = $('#ask-q').value.trim(); if (q) ask(q); else $('#ask-q').focus(); });
   $('#ask-q')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('#ask').requestSubmit(); });
   let n = 0;
@@ -95,6 +124,7 @@ export async function homeView(_p, view) {
   const train = $('#train'); const toot = () => { train.classList.remove('run'); void train.offsetWidth; train.classList.add('run'); };
   train.onclick = toot; train.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toot(); } };
   celebrateNew(d.unlocks);
+  return () => ac.abort();
 }
 function ask(q) { sessionStorage.setItem('hoiku_q', q); go('/consult/new'); }
 

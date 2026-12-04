@@ -6,6 +6,7 @@ import type { Ai } from '../server/ai.ts';
 import { hashPassword } from '../server/auth.ts';
 import { addMaterial, fiscalYearOf, todayJst } from '../server/materials.ts';
 import { scanTemplate } from '../server/forms.ts';
+import { readPackage, getText, writePackage } from '../server/lib/ooxml/zip.ts';
 
 export const DEMO_PASSWORD = 'hoiku-demo';
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -42,6 +43,15 @@ export async function seedDemo(db: Db, ai: Ai, code = 'mihon'): Promise<boolean>
   await mat(`${fy}年度 年間行事計画（みほん第二保育園）`, '年間計画', '年間行事計画_第二.csv', `月,日,行事,担当,備考\n6月,6月12日,避難訓練（火災）,青木 そら,\n10月,10月3日,運動会,森本 かずえ,\n12月,12月9日,避難訓練（地震）,森本 かずえ,10時から\n`, n2);
   await mat('災害時対応マニュアル', 'マニュアル', '災害時対応マニュアル.md', `# 災害時対応マニュアル\n\n## 1. 火災のとき\n火災を見つけた職員は、大きな声で周りに知らせ、非常ベルを押します。園長（不在のときは主任）が119番に通報します。\n園児は保育室ごとに園庭へ避難します。0・1歳児は避難車を使います。\n\n## 2. 地震のとき\nゆれている間は、子どもを机の下か部屋の中央に集め、頭を守ります。ゆれがおさまったら、担任が人数を確かめ、園庭へ避難します。\n避難のあと、主任が全クラスの人数を園長に報告します。\n\n## 3. 保護者への連絡\n震度5弱以上のとき、または園長が必要と判断したときは、連絡アプリで全保護者に一斉に知らせます。引き渡しは、引き渡しカードに書かれた人にだけ行います。\n\n## 4. 備蓄\n水と非常食は3日分を倉庫に置きます。毎年9月と3月に、主任が賞味期限を確かめます。\n`, null, 'all', null);
   await mat('保護者対応の手引き（園長・主任用）', 'マニュアル', '保護者対応の手引き.md', `# 保護者対応の手引き（園長・主任用）\n\n## 苦情を受けたとき\n職員から報告を受けたら、その日のうちに園長が保護者に電話をします。内容は苦情記録に残し、3日以内に本部へ報告します。\n\n## けがの報告\n受診が必要なけがは、園長が保護者に直接電話で伝え、事故報告書を当日中に本部へ出します。\n`, null, 'leaders', null);
+
+  // Word の書式の見本（先に入れて、一覧では Excel の日誌が上に来るようにする）。フッターに残っている作業用の注意書きは消す。
+  const wPkg = readPackage(readFileSync(fileURLToPath(new URL('./nisshi_lo.docx', import.meta.url))));
+  const wChanged = new Map<string, string>();
+  for (const e of wPkg.entries) if (/^word\/footer\d*\.xml$/.test(e.name)) { const x = getText(wPkg, e.name); const y = x.replace(/<w:r>(?:(?!<\/w:r>)[\s\S])*?<w:t[^>]*>([^<]*)<\/w:t><\/w:r>/g, (run, t: string) => (/フッターの目印|^P0\s*$|では記入しない/.test(t) ? '' : run)); if (y !== x) wChanged.set(e.name, y); }
+  const wBytes = writePackage(wPkg, wChanged, new Date('2026-01-01T00:00:00Z'));
+  const wScan = scanTemplate(wBytes, 'クラス日誌.docx');
+  await db.q(`insert into templates (org_id, nursery_id, name, filename, kind, bytes, fields, notices, published, created_by, created_at) values ($1,null,$2,$3,$4,$5,$6::jsonb,$7::jsonb,true,$8, now() - interval '1 minute')`,
+    [org, 'クラス日誌（Word）', 'クラス日誌.docx', wScan.kind, Buffer.from(wBytes), JSON.stringify(wScan.fields), JSON.stringify(wScan.notices), rijicho]);
 
   const tplBytes = readFileSync(fileURLToPath(new URL('./nisshi_lo.xlsx', import.meta.url)));
   const scan = scanTemplate(tplBytes, '保育日誌.xlsx');

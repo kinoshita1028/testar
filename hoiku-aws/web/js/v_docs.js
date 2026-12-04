@@ -131,7 +131,8 @@ export async function docView({ id }, view) {
     confetti($('#cele-art', m.el), 24);
   }
 
-  view.addEventListener('input', (e) => { if (e.target.closest('[data-f], #memo')) mark(); });
+  const ac = new AbortController();     // view は使い回すので、画面を出るときに外す（前にひらいた書類の聞き耳が残ると、押したことが 2 回分になる）
+  view.addEventListener('input', (e) => { if (e.target.closest('[data-f], #memo')) mark(); }, { signal: ac.signal });
   view.addEventListener('click', async (e) => {
     const seg = e.target.closest('.seg [data-c]');
     if (seg && editable()) { const box = seg.closest('.seg'); const on = box.dataset.val === seg.dataset.c; box.dataset.val = on ? '' : seg.dataset.c; $$('button', box).forEach((b) => b.classList.toggle('on', !on && b === seg)); return mark(); }
@@ -140,7 +141,7 @@ export async function docView({ id }, view) {
     const a = e.target.closest('[data-act]'); if (a) return act(a.dataset.act, a);
     if (e.target.closest('#draft')) return runDraft(e.target.closest('#draft'));
     if (e.target.closest('#del')) { if (await UI.confirm('この書類を消しますか？', '消すと、元にもどせません。', '消す', true)) { try { await api(`/documents/${d.id}`, { method: 'DELETE' }); dirty = false; UI.toast('消しました'); go('/docs', { force: true }); } catch (er) { UI.error(er); } } }
-  });
+  }, { signal: ac.signal });
   async function runDraft(btn) {
     const memo = memoVal().trim(); if (memo.length < 5) { $('#memo', view).focus(); return UI.toast('メモを書いてください（短くて大丈夫です）', true); }
     const cur = collect(); const has = textFields().some((f) => f.ai && String(cur[f.key] ?? '').trim());
@@ -160,5 +161,5 @@ export async function docView({ id }, view) {
     if (document.contains(btn)) btn.innerHTML = `${icon('sparkle')}AI で欄を整える`;
   }
   draw();
-  return () => { stopVoice?.(); };
+  return () => { stopVoice?.(); ac.abort(); };
 }

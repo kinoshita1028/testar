@@ -11,10 +11,12 @@ export async function materialsView(_p, view) {
   const [d, ns] = await Promise.all([api('/materials'), isHq() ? api('/nurseries') : { nurseries: [] }]);
   const row = (m) => `<button class="item" data-id="${m.id}"><span class="ti" style="background:var(--cr-brown)">${icon(m.status === 'failed' ? 'alert' : 'book')}</span><span class="body"><span class="t">${esc(m.title)}${m.status === 'failed' ? '<span class="chip st-bad">読み取れず</span>' : ''}</span><span class="m">${esc(m.kind)}${m.fiscal_year ? '・' + m.fiscal_year + '年度' : ''}・${esc(m.nursery || '法人全体')}・${AUD[m.audience]}</span></span>${icon('next')}</button>`;
   view.innerHTML = `<p class="lead-note">${icon('bulb')}ここにある資料を AI が読んで、相談に答えます。${d.canRegister ? '年間計画・行事の担当表・マニュアル・保育方針などを登録してください。' : '登録は、園長・主任・本部の人が行います。'}</p>
-    ${d.canRegister ? `<div class="btn-row"><button class="btn btn-primary btn-lg" id="add" style="flex:2">${icon('upload')}資料を登録する</button><button class="btn" id="zip" style="flex:1">${icon('archive')}フォルダごと（ZIP）</button></div>` : ''}
+    ${d.canRegister ? `<div class="btn-row mat-add"><button class="btn btn-primary btn-lg" id="add" style="flex:2">${icon('upload')}資料を登録する</button><button class="btn" id="zip" style="flex:1">${icon('archive')}フォルダごと（ZIP）</button></div>
+      <button class="btn btn-block drive-btn" id="drive">${icon('link')}ドライブ・OneDrive から取り込む</button>` : ''}
     <section class="section"><h3 class="section-title">${icon('folder')}登録されている資料（${d.materials.length}）</h3>
     ${d.materials.length ? `<div class="list">${d.materials.map(row).join('')}</div>` : UI.empty('まだ資料が ありません', d.canRegister ? '上のボタンから登録してください。' : '')}</section>`;
   $$('.item', view).forEach((b) => { b.onclick = () => go(`/materials/${b.dataset.id}`); });
+  $('#drive')?.addEventListener('click', () => go('/connect'));
   $('#add')?.addEventListener('click', () => {
     const m = UI.modal('資料を登録する', `<form id="mf"><div class="field"><label for="m-f">ファイル <span class="hint">Excel・Word・PDF・テキスト（20MB まで）</span></label><input class="input" type="file" id="m-f" name="file" accept=".xlsx,.docx,.pdf,.txt,.md,.csv" required></div>
       <div class="field"><label for="m-t">資料の名前</label><input class="input" id="m-t" name="title" maxlength="80" placeholder="例：2026年度 年間行事計画"></div>
@@ -48,8 +50,25 @@ export async function materialView({ id }, view) {
   view.innerHTML = `<div class="card"><h2>${icon('book')}${esc(m.title)}</h2>
     <p class="muted small">${esc(m.kind)}${m.fiscal_year ? '・' + m.fiscal_year + '年度' : ''}・${AUD[m.audience]}が見られます・${esc(m.filename)}</p>
     ${m.status === 'failed' ? `<div class="notice danger small">${icon('alert')}<div><b>この資料は読み取れませんでした。</b><br>${esc(m.note)}</div></div>` : `<p class="small">AI は、この資料を ${m.chunk_count} か所に分けて読んでいます。下が、AI に見えている中身です。</p>`}
-    <div class="btn-row"><a class="btn" href="/api/materials/${m.id}/file" download>${icon('file')}元のファイル</a>${m.canManage ? `<button class="btn btn-danger" id="del">${icon('trash')}消す</button>` : ''}</div></div>
+    <div class="btn-row"><a class="btn" href="/api/materials/${m.id}/file" download>${icon('file')}元のファイル</a>${m.canManage ? `<button class="btn" id="rep">${icon('upload')}ファイルを入れ替える</button><button class="btn btn-danger" id="del">${icon('trash')}消す</button>` : ''}</div>
+    ${m.canManage ? `<input type="file" id="rep-f" accept=".xlsx,.docx,.pdf,.txt,.md,.csv" hidden><p class="tiny rep-note">年度がかわったときや、中身を直したときは「ファイルを入れ替える」を使うと、名前や見られる人はそのままで、中身だけ新しくなります。</p>` : ''}</div>
     ${d.chunks.length ? `<section class="section"><h3 class="section-title">${icon('search')}AI に見えている中身</h3><div class="chunks">${d.chunks.map((c) => `<div class="chunk"><small>${esc(c.locator || c.heading || '')}</small><p>${esc(c.body)}</p></div>`).join('')}</div></section>` : ''}`;
+  // 入れ替え：同じ資料のまま、新しいファイルを読み直してもらう
+  $('#rep')?.addEventListener('click', () => $('#rep-f').click());
+  $('#rep-f')?.addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    if (f.size > 20 * 1024 * 1024) return UI.toast('ファイルが大きすぎます（20MB まで）。', true);
+    if (!(await UI.confirm('ファイルを入れ替えますか？', `「${m.title}」の中身を、「${f.name}」に入れ替えます。前のファイルは残りません。`, '入れ替える'))) return;
+    await UI.busy($('#rep'), async () => {
+      const form = new FormData(); form.append('file', f);
+      let r;
+      try { r = await api(`/materials/${m.id}/replace`, { form }); }
+      catch (er) { if (er.status === 404) throw new Error('いまは入れ替えができませんでした。この資料を「消す」で消してから、もう一度「資料を登録する」で登録してください。'); throw er; }
+      const mat = r.material ?? {};
+      if (mat.status === 'failed') UI.toast(mat.note || '新しいファイルを読み取れませんでした', true); else UI.toast('入れ替えました。AI は新しい中身を読みます');
+      go(`/materials/${mat.id ?? m.id}`, { replace: true });
+    });
+  });
   $('#del')?.addEventListener('click', async () => { if (await UI.confirm('この資料を消しますか？', '消すと、AI はこの資料を読めなくなります。', '消す', true)) { try { await api(`/materials/${m.id}`, { method: 'DELETE' }); UI.toast('消しました'); go('/materials', { replace: true }); } catch (e) { UI.error(e); } } });
 }
 
@@ -105,6 +124,81 @@ function showPassword(u, title = '登録しました') {
     <p class="tiny">このパスワードは、いま 1 回だけ表示されます。本人が はじめてログインしたときに、自分のパスワードに変えてもらいます。</p>
     <div class="btn-row end"><button class="btn btn-primary" data-close autofocus>伝えました</button></div>`, { sticky: true }).done;
 }
+/** ブラウザの中で作ったファイルを、端末に保存する（サーバーには何も置かない） */
+function saveCsv(filename, rows) {
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' }));
+  const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+const IMPORT = {
+  users: { title: '職員を、表からまとめて登録する', unit: '人', head: ['名前', 'ログインID', '役割', '園', 'クラス'], sample: [['山田 はな', 'yamada.hana', '保育士', 'みほん第一保育園', 'ぱんだ組'], ['小林 あきら', 'kobayashi.akira', '主任', 'みほん第一保育園', '']], file: '職員表のひな形.csv',
+    help: '役割は「保育士・主任・園長・本部」のどれか（空なら保育士）。ログインID は半角の英数字 3 文字以上。クラスは空でも大丈夫です。' },
+  classes: { title: 'クラスを、表からまとめて登録する', unit: 'クラス', head: ['園', 'クラス', '年齢', '人数', '担任'], sample: [['みほん第一保育園', 'ぱんだ組', '3歳児', '18', '山田 はな・佐藤 みどり'], ['みほん第一保育園', 'うさぎ組', '1歳児', '12', '']], file: 'クラス表のひな形.csv',
+    help: '年齢と人数を入れておくと、AI が あそびのアイデアを その年齢・人数に合わせて考えます。担任は、登録してある職員の名前（何人かいるときは「・」で区切る）。' },
+};
+const IMP_ST = { add: ['ok', '登録する'], update: ['std', '直す'], skip: ['draft', 'とばす'], error: ['st-bad', '登録できない'] };
+/** 職員表・クラス表（Excel / CSV / 貼り付け）を取り込む：えらぶ → 中身を確かめる → 登録する */
+function importDialog(kind, { nurseries, nurseryId, fiscalYear }) {
+  const K = IMPORT[kind]; let changed = false;
+  const head = isHq() ? K.head : K.head.filter((h) => h !== '園'); const sample = K.sample.map((r) => (isHq() ? r : r.filter((_, i) => K.head[i] !== '園')));
+  const m = UI.modal(K.title, '<div id="imp"></div>', { wide: true, sticky: true }); const box = $('#imp', m.el);
+  m.done.then(() => { if (changed) loadMe().then(() => go(location.pathname + location.search, { replace: true })); });
+  const choose = () => {
+    box.innerHTML = `<p class="small">いま使っている Excel（.xlsx）か CSV の表を、そのまま えらべます。<b>登録する前に、どの行が入るかを確かめられます。</b></p>
+      <div class="imp-cols"><span class="imp-cols-h">1 行目に、見出しを書いてください</span><div class="imp-heads">${head.map((h) => `<span>${esc(h)}</span>`).join('')}</div>
+        <p class="tiny">${kind === 'users' ? '「氏名」「役職」「担当クラス」' : '「クラス名」「何歳児」「在籍数」'}のような、少しちがう言い方でも読み取ります。列の順番は自由です。<br>${esc(K.help)}${kind === 'users' ? '' : `<br>${fiscalYear}年度のクラスとして登録します（「年度」の列があれば、その年度）。`}</p>
+        <button type="button" class="linklike" id="imp-tpl">${icon('file')}ひな形（CSV）を受け取る</button></div>
+      <form id="imp-f">
+        <div class="field"><label for="imp-file">表のファイル <span class="hint">Excel（.xlsx）・CSV</span></label><input class="input" type="file" id="imp-file" accept=".xlsx,.csv,.txt,.tsv"></div>
+        <details class="autos imp-paste"><summary>ファイルではなく、表を貼り付ける</summary><textarea class="input" id="imp-text" rows="5" placeholder="${esc([head, ...sample].map((r) => r.join('\t')).join('\n'))}"></textarea></details>
+        ${isHq() && nurseries.length ? `<div class="field"><label for="imp-n">「園」の列がないときは、どの園？</label><select class="input" id="imp-n"><option value="">（表の「園」の列を使う）</option>${nurseries.map((n) => `<option value="${n.id}" ${n.id === nurseryId ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select></div>` : ''}
+        <div class="btn-row end"><button class="btn btn-primary btn-lg" id="imp-go">${icon('search')}中身を確かめる</button></div></form>`;
+    $('#imp-tpl', box).onclick = () => saveCsv(K.file, [head, ...sample]);
+    $('#imp-f', box).onsubmit = (e) => { e.preventDefault(); UI.busy($('#imp-go', box), async () => {
+      const file = $('#imp-file', box).files[0]; const text = $('#imp-text', box).value; const nid = $('#imp-n', box)?.value ?? '';
+      if (!file && !text.trim()) return UI.toast('表のファイルを えらんでください', true);
+      let r;
+      if (file) { const form = new FormData(); form.append('kind', kind); form.append('fiscalYear', fiscalYear); form.append('nurseryId', nid); form.append('file', file); r = await api('/import/preview', { form }); }
+      else r = await api('/import/preview', { body: { kind, text, fiscalYear, nurseryId: nid } });
+      preview(r, file ? file.name : '貼り付けた表');
+    }); };
+  };
+  const preview = (r, name) => {
+    const todo = r.rows.filter((x) => x.data); const c = r.counts;
+    box.innerHTML = `<p class="small"><b>${esc(name)}</b> を読みました。まだ何も登録していません。下を確かめてから「登録する」を押してください。</p>
+      <div class="imp-sum"><span class="chip ok">登録する ${c.add}</span>${c.update ? `<span class="chip std">直す ${c.update}</span>` : ''}${c.skip ? `<span class="chip draft">とばす ${c.skip}</span>` : ''}${c.error ? `<span class="chip st-bad">登録できない ${c.error}</span>` : ''}</div>
+      ${r.headerFound ? '' : `<div class="notice warn small">${icon('alert')}<div>見出しの行が見つからなかったので、左から「${r.columns.map((x) => esc(x.label)).join('・')}」の順として読みました。ちがうときは、1 行目に見出しを書いてから、もう一度えらんでください。</div></div>`}
+      ${c.error ? `<div class="notice warn small">${icon('alert')}<div>「登録できない」行は、理由を見て表を直してから、もう一度取り込めます（登録できた行は、次は自動で とばします）。</div></div>` : ''}
+      <div class="table-wrap imp-table"><table class="tbl"><tr><th>行</th>${r.columns.map((x) => `<th>${esc(x.label)}</th>`).join('')}<th>どうなる？</th></tr>
+        ${r.rows.map((x) => `<tr class="imp-${x.status}"><td class="imp-where">${esc(x.where)}</td>${r.columns.map((col) => `<td data-l="${esc(col.label)}">${esc(x.show[col.key] ?? '')}</td>`).join('')}<td class="imp-res"><span class="chip ${IMP_ST[x.status][0]}">${IMP_ST[x.status][1]}</span>${x.message ? `<div class="imp-msg">${esc(x.message)}</div>` : ''}</td></tr>`).join('')}</table></div>
+      <div class="btn-row end imp-actions"><button class="btn" id="imp-back">${icon('undo')}えらび直す</button><button class="btn btn-primary btn-lg" id="imp-save" ${todo.length ? '' : 'disabled'}>${icon('check')}${todo.length ? `${todo.length} ${K.unit}を登録する` : '登録できる行がありません'}</button></div>`;
+    $('#imp-back', box).onclick = choose;
+    $('#imp-save', box).onclick = () => commit(todo);
+  };
+  const commit = async (todo) => {
+    box.innerHTML = `<div class="empty"><div class="spinner"></div><p id="imp-prog">登録しています…（0 / ${todo.length}）</p><p class="tiny">とちゅうで画面を閉じないでください。</p></div>`;
+    const made = []; const failed = [];
+    for (let i = 0; i < todo.length; i += 20) {       // 少しずつ送る（人数が多くても、進みぐあいが見えるように）
+      const part = todo.slice(i, i + 20);
+      try { const r = await api('/import/commit', { body: { kind, rows: part.map((x) => x.data) } }); r.results.forEach((x, j) => (x.ok ? made.push({ row: part[j], ...x }) : failed.push({ row: part[j], message: x.message }))); }
+      catch (e) { part.forEach((x) => failed.push({ row: x, message: e.message })); }
+      changed = changed || made.length > 0;
+      const pr = $('#imp-prog', box); if (pr) pr.textContent = `登録しています…（${Math.min(i + 20, todo.length)} / ${todo.length}）`;
+    }
+    const pw = made.filter((x) => x.user).map((x) => [S.org.code, x.user.name, x.user.loginId, x.user.initialPassword]);
+    box.innerHTML = `<h3>${made.length} ${K.unit}を登録しました</h3>
+      ${pw.length ? `<div class="notice warn small">${icon('shield')}<div><b>はじめのパスワードは、いま 1 回だけ表示されます。</b><br>この画面を閉じる前に、下のボタンで一覧を受け取るか、写して、本人に伝えてください。本人が はじめてログインしたときに、自分のパスワードに変えてもらいます。</div></div>
+        <div class="btn-row"><button class="btn btn-primary" id="imp-dl">${icon('file')}一覧を受け取る（CSV）</button></div>
+        <div class="table-wrap imp-table"><table class="tbl"><tr><th>名前</th><th>ログインID</th><th>はじめのパスワード</th></tr>${pw.map((u) => `<tr><td data-l="名前">${esc(u[1])}</td><td data-l="ログインID">${esc(u[2])}</td><td class="pw" data-l="はじめのパスワード">${esc(u[3])}</td></tr>`).join('')}</table></div>
+        <p class="tiny">法人コード：${esc(S.org.code)}　受け取った一覧は、伝え終わったら消してください。</p>` : ''}
+      ${failed.length ? `<div class="notice warn small">${icon('alert')}<div><b>登録できなかった行が ${failed.length} 件あります。</b><br>${failed.map((x) => `${esc(x.row.where)}：${esc(x.message ?? '登録できませんでした。')}`).join('<br>')}</div></div>` : ''}
+      <div class="btn-row end"><button class="btn ${pw.length ? '' : 'btn-primary'}" id="imp-close">${pw.length ? '伝える準備ができたので、とじる' : 'とじる'}</button></div>`;
+    $('#imp-dl', box)?.addEventListener('click', () => saveCsv(`はじめのパスワード_${S.org.code}.csv`, [['法人コード', '名前', 'ログインID', 'はじめのパスワード'], ...pw]));
+    $('#imp-close', box).onclick = async () => { if (pw.length && !(await UI.confirm('とじて よいですか？', 'はじめのパスワードは、とじると もう見られません。一覧を受け取るか、写しましたか？', 'とじる'))) return; m.close(); };
+  };
+  choose();
+}
+
 export async function peopleView(_p, view) {
   const sp = new URLSearchParams(location.search); const tab = sp.get('t') ?? 'users';
   const ns = (await api('/nurseries')).nurseries; const nid = isHq() ? (sp.get('n') ?? '') : S.me.nurseryId;
@@ -112,10 +206,13 @@ export async function peopleView(_p, view) {
   const head = `<div class="tabs">${tabs.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>
     ${isHq() && tab !== 'nurseries' ? `<div class="field"><select class="input" id="nsel" aria-label="園"><option value="">すべての園${tab === 'users' ? 'と本部' : ''}</option>${ns.map((n) => `<option value="${n.id}" ${n.id === nid ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select></div>` : ''}`;
   const reload = () => go(location.pathname + location.search, { replace: true });
-  const nav = () => { $$('.tabs button', view).forEach((b) => { b.onclick = () => go(`/people?t=${b.dataset.t}${nid && isHq() ? '&n=' + nid : ''}`, { replace: true }); }); $('#nsel')?.addEventListener('change', (e) => go(`/people?t=${tab}&n=${e.target.value}`, { replace: true })); };
+  /** 園がまだ 1 つもないと、クラスも職員も登録できない。先に園の登録へ案内する */
+  const needNursery = () => { if (ns.length) return false; UI.toast('先に、園を登録してください', true); if (isHq()) go('/people?t=nurseries', { replace: true }); return true; };
+  const noNursery = isHq() && !ns.length ? `<div class="notice small">${icon('bulb')}<div><b>はじめに、園を登録しましょう。</b><br>園 → クラス → 職員 の順に登録すると、すんなり進みます。<br><button class="linklike" data-first-nursery>${icon('plus')}園を登録する</button></div></div>` : '';
+  const nav = () => { $$('.tabs button', view).forEach((b) => { b.onclick = () => go(`/people?t=${b.dataset.t}${nid && isHq() ? '&n=' + nid : ''}`, { replace: true }); }); $('#nsel')?.addEventListener('change', (e) => go(`/people?t=${tab}&n=${e.target.value}`, { replace: true })); $('[data-first-nursery]', view)?.addEventListener('click', () => go('/people?t=nurseries', { replace: true })); };
 
   if (tab === 'nurseries') {
-    view.innerHTML = `${head}<div class="list">${ns.map((n) => `<button class="item" data-id="${n.id}" data-name="${esc(n.name)}"><span class="ti" style="background:var(--cr-orange)">${icon('home')}</span><span class="body"><span class="t">${esc(n.name)}</span><span class="m">職員 ${n.staff} 人</span></span>${icon('edit')}</button>`).join('')}</div><div class="section"><button class="btn btn-primary btn-block" id="add">${icon('plus')}園をふやす</button></div>`;
+    view.innerHTML = `${head}${ns.length ? '' : UI.empty('まだ園が ありません', '下のボタンから、園を登録してください。園 → クラス → 職員 の順に進めます。')}<div class="list">${ns.map((n) => `<button class="item" data-id="${n.id}" data-name="${esc(n.name)}"><span class="ti" style="background:var(--cr-orange)">${icon('home')}</span><span class="body"><span class="t">${esc(n.name)}</span><span class="m">職員 ${n.staff} 人</span></span>${icon('edit')}</button>`).join('')}</div><div class="section"><button class="btn btn-primary btn-block" id="add">${icon('plus')}園をふやす</button></div>`;
     nav();
     const edit = (n) => { const m = UI.modal(n ? '園の名前を変える' : '園をふやす', `<form id="nf"><div class="field"><label for="nn">園の名前</label><input class="input" id="nn" maxlength="60" value="${esc(n?.name ?? '')}" required autofocus></div><div class="btn-row end"><button class="btn btn-primary">決める</button></div></form>`);
       $('#nf', m.el).onsubmit = async (e) => { e.preventDefault(); try { await api(n ? `/nurseries/${n.id}` : '/nurseries', { method: n ? 'PUT' : 'POST', body: { name: $('#nn', m.el).value } }); m.close(); reload(); } catch (er) { UI.error(er); } }; };
@@ -126,9 +223,9 @@ export async function peopleView(_p, view) {
   if (tab === 'classes') {
     const fy = Number(sp.get('fy')) || S.fiscalYear;
     const d = await api(`/classes?fy=${fy}&nurseryId=${nid}`);
-    view.innerHTML = `${head}<div class="seg" style="margin-bottom:14px">${[S.fiscalYear, S.fiscalYear + 1].map((y) => `<button class="${y === fy ? 'on' : ''}" data-fy="${y}">${y}年度</button>`).join('')}</div>
+    view.innerHTML = `${head}${noNursery}<div class="seg" style="margin-bottom:14px">${[S.fiscalYear, S.fiscalYear + 1].map((y) => `<button class="${y === fy ? 'on' : ''}" data-fy="${y}">${y}年度</button>`).join('')}</div>
       ${d.classes.length ? `<div class="list">${d.classes.map((c, i) => `<button class="item" data-i="${i}"><span class="ti" style="background:var(--cr-yellow)">${icon('flag')}</span><span class="body"><span class="t">${esc(c.name)}${c.age ? `<span class="chip std">${esc(c.age)}</span>` : ''}</span><span class="m">${isHq() ? esc(c.nursery) + '・' : ''}${c.headcount} 人・担任：${c.staff.map((s) => esc(s.name)).join('、') || '（未登録）'}</span></span>${icon('edit')}</button>`).join('')}</div>` : UI.empty(`${fy}年度のクラスは まだありません`, '下のボタンから登録するか、前の年度から写せます。')}
-      <div class="section btn-row"><button class="btn btn-primary" id="add" style="flex:2">${icon('plus')}クラスをふやす</button>${!d.classes.length && (nid || !isHq()) ? `<button class="btn" id="copy" style="flex:1">${icon('copy')}${fy - 1}年度から写す</button>` : ''}</div>`;
+      <div class="section btn-row"><button class="btn btn-primary" id="add" style="flex:2">${icon('plus')}クラスをふやす</button><button class="btn" id="imp" style="flex:1">${icon('upload')}表からまとめて</button>${!d.classes.length && (nid || !isHq()) ? `<button class="btn" id="copy" style="flex:1">${icon('copy')}${fy - 1}年度から写す</button>` : ''}</div>`;
     nav(); $$('[data-fy]', view).forEach((b) => { b.onclick = () => go(`/people?t=classes&fy=${b.dataset.fy}${isHq() && nid ? '&n=' + nid : ''}`, { replace: true }); });
     const edit = (c) => {
       const nurseryId = c?.nursery_id ?? nid; const pool = users.filter((u) => u.nursery_id === (nurseryId || u.nursery_id) && u.status === 'active' && u.role !== 'hq');
@@ -139,14 +236,15 @@ export async function peopleView(_p, view) {
       $('#cf', m.el).onsubmit = async (e) => { e.preventDefault(); try { await api(c ? `/classes/${c.id}` : '/classes', { method: c ? 'PUT' : 'POST', body: { name: $('#c-name', m.el).value, age: $('#c-age', m.el).value, headcount: $('#c-h', m.el).value, fiscalYear: fy, nurseryId: $('#c-n', m.el)?.value ?? nurseryId, staffIds: $$('.checks input:checked', m.el).map((x) => x.value) } }); m.close(); await loadMe(); reload(); } catch (er) { UI.error(er); } };
       $('#c-del', m.el)?.addEventListener('click', async () => { if (await UI.confirm('このクラスを消しますか？', '作った書類は残ります。', '消す', true)) { try { await api(`/classes/${c.id}`, { method: 'DELETE' }); m.close(); await loadMe(); reload(); } catch (er) { UI.error(er); } } });
     };
-    $('#add').onclick = () => edit(null); $$('.item', view).forEach((b) => { b.onclick = () => edit(d.classes[+b.dataset.i]); });
+    $('#add').onclick = () => (needNursery() ? null : edit(null)); $$('.item', view).forEach((b) => { b.onclick = () => edit(d.classes[+b.dataset.i]); });
+    $('#imp').onclick = () => (needNursery() ? null : importDialog('classes', { nurseries: ns, nurseryId: nid, fiscalYear: fy }));
     $('#copy')?.addEventListener('click', (e) => UI.busy(e.currentTarget, async () => { const r = await api('/classes/copy-year', { body: { toYear: fy, nurseryId: nid } }); UI.toast(r.copied ? `${r.copied} クラスを写しました` : '前の年度にクラスがありません', !r.copied); reload(); }));
     return;
   }
   // 職員
   const cls = (await api(`/classes?nurseryId=${nid}`)).classes;
   const roles = isHq() ? ['staff', 'chief', 'director', 'hq'] : S.me.role === 'director' ? ['staff', 'chief'] : ['staff'];
-  view.innerHTML = `${head}<div class="btn-row"><button class="btn btn-primary" id="add" style="flex:2">${icon('plus')}職員をふやす</button>${S.me.role !== 'chief' ? `<button class="btn" id="imp" style="flex:1">${icon('upload')}表からまとめて</button>` : ''}</div>
+  view.innerHTML = `${head}${noNursery}<div class="btn-row"><button class="btn btn-primary" id="add" style="flex:2">${icon('plus')}職員をふやす</button>${S.me.role !== 'chief' ? `<button class="btn" id="imp" style="flex:1">${icon('upload')}表からまとめて</button>` : ''}</div>
     <div class="list" style="margin-top:16px">${users.map((u, i) => `<button class="item ${u.status !== 'active' ? 'stopped' : ''}" data-i="${i}"><span class="ti" style="background:var(--cr-${{ hq: 'teal', director: 'red', chief: 'orange', staff: 'sky' }[u.role]})">${icon('user')}</span><span class="body"><span class="t">${esc(u.name)}<span class="chip std">${ROLE[u.role]}</span>${u.is_owner ? '<span class="chip fav">代表管理者</span>' : ''}${u.status !== 'active' ? '<span class="chip st-bad">止めています</span>' : u.must_change ? '<span class="chip draft">まだログインしていません</span>' : ''}</span><span class="m">${esc(u.login_id)}・${esc(u.nursery || '本部')}${u.classes.length ? '・' + u.classes.map((c) => esc(c.name)).join('、') : ''}</span></span>${icon('edit')}</button>`).join('')}</div>`;
   nav();
   const edit = (u) => {
@@ -173,18 +271,7 @@ export async function peopleView(_p, view) {
     $('#u-reset', el)?.addEventListener('click', async () => { if (!(await UI.confirm('新しいパスワードを出しますか？', `${u.name} さんの いまのパスワードは使えなくなります。`, '出す'))) return; try { const r = await api(`/users/${u.id}/reset`, { method: 'POST' }); m.close(); await showPassword(r.user, '新しいパスワード'); reload(); } catch (er) { UI.error(er); } });
   };
   $('#add').onclick = () => edit(null); $$('.item', view).forEach((b) => { b.onclick = () => edit(users[+b.dataset.i]); });
-  $('#imp')?.addEventListener('click', () => {
-    const m = UI.modal('表からまとめて登録する', `<p class="small">Excel などの表から、次の順の列をコピーして、下に貼り付けてください。</p>
-      <p class="small"><b>名前 ／ ログインID ／ 役割 ／ 園 ／ クラス</b><br><span class="muted">役割は「保育士・主任・園長・本部」。クラスは空でも大丈夫です。</span></p>
-      <textarea class="input" id="imp-t" rows="7" placeholder="山田 はな	yamada.hana	保育士	みほん第一保育園	ぱんだ組"></textarea>
-      <div class="btn-row end" style="margin-top:12px"><button class="btn btn-primary" id="imp-go">登録する</button></div><div id="imp-res"></div>`, { wide: true, sticky: true });
-    $('#imp-go', m.el).onclick = (e) => UI.busy(e.currentTarget, async () => {
-      const r = await api('/users/import', { body: { text: $('#imp-t', m.el).value } });
-      $('#imp-res', m.el).innerHTML = `<h3>${r.created.length} 人を登録しました</h3>${r.created.length ? `<p class="tiny">はじめのパスワードは、いま 1 回だけ表示されます。写して、本人に伝えてください（法人コード：${esc(S.org.code)}）。</p><div class="table-wrap"><table class="tbl"><tr><th>名前</th><th>ログインID</th><th>はじめのパスワード</th></tr>${r.created.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.loginId)}</td><td class="pw">${esc(u.initialPassword)}</td></tr>`).join('')}</table></div>` : ''}
-        ${r.errors.length ? `<div class="notice warn small">${icon('alert')}<div>${r.errors.map((x) => `${x.line} 行目：${esc(x.message)}`).join('<br>')}</div></div>` : ''}<div class="btn-row end"><button class="btn btn-primary" data-close>とじる</button></div>`;
-      m.done.then(reload);
-    });
-  });
+  $('#imp')?.addEventListener('click', () => (needNursery() ? null : importDialog('users', { nurseries: ns, nurseryId: nid, fiscalYear: S.fiscalYear })));
 }
 
 /* ================= 設定 ================= */
@@ -237,6 +324,7 @@ export async function settingsView(_p, view) {
 
 export async function usageView(_p, view) {
   const d = await api('/usage');
+  if (!d.nurseries.length) { view.innerHTML = UI.empty('まだ園が ありません', '園を登録すると、園ごとの使われ方が ここに出ます。') + `<div class="btn-row" style="justify-content:center"><button class="btn btn-primary" id="to-n">園を登録する</button></div>`; $('#to-n').onclick = () => go('/people?t=nurseries'); return; }
   view.innerHTML = `<p class="lead-note">${icon('bulb')}この 30 日間の、園ごとの使われ方です。数だけを出しています（だれが何を相談したかは、ここには出ません）。</p>
     <div class="table-wrap"><table class="tbl"><tr><th>園</th><th>職員</th><th>相談</th><th>書類</th></tr>${d.nurseries.map((n) => `<tr><td><b>${esc(n.name)}</b></td><td>${n.staff} 人</td><td>${n.consults} 件</td><td>${n.documents} 件</td></tr>`).join('')}</table></div>`;
 }

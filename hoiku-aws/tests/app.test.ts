@@ -108,7 +108,7 @@ test('相談の秘密：ほかの職員・園長・権限のない本部には�
 });
 
 test('書類：メモから欄を整え、園の書式にそのまま記入したファイルが出る', async () => {
-  const tpl = (await get('hana', '/api/templates')).body.templates[0];
+  const tpl = (await get('hana', '/api/templates')).body.templates.find((t: any) => t.kind === 'xlsx');   // 見本の書式は Excel と Word の 2 つ
   const me = (await get('hana', '/api/me')).body; const cls = me.classes.find((c: any) => c.mine);
   const made = await (await call('hana', 'POST', '/api/documents', { templateId: tpl.id, date: me.today, classId: cls.id })).json();
   const memo = '天気は晴れ。出席16人、欠席2人。\n午前は園庭でどんぐり拾い。ひろくんが「ぼうしみたい」と言っていた。\n給食はみんなよく食べた。';

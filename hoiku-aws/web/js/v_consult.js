@@ -19,6 +19,9 @@ function showCite(c, canOpen = true) {
     <p class="tiny">AI は、この部分を読んで答えました。大事なことは、元の資料でも確かめてください。</p>
     <div class="btn-row end">${canOpen ? `<button class="btn" data-close="open">${icon('file')}資料を開く</button>` : ''}<button class="btn btn-primary" data-close>とじる</button></div>`).done.then((v) => { if (v === 'open') go(`/materials/${c.materialId}`); });
 }
+/** 担当クラスの年齢と人数（登録があれば）。あそびのアイデアは、これに合わせて考える */
+const myClassNote = () => { const mine = (S.classes ?? []).filter((c) => c.mine); if (!mine.length) return '';
+  return `<br><span class="small muted">${mine.map((c) => `${esc(c.name)}${c.age || c.headcount ? `（${[c.age, c.headcount ? c.headcount + '人' : ''].filter(Boolean).map(esc).join('・')}）` : ''}`).join('、')}の担任として答えます。あそびのアイデアは、年齢と人数に合わせて考えます。</span>`; };
 const privacyNote = () => `<p class="consult-note">${icon('shield')}<span>この相談は、ほかの職員には見えません。${S.auditors.length ? `法人が認めた管理者（${esc(S.auditors.join('、'))}）は、必要なときに読むことがあります。` : ''}</span></p>`;
 
 export async function consultListView(_p, view) {
@@ -46,7 +49,7 @@ export async function consultChatView({ id }, view) {
   Shell.title(d.conversation.title || 'AIに相談');
   view.innerHTML = `${privacyNote()}
     <div class="chat" id="chat">${d.messages.map(msgHtml).join('')}</div>
-    <div id="starters" class="starters" ${d.messages.length ? 'hidden' : ''}><div class="consult-hello">${mascot('moko', 'wave')}<p><b>モコです。なんでも聞いてね。</b><br><span class="small muted">園の資料に書いてあることは、資料を読んで答えます。${S.aiReal ? '' : '<br>（いまは AI のキーが未設定のため、見本の返事になります）'}</span></p></div>
+    <div id="starters" class="starters" ${d.messages.length ? 'hidden' : ''}><div class="consult-hello">${mascot('moko', 'wave')}<p><b>モコです。なんでも聞いてね。</b><br><span class="small muted">園の資料に書いてあることは、資料を読んで答えます。${S.aiReal ? '' : '<br>（いまは AI のキーが未設定のため、見本の返事になります）'}</span>${myClassNote()}</p></div>
       ${startersFor().map((s) => `<button class="starter" data-q="${esc(s)}">${icon('bulb')}<span>${esc(s)}</span></button>`).join('')}</div>
     <div class="chat-tools"><button class="linklike" id="rename">${icon('edit')}名前を変える</button><button class="linklike" id="stash">${icon('archive')}${d.conversation.archived ? '一覧にもどす' : 'しまう'}</button></div>
     <form class="composer" id="composer"><button type="button" class="btn btn-icon" id="mic" aria-label="声で入力" hidden>${icon('mic')}</button><textarea class="input" id="q" rows="1" placeholder="相談したいことを書く" aria-label="相談したいこと"></textarea><button class="btn btn-primary btn-icon" id="send" aria-label="送る">${icon('send')}</button></form>`;
@@ -90,14 +93,37 @@ export async function consultChatView({ id }, view) {
 
 /* ---------- 相談履歴（権限を付与された管理者だけ） ---------- */
 export async function auditListView(_p, view) {
-  const sp = new URLSearchParams(location.search); const qv = sp.get('q') ?? '', nv = sp.get('n') ?? '';
-  const [d, ns] = await Promise.all([api(`/audit/conversations?q=${encodeURIComponent(qv)}&nurseryId=${encodeURIComponent(nv)}`), api('/nurseries')]);
+  const sp = new URLSearchParams(location.search); const f = { q: sp.get('q') ?? '', n: sp.get('n') ?? '', u: sp.get('u') ?? '', from: sp.get('from') ?? '', to: sp.get('to') ?? '' };
+  const PAGE = 50;
+  const query = (offset) => `/audit/conversations?q=${encodeURIComponent(f.q)}&nurseryId=${encodeURIComponent(f.n)}&userId=${encodeURIComponent(f.u)}&from=${encodeURIComponent(f.from)}&to=${encodeURIComponent(f.to)}&limit=${PAGE}&offset=${offset}`;
+  const [d, ns, us] = await Promise.all([api(query(0)), api('/nurseries'), api('/users').catch(() => ({ users: [] }))]);
+  const people = us.users.filter((u) => !f.n || u.nursery_id === f.n);
+  const row = (c) => `<button class="item" data-id="${c.id}"><span class="ti" style="background:var(--cr-gray)">${icon('chat')}</span><span class="body"><span class="t">${esc(c.title || '（相談）')}</span><span class="m">${esc(c.user_name)}（${esc(ROLE[c.role])}・${esc(c.nursery)}）・${esc(fmtWhen(c.updated_at))}・${c.messages} 通</span></span>${icon('next')}</button>`;
+  const total = d.total ?? d.conversations.length; let shown = d.conversations.length;
+  const any = f.q || f.n || f.u || f.from || f.to;
   view.innerHTML = `<div class="notice warn small">${icon('shield')}<div><b>法人から権限を付与された人だけが見られる画面です。</b><br>一覧を見たこと・相談を開いたことは、だれが・いつ したかが記録されます。職員の指導や安全のために必要なときだけ使ってください。</div></div>
-    <form id="f" class="row filter"><input class="input" id="q" placeholder="ことばで さがす" value="${esc(qv)}" aria-label="ことばで さがす"><select class="input" id="n" aria-label="園"><option value="">すべての園</option>${ns.nurseries.map((n) => `<option value="${n.id}" ${n.id === nv ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select><button class="btn btn-primary" style="flex:0 0 auto">${icon('search')}さがす</button></form>
-    <p class="muted small">${d.conversations.length} 件</p>
-    ${d.conversations.length ? `<div class="list">${d.conversations.map((c) => `<button class="item" data-id="${c.id}"><span class="ti" style="background:var(--cr-gray)">${icon('chat')}</span><span class="body"><span class="t">${esc(c.title || '（相談）')}</span><span class="m">${esc(c.user_name)}（${esc(ROLE[c.role])}・${esc(c.nursery)}）・${esc(fmtWhen(c.updated_at))}・${c.messages} 通</span></span>${icon('next')}</button>`).join('')}</div>` : UI.empty('相談は 見つかりませんでした')}`;
-  $('#f').onsubmit = (e) => { e.preventDefault(); go(`/audit?q=${encodeURIComponent($('#q').value.trim())}&n=${$('#n').value}`); };
-  $$('.item', view).forEach((b) => { b.onclick = () => go(`/audit/${b.dataset.id}`); });
+    <form id="f" class="audit-filter">
+      <div class="field af-q"><label for="q">ことば</label><input class="input" id="q" placeholder="例：けが、保護者" value="${esc(f.q)}"></div>
+      <div class="field"><label for="n">園</label><select class="input" id="n"><option value="">すべての園</option>${ns.nurseries.map((n) => `<option value="${n.id}" ${n.id === f.n ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="u">人</label><select class="input" id="u"><option value="">すべての人</option>${people.map((u) => `<option value="${u.id}" ${u.id === f.u ? 'selected' : ''}>${esc(u.name)}（${esc(u.nursery || '本部')}・${esc(u.login_id)}）</option>`).join('')}</select></div>
+      <div class="field"><label for="from">いつから</label><input class="input" type="date" id="from" value="${esc(f.from)}" max="${esc(S.today)}"></div>
+      <div class="field"><label for="to">いつまで</label><input class="input" type="date" id="to" value="${esc(f.to)}" max="${esc(S.today)}"></div>
+      <div class="af-go"><button class="btn btn-primary">${icon('search')}さがす</button>${any ? `<button type="button" class="linklike" id="clear">条件を消す</button>` : ''}</div>
+    </form>
+    <p class="muted small" id="count">${total} 件${total > shown ? `（新しい順に ${shown} 件を表示）` : ''}</p>
+    ${d.conversations.length ? `<div class="list" id="alist">${d.conversations.map(row).join('')}</div>` : UI.empty('相談は 見つかりませんでした', any ? '条件を変えて、もう一度さがしてください。' : '')}
+    <div class="section" id="more-wrap" ${total > shown ? '' : 'hidden'}><button class="btn btn-block" id="more">${icon('down')}つづきを見る</button></div>`;
+  const apply = (over = {}) => { const v = { q: $('#q').value.trim(), n: $('#n').value, u: $('#u').value, from: $('#from').value, to: $('#to').value, ...over }; go('/audit?' + new URLSearchParams(Object.entries(v).filter(([, x]) => x)).toString(), { replace: true }); };
+  $('#f').onsubmit = (e) => { e.preventDefault(); apply(); };
+  $('#n').onchange = () => apply({ u: '' });       // 園を変えたら、人の一覧もその園の人だけにする
+  $('#clear')?.addEventListener('click', () => go('/audit', { replace: true }));
+  const ac = new AbortController();     // view は使い回すので、画面を出るときに外す
+  view.addEventListener('click', (e) => { const b = e.target.closest('#alist .item'); if (b) go(`/audit/${b.dataset.id}`); }, { signal: ac.signal });
+  $('#more').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    const r = await api(query(shown)); $('#alist').insertAdjacentHTML('beforeend', r.conversations.map(row).join('')); shown += r.conversations.length;
+    $('#count').textContent = `${r.total} 件${r.total > shown ? `（新しい順に ${shown} 件を表示）` : ''}`; $('#more-wrap').hidden = !(r.total > shown) || !r.conversations.length;
+  });
+  return () => ac.abort();
 }
 export async function auditOpenView({ id }, view) {
   const d = await api(`/audit/conversations/${id}`); const c = d.conversation; const cites = new Map();

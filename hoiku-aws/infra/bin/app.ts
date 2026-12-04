@@ -1,5 +1,6 @@
 // AWS の構成（MVP）：ALB → ECS Fargate（アプリ 1 つ）→ RDS PostgreSQL。鍵は Secrets Manager。
 //   cd infra && npm ci && npx cdk deploy -c certArn=… -c aiSecretArn=… -c aiModel=…
+//   ドライブ・OneDrive 連携を使うとき：-c connectSecretArn=… -c baseUrl=https://…（手順は ../docs/connect.md）
 // くわしい手順は ../README.md の「AWS に置く」を見てください。
 import { App, Stack, Duration, RemovalPolicy, CfnOutput } from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
@@ -18,6 +19,8 @@ const certArn = ctx('certArn');           // HTTPS 用の証明書（ACM）。�
 const aiSecretArn = ctx('aiSecretArn');   // AI の API キーを入れたシークレットの ARN。なければ「見本の返事」で動く
 const aiModel = ctx('aiModel');           // 相談・下書きに使う AI モデルの名前
 const aiModelEmbed = ctx('aiModelEmbed'); // 資料さがしに使う埋め込みモデルの名前（なくても動く）
+const connectSecretArn = ctx('connectSecretArn'); // ドライブ・OneDrive 連携の鍵をまとめたシークレットの ARN（なければ連携は「準備中」と出る）。docs/connect.md
+const baseUrl = ctx('baseUrl');           // 利用者が開く https の住所（例：https://hoiku.example.jp）。連携の戻り先（リダイレクト URI）に使う
 
 const stack = new Stack(app, ctx('stackName', 'HoikuAi'), {
   env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: ctx('region', process.env.CDK_DEFAULT_REGION ?? 'ap-northeast-1') },
@@ -48,6 +51,7 @@ const environment: Record<string, string> = { PORT: '8080', COOKIE_SECURE: certA
 if (aiModel) environment.AI_MODEL_CHAT = aiModel;
 if (aiModelEmbed) environment.AI_MODEL_EMBED = aiModelEmbed;
 if (ctx('seedDemo') === 'true') environment.SEED_DEMO = '1';
+if (baseUrl) environment.APP_BASE_URL = baseUrl.replace(/\/+$/, '');
 const secrets: Record<string, ecs.Secret> = {
   DB_HOST: ecs.Secret.fromSecretsManager(db.secret!, 'host'),
   DB_PORT: ecs.Secret.fromSecretsManager(db.secret!, 'port'),
@@ -56,6 +60,11 @@ const secrets: Record<string, ecs.Secret> = {
   DB_NAME: ecs.Secret.fromSecretsManager(db.secret!, 'dbname'),
 };
 if (aiSecretArn) secrets.OPENAI_API_KEY = ecs.Secret.fromSecretsManager(sm.Secret.fromSecretCompleteArn(stack, 'AiKey', aiSecretArn));
+if (connectSecretArn) {
+  // 1 つのシークレット（JSON）に 5 つのキーを入れておく。使わない保存先のキーも、空の文字で入れておく（キーがないとタスクが起動しない）
+  const connect = sm.Secret.fromSecretCompleteArn(stack, 'ConnectKeys', connectSecretArn);
+  for (const k of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'CONNECT_KEY']) secrets[k] = ecs.Secret.fromSecretsManager(connect, k);
+}
 
 const service = new ecsp.ApplicationLoadBalancedFargateService(stack, 'App', {
   cluster: new ecs.Cluster(stack, 'Cluster', { vpc }),

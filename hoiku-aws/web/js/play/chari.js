@@ -1,6 +1,15 @@
 // こえチャリ：声の大きさで自転車がジャンプする。声が出せない子は、さわっても同じように遊べる。
 // 失敗も時間切れもない。集めるほど世界が ひる→ゆうやけ→よる→ゆき→はる と変わり、自転車がにぎやかになる。
-import { icon, reduceMotion, tone, noise, melody, NOTES, pop, fanfare, openMic, loop, rand, pick, clamp } from './kit.js';
+import { icon, reduceMotion, quiet, tone as kitTone, noise as kitNoise, NOTES, openMic, loop, rand, pick, clamp } from './kit.js';
+
+// 自分が鳴らした音をマイクが拾うと、ひとりでに はねつづけてしまう。鳴らしている間を おぼえておき、その間は「こえの はじまり」を少しきびしく見る
+let sndUntil = 0;
+const heard = (sec) => { if (!quiet()) sndUntil = Math.max(sndUntil, performance.now() + sec * 1000 + 140); };
+const tone = (f, dur = 0.16, type, vol, slide, delay = 0) => { heard(dur + delay); kitTone(f, dur, type, vol, slide, delay); };
+const noise = (dur = 0.3, vol, freq, q, delay = 0) => { heard(dur + delay); kitNoise(dur, vol, freq, q, delay); };
+const melody = (notes, step = 0.16, type = 'triangle', vol = 0.1) => notes.forEach((f, i) => { if (f) tone(f, step * 1.3, type, vol, 0, i * step); });
+const pop = () => tone(900, 0.08, 'triangle', 0.1, -500);
+const fanfare = () => melody([523, 659, 784, 1047], 0.12);
 
 const INK = '#3B2A1F';
 const C = { red: '#E8473B', orange: '#F5902A', yellow: '#F7C531', green: '#5DB548', teal: '#2FAA9C', sky: '#45A3E6', blue: '#4470D0', purple: '#9061CF', pink: '#EE6FA6', brown: '#A9733F' };
@@ -36,13 +45,13 @@ function bikeSVG(rider) {
     <g class="kc-d kc-d2"><path d="M40 152Q14 130 0 96" fill="none" ${ink(2.5)}/><use class="kc-bal" href="#s-balloon" x="-34" y="40" width="64" height="64"/></g>
     ${wheel(52)}${wheel(168)}
     <path d="${frame}" fill="none" ${ink(13)}/><path d="${frame}" fill="none" stroke="${C.red}" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M152 112L148 86L130 82" fill="none" ${ink(7)}/><circle cx="130" cy="82" r="5.5" fill="${INK}"/>
     <path d="M74 103H108" fill="none" ${ink(11)}/>
     <g class="kc-pd" style="transform-origin:108px 160px"><path d="M108 160V180M99 181H117" fill="none" ${ink(5.5)}/></g><circle cx="108" cy="160" r="7" fill="${C.yellow}" ${ink(3)}/>
     <g class="kc-d kc-d4"><use href="#s-tulip" x="158" y="60" width="36" height="36"/><path d="M152 92H196L190 120H158Z" fill="#D9A262" ${ink(3)}/><path d="M158 102H190M160 111H188" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round" opacity=".45"/></g>
-    <use class="kc-rider" href="#m-${rider}" x="42" y="6" width="104" height="104"/>
+    <use class="kc-rider" href="#m-${rider}" x="32" y="-14" width="124" height="124"/>
+    <path d="M152 112L148 86L130 82" fill="none" ${ink(7)}/><circle cx="130" cy="82" r="5.5" fill="${INK}"/>
     <g class="kc-d kc-d3" fill="none" stroke-width="4.5" stroke-linecap="round"><path d="M130 82Q116 92 104 84T80 90" stroke="${C.pink}"/><path d="M130 82Q118 102 104 96T82 104" stroke="${C.sky}"/><path d="M130 82Q120 74 108 78T86 76" stroke="${C.yellow}"/></g>
-    <path class="kc-d kc-d6" d="M76 14L80 -6L90 6L98 -8L106 6L116 -6L120 14Z" fill="${C.yellow}" ${ink(3)}/>
+    <path class="kc-d kc-d6" d="M74 -8L78 -30L89 -17L98 -32L107 -17L118 -30L122 -8Z" fill="${C.yellow}" ${ink(3)}/>
   </svg>`;
 }
 
@@ -293,11 +302,11 @@ function start(stage) {
     gain(o.name);
   }
   function gain(name) {
-    const sl = slots[count % SLOTS]; sl.firstElementChild.firstElementChild.setAttribute('href', `#s-${name}`); kick(sl, 'on'); count++;
-    if (count % SLOTS === 0) later(celebrate, 260);
+    const sl = slots[count % SLOTS]; sl.firstElementChild.firstElementChild.setAttribute('href', `#s-${name}`); kick(sl, 'on'); count++; sl.dataset.n = count;
+    if (count % SLOTS === 0) { const upTo = count; later(() => celebrate(upTo), 260); }
   }
   // 10 こ集まった：おいわいして、世界がかわり、自転車に かざりが ふえる
-  function celebrate() {
+  function celebrate(upTo) {
     fanfare(); melody([0, 0, 0, 0, 1047, 1319, 1568], 0.12, 'sine', 0.08); party = 2.6; boost = Math.max(boost, 2.6);
     fx('conf', w / 2, -0.2 * u, 46, { dir: Math.PI / 2, spread: 1.3, sp: 7, g: 5, life: 2.2, size: 0.14, jit: 3 });
     if (!calm()) spin = 1;
@@ -305,7 +314,7 @@ function start(stage) {
     root.className = `kc t-${th.id}${mode ? ` m-${mode}` : ''}`; skies.forEach((s, i) => s.classList.toggle('on', i === theme));
     elBadge.innerHTML = st(th.badge); kick(elBadge, 'show');
     deco++; if (deco <= 6) elBike.classList.add(`d${deco}`); else { rider = (rider + 1) % RIDERS.length; setRider(); }
-    slots.forEach((s, i) => later(() => s.classList.remove('on'), 500 + i * 70));
+    slots.forEach((s, i) => later(() => { if (+s.dataset.n <= upTo) s.classList.remove('on'); }, 500 + i * 70));   // おいわいの間に集めた分は のこす
     for (const o of objs) if (o.kind === 'friend' && !o.done) kick(o.el, 'hop');
     nextShoot = T + 2;
   }
@@ -409,9 +418,11 @@ function start(stage) {
       if (calib > 0) { calib -= dt; const k = Math.min(1, dt * 5); floor += (raw - floor) * k; dev += (Math.abs(raw - floor) - dev) * k; }
       else {
         const above = raw - floor - 2 * dev - m;
-        floor += (raw - floor) * Math.min(1, raw < floor ? dt * 1.6 : dt / (above > 0 ? 20 : 3));
-        if (above <= 0) dev += (Math.abs(raw - floor) - dev) * Math.min(1, dt / 2);
-        if (above > 0) voice = 0.14 + 0.86 * clamp(above / r, 0, 1);   // ちいさな声でも、ちゃんと はねる
+        floor += (raw - floor) * Math.min(1, raw < floor ? dt * 2.5 : dt / (above > 0 ? 20 : 3));
+        if (above <= 0) dev += (Math.abs(raw - floor) - dev) * Math.min(1, dt / (raw < floor ? 0.7 : 2));
+        // 自分の音が鳴っている間は、声の「はじまり」だけ少しきびしく（もう出ている声は そのまま つづく）
+        const gate = !voicing && performance.now() < sndUntil ? [0.14, 0.1, 0.06][sens] : 0;
+        if (above > gate) voice = 0.14 + 0.86 * clamp(above / r, 0, 1);   // ちいさな声でも、ちゃんと はねる
       }
       if (voice > 0) { silent = 0; if (!voicing) { voicing = true; firstInput(); if (y < 0.06) hop(voice, true); } idle = 0; }
       else if ((silent += dt) > 0.1) voicing = false;
@@ -513,7 +524,7 @@ function start(stage) {
   window.addEventListener('keydown', keyDown); window.addEventListener('keyup', keyUp);
 
   /* ----- はじまり ----- */
-  function say(text) { elSay.textContent = text; elSay.hidden = false; later(() => { elSay.hidden = true; }, 4500); }
+  function say(...lines) { elSay.innerHTML = lines.map((t) => `<span>${t}</span>`).join(''); elSay.hidden = false; later(() => { elSay.hidden = true; }, 4500); }
   function setMode(m) {
     mode = m; root.classList.remove('m-mic', 'm-touch'); root.classList.add(`m-${m}`);
     q('.kc-adult').hidden = false; q('.kc-sens').dataset.s = sens; q('.kc-minna').setAttribute('aria-pressed', String(minna));
@@ -530,7 +541,7 @@ function start(stage) {
     try {
       const mm = await openMic(); if (dead) { mm.stop(); return; }
       mic = mm; calib = 1; floor = 0; dev = 0; voicing = false; begin('mic');
-    } catch { if (dead) return; begin('touch'); say('マイクが つかえないみたい。タッチで あそぼうね'); }
+    } catch { if (dead) return; begin('touch'); say('マイクが つかえないみたい。', 'タッチで あそぼうね'); }
     asking = false;
   }
   q('.kc-go-mic').addEventListener('click', goMic);

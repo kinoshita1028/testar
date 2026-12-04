@@ -60,6 +60,43 @@ export async function addMaterial(db: Db, ai: Ai, me: Me, m: NewMaterial): Promi
   });
 }
 
+/** 読める種類（拡張子）。登録・取り込み・差し替えで同じものを使う。 */
+export const SUPPORTED_EXT = ['xlsx', 'docx', 'pdf', 'txt', 'md', 'csv'];
+/** ファイル名から、資料の種類の見当をつける */
+export const guessKind = (name: string) => (/年間|行事|計画/.test(name) ? '年間計画' : /マニュアル|手順|対応/.test(name) ? 'マニュアル' : /方針|理念|目標/.test(name) ? '方針' : /担当|当番|分担/.test(name) ? '担当表' : 'その他');
+
+/**
+ * 資料の中身を新しいファイルに入れかえる。資料の id は変えない（前の相談の出典が、同じ資料を指し続けるため）。
+ * 新しいファイルが読めなかったときは、前の中身を残して replaced: false を返す。
+ */
+export async function replaceMaterial(db: Db, ai: Ai, orgId: string, id: string, f: { filename: string; bytes: Uint8Array }): Promise<{ id: string; status: string; note: string; chunkCount: number; replaced: boolean }> {
+  const cur = await db.one<{ title: string; fiscal_year: number | null; status: string; note: string; chunk_count: number }>('select title, fiscal_year, status, note, chunk_count from materials where org_id = $1 and id = $2', [orgId, id]);
+  if (!cur) throw new MaterialError('資料が見つかりませんでした。');
+  let chunks: { ordinal: number; heading: string; locator: string; body: string }[] = []; let note = '';
+  try {
+    const { blocks, kind } = await extractBlocks(f.bytes, f.filename);
+    chunks = chunkBlocks(blocks, kind);
+    if (!chunks.length) note = 'このファイルからは文字を読み取れませんでした。中身を確かめて、もう一度ためしてください。';
+  } catch (e) {
+    note = e instanceof MaterialError ? e.message : 'このファイルは読み取れませんでした。ファイルがこわれていないか確かめてください。';
+  }
+  if (!chunks.length) return { id, status: cur.status, note, chunkCount: cur.chunk_count, replaced: false };
+  const meta = { title: cur.title, fiscalYear: cur.fiscal_year };
+  let embs: number[][] | null = null;
+  try { embs = await ai.embed(chunks.map((c) => indexText(meta, c))); } catch { embs = null; }
+  return db.tx(async (t) => {
+    const row = await t.one(`update materials set filename = $3, bytes = $4, status = 'ready', note = '', chunk_count = $5, updated_at = now() where org_id = $1 and id = $2 returning id`, [orgId, id, f.filename, Buffer.from(f.bytes), chunks.length]);
+    if (!row) throw new MaterialError('資料が見つかりませんでした。');
+    await t.q('delete from chunks where org_id = $1 and material_id = $2', [orgId, id]);
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i]!;
+      await t.q('insert into chunks (org_id, material_id, ordinal, heading, locator, body, tokens, emb) values ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [orgId, id, c.ordinal, c.heading, c.locator, c.body, indexTokens(indexText(meta, c)).join(' '), embs?.[i] ? f32(embs[i]!) : null]);
+    }
+    return { id, status: 'ready', note: '', chunkCount: chunks.length, replaced: true };
+  });
+}
+
 /** この人が見てよい資料の条件（SQL の where の一部）。$1 = org_id、$2 = 自分の園（本部は null）。 */
 export function visibleWhere(me: Me, alias = 'm'): string {
   const scope = me.role === 'hq' ? '($2::uuid is null or true)' : `(${alias}.nursery_id is null or ${alias}.nursery_id = $2)`;

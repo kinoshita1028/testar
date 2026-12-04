@@ -166,3 +166,42 @@ create table if not exists ai_usage (
   at timestamptz not null default now()
 );
 create index if not exists ai_usage_idx on ai_usage (org_id, at);
+
+-- ドライブ・OneDrive との連携。鍵（更新用トークン）は暗号化した文字だけを置く。
+create table if not exists connections (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references orgs(id) on delete cascade,
+  provider text not null check (provider in ('google','microsoft')),
+  created_by uuid references users(id) on delete set null,
+  owner_nursery_id uuid references nurseries(id) on delete cascade,
+  label text not null default '',
+  token_enc text not null,
+  needs_reconnect boolean not null default false,
+  folder_id text not null default '',
+  folder_name text not null default '',
+  kind text not null default '',
+  fiscal_year int,
+  nursery_id uuid references nurseries(id) on delete set null,
+  audience text not null default 'all' check (audience in ('all','leaders','hq')),
+  last_sync_at timestamptz,
+  last_sync jsonb,
+  sync_started_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists connections_org_idx on connections (org_id);
+create table if not exists connect_states (
+  state_hash text primary key,
+  org_id uuid not null references orgs(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  provider text not null,
+  connection_id uuid,
+  nonce_hash text not null,
+  verifier_enc text not null,
+  created_at timestamptz not null default now()
+);
+alter table materials add column if not exists connection_id uuid references connections(id) on delete set null;
+alter table materials add column if not exists remote_id text;
+alter table materials add column if not exists remote_rev text;
+alter table materials add column if not exists source_missing boolean not null default false;
+alter table materials add column if not exists updated_at timestamptz;
+create index if not exists materials_source_idx on materials (org_id, connection_id);

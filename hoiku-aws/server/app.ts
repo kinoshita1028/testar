@@ -5,11 +5,15 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, normalize, extname } from 'node:path';
 import { type Me, hashPassword, verifyPassword, initialPassword, createSession, loadSession, dropSession, dropUserSessions, tooManyFailures, isLeader, idleMinutes } from './auth.ts';
-import { HttpError, bad, forbidden, notFound, type Deps, type Env, str, isUuid, uuidOrNull, can, requireRole, audit, bump, ROLE_WORDS } from './http.ts';
+import { HttpError, bad, forbidden, notFound, type Deps, type Env, str, isUuid, uuidOrNull, can, requireRole, audit, bump, readUpload, ROLE_WORDS, ROLE_LABEL } from './http.ts';
 import { consultRoutes } from './consult.ts';
 import { docRoutes } from './docs.ts';
 import { connectRoutes } from './connect.ts';
-import { fiscalYearOf, todayJst } from './materials.ts';
+import { fiscalYearOf, todayJst, visibleWhere, extOf } from './materials.ts';
+import type { Db } from './db.ts';
+import { extractXlsx } from './lib/extract/xlsx.ts';
+import { decodeText, parseCsv } from './lib/extract/textfiles.ts';
+import { cleanText, cellText } from './lib/extract/blocks.ts';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
@@ -28,8 +32,241 @@ export function unlocksOf(me: Me) {
   return UNLOCKS.map((u) => { const have = Number(me.counters[u.counter] ?? 0); return { key: u.key, title: u.title, hint: u.hint, need: u.need, have: Math.min(have, u.need), open: all || have >= u.need }; });
 }
 
+/* ================= これからの行事（年間計画の資料から、日付のある行をひろう） ================= */
+export interface PlanEvent { date: string; name: string; person: string; note: string; materialId: string; materialTitle: string }
+const NONE = '（記載なし）';
+const ymd = (y: number, m: number, d: number): string | null => { const t = new Date(Date.UTC(y, m - 1, d)); return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null; };
+/** 表の 1 行（「列: 値｜列: 値」）から行事を読む。日付がはっきりしない行は、出さない。 */
+export function eventFromLine(line: string, fiscalYear: number): { date: string; name: string; person: string; note: string } | null {
+  const pairs = line.split('｜').map((p) => { const i = p.search(/[:：]/); return i < 0 ? null : { k: p.slice(0, i).trim(), raw: p.slice(i + 1).trim(), v: p.slice(i + 1).trim().normalize('NFKC') }; }).filter((x): x is { k: string; raw: string; v: string } => !!x && x.raw !== '' && x.raw !== NONE);
+  if (pairs.length < 2) return null;
+  const isDateKey = (k: string) => (/日/.test(k) && !/曜|担当|当番|数/.test(k)) || /^(いつ|予定|日程|期日)$/.test(k);
+  const isMonthKey = (k: string) => /^(月|実施月|予定月)$/.test(k);
+  let date: string | null = null; let dateAt = -1;
+  for (let i = 0; i < pairs.length && !date; i++) {
+    const { k, v } = pairs[i]!; if (!isDateKey(k)) continue;
+    let m: RegExpExecArray | null;
+    if ((m = /(\d{4})\s*[年\/\-.]\s*(\d{1,2})\s*[月\/\-.]\s*(\d{1,2})/.exec(v))) date = ymd(+m[1]!, +m[2]!, +m[3]!);
+    else if ((m = /令和\s*(\d{1,2}|元)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/.exec(v))) date = ymd(2018 + (m[1] === '元' ? 1 : +m[1]!), +m[2]!, +m[3]!);
+    else if ((m = /^(\d{1,2})\s*月\s*(\d{1,2})\s*日/.exec(v) ?? /^(\d{1,2})\s*\/\s*(\d{1,2})(?!\d|\s*\/)/.exec(v))) date = ymd(+m[1]! >= 4 ? fiscalYear : fiscalYear + 1, +m[1]!, +m[2]!);
+    else if ((m = /^(\d{1,2})\s*日?$/.exec(v))) {       // 「月」と「日」が別の列のとき
+      const mo = /^(\d{1,2})\s*月?$/.exec(pairs.find((x) => isMonthKey(x.k))?.v ?? '');
+      if (mo) date = ymd(+mo[1]! >= 4 ? fiscalYear : fiscalYear + 1, +mo[1]!, +m[1]!);
+    }
+    if (date) dateAt = i;
+  }
+  if (!date) return null;
+  const rest = pairs.filter((_, i) => i !== dateAt && !isMonthKey(pairs[i]!.k) && !/曜/.test(pairs[i]!.k));
+  const person = rest.find((x) => /担当|係|責任者|リーダー/.test(x.k))?.raw ?? '';
+  const note = rest.find((x) => /備考|メモ|場所|持ち物|注意/.test(x.k))?.raw ?? '';
+  const name = (rest.find((x) => /行事|内容|予定|名称|項目|活動|イベント|件名|できごと|タイトル/.test(x.k)) ?? rest.find((x) => !/担当|係|責任者|リーダー|備考|メモ|場所|持ち物|注意|時間|時刻|列目/.test(x.k) && !/^\d/.test(x.v)))?.raw ?? '';
+  if (!name) return null;
+  return { date, name: name.slice(0, 60), person: person.slice(0, 40), note: note.slice(0, 80) };
+}
+/** きょうから days 日先までの行事を、日付の順に（同じ日・同じ名前は 1 つに）。 */
+export function upcomingEvents(chunks: { materialId: string; title: string; fiscalYear: number | null; body: string }[], today: string, days = 42, max = 8): PlanEvent[] {
+  const until = new Date(Date.parse(today + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+  const out: PlanEvent[] = []; const seen = new Set<string>();
+  for (const c of chunks) {
+    const inTitle = /(\d{4})\s*年度/.exec(c.title.normalize('NFKC')) ?? null; const reiwa = /令和\s*(\d{1,2}|元)\s*年度/.exec(c.title.normalize('NFKC'));
+    const fy = c.fiscalYear ?? (inTitle ? +inTitle[1]! : reiwa ? 2018 + (reiwa[1] === '元' ? 1 : +reiwa[1]!) : fiscalYearOf(today));
+    for (const line of c.body.split('\n')) {
+      if (!line.includes('｜')) continue;
+      const e = eventFromLine(line, fy); if (!e || e.date < today || e.date > until) continue;
+      const key = e.date + '|' + e.name; if (seen.has(key)) continue; seen.add(key);
+      out.push({ ...e, materialId: c.materialId, materialTitle: c.title });
+    }
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).slice(0, max);
+}
+
+/* ================= 表（Excel・CSV・貼り付け）からの取り込み：職員とクラス ================= */
+export type ImportKind = 'users' | 'classes';
+export interface RawRow { where: string; cells: string[] }
+export interface ImportRow { where: string; status: 'add' | 'update' | 'skip' | 'error'; message: string; show: Record<string, string>; data: Record<string, unknown> | null }
+const HEADS: Record<ImportKind, [string, RegExp][]> = {
+  users: [['name', /^(名前|氏名|職員名|職員氏名|なまえ|お名前|name)$/], ['loginId', /^(ログインid|ログイン|ログイン名|id|ユーザーid|ユーザid|アカウント|loginid|login)$/], ['role', /^(役割|役職|職種|職名|権限|role)$/],
+    ['nursery', /^(園|園名|所属|所属園|保育園|保育園名|施設|施設名|勤務園|勤務先)$/], ['classes', /^(クラス|クラス名|担当クラス|担任クラス|組|担当)$/]],
+  classes: [['nursery', /^(園|園名|所属|所属園|保育園|保育園名|施設|施設名)$/], ['name', /^(クラス|クラス名|クラスの名前|組|組名)$/], ['age', /^(年齢|年令|歳児|何歳児|対象年齢|年齢区分|学年)$/],
+    ['headcount', /^(人数|園児数|在籍|在籍数|在籍人数|在籍児数|子どもの人数|児童数|定員)$/], ['staff', /^(担任|担任名|担当|担当者|職員|保育者|クラス担任)$/], ['fiscalYear', /^年度$/]],
+};
+const FALLBACK: Record<ImportKind, string[]> = { users: ['name', 'loginId', 'role', 'nursery', 'classes'], classes: ['nursery', 'name', 'age', 'headcount', 'staff'] };
+export const IMPORT_LABEL: Record<string, string> = { name: '名前', loginId: 'ログインID', role: '役割', nursery: '園', classes: 'クラス', age: '年齢', headcount: '人数', staff: '担任', fiscalYear: '年度' };
+const normHead = (s: string) => s.normalize('NFKC').replace(/[\s　]+/g, '').replace(/[（(][^）)]*[）)]/g, '').replace(/[:：*※]+$/, '').toLowerCase();
+const squash = (s: string) => s.normalize('NFKC').replace(/[\s　]+/g, '');
+const ROLE_MORE: Record<string, string> = { ...ROLE_WORDS, 保育教諭: 'staff', 担任: 'staff', パート: 'staff', 非常勤: 'staff', スタッフ: 'staff', 保育補助: 'staff', 副主任: 'chief', 主幹: 'chief', 主幹保育教諭: 'chief', 副園長: 'chief', 施設長: 'director', 園長先生: 'director', 理事長: 'hq', 事務局: 'hq', 本部職員: 'hq', 法人本部: 'hq' };
+const splitNames = (s: string) => s.split(/[・、,，\/／\n]+/).map((x) => x.trim()).filter(Boolean);
+
+/** ファイル（.xlsx / .csv / .txt）か、貼り付けた文字を、行の並びにする */
+export function readTable(input: { bytes: Uint8Array; filename: string } | { text: string }): RawRow[] {
+  const fromText = (text: string): RawRow[] => parseCsv(cleanText(text)).map((r, i) => ({ where: `${i + 1} 行目`, cells: r.map(cellText) })).filter((r) => r.cells.some(Boolean));
+  if ('text' in input) return fromText(input.text.slice(0, 400_000));
+  const ext = extOf(input.filename);
+  if (ext === 'xls') throw bad('古い形式の Excel（.xls）は読めません。Excel で開いて「名前を付けて保存」から .xlsx にして、もう一度えらんでください。');
+  if (ext === 'csv' || ext === 'txt' || ext === 'tsv') { try { return fromText(decodeText(input.bytes).text); } catch { throw bad('このファイルの文字を読めませんでした。Excel で開いて「CSV UTF-8」か .xlsx で保存し直してください。'); } }
+  if (ext !== 'xlsx') throw bad('Excel（.xlsx）か CSV（.csv）のファイルをえらんでください。');
+  let blocks; try { blocks = extractXlsx(input.bytes).blocks; } catch { throw bad('この Excel ファイルは開けませんでした。パスワードが付いていないか、こわれていないかを確かめてください。'); }
+  const rows: RawRow[] = []; let sheet = '';
+  for (const b of blocks) {
+    if (b.kind === 'heading') { sheet = b.text; continue; }
+    if (b.kind === 'para') { const cells = b.text.split(' ｜ ').map((x) => x.trim()); if (cells.length >= 2) rows.push({ where: sheet, cells }); continue; }
+    rows.push({ where: `${sheet}の見出し`, cells: b.header.map((h) => (/^\d+列目$/.test(h) ? '' : h)) });
+    for (const r of b.rows) rows.push({ where: `${sheet} ${r.n} 行目`, cells: r.cells });
+  }
+  return rows;
+}
+/** 見出しの行をさがして、列の意味を決める。見つからなければ「左から決まった順」として読む。 */
+export function mapColumns(kind: ImportKind, rows: RawRow[]): { headerFound: boolean; columns: string[]; records: { where: string; rec: Record<string, string> }[] } {
+  const match = (cells: string[]) => cells.map((c) => HEADS[kind].find(([, re]) => re.test(normHead(c)))?.[0] ?? '');
+  const records: { where: string; rec: Record<string, string> }[] = []; let cols: string[] | null = null; let headerFound = false; const used = new Set<string>();
+  for (const r of rows) {
+    const m = match(r.cells); const hits = new Set(m.filter(Boolean));
+    if (hits.size >= 2 && hits.has('name')) { cols = m.map((k, i) => (k && m.indexOf(k) === i ? k : '')); headerFound = true; cols.filter(Boolean).forEach((k) => used.add(k)); continue; }   // シートごとに見出しがあってもよい
+    if (!cols) { cols = FALLBACK[kind].slice(); cols.forEach((k) => used.add(k)); }
+    const rec: Record<string, string> = {}; cols.forEach((k, i) => { if (k) rec[k] = (r.cells[i] ?? '').trim(); });
+    if (Object.values(rec).some(Boolean)) records.push({ where: r.where, rec });
+  }
+  return { headerFound, columns: (headerFound ? HEADS[kind].map(([k]) => k) : FALLBACK[kind]).filter((k) => used.has(k)), records };
+}
+
+/** 園・クラス・職員を登録する共通の手順（画面からも、取り込みからも、提供元の道具からも同じものを使う） */
+export function makeBasics(db: Db, now: () => Date) {
+  const fyNow = () => fiscalYearOf(todayJst(now()));
+  const saveClass = async (me: Me, id: string | null, b: any) => {
+    const name = str(b.name, 40); if (!name) throw bad('クラスの名前を入れてください。');
+    const nurseryId = me.role === 'hq' ? uuidOrNull(b.nurseryId) : me.nurseryId; if (!nurseryId || !can.manageClass(me, nurseryId)) throw forbidden();
+    if (!(await db.one('select 1 as x from nurseries where org_id = $1 and id = $2', [me.orgId, nurseryId]))) throw notFound();
+    const fy = Number(b.fiscalYear) || fyNow(); const head = Math.max(0, Math.min(200, Math.round(Number(b.headcount)) || 0));
+    const staffIds: string[] | null = Array.isArray(b.staffIds) ? b.staffIds.filter(isUuid) : null;
+    return db.tx(async (t) => {
+      let row;
+      if (id) { row = await t.one('update classes set name = $3, age = $4, headcount = $5 where org_id = $1 and id = $2 and nursery_id = $6 returning id', [me.orgId, id, name, str(b.age, 20), head, nurseryId]); if (!row) throw notFound(); }
+      else row = await t.one('insert into classes (org_id, nursery_id, name, age, headcount, fiscal_year, sort) values ($1,$2,$3,$4,$5,$6,(select coalesce(max(sort),0)+1 from classes where org_id = $1 and nursery_id = $2)) returning id', [me.orgId, nurseryId, name, str(b.age, 20), head, fy]);
+      if (staffIds) {   // 担任の指定がないとき（取り込みで列がないとき）は、いまの担任をそのままにする
+        await t.q('delete from class_staff where class_id = $1', [row.id]);
+        for (const uid of staffIds) await t.q(`insert into class_staff (org_id, class_id, user_id) select $1, $2, u.id from users u where u.id = $3 and u.org_id = $1 and u.nursery_id = $4 on conflict do nothing`, [me.orgId, row.id, uid, nurseryId]);
+      }
+      return row.id as string;
+    });
+  };
+  const createUser = async (me: Me, b: any) => {
+    const name = str(b.name, 40), loginId = str(b.loginId, 40).toLowerCase(), role = str(b.role, 20);
+    if (!name) throw bad('名前を入れてください。');
+    if (!/^[a-z0-9._-]{3,40}$/.test(loginId)) throw bad('ログインID は、半角の英数字 3 文字以上で入れてください（例：yamada.hana）。');
+    if (!['hq', 'director', 'chief', 'staff'].includes(role)) throw bad('役割を選んでください。');
+    const nurseryId = role === 'hq' ? null : me.role === 'hq' ? uuidOrNull(b.nurseryId) : me.nurseryId;
+    if (role !== 'hq' && !nurseryId) throw bad('所属する園を選んでください。');
+    if (!can.manageUser(me, { role, nurseryId })) throw forbidden();
+    if (nurseryId && !(await db.one('select 1 as x from nurseries where org_id = $1 and id = $2', [me.orgId, nurseryId]))) throw notFound();
+    if (await db.one('select 1 as x from users where org_id = $1 and login_id = $2', [me.orgId, loginId])) throw bad(`ログインID「${loginId}」は、もう使われています。`, 'DUPLICATE');
+    const pw = initialPassword();
+    const u = await db.one('insert into users (org_id, login_id, name, role, nursery_id, pw_hash) values ($1,$2,$3,$4,$5,$6) returning id', [me.orgId, loginId, name, role, nurseryId, await hashPassword(pw)]);
+    for (const cid of (Array.isArray(b.classIds) ? b.classIds.filter(isUuid) : [])) await db.q(`insert into class_staff (org_id, class_id, user_id) select $1, c.id, $3 from classes c where c.id = $2 and c.org_id = $1 and c.nursery_id = $4 on conflict do nothing`, [me.orgId, cid, u.id, nurseryId]);
+    await audit(db, me, 'user_create', u.id, { role });
+    return { id: u.id as string, name, loginId, initialPassword: pw };
+  };
+
+  /** 取り込みの下見：どの行を登録し、どの行をとばすか（理由つき）。まだ何も保存しない。 */
+  const planImport = async (me: Me, kind: ImportKind, raw: RawRow[], opts: { fiscalYear?: number; nurseryId?: string | null } = {}) => {
+    if (kind === 'users' ? !(me.role === 'hq' || me.role === 'director') : !(me.role === 'hq' || isLeader(me))) throw forbidden();
+    if (raw.length > 2000) throw bad('行が多すぎます（2000 行まで）。ファイルを分けてください。');
+    const { headerFound, columns, records } = mapColumns(kind, raw);
+    const fy = Number(opts.fiscalYear) || fyNow();
+    const nurseries = await db.q<{ id: string; name: string }>('select id, name from nurseries where org_id = $1 order by sort, name', [me.orgId]);
+    const fallbackNursery = me.role === 'hq' ? nurseries.find((n) => n.id === opts.nurseryId) ?? null : nurseries.find((n) => n.id === me.nurseryId) ?? null;
+    const findNursery = (word: string): { id: string; name: string } | null | 'other' => {
+      const w = squash(word);
+      if (me.role !== 'hq') { const own = nurseries.find((n) => n.id === me.nurseryId) ?? null; return !w || !own || squash(own.name) === w || squash(own.name).includes(w) ? own : 'other'; }
+      if (!w) return fallbackNursery;
+      const exact = nurseries.filter((n) => squash(n.name) === w); if (exact.length === 1) return exact[0]!;
+      const part = nurseries.filter((n) => squash(n.name).includes(w) || w.includes(squash(n.name))); return part.length === 1 ? part[0]! : null;
+    };
+    const classes = await db.q<{ id: string; name: string; age: string; headcount: number; nursery_id: string; fiscal_year: number; staff: string[] }>(`select c.id, c.name, c.age, c.headcount, c.nursery_id, c.fiscal_year,
+      coalesce((select json_agg(cs.user_id) from class_staff cs where cs.class_id = c.id), '[]'::json) as staff from classes c where c.org_id = $1`, [me.orgId]);
+    const users = await db.q<{ id: string; login_id: string; name: string; nursery_id: string | null; status: string }>('select id, login_id, name, nursery_id, status from users where org_id = $1', [me.orgId]);
+    const clsKey = (s: string) => squash(s).replace(/(組|ぐみ|クラス)$/, '');
+    const rows: ImportRow[] = []; const seen = new Map<string, string>();
+    const push = (where: string, status: ImportRow['status'], message: string, show: Record<string, string>, data: Record<string, unknown> | null = null) => rows.push({ where, status, message, show, data });
+
+    for (const { where, rec } of records) {
+      if (kind === 'users') {
+        const name = str(rec.name, 40); const loginId = squash(rec.loginId ?? '').toLowerCase(); const roleWord = squash(rec.role ?? '');
+        const role = roleWord ? ROLE_MORE[roleWord] : 'staff';
+        const show: Record<string, string> = { name, loginId, role: role ? ROLE_LABEL[role]! : rec.role ?? '', nursery: rec.nursery ?? '', classes: rec.classes ?? '' };
+        if (!name) { push(where, 'error', '名前が入っていません。', show); continue; }
+        if (!role) { push(where, 'error', `役割「${rec.role}」が分かりません（保育士・主任・園長・本部のどれかにしてください）。`, show); continue; }
+        if (!loginId) { push(where, 'error', 'ログインID が入っていません（半角の英数字 3 文字以上。例：yamada.hana）。', show); continue; }
+        if (!/^[a-z0-9._-]{3,40}$/.test(loginId)) { push(where, 'error', `ログインID「${loginId}」は使えません（半角の英数字と . _ - だけ、3 文字以上）。`, show); continue; }
+        const n = role === 'hq' ? null : findNursery(rec.nursery ?? '');
+        if (n === 'other') { push(where, 'error', 'ほかの園の人は登録できません（自分の園の人だけ登録できます）。', show); continue; }
+        if (role !== 'hq' && !n) { push(where, 'error', rec.nursery ? `園「${rec.nursery}」が登録されていません。先に「園」を登録してください。` : '園が書かれていません（「園」の列を足すか、上で園を選んでください）。', show); continue; }
+        show.nursery = role === 'hq' ? '本部' : (n as { name: string }).name;
+        const nurseryId = role === 'hq' ? null : (n as { id: string }).id;
+        if (!can.manageUser(me, { role, nurseryId })) { push(where, 'error', `「${ROLE_LABEL[role]}」の人は、あなたの権限では登録できません（${me.role === 'hq' ? '代表管理者' : '本部の人'}にたのんでください）。`, show); continue; }
+        if (seen.has(loginId)) { push(where, 'error', `この表の中で、ログインID「${loginId}」が重なっています（${seen.get(loginId)}と同じ）。`, show); continue; }
+        seen.set(loginId, where);
+        const ex = users.find((u) => u.login_id === loginId);
+        if (ex) { push(where, squash(ex.name) === squash(name) ? 'skip' : 'error', squash(ex.name) === squash(name) ? 'もう登録されています。' : `ログインID「${loginId}」は、ほかの人が使っています。別の ID にしてください。`, show); continue; }
+        const want = role === 'hq' ? [] : splitNames(rec.classes ?? ''); const found = want.map((w) => classes.find((c) => c.nursery_id === nurseryId && c.fiscal_year === fy && clsKey(c.name) === clsKey(w)));
+        const missing = want.filter((_, i) => !found[i]);
+        show.classes = found.filter(Boolean).map((c) => c!.name).join('・');
+        push(where, 'add', missing.length ? `クラス「${missing.join('・')}」が見つからないので、そのクラスの担当は付けずに登録します。` : '', show, { name, loginId, role, nurseryId, classIds: found.filter(Boolean).map((c) => c!.id) });
+      } else {
+        const name = str(rec.name, 40); const show: Record<string, string> = { nursery: rec.nursery ?? '', name, age: rec.age ?? '', headcount: rec.headcount ?? '', staff: rec.staff ?? '', fiscalYear: rec.fiscalYear ?? '' };
+        if (!name) { push(where, 'error', 'クラスの名前が入っていません。', show); continue; }
+        const n = findNursery(rec.nursery ?? '');
+        if (n === 'other') { push(where, 'error', 'ほかの園のクラスは登録できません（自分の園だけ登録できます）。', show); continue; }
+        if (!n) { push(where, 'error', rec.nursery ? `園「${rec.nursery}」が登録されていません。先に「園」を登録してください。` : '園が書かれていません（「園」の列を足すか、上で園を選んでください）。', show); continue; }
+        show.nursery = n.name;
+        const yRaw = (rec.fiscalYear ?? '').normalize('NFKC'); const yr = /(\d{4})/.exec(yRaw); const rw = /令和\s*(\d{1,2}|元)/.exec(yRaw);
+        const year = yr ? +yr[1]! : rw ? 2018 + (rw[1] === '元' ? 1 : +rw[1]!) : fy;
+        if (yRaw && !yr && !rw) { push(where, 'error', `年度「${rec.fiscalYear}」が読めません（例：${fy}）。`, show); continue; }
+        show.fiscalYear = `${year}年度`;
+        const aRaw = squash(rec.age ?? ''); const age = /^\d$/.test(aRaw) ? `${aRaw}歳児` : /^\d歳$/.test(aRaw) ? `${aRaw}児` : str(aRaw, 20);
+        const hRaw = squash(rec.headcount ?? ''); const hm = /^(\d{1,3})(人|名)?$/.exec(hRaw);
+        if (hRaw && (!hm || +hm[1]! > 200)) { push(where, 'error', `人数「${rec.headcount}」が読めません（数字で入れてください。200 人まで）。`, show); continue; }
+        const key = `${n.id}|${year}|${clsKey(name)}`;
+        if (seen.has(key)) { push(where, 'error', `この表の中で、同じクラスが重なっています（${seen.get(key)}と同じ）。`, show); continue; }
+        seen.set(key, where);
+        const want = splitNames(rec.staff ?? ''); const found = want.map((w) => users.find((u) => u.nursery_id === n.id && u.status === 'active' && squash(u.name) === squash(w)));
+        const missing = want.filter((_, i) => !found[i]); const staffIds = found.filter(Boolean).map((u) => u!.id);
+        const note = missing.length ? `担任「${missing.join('・')}」が職員の中に見つからないので、その人は担任に入れません（先に職員を登録すると入ります）。` : '';
+        const ex = classes.find((c) => c.nursery_id === n.id && c.fiscal_year === year && clsKey(c.name) === clsKey(name));
+        if (ex) {
+          const next = { age: age || ex.age, headcount: hm ? +hm[1]! : ex.headcount, staffIds: want.length ? staffIds : null };
+          const same = next.age === ex.age && next.headcount === ex.headcount && (!next.staffIds || [...next.staffIds].sort().join() === [...ex.staff].sort().join());
+          show.age = next.age; show.headcount = next.headcount ? `${next.headcount}人` : '';
+          if (same) push(where, 'skip', 'もう同じ内容で登録されています。', show);
+          else push(where, 'update', ('登録済みのクラスです。年齢・人数・担任を、この表の内容に直します。' + note), show, { id: ex.id, name: ex.name, nurseryId: n.id, fiscalYear: year, age: next.age, headcount: next.headcount, ...(next.staffIds ? { staffIds: next.staffIds } : {}) });
+          continue;
+        }
+        show.age = age; show.headcount = hm ? `${+hm[1]!}人` : ''; show.staff = found.filter(Boolean).map((u) => u!.name).join('・');
+        push(where, 'add', note, show, { name, nurseryId: n.id, fiscalYear: year, age, headcount: hm ? +hm[1]! : 0, staffIds });
+      }
+    }
+    const count = (st: string) => rows.filter((r) => r.status === st).length;
+    return { kind, headerFound, columns, fiscalYear: fy, rows, counts: { add: count('add'), update: count('update'), skip: count('skip'), error: count('error') } };
+  };
+  /** 下見で「登録する」となった行を保存する。行ごとに、もう一度すべての確かめをする（権限・法人・重なり）。 */
+  const commitImport = async (me: Me, kind: ImportKind, items: unknown[]) => {
+    if (kind === 'users' ? !(me.role === 'hq' || me.role === 'director') : !(me.role === 'hq' || isLeader(me))) throw forbidden();
+    const results: { ok: boolean; message?: string; user?: { id: string; name: string; loginId: string; initialPassword: string }; id?: string }[] = [];
+    for (const it of items) {
+      const b = (it && typeof it === 'object' ? it : {}) as any;
+      try {
+        if (kind === 'users') results.push({ ok: true, user: await createUser(me, b) });
+        else { const id = await saveClass(me, b.id ? uuidOrNull(b.id) ?? '00000000-0000-0000-0000-000000000000' : null, b); await audit(db, me, b.id ? 'class_update' : 'class_create', id, { via: 'import' }); results.push({ ok: true, id }); }
+      } catch (e) { results.push({ ok: false, message: e instanceof HttpError ? (e.status === 404 ? '登録先が見つかりませんでした。' : e.message) : '登録できませんでした。' }); }
+    }
+    return results;
+  };
+  return { saveClass, createUser, planImport, commitImport };
+}
+
+
 export function createApp(deps: Deps): Hono<Env> {
   const { db } = deps;
+  const { saveClass, createUser, planImport, commitImport } = makeBasics(db, deps.now);
   const app = new Hono<Env>();
   const secure = process.env.COOKIE_SECURE === '1';
 
@@ -133,7 +370,7 @@ export function createApp(deps: Deps): Hono<Env> {
   /* ---------- ホーム（役割ごと） ---------- */
   app.get('/api/home', async (c) => {
     const me = c.get('me');
-    const conversations = await db.q(`select id, title, updated_at from conversations where org_id = $1 and user_id = $2 and not archived order by updated_at desc limit 3`, [me.orgId, me.id]);
+    const conversations = await db.q(`select id, title, updated_at from conversations cv where org_id = $1 and user_id = $2 and not archived and exists (select 1 from messages m where m.conversation_id = cv.id) order by updated_at desc limit 3`, [me.orgId, me.id]);
     const drafts = me.role === 'hq' ? [] : await db.q(`select id, title, status, doc_date, updated_at from documents where org_id = $1 and user_id = $2 and status in ('draft','returned') order by updated_at desc limit 3`, [me.orgId, me.id]);
     const out: Record<string, unknown> = { conversations, drafts, unlocks: unlocksOf(me) };
     const pins: string[] = Array.isArray(me.prefs.pinnedTemplates) ? me.prefs.pinnedTemplates.filter(isUuid) : [];
@@ -144,11 +381,19 @@ export function createApp(deps: Deps): Hono<Env> {
       out.counts = await db.one(`select (select count(*)::int from classes where org_id = $1 and nursery_id = $2 and fiscal_year = $3) as classes,
         (select count(*)::int from users where org_id = $1 and nursery_id = $2 and status = 'active') as staff,
         (select count(*)::int from materials where org_id = $1 and (nursery_id is null or nursery_id = $2) and audience in ('all','leaders')) as materials`, [me.orgId, me.nurseryId, fiscalYearOf(todayJst(deps.now()))]);
+      // これからの行事：見てよい年間計画の資料の、日付のある行から（読み取れないときは何も出さない）
+      const today = todayJst(deps.now()); const fy = fiscalYearOf(today);
+      const plan = await db.q(`select c.body, m.id as "materialId", m.title, m.fiscal_year as "fiscalYear" from chunks c join materials m on m.id = c.material_id
+        where ${visibleWhere(me)} and m.status = 'ready' and (m.kind = '年間計画' or m.title like '%年間%' or m.title like '%行事%') and (m.fiscal_year is null or m.fiscal_year in ($3, $4))
+        order by m.created_at desc, c.ordinal limit 3000`, [me.orgId, me.nurseryId, fy, fy + 1]);
+      out.hasPlan = plan.length > 0;
+      try { out.events = upcomingEvents(plan as any, today); } catch { out.events = []; }
     }
     if (me.role === 'hq') {
       out.counts = await db.one(`select (select count(*)::int from nurseries where org_id = $1) as nurseries, (select count(*)::int from users where org_id = $1 and status = 'active') as staff,
         (select count(*)::int from materials where org_id = $1) as materials, (select count(*)::int from templates where org_id = $1) as templates,
-        (select count(*)::int from templates where org_id = $1 and not published) as "unpublished", (select count(*)::int from materials where org_id = $1 and status = 'failed') as "failedMaterials"`, [me.orgId]);
+        (select count(*)::int from templates where org_id = $1 and not published) as "unpublished", (select count(*)::int from materials where org_id = $1 and status = 'failed') as "failedMaterials",
+        (select count(*)::int from classes where org_id = $1 and fiscal_year = $2) as classes, (select count(*)::int from users where org_id = $1 and status = 'active' and can_audit) as auditors`, [me.orgId, fiscalYearOf(todayJst(deps.now()))]);
       out.reviews = await db.q(`select d.id, d.title, d.status, d.doc_date, d.updated_at, u.name as writer, coalesce(n.name,'') as nursery from documents d join users u on u.id = d.user_id left join nurseries n on n.id = d.nursery_id
         where d.org_id = $1 and d.user_id <> $2 and d.status in ('requested','recheck') and u.role in ('director','chief') order by d.updated_at limit 10`, [me.orgId, me.id]);
     }
@@ -180,21 +425,6 @@ export function createApp(deps: Deps): Hono<Env> {
       from classes c join nurseries n on n.id = c.nursery_id where c.org_id = $1 and c.fiscal_year = $2 and ($3::uuid is null or c.nursery_id = $3) order by n.sort, c.sort, c.name`, [me.orgId, fy, nid]);
     return c.json({ classes: rows, fiscalYear: fy });
   });
-  const saveClass = async (me: Me, id: string | null, b: any) => {
-    const name = str(b.name, 40); if (!name) throw bad('クラスの名前を入れてください。');
-    const nurseryId = me.role === 'hq' ? uuidOrNull(b.nurseryId) : me.nurseryId; if (!nurseryId || !can.manageClass(me, nurseryId)) throw forbidden();
-    if (!(await db.one('select 1 as x from nurseries where org_id = $1 and id = $2', [me.orgId, nurseryId]))) throw notFound();
-    const fy = Number(b.fiscalYear) || fiscalYearOf(todayJst(deps.now())); const head = Math.max(0, Math.min(200, Number(b.headcount) || 0));
-    const staffIds: string[] = Array.isArray(b.staffIds) ? b.staffIds.filter(isUuid) : [];
-    return db.tx(async (t) => {
-      let row;
-      if (id) { row = await t.one('update classes set name = $3, age = $4, headcount = $5 where org_id = $1 and id = $2 and nursery_id = $6 returning id', [me.orgId, id, name, str(b.age, 20), head, nurseryId]); if (!row) throw notFound(); }
-      else row = await t.one('insert into classes (org_id, nursery_id, name, age, headcount, fiscal_year, sort) values ($1,$2,$3,$4,$5,$6,(select coalesce(max(sort),0)+1 from classes where org_id = $1 and nursery_id = $2)) returning id', [me.orgId, nurseryId, name, str(b.age, 20), head, fy]);
-      await t.q('delete from class_staff where class_id = $1', [row.id]);
-      for (const uid of staffIds) await t.q(`insert into class_staff (org_id, class_id, user_id) select $1, $2, u.id from users u where u.id = $3 and u.org_id = $1 and u.nursery_id = $4 on conflict do nothing`, [me.orgId, row.id, uid, nurseryId]);
-      return row.id as string;
-    });
-  };
   app.post('/api/classes', async (c) => { const me = c.get('me'); const id = await saveClass(me, null, await c.req.json()); await audit(db, me, 'class_create', id); return c.json({ id }); });
   app.put('/api/classes/:id', async (c) => { const me = c.get('me'); const id = await saveClass(me, uuidOrNull(c.req.param('id')) ?? '00000000-0000-0000-0000-000000000000', await c.req.json()); await audit(db, me, 'class_update', id); return c.json({ id }); });
   app.delete('/api/classes/:id', async (c) => {
@@ -219,22 +449,6 @@ export function createApp(deps: Deps): Hono<Env> {
     const me = c.get('me'); if (me.role === 'staff') throw forbidden();
     return c.json({ users: await userList(me, me.role === 'hq' ? uuidOrNull(c.req.query('nurseryId')) : me.nurseryId) });
   });
-  const createUser = async (me: Me, b: any) => {
-    const name = str(b.name, 40), loginId = str(b.loginId, 40).toLowerCase(), role = str(b.role, 20);
-    if (!name) throw bad('名前を入れてください。');
-    if (!/^[a-z0-9._-]{3,40}$/.test(loginId)) throw bad('ログインID は、半角の英数字 3 文字以上で入れてください（例：yamada.hana）。');
-    if (!['hq', 'director', 'chief', 'staff'].includes(role)) throw bad('役割を選んでください。');
-    const nurseryId = role === 'hq' ? null : me.role === 'hq' ? uuidOrNull(b.nurseryId) : me.nurseryId;
-    if (role !== 'hq' && !nurseryId) throw bad('所属する園を選んでください。');
-    if (!can.manageUser(me, { role, nurseryId })) throw forbidden();
-    if (nurseryId && !(await db.one('select 1 as x from nurseries where org_id = $1 and id = $2', [me.orgId, nurseryId]))) throw notFound();
-    if (await db.one('select 1 as x from users where org_id = $1 and login_id = $2', [me.orgId, loginId])) throw bad(`ログインID「${loginId}」は、もう使われています。`, 'DUPLICATE');
-    const pw = initialPassword();
-    const u = await db.one('insert into users (org_id, login_id, name, role, nursery_id, pw_hash) values ($1,$2,$3,$4,$5,$6) returning id', [me.orgId, loginId, name, role, nurseryId, await hashPassword(pw)]);
-    for (const cid of (Array.isArray(b.classIds) ? b.classIds.filter(isUuid) : [])) await db.q(`insert into class_staff (org_id, class_id, user_id) select $1, c.id, $3 from classes c where c.id = $2 and c.org_id = $1 and c.nursery_id = $4 on conflict do nothing`, [me.orgId, cid, u.id, nurseryId]);
-    await audit(db, me, 'user_create', u.id, { role });
-    return { id: u.id as string, name, loginId, initialPassword: pw };
-  };
   app.post('/api/users', async (c) => c.json({ user: await createUser(c.get('me'), await c.req.json()) }));
   app.put('/api/users/:id', async (c) => {
     const me = c.get('me'); const b = await c.req.json();
@@ -286,6 +500,28 @@ export function createApp(deps: Deps): Hono<Env> {
       } catch (e) { errors.push({ line: i + 1, message: e instanceof HttpError ? e.message : '登録できませんでした。' }); }
     }
     return c.json({ created, errors });
+  });
+  /** ファイル（Excel・CSV）か貼り付けた表から、職員・クラスを取り込む。まず下見（何も保存しない）、次に登録。 */
+  app.post('/api/import/preview', async (c) => {
+    const me = c.get('me'); let kind = '', fy = 0, nurseryId: string | null = null; let raw: RawRow[];
+    if ((c.req.header('content-type') ?? '').startsWith('multipart/')) {
+      const { fields, file } = await readUpload(c, 5 * 1024 * 1024); if (!file) throw bad('ファイルを選んでください。');
+      kind = fields.kind ?? ''; fy = Number(fields.fiscalYear) || 0; nurseryId = uuidOrNull(fields.nurseryId);
+      raw = readTable({ bytes: file.bytes, filename: file.name });
+    } else {
+      const b = await c.req.json().catch(() => ({})); kind = str(b.kind, 20); fy = Number(b.fiscalYear) || 0; nurseryId = uuidOrNull(b.nurseryId);
+      raw = readTable({ text: String(b.text ?? '') });
+    }
+    if (kind !== 'users' && kind !== 'classes') throw bad('取り込むものを選んでください。');
+    if (!raw.length) throw bad('表の中身が見つかりませんでした。1 行目に見出し（名前・ログインID など）、2 行目からデータを入れてください。');
+    const plan = await planImport(me, kind, raw, { fiscalYear: fy, nurseryId });
+    return c.json({ ...plan, columns: plan.columns.map((k) => ({ key: k, label: IMPORT_LABEL[k] ?? k })) });
+  });
+  app.post('/api/import/commit', async (c) => {
+    const me = c.get('me'); const b = await c.req.json().catch(() => ({})); const kind = str(b.kind, 20);
+    if (kind !== 'users' && kind !== 'classes') throw bad('取り込むものを選んでください。');
+    const items: unknown[] = Array.isArray(b.rows) ? b.rows : []; if (!items.length) throw bad('登録する行がありません。'); if (items.length > 50) throw bad('一度に登録できるのは 50 行までです。');
+    return c.json({ results: await commitImport(me, kind, items) });
   });
 
   /* ---------- 相談履歴を読める権限の付与（代表管理者だけ） ---------- */

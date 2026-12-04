@@ -1,5 +1,5 @@
 // 書式：登録のときに欄を読み取り、書類を作るときに元のファイルの必要なところだけ書きかえる。
-import { readPackage, getText } from './lib/ooxml/zip.ts';
+import { readPackage, getText, type Pkg } from './lib/ooxml/zip.ts';
 import * as X from './lib/ooxml/xlsx.ts';
 import * as D from './lib/ooxml/docx.ts';
 import { fillPackage, type FillItem, type Place } from './lib/ooxml/fill.ts';
@@ -39,8 +39,9 @@ export function scanTemplate(bytes: Uint8Array, filename: string): { kind: 'xlsx
     const sc = D.scanDoc(pkg);
     for (const m of sc.marks) add(m, { type: 'mark', name: m }, `目印 {{${m}}}`, false);
     for (const b of sc.blankCells) add(X_label(b.label), { type: 'docx_cell', table: b.table, row: b.row, cell: b.cell }, `表${b.table + 1} の ${b.row + 1}行め`, true);
+    for (const m of sideMarks(pkg)) add(m, { type: 'mark', name: m }, `目印 {{${m}}}（ヘッダー・フッター）`, false);
+    orderByDocument(fields, getText(pkg, D.docxParts(pkg).main));
     if (sc.notices.includes('TPL_MARK_IN_TEXTBOX')) notices.push('図形（テキストボックス）の中の目印は、いまは記入できません。');
-    if (sc.notices.includes('TPL_MARK_IN_HEADER_FOOTER')) notices.push('ヘッダー・フッターの中の目印は、いまは記入できません。');
     if (sc.notices.includes('TPL_TRACKED_CHANGES')) notices.push('変更の記録（校閲）が残っています。すべて反映してから登録すると安心です。');
   }
   if (!fields.length) notices.push('記入する欄が見つかりませんでした。書式の中の入れたい場所に {{日付}} {{クラス名}} {{活動}} のような目印を書いてから、もう一度登録してください。');
@@ -48,9 +49,66 @@ export function scanTemplate(bytes: Uint8Array, filename: string): { kind: 'xlsx
 }
 const X_label = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 40);
 
+/* ---------- Word のヘッダー・フッター（本文の外）にある目印 ---------- */
+const PARA_RE = /<w:p(?:\s[^>]*)?>(?:(?!<w:p[\s>])[\s\S])*?<\/w:p>/g;
+const T_RE = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g;
+const unesc = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const escXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const normMarks = (s: string) => s.replace(/｛/g, '{').replace(/｝/g, '}');   // 1 字 → 1 字なので位置はずれない
+const sideParts = (pkg: Pkg): string[] => (pkg.kind === 'docx' ? D.docxParts(pkg).others.filter((n) => /(header|footer)\d*\.xml$/i.test(n)) : []);
+/** ヘッダー・フッターに書いてある目印の名前 */
+function sideMarks(pkg: Pkg): string[] {
+  const out = new Set<string>();
+  for (const name of sideParts(pkg)) for (const para of getText(pkg, name).match(PARA_RE) ?? []) {
+    const full = normMarks([...para.matchAll(T_RE)].map((m) => unesc(m[1]!)).join(''));
+    for (const m of full.matchAll(D.MARK_RE)) out.add(m[1]!);
+  }
+  return [...out];
+}
+/** 1 つの部品の中の目印を値に置きかえる。目印がいくつかの文字のまとまりに分かれていても、はじめのまとまりに値を入れる。 */
+export function fillMarksInXml(xml: string, marks: Record<string, string>): string {
+  return xml.replace(PARA_RE, (para) => {
+    const segs = [...para.matchAll(T_RE)].map((m) => { const start = m.index! + m[0].indexOf('>') + 1; return { start, end: start + m[1]!.length, text: unesc(m[1]!) }; });
+    const full = segs.map((s) => s.text).join(''); const norm = normMarks(full);
+    if (!norm.includes('{{') || norm.length !== full.length) return para;
+    const bounds: [number, number][] = []; let n = 0; for (const s of segs) { bounds.push([n, n + s.text.length]); n += s.text.length; }
+    const out = segs.map(() => ''); let cur = 0, any = false;
+    const keep = (from: number, to: number) => bounds.forEach(([a, b], i) => { if (b > from && a < to) out[i] += full.slice(Math.max(a, from), Math.min(b, to)); });
+    for (const m of norm.matchAll(D.MARK_RE)) {
+      if (!Object.prototype.hasOwnProperty.call(marks, m[1]!)) continue;
+      keep(cur, m.index!); out[bounds.findIndex(([, b]) => b > m.index!)] += marks[m[1]!]!.replace(/\s*\n\s*/g, ' '); cur = m.index! + m[0].length; any = true;
+    }
+    if (!any) return para;
+    keep(cur, full.length);
+    let res = para; for (let i = segs.length - 1; i >= 0; i--) res = res.slice(0, segs[i]!.start) + escXml(out[i]!) + res.slice(segs[i]!.end);
+    return res.replace(/<w:t>/g, '<w:t xml:space="preserve">');
+  });
+}
+/** Word の欄を、文書に出てくる順にならべる（目印と表の欄がまざっていても、画面で上から順に書けるように）。 */
+function orderByDocument(fields: Field[], mainXml: string): void {
+  const plain = normMarks(unesc(mainXml.replace(/<[^>]+>/g, ''))).replace(/\s+/g, '');
+  let lastCell = 0;   // 表の欄は上から順に読み取っているので、見出しは前の欄より後ろでさがす
+  const at = fields.map((f, i) => {
+    const pl = f.places[0]!; let p = -1;
+    if (pl.type === 'mark') p = plain.indexOf('{{' + pl.name.replace(/\s+/g, '') + '}}');
+    else if (pl.type === 'docx_cell') { p = plain.indexOf(f.label.replace(/\s+/g, ''), lastCell); if (p < 0) p = lastCell; else lastCell = p + 1; }
+    return { f, p: p < 0 ? Number.MAX_SAFE_INTEGER : p, i };
+  });
+  at.sort((a, b) => a.p - b.p || a.i - b.i);
+  fields.splice(0, fields.length, ...at.map((x) => x.f));
+}
+
 /** 記入済みファイルを作る。値のない欄は空のまま（目印は消す）。 */
 export function fillTemplate(bytes: Uint8Array, fields: Field[], values: Record<string, string>, ctx: AutoContext): Uint8Array {
-  const pkg = readPackage(bytes);
+  let pkg = readPackage(bytes);
+  // Word：ヘッダー・フッターの目印は、先にここで書きかえておく（本文は下の fillPackage が書く）
+  const side = sideParts(pkg);
+  if (side.length) {
+    const marks: Record<string, string> = {};
+    for (const f of fields) for (const pl of f.places) if (pl.type === 'mark') marks[pl.name] = f.kind === 'auto' ? autoValue(f.autoSource ?? 'date', ctx) : String(values[f.key] ?? '');
+    const enc = new TextEncoder();
+    pkg = { ...pkg, entries: pkg.entries.map((e) => { if (!side.includes(e.name)) return e; const src = getText(pkg, e.name); const neu = fillMarksInXml(src, marks); return neu === src ? e : { name: e.name, data: enc.encode(neu) }; }) };
+  }
   const items: FillItem[] = fields.map((f) => {
     const value = f.kind === 'auto' ? autoValue(f.autoSource ?? 'date', ctx) : String(values[f.key] ?? '');
     const num = f.input === 'number' && /^\d+(\.\d+)?$/.test(value.normalize('NFKC').trim());

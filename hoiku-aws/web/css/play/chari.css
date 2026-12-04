@@ -96,7 +96,7 @@
 
 /* あつめたもの（10 こで おいわい） */
 .kc-slots { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + var(--u) * .32); display: flex; justify-content: center; gap: calc(var(--u) * .1); pointer-events: none; }
-.kc-slot { width: calc(var(--u) * .74); height: calc(var(--u) * .74); min-width: 27px; min-height: 27px; border-radius: 50%; background: rgba(255, 255, 255, .45); border: 2.5px dashed rgba(59, 42, 31, .5); display: grid; place-items: center; pointer-events: auto; }
+.kc-slot { width: calc(var(--u) * .74); height: calc(var(--u) * .74); min-width: 27px; min-height: 27px; border-radius: 50%; background: rgba(255, 255, 255, .5); border: 2.5px solid rgba(59, 42, 31, .28); display: grid; place-items: center; pointer-events: auto; }
 .kc-slot svg { width: 118%; height: 118%; opacity: 0; transform: scale(.2); transition: transform .3s ease, opacity .3s ease; overflow: visible; }
 .kc-slot.on svg { opacity: 1; transform: none; animation: kc-pop .4s; }
 .kc-slot.wig { animation: kc-wig .4s; }
@@ -109,7 +109,8 @@
 .kc-hint b { font: 400 clamp(20px, calc(var(--u) * .56), 36px)/1.3 var(--f-pop); background: #fff; border: 3px solid #3B2A1F; border-radius: 999px; padding: 6px 20px; box-shadow: 3px 4px 0 #3B2A1F; white-space: nowrap; letter-spacing: .04em; }
 .kc-hand { width: calc(var(--u) * 1.4); min-width: 56px; animation: kc-tap .9s ease-in-out infinite; } .kc-hand svg { display: block; width: 100%; height: auto; }
 .kc.m-mic .kc-hint:not(.again) .kc-hand, .kc-hint.again b { display: none; }
-.kc-say { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); margin: 0; max-width: calc(100% - 24px); padding: 8px 16px; border-radius: 18px; background: #fff; border: 2.5px solid #3B2A1F; box-shadow: 3px 4px 0 #3B2A1F; font: 700 15px/1.5 var(--f-body, sans-serif); text-align: center; pointer-events: none; }
+.kc-say span { display: inline-block; }
+.kc-say { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); margin: 0; width: max-content; max-width: calc(100% - 24px); z-index: 3; padding: 8px 16px; border-radius: 18px; background: #fff; border: 2.5px solid #3B2A1F; box-shadow: 3px 4px 0 #3B2A1F; font: 700 15px/1.5 var(--f-body, sans-serif); text-align: center; pointer-events: none; }
 
 /* おとな用のちいさな つまみ（こえの ひろいやすさ・みんなで） */
 .kc-adult { position: absolute; right: calc(env(safe-area-inset-right) + 10px); top: 6px; display: flex; gap: 8px; opacity: .8; }
