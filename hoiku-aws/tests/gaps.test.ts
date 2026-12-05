@@ -266,7 +266,7 @@ test('Word の書式：欄を文書の順に読み、本文・表・フッター
   assert.equal(dr.body.vals.weather, 'くもり'); assert.ok(String(dr.body.vals.children).includes('見せ合って'));
   const saved = await (await call('hana', 'PUT', `/api/documents/${made.body.id}`, { memo, vals: dr.body.vals, flags: [], version: 1 })).json();
   assert.ok(saved.version > 1);
-  assert.equal((await post('hana', `/api/documents/${made.body.id}/status`, { action: 'finish' })).status, 200);
+  assert.equal((await post('hana', `/api/documents/${made.body.id}/status`, { action: 'finish', downloadOnly: true })).status, 200);   // 保存先のフォルダが決まっていない書類：ここでは「ダウンロードだけ」
   const file = await call('hana', 'GET', `/api/documents/${made.body.id}/file`);
   assert.equal(file.status, 200); assert.match(file.headers.get('content-type') ?? '', /wordprocessingml/);
   const out = unzipSync(new Uint8Array(await file.arrayBuffer()));
@@ -297,7 +297,7 @@ test('相談履歴：人・園・ことば・期間でしぼりこめて、ペ�
   assert.equal((await get('betsu-hq', '/api/audit/conversations')).status, 403);
 });
 
-test('相談の一覧：何も聞かずに閉じた相談は たまらず、一覧にも出ない。交代した人には前の人の相談が見えない', async () => {
+test('相談の一覧：何も聞かずに閉じた相談は たまらず、一覧にも出ない。ほかの人には前の人の相談が見えない', async () => {
   const before = (await get('shunin', '/api/conversations')).body.conversations.length;
   const a = (await (await call('shunin', 'POST', '/api/conversations')).json()).conversation.id;
   const b = (await (await call('shunin', 'POST', '/api/conversations')).json()).conversation.id;

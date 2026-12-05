@@ -110,7 +110,9 @@ test('相談の秘密：ほかの職員・園長・権限のない本部には�
 test('書類：メモから欄を整え、園の書式にそのまま記入したファイルが出る', async () => {
   const tpl = (await get('hana', '/api/templates')).body.templates.find((t: any) => t.kind === 'xlsx');   // 見本の書式は Excel と Word の 2 つ
   const me = (await get('hana', '/api/me')).body; const cls = me.classes.find((c: any) => c.mine);
-  const made = await (await call('hana', 'POST', '/api/documents', { templateId: tpl.id, date: me.today, classId: cls.id })).json();
+  // D05・D06：確認依頼と裏付けチェックは、書類ごとのオプション（既定は切）。ここでは、両方を入にした書類ボタンを本部が作って使う。
+  const btn = await (await call('honbu', 'POST', '/api/doc-buttons', { name: '保育日誌（確認つき）', templateId: tpl.id, needReview: true, needGrounding: true, saveDir: '保育日誌' })).json();
+  const made = await (await call('hana', 'POST', '/api/documents', { buttonId: btn.id, date: me.today, classId: cls.id })).json();
   const memo = '天気は晴れ。出席16人、欠席2人。\n午前は園庭でどんぐり拾い。ひろくんが「ぼうしみたい」と言っていた。\n給食はみんなよく食べた。';
   const dr = await (await call('hana', 'POST', `/api/documents/${made.id}/draft`, { memo })).json();
   assert.ok(Object.values(dr.vals).some((v) => String(v).includes('どんぐり')));

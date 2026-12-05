@@ -1,6 +1,7 @@
 // ドライブ・OneDrive との連携の画面（本部・園長・主任）。
 // つなぐ → フォルダをえらぶ → 取り込む、の 3 つを、上から順に見えるようにする。
 import { S, $, $$, esc, api, go, UI, isHq, fmtWhen, icon } from './core.js';
+import { storageSection } from './v_storage.js';
 
 const AUD = { all: 'みんな（保育士も）', leaders: '園長・主任まで', hq: '本部だけ' };
 const PROVIDER_COLOR = { google: 'var(--cr-green)', microsoft: 'var(--cr-blue)' };
@@ -83,7 +84,7 @@ export async function connectView(_p, view) {
     : `<div class="cn-prov off"><span class="cn-logo">${icon('folder')}</span><div class="cn-prov-t"><b>${esc(p.name)}<span class="chip draft">準備中</span></b><small>まだ準備ができていません。提供元（このアプリを用意している会社）が設定すると、ここに「つなぐ」ボタンが出ます。</small></div></div>`;
   const anyOff = d.providers.some((p) => !p.available);
 
-  view.innerHTML = `<p class="lead-note">${icon('bulb')}Google ドライブや OneDrive のフォルダを えらぶと、中の資料を AI が読めるように取り込みます。保存先のファイルを直したあとに もう一度取り込むと、こちらの資料も新しくなります。</p>
+  view.innerHTML = `${isHq() ? '<div id="st-host"></div>' : ''}<p class="lead-note">${icon('bulb')}Google ドライブや OneDrive のフォルダを えらぶと、中の資料を AI が読めるように取り込みます。保存先のファイルを直したあとに もう一度取り込むと、こちらの資料も新しくなります。</p>
     ${err ? `<div class="notice warn small" id="cn-back">${icon('alert')}<div>${esc(BACK_MSG[err] ?? BACK_MSG.failed)}</div></div>` : ''}
     ${d.connections.length ? `<section class="section cn-list"><h3 class="section-title">${icon('link')}つないでいる保存先（${d.connections.length}）</h3>${d.connections.map(connCard).join('')}</section>` : ''}
     <section class="section"><h3 class="section-title">${icon('plus')}${d.connections.length ? 'べつの保存先を つなぐ' : '保存先を つなぐ'}</h3>
@@ -97,11 +98,13 @@ export async function connectView(_p, view) {
   const reload = () => go('/connect', { replace: true, force: true });
   $('#cn-zip', view)?.addEventListener('click', () => go('/materials'));
   const start = (btn, provider, reconnect) => UI.busy(btn, async () => {
-    const r = await api(`/connect/${provider}/start`, { body: reconnect ? { reconnect } : {} });
+    const r = await api(`/connect/${provider}/start`, { body: reconnect && typeof reconnect === 'object' ? reconnect : reconnect ? { reconnect } : {} });
     location.href = r.url;   // 保存先の同意画面へ（戻ってくると、この画面がもう一度ひらく）
     await new Promise((ok) => setTimeout(ok, 4000));
   });
   $$('[data-start]', view).forEach((b) => { b.onclick = () => start(b, b.dataset.start); });
+  // 法人の保存先（本部だけ）。中身は v_storage.js
+  if ($('#st-host', view)) storageSection($('#st-host', view), { okId, start }).catch(UI.error);
 
   const pickFolder = async (c) => {
     const trail = [];   // いま開いている道すじ

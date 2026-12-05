@@ -6,7 +6,7 @@ import { GAMES } from './play/index.js';
 export async function playView({ game }, app) {
   let stop = null; let holdTimer = 0;
   if (S.me && !game) api('/play/ping', { method: 'POST' }).catch(() => {});
-  const exit = () => { setKids(false); document.exitFullscreen?.().catch(() => {}); go(S.me ? '/' : '/login', { force: true }); };
+  const exit = () => { setKids(false); document.exitFullscreen?.().catch(() => {}); go('/', { force: true }); };   // ログイン中なら そのままホームへ。そうでなければ、ホームの入口がログイン画面へ回す（読み込み直したあとでも同じ）
   const title = game ? esc(GAMES.find((g) => g.id === game)?.name ?? '') : [...'あそびば'].map((c, i) => `<span style="--i:${i}">${c}</span>`).join('');
   app.className = 'play-root';
   app.innerHTML = `<div class="play ${S.kids ? 'kids' : ''}" id="play">

@@ -1,89 +1,218 @@
-// AI の入口。本物（OpenAI 互換の HTTP）と、キーなしで動く見本（fake）。モデル名は環境変数で渡す（コードに一覧を持たない）。
-export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string }
-export interface Usage { in: number; out: number }
+// AI の入口。本物（提供元を差し替えられる：OpenAI 互換＝GPT など／Gemini＝generateContent の REST）と、キーなしで動く見本（fake）。
+// モデル名は環境変数か運営者設定（app_settings の ai 行）で渡す（コードに一覧を持たない）。モデルを足すのは設定だけでよい。
+// 呼ぶ側の決まり：じかに呼ばず、usage.ts の meteredAi(deps, me, '機能の名前') を通す（利用の記録がもれないように）。
+/** 画像の入力（base64。data: の頭は付けない） */
+export interface ChatImage { mime: string; data: string }
+export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string; images?: ChatImage[] }
+/** estimated＝提供元がトークン数を返さなかったので、文字数からの概算 */
+export interface Usage { in: number; out: number; estimated?: boolean }
+/** モデルの指定。「gemini:名前」「openai:名前」のように頭に提供元を付けられる（なければ既定の提供元） */
+export interface AiModels { chat?: string; fast?: string; premium?: string; embed?: string }
+/** tier＝'premium' のときだけ上位モデルを使う（本部が指定したアカウントだけ。meteredAi が決める）。models＝法人ごとの指定（運営者が決める。空なら全体の設定） */
+export interface AiOpts { tier?: 'standard' | 'premium'; models?: AiModels }
+/** 実際に使った提供元とモデル（利用の記録用） */
+export interface AiMeta { provider: string; model: string }
 export interface Ai {
   name: string;
+  /** 本物の AI につながっている */
   real: boolean;
-  chatStream(messages: ChatMsg[], onDelta: (t: string) => void, signal?: AbortSignal): Promise<{ text: string; usage: Usage }>;
-  json(messages: ChatMsg[]): Promise<{ data: any; usage: Usage }>;
+  /** 見本の返事で動いている（画面に「見本の返事」と出す） */
+  sample: boolean;
+  chatStream(messages: ChatMsg[], onDelta: (t: string) => void, signal?: AbortSignal, opts?: AiOpts): Promise<{ text: string; usage: Usage } & AiMeta>;
+  json(messages: ChatMsg[], opts?: AiOpts): Promise<{ data: any; usage: Usage } & AiMeta>;
   embed(texts: string[]): Promise<number[][] | null>;
+  /** 運営者設定でモデルを入れ替える（空の項目は環境変数のまま） */
+  setModels?(m: AiModels): void;
+  /** 運営者の画面用：鍵が入っている提供元と、いまのモデルの指定（鍵そのものは返さない） */
+  describe?(): { providers: Record<string, boolean>; defaultProvider: string; models: AiModels; envModels: AiModels };
 }
-export class AiError extends Error { code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
+export class AiError extends Error { code: string; provider = ''; model = ''; constructor(code: string, message: string) { super(message); this.code = code; } }
 
 const est = (s: string) => Math.ceil(s.length / 1.5);
+/** 見本の返事を使ってよいか：AI_SAMPLE=1、または 手元の内蔵 DB で動かしているとき（AI_SAMPLE=0 で切れる） */
+export const sampleAllowed = (env: NodeJS.ProcessEnv = process.env): boolean => env.AI_SAMPLE === '1' || (env.AI_SAMPLE !== '0' && !(env.DATABASE_URL || env.DB_HOST));
+
+/* ---------- 提供元の差し替え口。足すときは、ここに 1 つ書いて PROVIDERS に入れる ---------- */
+interface Target { provider: string; model: string; key: string; base: string }
+interface Provider {
+  keyEnv: string; baseEnv: string; defaultBase: string;
+  headers(key: string): Record<string, string>;
+  /** 少しずつ流す。usage は、提供元が返したときだけ（なければ null） */
+  stream(t: Target, post: Post, messages: ChatMsg[], onDelta: (t: string) => void, signal?: AbortSignal): Promise<{ text: string; usage: Usage | null }>;
+  /** JSON で答えさせる（下書き用）。raw は答えの文字そのまま */
+  json(t: Target, post: Post, messages: ChatMsg[]): Promise<{ raw: string; usage: Usage | null }>;
+  embed?(t: Target, post: Post, texts: string[]): Promise<number[][]>;
+}
+type Post = (t: Target, path: string, body: unknown, signal?: AbortSignal) => Promise<Response>;
+
+/** SSE（data: の行）を 1 つずつ JSON にして渡す */
+async function eachSse(res: Response, on: (j: any) => void): Promise<void> {
+  const dec = new TextDecoder(); let buf = '';
+  const line = (raw: string) => {
+    const l = raw.trim(); if (!l.startsWith('data:')) return;
+    const d = l.slice(5).trim(); if (!d || d === '[DONE]') return;
+    try { on(JSON.parse(d)); } catch { /* 途中で切れた行は読みとばす */ }
+  };
+  for await (const part of res.body as any as AsyncIterable<Uint8Array>) {
+    buf += dec.decode(part, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1); }
+  }
+  if (buf) line(buf);
+}
+const num = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
+
+/** OpenAI 互換（GPT など）：/chat/completions */
+const openaiProvider: Provider = {
+  keyEnv: 'OPENAI_API_KEY', baseEnv: 'OPENAI_BASE_URL', defaultBase: 'https://api.openai.com/v1',
+  headers: (key) => ({ authorization: `Bearer ${key}` }),
+  async stream(t, post, messages, onDelta, signal) {
+    const res = await post(t, '/chat/completions', { model: t.model, messages: messages.map(openaiMsg), stream: true, stream_options: { include_usage: true } }, signal);
+    let text = ''; let usage: Usage | null = null;
+    await eachSse(res, (j) => {
+      const d = j.choices?.[0]?.delta?.content; if (d) { text += d; onDelta(d); }
+      if (j.usage) usage = { in: num(j.usage.prompt_tokens), out: num(j.usage.completion_tokens) };
+    });
+    return { text, usage };
+  },
+  async json(t, post, messages) {
+    const res = await post(t, '/chat/completions', { model: t.model, messages: messages.map(openaiMsg), response_format: { type: 'json_object' } });
+    const j: any = await res.json();
+    return { raw: j.choices?.[0]?.message?.content ?? '', usage: j.usage ? { in: num(j.usage.prompt_tokens), out: num(j.usage.completion_tokens) } : null };
+  },
+  async embed(t, post, texts) {
+    const out: number[][] = [];
+    for (let i = 0; i < texts.length; i += 64) {
+      const res = await post(t, '/embeddings', { model: t.model, input: texts.slice(i, i + 64).map((x) => x.slice(0, 6000)) });
+      const j: any = await res.json(); for (const d of j.data) out.push(d.embedding);
+    }
+    return out;
+  },
+};
+function openaiMsg(m: ChatMsg): unknown {
+  if (!m.images?.length || m.role !== 'user') return { role: m.role, content: m.content };
+  return { role: m.role, content: [{ type: 'text', text: m.content }, ...m.images.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))] };
+}
+
+/** Gemini：generateContent の REST（/models/<名前>:generateContent、流すときは :streamGenerateContent?alt=sse） */
+const geminiProvider: Provider = {
+  keyEnv: 'GEMINI_API_KEY', baseEnv: 'GEMINI_BASE_URL', defaultBase: 'https://generativelanguage.googleapis.com/v1beta',
+  headers: (key) => ({ 'x-goog-api-key': key }),   // 鍵は URL に付けない（ログに残らないように）
+  async stream(t, post, messages, onDelta, signal) {
+    const res = await post(t, `/models/${encodeURIComponent(t.model)}:streamGenerateContent?alt=sse`, geminiBody(messages, false), signal);
+    let text = ''; let usage: Usage | null = null;
+    await eachSse(res, (j) => {
+      const d = geminiText(j); if (d) { text += d; onDelta(d); }
+      usage = geminiUsage(j) ?? usage;
+    });
+    return { text, usage };
+  },
+  async json(t, post, messages) {
+    const res = await post(t, `/models/${encodeURIComponent(t.model)}:generateContent`, geminiBody(messages, true));
+    const j: any = await res.json();
+    return { raw: geminiText(j), usage: geminiUsage(j) };
+  },
+};
+function geminiBody(messages: ChatMsg[], json: boolean): unknown {
+  const sys = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const contents = messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }, ...(m.role === 'user' ? (m.images ?? []).map((i) => ({ inlineData: { mimeType: i.mime, data: i.data } })) : [])] }));
+  if (!contents.length) contents.push({ role: 'user', parts: [{ text: '' }] });
+  return { ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents, ...(json ? { generationConfig: { responseMimeType: 'application/json' } } : {}) };
+}
+/** 答えの文字（考え中の部分＝thought は入れない） */
+const geminiText = (j: any): string => (Array.isArray(j?.candidates?.[0]?.content?.parts) ? j.candidates[0].content.parts.filter((p: any) => !p?.thought && typeof p?.text === 'string').map((p: any) => p.text).join('') : '');
+/** トークン数。考えるのに使った分（thoughtsTokenCount）は出力に数える */
+const geminiUsage = (j: any): Usage | null => (j?.usageMetadata && typeof j.usageMetadata === 'object' ? { in: num(j.usageMetadata.promptTokenCount), out: num(j.usageMetadata.candidatesTokenCount) + num(j.usageMetadata.thoughtsTokenCount) } : null);
+
+const PROVIDERS: Record<string, Provider> = { openai: openaiProvider, gemini: geminiProvider };
+/** 使える提供元の名前（運営者の画面の選択肢） */
+export const PROVIDER_IDS = Object.keys(PROVIDERS);
+const SPEC = new RegExp(`^(${PROVIDER_IDS.join('|')}):(.+)$`);
 
 export function makeAi(env: NodeJS.ProcessEnv = process.env): Ai {
-  const key = env.OPENAI_API_KEY; const model = env.AI_MODEL_CHAT;
-  if (!key || !model) return fakeAi();
-  const base = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
-  const fast = env.AI_MODEL_FAST || model; const embedModel = env.AI_MODEL_EMBED || '';
-  const call = async (path: string, body: unknown, signal?: AbortSignal): Promise<Response> => {
+  const keys: Record<string, string | undefined> = Object.fromEntries(PROVIDER_IDS.map((id) => [id, (env[PROVIDERS[id]!.keyEnv] ?? '').trim() || undefined]));
+  // 鍵がないとき：見本用の設定のときだけ見本の返事。本番ではエラーにする（見本を本物とまちがえないように）
+  if (!PROVIDER_IDS.some((id) => keys[id])) return sampleAllowed(env) ? fakeAi() : missingAi();
+  const bases: Record<string, string> = Object.fromEntries(PROVIDER_IDS.map((id) => [id, (env[PROVIDERS[id]!.baseEnv] || PROVIDERS[id]!.defaultBase).replace(/\/$/, '')]));
+  const defProvider = env.AI_PROVIDER && keys[env.AI_PROVIDER] ? env.AI_PROVIDER : PROVIDER_IDS.find((id) => keys[id])!;
+  // 提供元ごとの名前（GEMINI_MODEL_CHAT など）は、AI_MODEL_* が空のときに使う。上位だけ別の提供元にもできる。
+  const own = (name: string | undefined, provider: string) => (name && keys[provider] ? `${provider}:${name.trim()}` : undefined);
+  const envModels: AiModels = {
+    chat: env.AI_MODEL_CHAT || (defProvider === 'gemini' ? own(env.GEMINI_MODEL_CHAT, 'gemini') : undefined),
+    fast: env.AI_MODEL_FAST || (defProvider === 'gemini' ? own(env.GEMINI_MODEL_FAST, 'gemini') : undefined),
+    premium: env.AI_MODEL_PREMIUM || own(env.GEMINI_MODEL_PREMIUM, 'gemini'),
+    embed: env.AI_MODEL_EMBED,
+  };
+  let models: AiModels = { ...envModels };
+  const target = (kind: 'chat' | 'fast' | 'premium' | 'embed', over?: AiModels): Target | null => {
+    const m1 = { chat: over?.chat || models.chat, fast: over?.fast || (over?.chat ? undefined : models.fast), premium: over?.premium || models.premium, embed: models.embed };
+    const spec = (kind === 'premium' ? m1.premium || m1.chat : kind === 'fast' ? m1.fast || m1.chat : m1[kind]) || '';
+    const m = SPEC.exec(spec); const provider = m ? m[1]! : defProvider; const model = (m ? m[2]! : spec).trim();
+    return model && keys[provider] ? { provider, model, key: keys[provider]!, base: bases[provider]! } : null;
+  };
+  const need = (kind: 'chat' | 'fast' | 'premium', over?: AiModels): Target => { const t = target(kind, over); if (!t) throw new AiError('AI_MODEL', 'AI の設定（モデル名）がまだ入っていません。提供元に知らせてください。'); return t; };
+  const tag = async <T>(t: Target, fn: () => Promise<T>): Promise<T> => { try { return await fn(); } catch (e) { if (e instanceof AiError) { e.provider = t.provider; e.model = t.model; } throw e; } };
+  const post: Post = async (t, path, body, signal) => {
     for (let i = 0; ; i++) {
       let res: Response;
-      try { res = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(body), signal: signal ?? AbortSignal.timeout(120_000) }); }
+      try { res = await fetch(t.base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...PROVIDERS[t.provider]!.headers(t.key) }, body: JSON.stringify(body), signal: signal ?? AbortSignal.timeout(120_000) }); }
       catch (e) { if (i < 1 && !signal?.aborted) continue; throw new AiError('AI_NETWORK', 'AI につながりませんでした。少し待ってから、もう一度ためしてください。'); }
       if (res.ok) return res;
       const text = await res.text().catch(() => '');
       if ((res.status === 429 || res.status >= 500) && i < 2 && !/insufficient_quota/.test(text)) { await new Promise((r) => setTimeout(r, 1500 * (i + 1))); continue; }
-      if (res.status === 401) throw new AiError('AI_KEY', 'AI の設定（キー）が正しくありません。提供元に知らせてください。');
+      if (res.status === 401 || res.status === 403) throw new AiError('AI_KEY', 'AI の設定（キー）が正しくありません。提供元に知らせてください。');
       if (res.status === 404 || /model/.test(text) && res.status === 400) throw new AiError('AI_MODEL', 'AI の設定（モデル名）が正しくありません。提供元に知らせてください。');
       if (res.status === 429) throw new AiError('AI_BUSY', 'いま AI がこみあっています。少し待ってから、もう一度ためしてください。');
       throw new AiError('AI_FAILED', 'AI から答えを受け取れませんでした。もう一度ためしてください。');
     }
   };
+  const inText = (messages: ChatMsg[]) => messages.map((m) => m.content).join('');
   return {
-    name: 'openai', real: true,
-    async chatStream(messages, onDelta, signal) {
-      const res = await call('/chat/completions', { model, messages, stream: true, stream_options: { include_usage: true } }, signal);
-      let text = ''; let usage: Usage | null = null; let buf = '';
-      const dec = new TextDecoder();
-      for await (const part of res.body as any as AsyncIterable<Uint8Array>) {
-        buf += dec.decode(part, { stream: true });
-        let i: number;
-        while ((i = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-          if (!line.startsWith('data:')) continue;
-          const d = line.slice(5).trim(); if (d === '[DONE]') continue;
-          try {
-            const j = JSON.parse(d);
-            const t = j.choices?.[0]?.delta?.content; if (t) { text += t; onDelta(t); }
-            if (j.usage) usage = { in: j.usage.prompt_tokens ?? 0, out: j.usage.completion_tokens ?? 0 };
-          } catch { /* 途中で切れた行は読みとばす */ }
-        }
-      }
-      if (!text.trim()) throw new AiError('AI_EMPTY', 'AI から答えを受け取れませんでした。もう一度ためしてください。');
-      return { text, usage: usage ?? { in: est(messages.map((m) => m.content).join('')), out: est(text) } };
+    name: 'real', real: true, sample: false,
+    setModels(m) { models = { chat: m.chat || envModels.chat, fast: m.fast || envModels.fast, premium: m.premium || envModels.premium, embed: m.embed || envModels.embed }; },
+    describe() { return { providers: Object.fromEntries(PROVIDER_IDS.map((id) => [id, !!keys[id]])), defaultProvider: defProvider, models: { ...models }, envModels: { ...envModels } }; },
+    async chatStream(messages, onDelta, signal, opts) {
+      const t = need(opts?.tier === 'premium' ? 'premium' : 'chat', opts?.models);
+      return tag(t, async () => {
+        const r = await PROVIDERS[t.provider]!.stream(t, post, messages, onDelta, signal);
+        if (!r.text.trim()) throw new AiError('AI_EMPTY', 'AI から答えを受け取れませんでした。もう一度ためしてください。');
+        return { text: r.text, usage: r.usage ?? { in: est(inText(messages)), out: est(r.text), estimated: true }, provider: t.provider, model: t.model };
+      });
     },
-    async json(messages) {
-      const res = await call('/chat/completions', { model: fast, messages, response_format: { type: 'json_object' } });
-      const j: any = await res.json(); const raw: string = j.choices?.[0]?.message?.content ?? '';
-      let data: any;
-      try { data = JSON.parse(raw); } catch { const m = /\{[\s\S]*\}/.exec(raw); try { data = m ? JSON.parse(m[0]) : null; } catch { data = null; } }
-      if (!data) throw new AiError('AI_EMPTY', 'AI の答えを読み取れませんでした。もう一度ためしてください。');
-      return { data, usage: { in: j.usage?.prompt_tokens ?? 0, out: j.usage?.completion_tokens ?? 0 } };
+    async json(messages, opts) {
+      const t = need(opts?.tier === 'premium' ? 'premium' : 'fast', opts?.models);
+      return tag(t, async () => {
+        const r = await PROVIDERS[t.provider]!.json(t, post, messages);
+        let data: any;
+        try { data = JSON.parse(r.raw); } catch { const m = /\{[\s\S]*\}/.exec(r.raw); try { data = m ? JSON.parse(m[0]) : null; } catch { data = null; } }
+        if (!data) throw new AiError('AI_EMPTY', 'AI の答えを読み取れませんでした。もう一度ためしてください。');
+        return { data, usage: r.usage ?? { in: est(inText(messages)), out: est(r.raw), estimated: true }, provider: t.provider, model: t.model };
+      });
     },
     async embed(texts) {
-      if (!embedModel || !texts.length) return null;
-      const out: number[][] = [];
-      for (let i = 0; i < texts.length; i += 64) {
-        const res = await call('/embeddings', { model: embedModel, input: texts.slice(i, i + 64).map((t) => t.slice(0, 6000)) });
-        const j: any = await res.json(); for (const d of j.data) out.push(d.embedding);
-      }
-      return out;
+      const t = target('embed'); if (!t || !texts.length || !PROVIDERS[t.provider]!.embed) return null;
+      return PROVIDERS[t.provider]!.embed!(t, post, texts);
     },
   };
+}
+
+/** 本番で鍵が入っていないとき：見本の返事は出さず、はっきりエラーにする */
+export function missingAi(): Ai {
+  const fail = (): never => { throw new AiError('AI_KEY_MISSING', 'AI の設定（キー）が まだ入っていません。提供元に知らせてください。'); };
+  return { name: 'none', real: false, sample: false, async chatStream() { return fail(); }, async json() { return fail(); }, async embed() { return null; } };
 }
 
 /** キーがないときの見本の AI。決まった形で答える（デモと自動テスト用）。 */
 export function fakeAi(): Ai {
   return {
-    name: 'fake', real: false,
+    name: 'fake', real: false, sample: true,
     async chatStream(messages, onDelta) {
       const sys = messages.find((m) => m.role === 'system')?.content ?? '';
       const q = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
       const text = fakeAnswer(sys, q);
       for (const piece of text.match(/[\s\S]{1,12}/g) ?? []) { onDelta(piece); await new Promise((r) => setTimeout(r, 8)); }
-      return { text, usage: { in: est(sys + q), out: est(text) } };
+      return { text, usage: { in: est(sys + q), out: est(text) }, provider: 'sample', model: 'sample' };
     },
     async json(messages) {
       const u = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
@@ -101,7 +230,7 @@ export function fakeAi(): Ai {
         const hit = sents.map((s, i) => ({ s, i })).filter(({ s, i }) => !used.has(i) && rule[1].test(s) && !/^(天気|出席|欠席)/.test(s));
         hit.forEach(({ i }) => used.add(i)); fields[t.key] = hit.map(({ s }) => s).join('');
       }
-      return { data: { fields, unsure: [] }, usage: { in: est(u), out: est(JSON.stringify(fields)) } };
+      return { data: { fields, unsure: [] }, usage: { in: est(u), out: est(JSON.stringify(fields)) }, provider: 'sample', model: 'sample' };
     },
     async embed() { return null; },
   };

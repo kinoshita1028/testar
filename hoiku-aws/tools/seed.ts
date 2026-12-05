@@ -34,6 +34,12 @@ export async function seedDemo(db: Db, ai: Ai, code = 'mihon'): Promise<boolean>
   await user('taiyo', '中野 たいよう', 'staff', n1, [c1.usagi]);
   await user('encho2', '森本 かずえ', 'director', n2);
   await user('sora', '青木 そら', 'staff', n2, [c2.kuma]);
+  // 共有アカウント（園ごとに、主任用と職員用を 1 つずつ。みんなで同じ ID とパスワードを使う）
+  const shared = (login: string, name: string, role: string, n: string) => db.q('insert into users (org_id, login_id, name, role, nursery_id, pw_hash, must_change, is_shared) values ($1,$2,$3,$4,$5,$6,false,true)', [org, login, name, role, n, pw]);
+  await shared('shunin1', 'みほん第一保育園 主任', 'chief', n1); await shared('staff1', 'みほん第一保育園 職員', 'staff', n1);
+  await shared('shunin2', 'みほん第二保育園 主任', 'chief', n2); await shared('staff2', 'みほん第二保育園 職員', 'staff', n2);
+  // メールアドレスでも入れる見本（架空のアドレス。Google／Microsoft でログインは、このメールと一致したときだけ入れる）
+  await db.q(`update users set email = 'honbu@mihon.example' where org_id = $1 and login_id = 'honbu'`, [org]);
 
   const me = (id: string, role: string, n: string | null) => ({ id, orgId: org, role, nurseryId: n } as any);
   const mat = (title: string, kind: string, filename: string, text: string, nurseryId: string | null, audience: 'all' | 'leaders' | 'hq' = 'all', year: number | null = fy) =>
@@ -61,7 +67,24 @@ export async function seedDemo(db: Db, ai: Ai, code = 'mihon'): Promise<boolean>
   await db.q(`insert into documents (org_id, nursery_id, class_id, user_id, template_id, title, doc_date, memo, vals, status) values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,'requested')`,
     [org, n1, c1.panda, hana, tpl, `保育日誌 ${m}月${d}日 ぱんだ組`, today, '園庭で落ち葉ひろい。集めた葉っぱで「はっぱの顔」を作った。赤い葉を見つけて見せに来る子がいた。けがなし。',
       JSON.stringify({ weather: '晴れ', present: '17', absent: '1', aim: '秋の自然にふれ、見つけたものを友だちや保育者に伝える。', activities: '園庭で落ち葉ひろいをした。集めた葉を画用紙にはり、「はっぱの顔」を作った。', children: '赤い葉を見つけて、保育者に見せに来る子がいた。', health: 'けがなし。' })]);
-  void encho;
+  // ポータルの見本：お知らせ・必須タスク（本部から全園へ／第一の園長から自園へ）と、外部リンク（架空の行き先）
+  const inDays = (n: number) => new Date(Date.parse(todayJst() + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  const notice = (from: string | null, by: string, kind: string, title: string, body: string, due: string | null, target: object) =>
+    db.q(`insert into notices (org_id, nursery_id, kind, title, body, due, target, created_by) values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`, [org, from, kind, title, body, due, JSON.stringify(target), by]);
+  await notice(null, rijicho, 'task', '健康診断の書類を出してください', '今年度の健康診断の書類を、園長にわたしてください。', inDays(6), { nurseries: [], roles: [] });
+  await notice(null, rijicho, 'notice', '年末年始のお休みについて', '12月29日から1月3日まで、全園お休みです。', inDays(20), { nurseries: [], roles: [] });
+  await notice(n1, encho, 'task', '避難訓練のふりかえりを書く', '気づいたことを、ひとこと書いて 主任にわたしてください。', inDays(3), { nurseries: [n1], roles: ['chief', 'staff'] });
+  const link = (name: string, url: string, icon: string, color: string, sort: number, target: object) =>
+    db.q(`insert into portal_links (org_id, name, url, icon, color, target, sort, created_by) values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8)`, [org, name, url, icon, color, JSON.stringify(target), sort, rijicho]);
+  await link('勤怠システム（見本）', 'https://kintai.mihon.example/', 'calendar', 'teal', 1, { nurseries: [], roles: [] });
+  await link('自治体のお知らせ（見本）', 'https://city.mihon.example/hoiku', 'board', 'sky', 2, { nurseries: [], roles: ['hq', 'director', 'chief'] });
+  // 業務の見本：職員台帳（架空の人）と、第一の園の今月のシフト（確定）。本体は保存先（試用モードでは内蔵）に置かれる
+  // （自動テストでは入れない：ほかのテストが「保存先に移したあと DB が空」を数えているため。業務のテストは seedBizDemo を自分で呼ぶ）
+  if (!process.env.NODE_TEST_CONTEXT) await (await import('../server/biz.ts')).seedBizDemo(db, org);
+  // 書類のカテゴリーと標準ひな形のボタンを、はじめから入れておく（書類の入口が すぐ見える）
+  await (await import('../server/docmenu.ts')).ensureStandard(db, org);
+  // はじめの設定（F10）：見本の法人は「案内を一度見た」ことにする（ログインのたびに設定画面へ飛ばないように。ホームには「つづき」が出る）
+  await db.q(`update orgs set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{setup}', $2::jsonb) where id = $1`, [org, JSON.stringify({ seenAt: new Date().toISOString() })]);
   return true;
 }
 

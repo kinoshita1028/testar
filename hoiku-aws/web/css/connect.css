@@ -104,3 +104,20 @@ ul.cn-items { margin: 12px 0 0; gap: 0; max-height: 360px; overflow: auto; borde
 .cn-pickbar .btn-row { flex-wrap: nowrap; }
 .cn-pickbar .btn-lg { flex: 1; min-width: 0; }
 @media (min-width: 720px) { .cn-pickbar .btn-lg { flex: none; } }
+
+/* 法人の保存先（v_storage.js） */
+.st-card .cn-folder .chip { flex: none; }
+.st-card .cn-provs { margin-bottom: 4px; }
+ul.st-ai { margin: 6px 0 12px; gap: 8px; }
+.st-ai-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px) auto; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 1.5px var(--line-strong); }
+.st-ai-path { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.st-ai-path .icon { width: 22px; height: 22px; flex: none; }
+.st-ai-path b { overflow-wrap: anywhere; line-height: 1.45; }
+.st-ai-row .btn { min-width: 44px; min-height: 44px; }
+.st-opt { align-items: flex-start; padding: 10px 0; line-height: 1.6; }
+.st-zipform { display: grid; gap: 8px; margin: 0 0 14px; }
+.st-card .cn-rules .btn-row { margin-bottom: 12px; }
+@media (max-width: 560px) {
+  .st-ai-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .st-ai-path { grid-column: 1 / -1; }
+}

@@ -3,6 +3,7 @@
 // ・外へ出る通信は、下の決まった宛先だけ（利用者が入れた URL には行かない）。時間切れと大きさの上限を付ける。
 // ・取り込み：新しいファイルは資料に足し、変わったファイルは同じ資料の中身を入れかえ、なくなったファイルは印だけ付ける（勝手に消さない）。
 import type { Hono } from 'hono';
+import { meteredAi } from './usage.ts';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
@@ -41,7 +42,7 @@ const DEFAULT_BASE = {
 } as const;
 type BaseName = keyof typeof DEFAULT_BASE;
 /** 宛先の土台。確かめ（テスト）のときだけ環境変数で差しかえられる。https か、自分の機械（127.0.0.1 / localhost）だけ受け付ける。 */
-function base(name: BaseName): string {
+export function base(name: BaseName): string {
   const v = (process.env[name] ?? '').trim().replace(/\/+$/, '');
   if (v) {
     try { const u = new URL(v); if (u.protocol === 'https:' || (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname))) return u.origin; } catch { /* 下の既定に落とす */ }
@@ -57,7 +58,7 @@ function cryptoKey(): Buffer | null {
   return (processKey ??= randomBytes(32));
 }
 interface Cfg { id: ProviderId; clientId: string; clientSecret: string; key: Buffer }
-function cfgOf(id: ProviderId): Cfg | null {
+export function cfgOf(id: ProviderId): Cfg | null {
   const env = process.env; const key = cryptoKey();
   const clientId = (id === 'google' ? env.GOOGLE_CLIENT_ID : env.MS_CLIENT_ID) ?? '', clientSecret = (id === 'google' ? env.GOOGLE_CLIENT_SECRET : env.MS_CLIENT_SECRET) ?? '';
   return clientId && clientSecret && key ? { id, clientId, clientSecret, key } : null;
@@ -82,8 +83,8 @@ const sha = (t: string) => createHash('sha256').update(t).digest('hex');
 const rand = (n: number) => randomBytes(n).toString('base64url');
 
 /* ---------- 外への通信 ---------- */
-type RemoteKind = 'auth' | 'notfound' | 'denied' | 'busy' | 'toolarge' | 'remote';
-class RemoteError extends Error {
+export type RemoteKind = 'auth' | 'notfound' | 'denied' | 'busy' | 'toolarge' | 'remote';
+export class RemoteError extends Error {
   kind: RemoteKind;
   constructor(kind: RemoteKind, message: string = kind) { super(message); this.kind = kind; }
 }
@@ -104,7 +105,7 @@ async function publicHttps(u: URL): Promise<boolean> {
  * 決まった宛先にだけ出る fetch。はじめの宛先は上の「土台」のどれかでなければならない。
  * 転送は自分でたどり（3 回まで）、アクセストークンは はじめの宛先と同じ所にだけ付ける。
  */
-async function safeFetch(url: string, opts: { method?: string; token?: string; form?: Record<string, string>; timeoutMs?: number } = {}): Promise<Response> {
+export async function safeFetch(url: string, opts: { method?: string; token?: string; form?: Record<string, string>; timeoutMs?: number; /** 送る中身（保存先への書き込み用）。はじめの宛先にだけ送る */ body?: Uint8Array | string; headers?: Record<string, string> } = {}): Promise<Response> {
   const fixed = fixedOrigins(); const first = new URL(url);
   if (!fixed.has(first.origin)) throw new RemoteError('remote', 'unexpected destination');
   const signal = AbortSignal.timeout(opts.timeoutMs ?? 20_000);
@@ -114,6 +115,7 @@ async function safeFetch(url: string, opts: { method?: string; token?: string; f
     if (opts.token && cur.origin === first.origin) headers.authorization = `Bearer ${opts.token}`;
     const init: RequestInit = { method: hop === 0 ? opts.method ?? 'GET' : 'GET', headers, redirect: 'manual', signal };
     if (hop === 0 && opts.form) { headers['content-type'] = 'application/x-www-form-urlencoded'; init.body = new URLSearchParams(opts.form).toString(); }
+    else if (hop === 0 && opts.body !== undefined) { Object.assign(headers, opts.headers ?? {}); init.body = typeof opts.body === 'string' ? opts.body : Buffer.from(opts.body); }
     let res: Response;
     try { res = await fetch(cur, init); } catch { throw new RemoteError('remote', 'no answer'); }
     if (res.status < 300 || res.status >= 400) return res;
@@ -125,7 +127,7 @@ async function safeFetch(url: string, opts: { method?: string; token?: string; f
   }
   throw new RemoteError('remote', 'too many redirects');
 }
-async function readCapped(res: Response, max: number): Promise<Uint8Array> {
+export async function readCapped(res: Response, max: number): Promise<Uint8Array> {
   if (Number(res.headers.get('content-length') ?? 0) > max) { await res.body?.cancel().catch(() => {}); throw new RemoteError('toolarge'); }
   const reader = res.body?.getReader(); if (!reader) return new Uint8Array(0);
   const parts: Uint8Array[] = []; let n = 0;
@@ -139,7 +141,7 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array> {
   const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.byteLength; }
   return out;
 }
-const failKind = (status: number): RemoteKind => (status === 401 ? 'auth' : status === 404 || status === 410 ? 'notfound' : status === 403 ? 'denied' : status === 429 || status >= 500 ? 'busy' : 'remote');
+export const failKind = (status: number): RemoteKind => (status === 401 ? 'auth' : status === 404 || status === 410 ? 'notfound' : status === 403 ? 'denied' : status === 429 || status >= 500 ? 'busy' : 'remote');
 async function getJson(url: string, token: string): Promise<any> {
   const res = await safeFetch(url, { token });
   if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new RemoteError(failKind(res.status), `status ${res.status}`); }
@@ -150,13 +152,18 @@ async function getBytes(url: string, token: string, max: number): Promise<Uint8A
   if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new RemoteError(failKind(res.status), `status ${res.status}`); }
   return readCapped(res, max);
 }
-const qs = (o: Record<string, string>) => new URLSearchParams(o).toString();
+export const qs = (o: Record<string, string>) => new URLSearchParams(o).toString();
 
 /* ---------- OAuth ---------- */
 const SCOPES: Record<ProviderId, string> = { google: 'https://www.googleapis.com/auth/drive.readonly', microsoft: 'Files.Read.All offline_access' };
+// 「保存先」として つなぐときだけ、書き込みの許可も もらう（取り込みだけの連携は、これまでどおり見るだけ）。
+// Google：drive.file＝このアプリが作ったファイルだけ書ける。OneDrive：Files.ReadWrite＝つないだ人のドライブに書ける。理由は docs/connect.md。
+const STORAGE_SCOPES: Record<ProviderId, string> = { google: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly', microsoft: 'Files.ReadWrite Files.Read.All offline_access' };
+export type Purpose = 'ingest' | 'storage';
+const scopeOf = (id: ProviderId, purpose: unknown) => (purpose === 'storage' ? STORAGE_SCOPES : SCOPES)[id];
 const tokenUrl = (id: ProviderId) => (id === 'google' ? `${base('GOOGLE_TOKEN_BASE')}/token` : `${base('MS_LOGIN_BASE')}/common/oauth2/v2.0/token`);
-function authorizeUrl(cfg: Cfg, redirectUri: string, state: string, challenge: string): string {
-  const common = { client_id: cfg.clientId, redirect_uri: redirectUri, response_type: 'code', scope: SCOPES[cfg.id], state, code_challenge: challenge, code_challenge_method: 'S256' };
+function authorizeUrl(cfg: Cfg, redirectUri: string, state: string, challenge: string, purpose: Purpose = 'ingest'): string {
+  const common = { client_id: cfg.clientId, redirect_uri: redirectUri, response_type: 'code', scope: scopeOf(cfg.id, purpose), state, code_challenge: challenge, code_challenge_method: 'S256' };
   return cfg.id === 'google'
     ? `${base('GOOGLE_OAUTH_BASE')}/o/oauth2/v2/auth?${qs({ ...common, access_type: 'offline', prompt: 'consent' })}`
     : `${base('MS_LOGIN_BASE')}/common/oauth2/v2.0/authorize?${qs({ ...common, response_mode: 'query', prompt: 'select_account' })}`;
@@ -186,12 +193,12 @@ interface Driver {
   download(token: string, f: RemoteFile): Promise<Uint8Array>;
   revoke?(refresh: string): Promise<void>;
 }
-const cleanName = (v: unknown) => String(v ?? '').normalize('NFC').replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 200);
+export const cleanName = (v: unknown) => String(v ?? '').normalize('NFC').replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 200);
 /** 連携の表示名に使う「持ち主の名前」。メールアドレスの形をしていたら使わない（アドレスは保存しない決まり） */
 const ownerName = (v: unknown) => { const n = cleanName(v).slice(0, 40); return n.includes('@') ? '' : n; };
 
-const G_FOLDER = 'application/vnd.google-apps.folder';
-const G_EXPORT: Record<string, { ext: 'docx' | 'xlsx'; mime: string }> = {
+export const G_FOLDER = 'application/vnd.google-apps.folder';
+export const G_EXPORT: Record<string, { ext: 'docx' | 'xlsx'; mime: string }> = {
   'application/vnd.google-apps.document': { ext: 'docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
   'application/vnd.google-apps.spreadsheet': { ext: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
 };
@@ -248,9 +255,9 @@ const google: Driver = {
   },
 };
 
-const MS_PART = /^[A-Za-z0-9!_.-]{1,200}$/;
+export const MS_PART = /^[A-Za-z0-9!_.-]{1,200}$/;
 /** OneDrive の品物の道。id は「ドライブ:品物」（共有された物・SharePoint へのショートカットは、別のドライブにある）か、自分のドライブの「root」。 */
-function msItem(id: string): string {
+export function msItem(id: string): string {
   const g = base('MS_GRAPH_BASE');
   if (id === 'root') return `${g}/v1.0/me/drive/root`;
   const [drive, item] = id.split(':');
@@ -293,10 +300,12 @@ const microsoft: Driver = {
   },
   download: (token, f) => getBytes(`${msItem(f.id)}/content`, token, MAX_FILE),
 };
-const DRIVERS: Record<ProviderId, Driver> = { google, microsoft };
+export const DRIVERS: Record<ProviderId, Driver> = { google, microsoft };
 
 /* ---------- 連携（DB の行） ---------- */
-interface Conn {
+export interface Conn {
+  /** 'ingest'＝資料の取り込み（見るだけ）／'storage'＝法人の保存先（読み書き） */
+  purpose?: Purpose;
   id: string; org_id: string; provider: ProviderId; created_by: string | null; owner_nursery_id: string | null; label: string; token_enc: string; needs_reconnect: boolean;
   folder_id: string; folder_name: string; kind: string; fiscal_year: number | null; nursery_id: string | null; audience: 'all' | 'leaders' | 'hq';
   last_sync_at: string | null; last_sync: any; sync_started_at: string | null;
@@ -311,7 +320,7 @@ async function accessToken(db: Db, conn: Conn): Promise<string> {
   const refresh = unseal(cfg.key, conn.token_enc, aadOf(conn.org_id, conn.id));
   if (!refresh) throw await broken();
   let t: Tokens;
-  try { t = await tokenRequest(cfg, { grant_type: 'refresh_token', refresh_token: refresh, ...(conn.provider === 'microsoft' ? { scope: SCOPES.microsoft } : {}) }); }
+  try { t = await tokenRequest(cfg, { grant_type: 'refresh_token', refresh_token: refresh, ...(conn.provider === 'microsoft' ? { scope: scopeOf('microsoft', conn.purpose) } : {}) }); }
   catch (e) { if (e instanceof RemoteError && e.kind === 'auth') throw await broken(); throw remoteToHttp(e); }
   // OneDrive は更新用トークンを取りかえてくる。新しいほうを暗号化して置きなおす
   if (t.refresh && t.refresh !== refresh) await db.q('update connections set token_enc = $3 where org_id = $1 and id = $2', [conn.org_id, conn.id, seal(cfg.key, t.refresh, aadOf(conn.org_id, conn.id))]);
@@ -319,7 +328,7 @@ async function accessToken(db: Db, conn: Conn): Promise<string> {
   return t.access;
 }
 /** 保存先に聞く仕事を、アクセストークン付きで行う。覚えていたトークンが断られたら、取り直して一度だけやり直す。 */
-async function withToken<T>(db: Db, conn: Conn, work: (token: string) => Promise<T>): Promise<T> {
+export async function withToken<T>(db: Db, conn: Conn, work: (token: string) => Promise<T>): Promise<T> {
   try { return await work(await accessToken(db, conn)); }
   catch (e) {
     if (!(e instanceof RemoteError) || e.kind !== 'auth') throw e;
@@ -328,7 +337,7 @@ async function withToken<T>(db: Db, conn: Conn, work: (token: string) => Promise
   }
 }
 /** 相手のサーバーの失敗を、画面に出せる言葉にする */
-function remoteToHttp(e: unknown): Error {
+export function remoteToHttp(e: unknown): Error {
   if (e instanceof HttpError) return e;
   if (!(e instanceof RemoteError)) return e as Error;
   if (e.kind === 'auth') return NEED_RECONNECT();
@@ -375,7 +384,7 @@ async function syncConnection(deps: Deps, conn: Conn, actorId: string | null, bu
 }
 
 async function runSync(deps: Deps, conn: Conn, token: string, actorId: string | null, budgetMs: number, sum: SyncSummary, push: (name: string, result: ItemResult, reason?: string, materialId?: string) => void): Promise<void> {
-  const { db, ai } = deps; const driver = DRIVERS[conn.provider]; const started = Date.now();
+  const { db } = deps; const ai = meteredAi(deps, { orgId: conn.org_id }, 'materials_sync'); const driver = DRIVERS[conn.provider]; const started = Date.now();
   // 1) フォルダの中を数える（えらんだフォルダと、その下 3 段まで）
   const files: (RemoteFile & { path: string })[] = []; let complete = true; let opened = 0;
   const queue: { id: string; path: string; depth: number }[] = [{ id: conn.folder_id, path: '', depth: 0 }];
@@ -475,7 +484,7 @@ export function connectRoutes(app: Hono<Env>, deps: Deps): void {
   const listConns = async (me: Me, id?: string) => {
     const rows = await db.q(`select c.*, coalesce(n.name,'') as nursery, coalesce(o.name,'') as owner_nursery, coalesce(u.name,'') as by_name
       from connections c left join nurseries n on n.id = c.nursery_id left join nurseries o on o.id = c.owner_nursery_id left join users u on u.id = c.created_by and u.org_id = c.org_id
-      where c.org_id = $1 and ($2::boolean or c.owner_nursery_id = $3) and ($4::uuid is null or c.id = $4) order by c.created_at`, [me.orgId, me.role === 'hq', me.nurseryId, id ?? null]);
+      where c.org_id = $1 and ($2::boolean or c.owner_nursery_id = $3) and ($4::uuid is null or c.id = $4) and c.purpose <> 'storage' order by c.created_at`, [me.orgId, me.role === 'hq', me.nurseryId, id ?? null]);
     const out = rows.map((r) => ({ ...publicConn(me, r), materialCount: 0, missing: [] as { id: string; title: string }[] }));
     if (out.length) {
       const ms = await db.q(`select m.id, m.title, m.connection_id, m.source_missing from materials m where ${visibleWhere(me)} and m.connection_id = any($3::uuid[])`, [me.orgId, me.nurseryId, out.map((c) => c.id)]);
@@ -505,15 +514,18 @@ export function connectRoutes(app: Hono<Env>, deps: Deps): void {
     if (me.role !== 'hq' && !me.nurseryId) throw bad('所属の園が決まっていないので、つなげません。本部に園を登録してもらってください。');
     const b = await c.req.json().catch(() => ({}));
     let reconnect: string | null = null;
-    if (b?.reconnect) { const conn = await connOf(me, b.reconnect); if (conn.provider !== p) throw notFound(); reconnect = conn.id; }
+    // 保存先として つなぐ（書き込みの許可も もらう）のは本部だけ。つなぎ直しは、前と同じ目的で
+    let purpose: Purpose = b?.purpose === 'storage' ? 'storage' : 'ingest';
+    if (b?.reconnect) { const conn = await connOf(me, b.reconnect); if (conn.provider !== p) throw notFound(); reconnect = conn.id; purpose = conn.purpose === 'storage' ? 'storage' : 'ingest'; }
     else if (((await db.one<{ n: number }>('select count(*)::int as n from connections where org_id = $1', [me.orgId]))?.n ?? 0) >= MAX_CONNECTIONS) throw bad('連携の数が上限になりました。使っていない連携を やめてから、もう一度ためしてください。');
+    if (purpose === 'storage' && me.role !== 'hq') throw forbidden();
     const state = rand(24), verifier = rand(48), nonce = rand(24);
     await db.q(`delete from connect_states where created_at < now() - interval '30 minutes' or user_id = $1`, [me.id]);
-    await db.q('insert into connect_states (state_hash, org_id, user_id, provider, connection_id, nonce_hash, verifier_enc) values ($1,$2,$3,$4,$5,$6,$7)',
-      [sha(state), me.orgId, me.id, p, reconnect, sha(nonce), seal(cfg.key, verifier, `state:${me.orgId}:${me.id}`)]);
+    await db.q('insert into connect_states (state_hash, org_id, user_id, provider, connection_id, nonce_hash, verifier_enc, purpose) values ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [sha(state), me.orgId, me.id, p, reconnect, sha(nonce), seal(cfg.key, verifier, `state:${me.orgId}:${me.id}`), purpose]);
     // 同じブラウザで始めた人だけが戻ってこられるように、目印の Cookie を置く
     setCookie(c, NONCE, nonce, { httpOnly: true, sameSite: 'Lax', path: '/api/connect', secure, maxAge: STATE_MINUTES * 60 });
-    return c.json({ url: authorizeUrl(cfg, redirectUri(c, p), state, createHash('sha256').update(verifier).digest('base64url')) });
+    return c.json({ url: authorizeUrl(cfg, redirectUri(c, p), state, createHash('sha256').update(verifier).digest('base64url'), purpose) });
   });
 
   /** 保存先の同意画面から戻ってくる所。結果は /connect の画面で伝える（ここでは文字を出さない）。 */
@@ -524,14 +536,14 @@ export function connectRoutes(app: Hono<Env>, deps: Deps): void {
     if (!isProvider(p) || !(me.role === 'hq' || isLeader(me))) return back('e=state');
     const state = c.req.query('state') ?? '', code = c.req.query('code') ?? '';
     // 合言葉（state）は一度きり。始めた本人・同じブラウザ・10 分以内でなければ受け付けない
-    const st = state ? await db.one(`delete from connect_states where state_hash = $1 and org_id = $2 and user_id = $3 and provider = $4 and created_at > now() - make_interval(mins => $5::int) returning connection_id, nonce_hash, verifier_enc`,
+    const st = state ? await db.one(`delete from connect_states where state_hash = $1 and org_id = $2 and user_id = $3 and provider = $4 and created_at > now() - make_interval(mins => $5::int) returning connection_id, nonce_hash, verifier_enc, purpose`,
       [sha(state), me.orgId, me.id, p, STATE_MINUTES]) : null;
     if (!st || !nonce || sha(nonce) !== st.nonce_hash) return back('e=state');
     if (c.req.query('error') || !code) return back('e=denied');
     const cfg = cfgOf(p); if (!cfg) return back('e=config');
     try {
       const verifier = unseal(cfg.key, st.verifier_enc, `state:${me.orgId}:${me.id}`); if (!verifier) return back('e=state');
-      const t = await tokenRequest(cfg, { grant_type: 'authorization_code', code: code.slice(0, 4000), redirect_uri: redirectUri(c, p), code_verifier: verifier, ...(p === 'microsoft' ? { scope: SCOPES.microsoft } : {}) });
+      const t = await tokenRequest(cfg, { grant_type: 'authorization_code', code: code.slice(0, 4000), redirect_uri: redirectUri(c, p), code_verifier: verifier, ...(p === 'microsoft' ? { scope: scopeOf('microsoft', st.purpose) } : {}) });
       if (!t.refresh) return back('e=norefresh');
       const label = await DRIVERS[p].label(t.access).catch(() => PROVIDER_NAME[p]);
       let id: string;
@@ -541,7 +553,8 @@ export function connectRoutes(app: Hono<Env>, deps: Deps): void {
         await audit(db, me, 'connect_reconnect', id, { provider: p });
       } else {
         id = randomUUID(); const nursery = me.role === 'hq' ? null : me.nurseryId;
-        await db.q('insert into connections (id, org_id, provider, created_by, owner_nursery_id, nursery_id, label, token_enc) values ($1,$2,$3,$4,$5,$5,$6,$7)', [id, me.orgId, p, me.id, nursery, label, seal(cfg.key, t.refresh, aadOf(me.orgId, id))]);
+        if (st.purpose === 'storage' && me.role !== 'hq') return back('e=state');
+        await db.q('insert into connections (id, org_id, provider, created_by, owner_nursery_id, nursery_id, label, token_enc, purpose) values ($1,$2,$3,$4,$5,$5,$6,$7,$8)', [id, me.orgId, p, me.id, nursery, label, seal(cfg.key, t.refresh, aadOf(me.orgId, id)), st.purpose === 'storage' ? 'storage' : 'ingest']);
         await audit(db, me, 'connect_create', id, { provider: p });
       }
       tokenCache.set(id, { token: t.access, until: Date.now() + Math.max(60, Math.min(t.expiresIn, 3600) - 120) * 1000 });
@@ -605,6 +618,9 @@ export function connectRoutes(app: Hono<Env>, deps: Deps): void {
 
   app.delete('/api/connect/:id', async (c) => {
     const me = c.get('me'); mayUse(me); const conn = await connOf(me, c.req.param('id'));
+    // 法人の「保存先」として使っている連携は、やめられない（書類や相談の置き場がなくなるため）
+    const inUse = await db.one<{ id: string | null }>(`select settings->'storage'->>'connectionId' as id from orgs where id = $1`, [me.orgId]);
+    if (inUse?.id === conn.id) throw new HttpError(409, 'STORAGE_IN_USE', 'この連携は、法人の「保存先」として使っています。先に、保存先を べつの連携に変えてください。');
     // 保存先の側でも、できれば鍵を止める（できなくても、こちらの鍵は必ず消す）
     const cfg = cfgOf(conn.provider); const driver = DRIVERS[conn.provider];
     if (cfg && driver.revoke) { const refresh = unseal(cfg.key, conn.token_enc, aadOf(conn.org_id, conn.id)); if (refresh) await driver.revoke(refresh).catch(() => {}); }
@@ -633,7 +649,7 @@ export function connectRoutes(app: Hono<Env>, deps: Deps): void {
     if (me.role === 'staff' || !(can.manageScoped(me, m.nursery_id) || me.role === 'hq')) throw forbidden();
     const { file } = await readUpload(c); if (!file) throw bad('ファイルを選んでください。');
     if (!SUPPORTED_EXT.includes(extOf(file.name))) throw bad('このファイルの種類は読み取れません。Excel（.xlsx）・Word（.docx）・PDF・テキスト（.txt / .csv）を選んでください。');
-    const r = await replaceMaterial(db, ai, me.orgId, m.id, { filename: file.name, bytes: file.bytes });
+    const r = await replaceMaterial(db, meteredAi(deps, me, 'materials'), me.orgId, m.id, { filename: file.name, bytes: file.bytes });
     if (!r.replaced) throw bad(`${r.note} 前の中身は、そのまま残しています。`, 'UNREADABLE');
     // 保存先から なくなっていた資料を手で入れかえたら、これからは手で世話をする資料として、連携から外す
     await db.q('update materials set connection_id = case when source_missing then null else connection_id end, remote_id = case when source_missing then null else remote_id end, source_missing = false where org_id = $1 and id = $2', [me.orgId, m.id]);

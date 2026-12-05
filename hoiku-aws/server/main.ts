@@ -12,5 +12,5 @@ if (!hasRealDb() || process.env.SEED_DEMO === '1') {
 }
 const app = createApp({ db, ai, now: () => new Date() });
 const port = Number(process.env.PORT ?? 8080);
-const server = serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => console.log(`ほいくAI を起動しました  http://localhost:${port}/  （AI：${ai.real ? '本物' : '見本の返事（キー未設定）'}）`));
+const server = serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => console.log(`ほいくAI を起動しました  http://localhost:${port}/  （AI：${ai.real ? '本物' : ai.sample ? '見本の返事（キー未設定）' : 'キー未設定（AI を使うとエラーになります。見本で動かすなら AI_SAMPLE=1）'}）`));
 for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { server.close(() => db.close().finally(() => process.exit(0))); setTimeout(() => process.exit(0), 8000).unref(); });

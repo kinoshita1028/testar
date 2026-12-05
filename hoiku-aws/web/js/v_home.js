@@ -1,5 +1,7 @@
-// ホーム：役割ごとに、最初に使う入口を 1 つだけ大きく出す。
-import { S, $, $$, esc, api, go, store, UI, Shell, navItems, isLeader, isHq, unlocked, fmtDate, fmtWhen, statusChip, ROLE, icon, mascot, burst, reduceMotion } from './core.js';
+// ホーム：役割ごとに、最初に使う入口を 1 つだけ大きく出す。その下に、お知らせ・必須タスク（決まった場所）と、入口のカードが並ぶ。
+// カードは、はじめからある分も ほかの担当の分も addEntry で登録されたもの。並べ替え・お気に入り・隠す は アカウントごとに覚える。
+import { S, $, $$, esc, api, go, store, UI, Shell, navItems, isLeader, isHq, unlocked, fmtDate, fmtWhen, statusChip, ROLE, icon, mascot, burst, reduceMotion, can, homeEntries, loadPortal, linkAttrs } from './core.js';
+import { noticeBoard, bindNoticeBoard, linksSection, calendarSection, mountCalendar, customizeHome } from './v_portal.js';
 import { confetti } from './icons.js';
 
 const SAY = ['きょうも いっしょに がんばろ〜！', 'こまったら きいてね', 'おちゃ のんだ？', 'いいこと あるよ', 'えへへ、くすぐったい'];
@@ -28,7 +30,9 @@ function askCard(title, lead, placeholder) {
     <p class="entry-foot"><button class="linklike" data-go="/consult">${icon('history')}これまでの相談を見る</button></p>
   </section>`;
 }
-const tile = (path, ic, color, label, sub, badge) => `<button class="tile" data-go="${path}" data-path="${path}"><span class="stk" aria-hidden="true"></span><span class="tp" aria-hidden="true"></span><span class="ti" style="background:var(--cr-${color})">${icon(ic)}</span><b>${esc(label)}</b><small>${esc(sub)}</small>${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
+const tile = (e, sub, fav) => `<button class="tile ${fav ? 'is-fav' : ''}" data-go="${e.path}" data-path="${e.path}" data-key="${esc(e.key)}" style="--tc:var(--cr-${e.color || 'teal'});--tt:var(--t-${e.color || 'teal'})"><span class="stk" aria-hidden="true"></span><span class="tp" aria-hidden="true"></span><span class="ti" style="background:var(--cr-${e.color || 'teal'})">${icon(e.icon || 'sparkle')}</span><b>${esc(e.title)}</b><small>${esc(sub ?? e.sub ?? '')}</small>${fav ? `<span class="fav-mark" role="img" aria-label="お気に入り">${icon('sparkle')}</span>` : ''}</button>`;
+/** 試用モード（保存先がまだつながっていない）と、見本の返事のお知らせ */
+const trialNote = () => (S.storage?.trial ? `<div class="notice small home-trial">${icon('alert')}<div><b>試用中：保存先がつながっていません</b><br>いまは、ためしに使うための置き場に保存しています。${isHq() ? '本番で使う前に、Google ドライブか OneDrive を保存先としてつないでください。' : '本番で使う前に、本部の人が保存先をつなぎます。'}${S.aiSample ? '<br>AI の返事は「見本の返事」です（本物の AI ではありません）。' : ''}</div></div>` : S.aiSample ? `<div class="notice small home-trial">${icon('alert')}<div>AI の返事は「見本の返事」です（本物の AI ではありません）。</div></div>` : '');
 const docItem = (d, who) => `<button class="item" data-go="/docs/${d.id}"><span class="ti" style="background:var(--cr-green)">${icon('doc')}</span><span class="body"><span class="t">${esc(d.title)} ${statusChip({ status: d.status, statusLabel: { draft: '下書き', returned: '差し戻し', requested: '確認待ち', recheck: '再確認待ち' }[d.status] })}</span><span class="m">${who ? esc(d.writer) + (d.nursery ? '・' + esc(d.nursery) : '') + '・' : ''}${esc(fmtWhen(d.updated_at))}</span></span>${icon('next')}</button>`;
 const convItem = (c) => `<button class="item" data-go="/consult/${c.id}"><span class="ti" style="background:var(--cr-indigo)">${icon('chat')}</span><span class="body"><span class="t">${esc(c.title || '（相談）')}</span><span class="m">${esc(fmtWhen(c.updated_at))}</span></span>${icon('next')}</button>`;
 
@@ -63,9 +67,16 @@ function unlockCard(unlocks) {
 }
 /** 新しく開いた機能があれば、いちどだけお祝いする */
 function celebrateNew(unlocks) {
-  const key = `hoiku_unl_${S.me.id}`; const seen = new Set((store.get(key) || '').split(',').filter(Boolean));
+  // 見たしるしは、サーバー（アカウントの設定）に置く。端末の中だけだと、ログアウトで消えて、入り直すたびに出てしまう。
+  const key = `hoiku_unl_${S.me.id}`; const onServer = Array.isArray(S.me.prefs?.seenUnlocks) ? S.me.prefs.seenUnlocks : [];
+  const seen = new Set([...(store.get(key) || '').split(',').filter(Boolean), ...onServer]);
   const fresh = unlocks.filter((u) => u.open && !seen.has(u.key));
-  store.set(key, unlocks.filter((u) => u.open).map((u) => u.key).join(','));
+  const openKeys = unlocks.filter((u) => u.open).map((u) => u.key);
+  store.set(key, openKeys.join(','));
+  if (openKeys.some((k) => !onServer.includes(k))) {
+    S.me.prefs = { ...(S.me.prefs ?? {}), seenUnlocks: openKeys };
+    api('/prefs', { method: 'PUT', body: { seenUnlocks: openKeys } }).catch(() => { /* 置けなくても、ホームは止めない */ });
+  }
   if (!fresh.length || S.org.settings.unlockAll) return;
   const m = UI.modal('あたらしく ひらきました！', `<div class="cele"><div class="cele-art" id="cele-art">${mascot('piyo', 'cheer')}${mascot('mojapo', 'cheer')}</div>
     <ul class="cele-list">${fresh.map((u) => `<li>${icon('sparkle')}<b>${esc(u.title)}</b></li>`).join('')}</ul>
@@ -74,18 +85,21 @@ function celebrateNew(unlocks) {
 }
 
 export async function homeView(_p, view) {
-  const d = await api('/home'); S.unlocks = d.unlocks;
+  // お知らせ・リンク・自分の並べ替えは、ホームを開くたびに取り直す（取れなくても、ホームは出す）
+  const [d, portal] = await Promise.all([api('/home'), loadPortal(true).catch(() => null)]); S.unlocks = d.unlocks;
   const role = isHq() ? 'hq' : isLeader() ? 'leader' : 'staff';
-  let html = hello();
+  const prefs = S.me.prefs?.home ?? {}; const hidden = new Set(prefs.hidden ?? []); const show = (k) => !hidden.has(k); const favs = new Set(prefs.fav ?? []);
+  // 決まった場所：あいさつ → 試用中の知らせ → お知らせ・必須タスク（ここは隠せない）
+  let html = hello() + trialNote() + noticeBoard(portal);
+  const askShown = role !== 'hq' && can('consult');
+  if (askShown) html += role === 'leader' && can('ai_search')
+    ? askCard('資料から確認する', '行事の日程・担当・手順などを、園と法人の資料から確かめます。どの資料に書いてあったかも分かります。', '例：今年度の避難訓練はいつ？担当は？')
+    : askCard('AIに相談する', '園の資料を読んでから、出典つきで答えます。あそびのアイデアや、こまったことも どうぞ。', '例：あしたは雨。3歳児18人で、室内でできる あそびは？');
   if (role === 'staff') {
-    html += askCard('AIに相談する', '園の資料を読んでから、出典つきで答えます。あそびのアイデアや、こまったことも どうぞ。', '例：あしたは雨。3歳児18人で、室内でできる あそびは？');
-    if (d.pinnedTemplates.length) html += `<section class="section"><h3 class="section-title">${icon('edit')}よく使う書式</h3><div class="pins">${d.pinnedTemplates.map((t) => `<button class="btn" data-go="/docs/new?t=${t.id}">${icon('doc')}${esc(t.name)}</button>`).join('')}</div></section>`;
-    html += `<div class="tiles home-tiles">${tile('/docs/new', 'edit', 'green', '書類をつくる', 'メモから、園の書式に記入')}${tile('/play', 'sparkle', 'pink', 'あそびば', '子どもと さわって あそぶ')}</div>`;
+    if (d.pinnedTemplates.length && can('docs')) html += `<section class="section"><h3 class="section-title">${icon('edit')}よく使う書式</h3><div class="pins">${d.pinnedTemplates.map((t) => `<button class="btn" data-go="/docs/new?t=${t.id}">${icon('doc')}${esc(t.name)}</button>`).join('')}</div></section>`;
   } else if (role === 'leader') {
-    html += askCard('資料から確認する', '行事の日程・担当・手順などを、園と法人の資料から確かめます。どの資料に書いてあったかも分かります。', '例：今年度の避難訓練はいつ？担当は？');
-    html += leaderTodo(d.counts) + eventsCard(d);
-    html += `<section class="section"><h3 class="section-title">${icon('stamp')}確認待ちの書類${d.reviews.length ? `<span class="badge">${d.reviews.length}</span>` : ''}</h3>${d.reviews.length ? `<div class="list">${d.reviews.map((r) => docItem(r, true)).join('')}</div>` : `<p class="muted small quiet-line">いま、確認を待っている書類はありません。</p>`}</section>`;
-    html += `<div class="tiles home-tiles">${tile('/docs/new', 'edit', 'green', '書類をつくる', 'メモから、園の書式に記入')}${tile('/materials', 'folder', 'brown', '資料', `${d.counts.materials} 件を AI が読めます`)}${tile('/people', 'users', 'purple', 'クラスと職員', `${d.counts.classes} クラス・${d.counts.staff} 人`)}${tile('/play', 'sparkle', 'pink', 'あそびば', '子どもと さわって あそぶ')}</div>`;
+    html += leaderTodo(d.counts) + (show('sec:events') ? eventsCard(d) : '');
+    if (can('docs')) html += `<section class="section"><h3 class="section-title">${icon('stamp')}確認待ちの書類${d.reviews.length ? `<span class="badge">${d.reviews.length}</span>` : ''}</h3>${d.reviews.length ? `<div class="list">${d.reviews.map((r) => docItem(r, true)).join('')}</div>` : `<p class="muted small quiet-line">いま、確認を待っている書類はありません。</p>`}</section>`;
   } else {
     const c = d.counts; const todo = [];
     if (!c.nurseries) todo.push(['/people?t=nurseries', '園を登録する（そのあと、クラスと職員）']);
@@ -100,13 +114,20 @@ export async function homeView(_p, view) {
       <div class="hq-rows">
         <div class="hq-row"><span class="ti" style="background:var(--cr-brown)">${icon('folder')}</span><div><b>資料　${c.materials} 件</b><small>${c.failedMaterials ? `<span class="warn-text">読み取れなかった資料が ${c.failedMaterials} 件あります</span>` : 'AI が読んで、相談に答えるときに使います'}</small></div><button class="btn btn-primary" data-go="/materials">資料へ</button></div>
         <div class="hq-row"><span class="ti" style="background:var(--cr-blue)">${icon('layout')}</span><div><b>書式　${c.templates} 件</b><small>${c.unpublished ? `<span class="warn-text">まだ「使えるようにする」になっていない書式が ${c.unpublished} 件あります</span>` : '園の Excel・Word に、そのまま記入します'}</small></div><button class="btn btn-primary" data-go="/templates">書式へ</button></div>
-        <div class="hq-row"><span class="ti" style="background:var(--cr-purple)">${icon('users')}</span><div><b>${c.nurseries} 園・職員 ${c.staff} 人</b><small>園・クラス・職員の登録と、パスワードの出し直し</small></div><button class="btn" data-go="/people">整える</button></div>
       </div></section>`;
     if (d.reviews.length) html += `<section class="section"><h3 class="section-title">${icon('stamp')}園長・主任からの確認待ち<span class="badge">${d.reviews.length}</span></h3><div class="list">${d.reviews.map((r) => docItem(r, true)).join('')}</div></section>`;
-    html += `<div class="tiles home-tiles">${tile('/consult', 'chat', 'indigo', 'AIに相談', '資料を読んで答えます')}${S.me.canAudit ? tile('/audit', 'shield', 'gray', '相談履歴', '権限のある人だけ') : ''}${tile('/usage', 'chart', 'teal', '利用のようす', '園ごとの数')}${tile('/docs', 'doc', 'green', '園の書類', '作られた書類を見る')}</div>`;
   }
+  // 入口のカード：役割ごとの最初の並び → 自分の並べ替え（お気に入りが先）。大きな相談の入口があるときは、相談のカードは重ねて出さない
+  const c = d.counts ?? {};
+  const SUB = { materials: c.materials != null ? `${c.materials} 件を AI が読めます` : null, people: c.classes != null ? `${c.classes} クラス・${c.staff} 人` : null, people_hq: c.nurseries != null ? `${c.nurseries} 園・職員 ${c.staff} 人` : null,
+    docs_hq: '作られた書類を見る', usage: '園ごとの数', audit: '権限のある人だけ', consult: '資料を読んで答えます', play: '子どもと さわって あそぶ' };
+  const tiles = homeEntries().filter((e) => !(askShown && e.key === 'consult'));
+  html += `<section class="home-entries" aria-label="入口"><div class="tiles home-tiles">${tiles.map((e) => tile(e, SUB[e.key], favs.has(e.key))).join('')}</div>
+    <p class="home-custom"><button class="linklike" id="home-custom">${icon('settings')}ホームを ならべかえる</button></p></section>`;
+  if (show('sec:links')) html += linksSection(portal);
+  if (show('sec:calendar')) html += calendarSection();
   const cont = [...(d.drafts ?? []).map((x) => docItem(x)), ...(role === 'hq' ? [] : d.conversations.map(convItem))];
-  if (role !== 'hq' && cont.length) html += `<section class="section"><h3 class="section-title">${icon('history')}つづきから</h3><div class="list">${cont.join('')}</div></section>`;
+  if (role !== 'hq' && cont.length && show('sec:recent')) html += `<section class="section"><h3 class="section-title">${icon('history')}つづきから</h3><div class="list">${cont.join('')}</div></section>`;
   html += `<div class="home-train" id="train" role="button" tabindex="0" aria-label="でんしゃ。おすと はしります"><div class="ht-track"></div><div class="ht-cars"><span class="ht-loco">${mascot('piyo', '')}</span><span class="ht-car c2">${mascot('mimi', '')}</span><span class="ht-car c3">${mascot('moko', '')}</span></div></div>`;
   if (!S.org.settings.unlockAll) html += unlockCard(d.unlocks);
   view.innerHTML = html;
@@ -117,6 +138,9 @@ export async function homeView(_p, view) {
     const g = e.target.closest('[data-go]'); if (g) { g.classList.add('tapped'); return go(g.dataset.go); }
     const s = e.target.closest('[data-q]'); if (s) return ask(s.dataset.q);
   }, { signal: ac.signal });
+  bindNoticeBoard(view, ac.signal);
+  if (show('sec:calendar')) mountCalendar(view, ac.signal);
+  $('#home-custom').onclick = async () => { if (await customizeHome(role === 'leader')) go('/', { replace: true, force: true }); };
   $('#ask')?.addEventListener('submit', (e) => { e.preventDefault(); const q = $('#ask-q').value.trim(); if (q) ask(q); else $('#ask-q').focus(); });
   $('#ask-q')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('#ask').requestSubmit(); });
   let n = 0;
@@ -128,12 +152,13 @@ export async function homeView(_p, view) {
 }
 function ask(q) { sessionStorage.setItem('hoiku_q', q); go('/consult/new'); }
 
-/** メニュー（スマホの 4 つめのタブ）：全部の行き先 */
+/** メニュー（スマホの 4 つめのタブ）：全部の行き先と、本部が足した外部リンク */
 export async function menuView(_p, view) {
   const items = navItems().filter((i) => i.id !== 'home');
-  const seen = new Set();
+  const seen = new Set(); const portal = await loadPortal().catch(() => null); const links = portal?.links ?? [];
   view.innerHTML = `<div class="list menu-list">${items.filter((i) => !seen.has(i.path) && seen.add(i.path)).map((i) => `<button class="item" data-go="${i.path}"><span class="ti" style="background:var(--cr-${i.color})">${icon(i.icon)}</span><span class="body"><span class="t">${esc(i.label)}</span><span class="m">${esc(i.sub ?? '')}</span></span>${icon('next')}</button>`).join('')}</div>
-    <div class="section"><button class="btn btn-block" id="out">${icon('user')}交代する（ログアウト）</button></div>`;
+    ${links.length ? `<section class="section"><h3 class="section-title">${icon('link')}リンク</h3><div class="list menu-list">${links.map((l) => `<a class="item ext-item" ${linkAttrs(l)}><span class="ti" style="background:var(--cr-${esc(l.color || 'sky')})">${icon(l.icon || 'link')}</span><span class="body"><span class="t">${esc(l.name)}</span><span class="m">べつの画面で ひらきます</span></span>${icon('external')}</a>`).join('')}</div></section>` : ''}
+    <div class="section"><button class="btn btn-block" id="out">${icon('user')}デザインの切りかえ・ログアウト</button></div>`;
   $$('[data-go]', view).forEach((b) => { b.onclick = () => go(b.dataset.go); });
   $('#out').onclick = Shell.who;
 }

@@ -1,5 +1,7 @@
 // 整える画面：資料、書式、園・クラス・職員、設定、利用のようす。
 import { S, $, $$, esc, api, go, UI, Shell, loadMe, isLeader, isHq, unlocked, fmtWhen, ROLE, icon, mascot } from './core.js';
+import { designSettings } from './v_portal.js';
+import { remoteMaterialsView, remoteMaterialView } from './v_materials.js';
 
 const AUD = { all: 'みんな', leaders: '園長・主任まで', hq: '本部だけ' };
 const scopeFields = (nurseries, withAudience) => `
@@ -9,6 +11,7 @@ const scopeFields = (nurseries, withAudience) => `
 /* ================= 資料 ================= */
 export async function materialsView(_p, view) {
   const [d, ns] = await Promise.all([api('/materials'), isHq() ? api('/nurseries') : { nurseries: [] }]);
+  if (d.remote) return remoteMaterialsView(d, view);   // 保存先がつながっている法人：保存先のフォルダの中身を出す（v_materials.js）
   const row = (m) => `<button class="item" data-id="${m.id}"><span class="ti" style="background:var(--cr-brown)">${icon(m.status === 'failed' ? 'alert' : 'book')}</span><span class="body"><span class="t">${esc(m.title)}${m.status === 'failed' ? '<span class="chip st-bad">読み取れず</span>' : ''}</span><span class="m">${esc(m.kind)}${m.fiscal_year ? '・' + m.fiscal_year + '年度' : ''}・${esc(m.nursery || '法人全体')}・${AUD[m.audience]}</span></span>${icon('next')}</button>`;
   view.innerHTML = `<p class="lead-note">${icon('bulb')}ここにある資料を AI が読んで、相談に答えます。${d.canRegister ? '年間計画・行事の担当表・マニュアル・保育方針などを登録してください。' : '登録は、園長・主任・本部の人が行います。'}</p>
     ${d.canRegister ? `<div class="btn-row mat-add"><button class="btn btn-primary btn-lg" id="add" style="flex:2">${icon('upload')}資料を登録する</button><button class="btn" id="zip" style="flex:1">${icon('archive')}フォルダごと（ZIP）</button></div>
@@ -46,7 +49,8 @@ export async function materialsView(_p, view) {
   });
 }
 export async function materialView({ id }, view) {
-  const d = await api(`/materials/${id}`); const m = d.material; Shell.title(m.title);
+  const d = await api(`/materials/${id}`); if (d.material.remote) return remoteMaterialView(d, view);
+  const m = d.material; Shell.title(m.title);
   view.innerHTML = `<div class="card"><h2>${icon('book')}${esc(m.title)}</h2>
     <p class="muted small">${esc(m.kind)}${m.fiscal_year ? '・' + m.fiscal_year + '年度' : ''}・${AUD[m.audience]}が見られます・${esc(m.filename)}</p>
     ${m.status === 'failed' ? `<div class="notice danger small">${icon('alert')}<div><b>この資料は読み取れませんでした。</b><br>${esc(m.note)}</div></div>` : `<p class="small">AI は、この資料を ${m.chunk_count} か所に分けて読んでいます。下が、AI に見えている中身です。</p>`}
@@ -75,7 +79,7 @@ export async function materialView({ id }, view) {
 /* ================= 書式 ================= */
 export async function templatesView(_p, view) {
   const [d, ns] = await Promise.all([api('/templates'), isHq() ? api('/nurseries') : { nurseries: [] }]);
-  view.innerHTML = `<p class="lead-note">${icon('bulb')}園でいま使っている Excel・Word の書式を、そのまま登録できます。書類を作ると、同じ書式に記入されたファイルが出てきます。</p>
+  view.innerHTML = `<p class="lead-note">${icon('bulb')}園でいま使っている Excel・Word の書式を、そのまま登録できます。書類を作ると、同じ書式に記入されたファイルが出てきます。${isHq() ? ' 登録したあと、<a href="/docset" data-link>書類ボタンの設定</a>で、業務ごとの書類の ひな形に選べます。' : ''}</p>
     <button class="btn btn-primary btn-lg btn-block" id="add">${icon('upload')}書式を登録する</button>
     <section class="section"><h3 class="section-title">${icon('layout')}登録されている書式（${d.templates.length}）</h3>
     ${d.templates.length ? `<div class="list">${d.templates.map((t) => `<button class="item" data-id="${t.id}"><span class="ti" style="background:var(--cr-blue)">${icon('layout')}</span><span class="body"><span class="t">${esc(t.name)}${t.published ? '<span class="chip ok">使える</span>' : '<span class="chip draft">準備中</span>'}</span><span class="m">${t.kind === 'xlsx' ? 'Excel' : 'Word'}・記入する欄 ${t.field_count}・${esc(t.nursery || '法人共通')}</span></span>${icon('next')}</button>`).join('')}</div>` : UI.empty('まだ書式が ありません', '上のボタンから登録してください。')}</section>`;
@@ -119,10 +123,26 @@ export async function templateView({ id }, view) {
 
 /* ================= 園・クラス・職員 ================= */
 function showPassword(u, title = '登録しました') {
+  if (u.shared) return showShared([{ ...u, existed: false }], title);
   return UI.modal(title, `<p><b>${esc(u.name)}</b> さんに、次の 3 つを伝えてください。</p>
     <dl class="pw-card"><div><dt>法人コード</dt><dd>${esc(S.org.code)}</dd></div><div><dt>ログインID</dt><dd>${esc(u.loginId)}</dd></div><div><dt>はじめのパスワード</dt><dd class="pw">${esc(u.initialPassword)}</dd></div></dl>
     <p class="tiny">このパスワードは、いま 1 回だけ表示されます。本人が はじめてログインしたときに、自分のパスワードに変えてもらいます。</p>
     <div class="btn-row end"><button class="btn btn-primary" data-close autofocus>伝えました</button></div>`, { sticky: true }).done;
+}
+/** 共有アカウント（園ごとに、主任用と職員用を 1 つずつ）の ID とパスワードを見せる */
+function showShared(accounts, title = '共有アカウント') {
+  const made = accounts.filter((a) => a.initialPassword);
+  return UI.modal(title, `${made.length ? `<p>園のみんなに、次のものを伝えてください。<b>同じ ID とパスワードを、みんなで使います。</b></p>` : '<p>この園の共有アカウントは、もう作ってあります。</p>'}
+    ${accounts.map((a) => `<h3 class="shared-h">${esc(a.name)}</h3>${a.initialPassword
+      ? `<dl class="pw-card"><div><dt>法人コード</dt><dd>${esc(S.org.code)}</dd></div><div><dt>ログインID</dt><dd>${esc(a.loginId)}</dd></div><div><dt>パスワード</dt><dd class="pw">${esc(a.initialPassword)}</dd></div></dl>`
+      : `<p class="small muted">ログインID：<b>${esc(a.loginId)}</b>${a.existed ? '（もう作ってあります。パスワードは「職員」の一覧から変えられます）' : '（パスワードは、いま決めたものです）'}</p>`}`).join('')}
+    ${made.length ? `<p class="tiny">パスワードは、いま 1 回だけ表示されます。写してから閉じてください。退職した人が出たときは、「職員」の一覧からパスワードを変えてください（ログイン中の端末は、すべてログアウトになります）。</p>` : ''}
+    <div class="btn-row end"><button class="btn btn-primary" data-close autofocus>${made.length ? '写しました' : 'とじる'}</button></div>`, { sticky: true }).done;
+}
+/** その園の共有アカウントのうち、まだないものを作って見せる */
+async function makeShared(nurseryId) {
+  const r = await api(`/nurseries/${nurseryId}/shared`, { method: 'POST' });
+  await showShared(r.accounts, r.accounts.some((a) => !a.existed) ? '共有アカウントを作りました' : '共有アカウント');
 }
 /** ブラウザの中で作ったファイルを、端末に保存する（サーバーには何も置かない） */
 function saveCsv(filename, rows) {
@@ -212,10 +232,16 @@ export async function peopleView(_p, view) {
   const nav = () => { $$('.tabs button', view).forEach((b) => { b.onclick = () => go(`/people?t=${b.dataset.t}${nid && isHq() ? '&n=' + nid : ''}`, { replace: true }); }); $('#nsel')?.addEventListener('change', (e) => go(`/people?t=${tab}&n=${e.target.value}`, { replace: true })); $('[data-first-nursery]', view)?.addEventListener('click', () => go('/people?t=nurseries', { replace: true })); };
 
   if (tab === 'nurseries') {
-    view.innerHTML = `${head}${ns.length ? '' : UI.empty('まだ園が ありません', '下のボタンから、園を登録してください。園 → クラス → 職員 の順に進めます。')}<div class="list">${ns.map((n) => `<button class="item" data-id="${n.id}" data-name="${esc(n.name)}"><span class="ti" style="background:var(--cr-orange)">${icon('home')}</span><span class="body"><span class="t">${esc(n.name)}</span><span class="m">職員 ${n.staff} 人</span></span>${icon('edit')}</button>`).join('')}</div><div class="section"><button class="btn btn-primary btn-block" id="add">${icon('plus')}園をふやす</button></div>`;
+    view.innerHTML = `${head}${ns.length ? '' : UI.empty('まだ園が ありません', '下のボタンから、園を登録してください。園 → クラス → 職員 の順に進めます。')}<div class="list">${ns.map((n) => `<button class="item" data-id="${n.id}" data-name="${esc(n.name)}"><span class="ti" style="background:var(--cr-orange)">${icon('home')}</span><span class="body"><span class="t">${esc(n.name)}</span><span class="m">アカウント ${n.staff}（共有アカウントをふくむ）</span></span>${icon('edit')}</button>`).join('')}</div><div class="section"><button class="btn btn-primary btn-block" id="add">${icon('plus')}園をふやす</button></div>`;
     nav();
-    const edit = (n) => { const m = UI.modal(n ? '園の名前を変える' : '園をふやす', `<form id="nf"><div class="field"><label for="nn">園の名前</label><input class="input" id="nn" maxlength="60" value="${esc(n?.name ?? '')}" required autofocus></div><div class="btn-row end"><button class="btn btn-primary">決める</button></div></form>`);
-      $('#nf', m.el).onsubmit = async (e) => { e.preventDefault(); try { await api(n ? `/nurseries/${n.id}` : '/nurseries', { method: n ? 'PUT' : 'POST', body: { name: $('#nn', m.el).value } }); m.close(); reload(); } catch (er) { UI.error(er); } }; };
+    const edit = (n) => { const m = UI.modal(n ? '園の名前を変える' : '園をふやす', `<form id="nf"><div class="field"><label for="nn">園の名前</label><input class="input" id="nn" maxlength="60" value="${esc(n?.name ?? '')}" required autofocus></div>${n ? '' : `<p class="tiny">園を作ったあとに、園のみんなで使う「共有アカウント」（主任用・職員用）を作れます。</p>`}<div class="btn-row end">${n ? `<button type="button" class="btn" id="n-shared">${icon('users')}共有アカウント</button>` : ''}<button class="btn btn-primary">決める</button></div></form>`);
+      $('#n-shared', m.el)?.addEventListener('click', async () => { try { m.close(); await makeShared(n.id); reload(); } catch (er) { UI.error(er); } });
+      $('#nf', m.el).onsubmit = async (e) => { e.preventDefault(); try {
+        const name = $('#nn', m.el).value; const r = await api(n ? `/nurseries/${n.id}` : '/nurseries', { method: n ? 'PUT' : 'POST', body: { name } }); m.close();
+        // 園を作ったら、共有アカウント（主任用・職員用）を作る案内を出す
+        if (!n && (await UI.confirm('共有アカウントを作りますか？', `「${name}」のみんなで使うアカウントを、主任用と職員用に 1 つずつ作ります（あとから「園」の一覧でも作れます）。`, '作る'))) await makeShared(r.nursery.id);
+        reload();
+      } catch (er) { UI.error(er); } }; };
     $('#add').onclick = () => edit(null); $$('.item', view).forEach((b) => { b.onclick = () => edit({ id: b.dataset.id, name: b.dataset.name }); });
     return;
   }
@@ -243,47 +269,82 @@ export async function peopleView(_p, view) {
   }
   // 職員
   const cls = (await api(`/classes?nurseryId=${nid}`)).classes;
-  const roles = isHq() ? ['staff', 'chief', 'director', 'hq'] : S.me.role === 'director' ? ['staff', 'chief'] : ['staff'];
-  view.innerHTML = `${head}${noNursery}<div class="btn-row"><button class="btn btn-primary" id="add" style="flex:2">${icon('plus')}職員をふやす</button>${S.me.role !== 'chief' ? `<button class="btn" id="imp" style="flex:1">${icon('upload')}表からまとめて</button>` : ''}</div>
-    <div class="list" style="margin-top:16px">${users.map((u, i) => `<button class="item ${u.status !== 'active' ? 'stopped' : ''}" data-i="${i}"><span class="ti" style="background:var(--cr-${{ hq: 'teal', director: 'red', chief: 'orange', staff: 'sky' }[u.role]})">${icon('user')}</span><span class="body"><span class="t">${esc(u.name)}<span class="chip std">${ROLE[u.role]}</span>${u.is_owner ? '<span class="chip fav">代表管理者</span>' : ''}${u.status !== 'active' ? '<span class="chip st-bad">止めています</span>' : u.must_change ? '<span class="chip draft">まだログインしていません</span>' : ''}</span><span class="m">${esc(u.login_id)}・${esc(u.nursery || '本部')}${u.classes.length ? '・' + u.classes.map((c) => esc(c.name)).join('、') : ''}</span></span>${icon('edit')}</button>`).join('')}</div>`;
+  const roles = isHq() ? ['director', 'hq', 'chief', 'staff'] : S.me.role === 'director' ? ['staff', 'chief'] : ['staff'];
+  const canAdd = S.me.role !== 'chief';   // 登録できるのは、本部と園長
+  view.innerHTML = `${head}${noNursery}
+    <p class="lead-note">${icon('bulb')}<span>主任と職員は、園ごとの<b>共有アカウント</b>（主任用 1 つ・職員用 1 つ）を みんなで使います。本部と園長は、1 人ずつのアカウントです。</span></p>
+    ${canAdd ? `<div class="btn-row people-add"><button class="btn btn-primary" id="shared">${icon('users')}共有アカウントを作る</button><button class="btn" id="add">${icon('plus')}個人のアカウントをふやす</button><button class="btn" id="imp">${icon('upload')}表からまとめて</button></div>` : ''}
+    <div class="list" style="margin-top:16px">${users.map((u, i) => `<button class="item ${u.status !== 'active' ? 'stopped' : ''}" data-i="${i}"><span class="ti" style="background:var(--cr-${{ hq: 'teal', director: 'red', chief: 'orange', staff: 'sky' }[u.role]})">${icon('user')}</span><span class="body"><span class="t">${esc(u.name)}${u.is_shared ? '<span class="chip fav">共有</span>' : `<span class="chip std">${ROLE[u.role]}</span>`}${u.tier === 'premium' ? '<span class="chip ok">上位モデル</span>' : ''}${u.is_owner ? '<span class="chip fav">代表管理者</span>' : ''}${u.status !== 'active' ? '<span class="chip st-bad">止めています</span>' : u.must_change ? '<span class="chip draft">まだログインしていません</span>' : ''}</span><span class="m">${esc(u.login_id)}${u.email ? '・' + esc(u.email) : ''}・${esc(u.nursery || '本部')}${u.classes.length ? '・' + u.classes.map((c) => esc(c.name)).join('、') : ''}</span></span>${icon('edit')}</button>`).join('')}</div>`;
   nav();
   const edit = (u) => {
     const canEdit = !u || isHq() || (u.nursery_id === S.me.nurseryId && roles.includes(u.role));
     if (!canEdit) return UI.toast('この人は、本部の人が直します', true);
     const nurseryId = u?.nursery_id ?? nid;
-    const m = UI.modal(u ? '職員を直す' : '職員をふやす', `<form id="uf">
-      <div class="field"><label for="u-name">名前</label><input class="input" id="u-name" maxlength="40" value="${esc(u?.name ?? '')}" placeholder="例：山田 はな" required></div>
+    const sh = !!u?.is_shared; const other = u && !u.is_owner && u.id !== S.me.id;
+    const m = UI.modal(sh ? '共有アカウント' : u ? '職員を直す' : '個人のアカウントをふやす', `<form id="uf">
+      ${sh ? `<p><b>${esc(u.name)}</b><br><span class="small muted">みんなで使うアカウントです。名前と役割は変えられません。</span></p><input type="hidden" id="u-name" value="${esc(u.name)}">`
+        : `<div class="field"><label for="u-name">名前</label><input class="input" id="u-name" maxlength="40" value="${esc(u?.name ?? '')}" placeholder="例：山田 はな" required></div>`}
       ${u ? `<p class="small muted">ログインID：<b>${esc(u.login_id)}</b></p>` : `<div class="field"><label for="u-id">ログインID <span class="hint">半角の英数字。例：yamada.hana</span></label><input class="input" id="u-id" maxlength="40" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9._\\-]{3,40}" required></div>`}
-      <div class="row"><div class="field"><label for="u-role">役割</label><select class="input" id="u-role" ${u?.is_owner ? 'disabled' : ''}>${roles.map((r) => `<option value="${r}" ${u?.role === r ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></div>
+      <div class="field"><label for="u-mail">メールアドレス <span class="hint">入れなくても使えます</span></label><input class="input" id="u-mail" type="email" inputmode="email" maxlength="254" autocapitalize="none" spellcheck="false" value="${esc(u?.email ?? '')}" placeholder="例：name@example.jp">
+        <p class="tiny">${sh ? '入れると、メールアドレスとパスワードでも入れます（共有アカウントは、Google・Microsoft では入れません）。' : '入れると、メールアドレスとパスワード、Google、Microsoft でも入れます。'}</p></div>
+      <div class="row" ${sh ? 'hidden' : ''}><div class="field"><label for="u-role">役割</label><select class="input" id="u-role" ${u?.is_owner ? 'disabled' : ''}>${roles.map((r) => `<option value="${r}" ${u?.role === r ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></div>
       ${isHq() ? `<div class="field" id="u-nw"><label for="u-n">園</label><select class="input" id="u-n">${ns.map((n) => `<option value="${n.id}" ${n.id === nurseryId ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select></div>` : ''}</div>
       <div class="field" id="u-cw"><label>担当クラス</label><div class="checks" id="u-cls"></div></div>
-      ${u && !u.is_owner && u.id !== S.me.id ? `<label class="check"><input type="checkbox" id="u-stop" ${u.status !== 'active' ? 'checked' : ''}><span>使えないようにする（退職・休職など）</span></label>` : ''}
-      <div class="btn-row end" style="margin-top:14px">${u ? `<button type="button" class="btn" id="u-reset">${icon('shield')}新しいパスワードを出す</button>` : ''}<button class="btn btn-primary" id="u-go">決める</button></div></form>`, { sticky: true });
-    const el = m.el; const sync = () => { const hq = $('#u-role', el).value === 'hq'; if ($('#u-nw', el)) $('#u-nw', el).hidden = hq; $('#u-cw', el).hidden = hq; const n = $('#u-n', el)?.value ?? nurseryId;
+      ${isHq() ? `<label class="check"><input type="checkbox" id="u-tier" ${u?.tier === 'premium' ? 'checked' : ''}><span>上位の AI モデルを使えるようにする<br><span class="hint">むずかしい相談や長い書類むけ。費用がかかるので、要る人だけに付けます。</span></span></label>` : ''}
+      ${other ? `<label class="check"><input type="checkbox" id="u-stop" ${u.status !== 'active' ? 'checked' : ''}><span>止める（使えないようにする。あとで戻せます）</span></label>` : ''}
+      ${sh ? `<div class="field shared-pw"><label for="u-pw">パスワードを変える <span class="hint">8 文字以上。空のままなら、自動で作ります</span></label><input class="input" id="u-pw" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="128">
+        <p class="tiny">退職した人が出たときは、ここでパスワードを変えてください。変えると、このアカウントでログイン中の端末は、すべてログアウトになります。</p>
+        <button type="button" class="btn" id="u-reset">${icon('shield')}パスワードを変える</button></div>` : ''}
+      <div class="btn-row end" style="margin-top:14px">${other ? `<button type="button" class="btn btn-danger" id="u-del">${icon('trash')}消す</button>` : ''}${u && !sh ? `<button type="button" class="btn" id="u-reset">${icon('shield')}新しいパスワードを出す</button>` : ''}<button class="btn btn-primary" id="u-go">決める</button></div></form>`, { sticky: true });
+    const el = m.el; const sync = () => { const hq = $('#u-role', el).value === 'hq'; if ($('#u-nw', el)) $('#u-nw', el).hidden = hq; $('#u-cw', el).hidden = hq || sh; const n = $('#u-n', el)?.value ?? nurseryId;
       $('#u-cls', el).innerHTML = cls.filter((c) => c.nursery_id === n).map((c) => `<label class="check"><input type="checkbox" value="${c.id}" ${u?.classes.some((x) => x.id === c.id) ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('') || '<span class="muted small">（この園のクラスは まだありません）</span>'; };
     sync(); $('#u-role', el).onchange = sync; $('#u-n', el)?.addEventListener('change', sync);
     $('#uf', el).onsubmit = (e) => { e.preventDefault(); UI.busy($('#u-go', el), async () => {
-      const body = { name: $('#u-name', el).value, role: $('#u-role', el).value, nurseryId: $('#u-n', el)?.value ?? nurseryId, classIds: $$('#u-cls input:checked', el).map((x) => x.value) };
+      const body = { name: $('#u-name', el).value, role: $('#u-role', el).value, nurseryId: $('#u-n', el)?.value ?? nurseryId, classIds: $$('#u-cls input:checked', el).map((x) => x.value), email: $('#u-mail', el).value.trim() };
+      if ($('#u-tier', el)) body.tier = $('#u-tier', el).checked ? 'premium' : 'standard';
       if (u) { body.status = $('#u-stop', el)?.checked ? 'stopped' : 'active'; await api(`/users/${u.id}`, { method: 'PUT', body }); m.close(); UI.toast('直しました'); }
       else { body.loginId = $('#u-id', el).value; const r = await api('/users', { body }); m.close(); await showPassword(r.user); }
       reload();
     }); };
-    $('#u-reset', el)?.addEventListener('click', async () => { if (!(await UI.confirm('新しいパスワードを出しますか？', `${u.name} さんの いまのパスワードは使えなくなります。`, '出す'))) return; try { const r = await api(`/users/${u.id}/reset`, { method: 'POST' }); m.close(); await showPassword(r.user, '新しいパスワード'); reload(); } catch (er) { UI.error(er); } });
+    $('#u-reset', el)?.addEventListener('click', async () => {
+      const own = sh ? $('#u-pw', el).value : '';
+      if (own && own.length < 8) return UI.toast('パスワードは 8 文字以上にしてください', true);
+      if (!(await UI.confirm(sh ? 'パスワードを変えますか？' : '新しいパスワードを出しますか？', sh ? `「${u.name}」の いまのパスワードは使えなくなり、ログイン中の端末は すべてログアウトになります。` : `${u.name} さんの いまのパスワードは使えなくなります。`, sh ? '変える' : '出す'))) return;
+      try { const r = await api(`/users/${u.id}/reset`, { method: 'POST', body: own ? { password: own } : {} }); m.close(); await showPassword(r.user, sh ? 'パスワードを変えました' : '新しいパスワード'); reload(); } catch (er) { UI.error(er); }
+    });
+    $('#u-del', el)?.addEventListener('click', async () => {
+      if (!(await UI.confirm('このアカウントを消しますか？', `「${u.name}」を一覧から消します。もうログインできなくなり、元には戻せません。作った書類は残ります。（しばらく休むだけなら、「止める」を使ってください）`, '消す', true))) return;
+      try { await api(`/users/${u.id}`, { method: 'DELETE' }); m.close(); UI.toast('消しました'); reload(); } catch (er) { UI.error(er); }
+    });
   };
-  $('#add').onclick = () => edit(null); $$('.item', view).forEach((b) => { b.onclick = () => edit(users[+b.dataset.i]); });
+  $('#add')?.addEventListener('click', () => edit(null)); $$('.item', view).forEach((b) => { b.onclick = () => edit(users[+b.dataset.i]); });
+  // 共有アカウント：園を 1 つ決めて、主任用・職員用のうち まだないものを作る
+  $('#shared')?.addEventListener('click', async () => {
+    if (needNursery()) return;
+    let target = isHq() ? nid : S.me.nurseryId;
+    if (!target && ns.length === 1) target = ns[0].id;
+    if (!target) {
+      const pm = UI.modal('どの園の共有アカウント？', `<form id="sf"><div class="field"><label for="s-n">園</label><select class="input" id="s-n">${ns.map((n) => `<option value="${n.id}">${esc(n.name)}</option>`).join('')}</select></div><div class="btn-row end"><button class="btn btn-primary">つぎへ</button></div></form>`);
+      $('#sf', pm.el).onsubmit = (e) => { e.preventDefault(); pm.close($('#s-n', pm.el).value); };
+      target = await pm.done; if (!target) return;
+    }
+    try { await makeShared(target); reload(); } catch (er) { UI.error(er); }
+  });
   $('#imp')?.addEventListener('click', () => (needNursery() ? null : importDialog('users', { nurseries: ns, nurseryId: nid, fiscalYear: S.fiscalYear })));
 }
 
 /* ================= 設定 ================= */
 export async function settingsView(_p, view) {
   const u = S.me; const p = u.prefs ?? {};
-  let html = `<div class="card"><h2>${icon('user')}${esc(u.name)} さん</h2><p class="muted small">${isHq() ? '本部' : ROLE[u.role] + '・' + esc(u.nurseryName)}・ログインID：${esc(u.loginId)}</p>
+  let html = `<div class="card"><h2>${icon('user')}${esc(u.name)}${u.isShared ? '' : ' さん'}</h2><p class="muted small">${isHq() ? '本部' : u.isShared ? '共有アカウント' : ROLE[u.role] + '・' + esc(u.nurseryName)}・ログインID：${esc(u.loginId)}${u.email ? '・' + esc(u.email) : ''}</p>
+      ${u.isShared ? `<p class="small">${icon('users')}みんなで使うアカウントです。パスワードは、園長・本部の人が変えます。</p>` : ''}
       <label class="check"><input type="checkbox" id="quiet" ${p.quiet ? 'checked' : ''}><span><b>しずかモード</b><br><span class="hint">動きと音をへらします（おひるねの時間や、落ち着いて使いたいとき）</span></span></label></div>`;
+  html += '<div id="design-box"></div>';   // デザイン（テーマ）の切りかえ。中身は v_portal.js
   if (unlocked('buddy')) html += `<div class="card"><h2>${icon('sparkle')}ホームの なかま</h2><div class="buddies">${['mojapo', 'piyo', 'mimi', 'moko', 'ho'].map((b) => `<button class="buddy ${(p.buddy ?? 'mojapo') === b ? 'on' : ''}" data-b="${b}" aria-label="${b}">${mascot(b, '')}</button>`).join('')}</div></div>`;
   if (unlocked('quick_questions')) html += `<div class="card"><h2>${icon('bulb')}よく聞くこと</h2><p class="small muted" style="margin-top:0">ホームに、ワンタップで聞けるボタンとして出ます（1 行に 1 つ・4 つまで）。</p><textarea class="input" id="qq" rows="4">${esc((p.quickQuestions ?? []).join('\n'))}</textarea><div class="btn-row end" style="margin-top:10px"><button class="btn btn-primary" id="qq-save">保存</button></div></div>`;
   if (unlocked('pin_templates') && !isHq()) { const t = (await api('/templates')).templates.filter((x) => x.published); const pins = new Set(p.pinnedTemplates ?? []);
     html += `<div class="card"><h2>${icon('edit')}よく使う書式</h2><p class="small muted" style="margin-top:0">えらんだ書式が、ホームにボタンとして出ます。</p><div class="checks" id="pins">${t.map((x) => `<label class="check"><input type="checkbox" value="${x.id}" ${pins.has(x.id) ? 'checked' : ''}><span>${esc(x.name)}</span></label>`).join('') || '<span class="muted small">まだ書式がありません</span>'}</div></div>`; }
-  html += `<div class="card"><h2>${icon('shield')}パスワードを変える</h2><form id="pf"><input type="text" autocomplete="username" value="${esc(u.loginId)}" hidden>
+  if (!u.isShared) html += `<div class="card"><h2>${icon('shield')}パスワードを変える</h2><form id="pf"><input type="text" autocomplete="username" value="${esc(u.loginId)}" hidden>
       <div class="field"><label for="cur">いまのパスワード</label><input class="input" id="cur" type="password" autocomplete="current-password" required></div>
       <div class="field"><label for="nw">新しいパスワード <span class="hint">8 文字以上</span></label><input class="input" id="nw" type="password" autocomplete="new-password" minlength="8" required></div>
       <div class="btn-row end"><button class="btn btn-primary">変える</button></div></form></div>`;
@@ -292,24 +353,25 @@ export async function settingsView(_p, view) {
     html += `<div class="card"><h2>${icon('settings')}法人の設定</h2>
       <div class="field"><label for="idle">自動でログアウトするまでの時間 <span class="hint">みんなで使う端末のため</span></label><select class="input" id="idle">${[5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${st.idleMinutes === m ? 'selected' : ''}>${m} 分</option>`).join('')}</select></div>
       <label class="check"><input type="checkbox" id="personal" ${st.allowPersonal ? 'checked' : ''}><span>「自分だけの端末なのでログインしたままにする」を選べるようにする</span></label>
-      <label class="check"><input type="checkbox" id="unlock" ${st.unlockAll ? 'checked' : ''}><span>「つかうほど ひらく」を使わず、はじめから全部ひらいておく</span></label>
+      <label class="check"><input type="checkbox" id="unlock" ${st.unlockAll ? 'checked' : ''}><span>「つかうほど ひらく」を使わず、はじめから全部ひらいておく<br><span class="hint">法人のみんなに同じ設定がかかります（1 人ずつの切り替えは ありません）。</span></span></label>
       <div class="btn-row end" style="margin-top:10px"><button class="btn btn-primary" id="org-save">保存</button></div></div>`;
   }
   if (u.isOwner) html += `<div class="card" id="grants">${UI.loading()}</div>`;
   view.innerHTML = html;
 
+  designSettings($('#design-box', view));
   const pref = async (body, msg) => { try { const r = await api('/prefs', { method: 'PUT', body }); S.me.prefs = r.prefs; if (msg) UI.toast(msg); } catch (e) { UI.error(e); } };
   $('#quiet').onchange = (e) => { document.documentElement.classList.toggle('quiet', e.target.checked); pref({ quiet: e.target.checked }, e.target.checked ? 'しずかモードにしました' : 'しずかモードを やめました'); };
   $$('.buddy', view).forEach((b) => { b.onclick = () => { $$('.buddy', view).forEach((x) => x.classList.toggle('on', x === b)); pref({ buddy: b.dataset.b }, 'なかまを かえました'); }; });
   $('#qq-save')?.addEventListener('click', () => pref({ quickQuestions: $('#qq').value.split('\n').map((x) => x.trim()).filter(Boolean) }, '保存しました'));
   $('#pins')?.addEventListener('change', () => pref({ pinnedTemplates: $$('#pins input:checked').map((x) => x.value) }, 'ホームに置きました'));
-  $('#pf').onsubmit = async (e) => { e.preventDefault(); try { await api('/password', { body: { current: $('#cur').value, next: $('#nw').value } }); e.target.reset(); UI.toast('パスワードを変えました'); } catch (er) { UI.error(er); } };
+  if ($('#pf')) $('#pf').onsubmit = async (e) => { e.preventDefault(); try { await api('/password', { body: { current: $('#cur').value, next: $('#nw').value } }); e.target.reset(); UI.toast('パスワードを変えました'); } catch (er) { UI.error(er); } };
   $('#org-save')?.addEventListener('click', (e) => UI.busy(e.currentTarget, async () => { await api('/settings', { method: 'PUT', body: { idleMinutes: +$('#idle').value, allowPersonal: $('#personal').checked, unlockAll: $('#unlock').checked } }); await loadMe(); UI.toast('保存しました'); }));
   if (u.isOwner) grants();
 
   async function grants() {
     const [us, lg] = await Promise.all([api('/users'), api('/audit/log')]); const hq = us.users.filter((x) => x.role === 'hq' && x.status === 'active');
-    const ACT = { audit_open: '相談を開いた', audit_list: '相談の一覧を見た', grant_audit: '相談履歴の権限を付けた', revoke_audit: '相談履歴の権限を外した', user_create: '職員を登録した', user_update: '職員を直した', password_reset: 'パスワードを出し直した', settings_update: '法人の設定を変えた' };
+    const ACT = { audit_open: '相談を開いた', audit_list: '相談の一覧を見た', grant_audit: '相談履歴の権限を付けた', revoke_audit: '相談履歴の権限を外した', user_create: '職員を登録した', user_update: '職員を直した', user_delete: '職員を消した', features_role_update: '役割ごとの機能を変えた', features_user_update: 'アカウントごとの機能を変えた', password_reset: 'パスワードを出し直した', settings_update: '法人の設定を変えた' };
     $('#grants').innerHTML = `<h2>${icon('shield')}相談履歴を読める人（代表管理者だけが決められます）</h2>
       <p class="small muted" style="margin-top:0">本部の画面を使えることと、職員の相談を読めることは別です。ここで認めた人だけが、全職員の相談履歴を読めます。認めた人の名前は、相談の画面で職員に知らされます。</p>
       <div class="checks">${hq.map((x) => `<label class="check"><input type="checkbox" data-u="${x.id}" data-name="${esc(x.name)}" ${x.can_audit ? 'checked' : ''}><span>${esc(x.name)}${x.is_owner ? '（代表管理者）' : ''}</span></label>`).join('')}</div>
@@ -326,5 +388,14 @@ export async function usageView(_p, view) {
   const d = await api('/usage');
   if (!d.nurseries.length) { view.innerHTML = UI.empty('まだ園が ありません', '園を登録すると、園ごとの使われ方が ここに出ます。') + `<div class="btn-row" style="justify-content:center"><button class="btn btn-primary" id="to-n">園を登録する</button></div>`; $('#to-n').onclick = () => go('/people?t=nurseries'); return; }
   view.innerHTML = `<p class="lead-note">${icon('bulb')}この 30 日間の、園ごとの使われ方です。数だけを出しています（だれが何を相談したかは、ここには出ません）。</p>
-    <div class="table-wrap"><table class="tbl"><tr><th>園</th><th>職員</th><th>相談</th><th>書類</th></tr>${d.nurseries.map((n) => `<tr><td><b>${esc(n.name)}</b></td><td>${n.staff} 人</td><td>${n.consults} 件</td><td>${n.documents} 件</td></tr>`).join('')}</table></div>`;
+    <div class="table-wrap"><table class="tbl"><tr><th>園</th><th>職員</th><th>相談</th><th>書類</th></tr>${d.nurseries.map((n) => `<tr><td><b>${esc(n.name)}</b></td><td>${n.staff} 人</td><td>${n.consults} 件</td><td>${n.documents} 件</td></tr>`).join('')}</table></div><div id="ai-usage"></div>`;
+  // AI を使った回数（この法人の分だけ）。原価の目安は、提供元が「見せる」にしたときだけ出る
+  try {
+    const a = await api('/usage/ai'); const F = { consult: '相談', docs_draft: '書類の下書き', materials: '資料の読み取り', image: '画像' };
+    const money = (v) => `${Number(v).toLocaleString('ja-JP', { maximumFractionDigits: 4 })} ${esc(a.currency || '')}`;
+    $('#ai-usage', view).innerHTML = `<h3 style="margin:22px 2px 8px">AI を使った回数（この ${a.days} 日間）</h3>
+      <p class="hint" style="margin:0 2px 10px">合わせて <b>${a.calls} 回</b>${a.errors ? `（うち うまくいかなかった ${a.errors} 回）` : ''}${a.showCost ? `／原価の目安 <b>${money(a.cost)}</b>${a.unpriced ? `（単価が未設定の ${a.unpriced} 回は入っていません）` : ''}` : ''}${a.images.limit != null ? `／画像：今月 ${a.images.used} 枚（上限 ${a.images.limit} 枚）` : ''}</p>
+      ${a.features.length ? `<div class="table-wrap"><table class="tbl"><tr><th>使いみち</th><th>回数</th>${a.showCost ? '<th>原価の目安</th>' : ''}</tr>${a.features.map((f) => `<tr><td>${esc(F[f.feature] ?? f.feature)}</td><td>${f.calls} 回</td>${a.showCost ? `<td>${money(f.cost)}</td>` : ''}</tr>`).join('')}</table></div>` : ''}
+      ${a.showCost ? '<p class="hint" style="margin:8px 2px 0">原価の目安は、AI の提供元の単価から出した数字です。請求の金額ではありません。</p>' : ''}`;
+  } catch { /* 出せないときは、園ごとの数だけ */ }
 }

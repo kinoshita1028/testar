@@ -8,6 +8,7 @@ import { extractTxt, extractMd, extractCsv } from './lib/extract/textfiles.ts';
 import { chunkBlocks, indexText, type FileKind } from './lib/extract/chunk.ts';
 import { indexTokens, queryTokens } from './lib/extract/tokens.ts';
 import type { Block } from './lib/extract/blocks.ts';
+import { storageInfo } from './storage.ts';
 
 export const KINDS = ['方針', '年間計画', 'マニュアル', '担当表', '過去の資料', 'その他'];
 export const extOf = (name: string) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] ?? '').toLowerCase();
@@ -36,8 +37,13 @@ const f32 = (v: number[]) => Buffer.from(new Float32Array(v).buffer);
 const unf32 = (b: Uint8Array) => new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 
 export interface NewMaterial { title: string; kind: string; fiscalYear: number | null; nurseryId: string | null; audience: 'all' | 'leaders' | 'hq'; filename: string; bytes: Uint8Array }
+/** 保存先がつながっている法人では、資料の本文を DB に入れない（A01。原本は保存先。server/knowledge.ts が受け持つ） */
+async function onlyTrial(db: Db, orgId: string): Promise<void> {
+  if (!(await storageInfo(db, orgId)).trial) throw new MaterialError('保存先がつながっているので、資料は ドライブ／OneDrive の「資料」フォルダに置いてください（ほいくAI の中には取り込みません）。');
+}
 /** 資料を保存して、読めるところまで取り込む。読めなかったときも「読めませんでした」として残す。 */
 export async function addMaterial(db: Db, ai: Ai, me: Me, m: NewMaterial): Promise<{ id: string; status: string; note: string; chunkCount: number }> {
+  await onlyTrial(db, me.orgId);
   let chunks: { ordinal: number; heading: string; locator: string; body: string }[] = []; let note = ''; let status = 'ready';
   try {
     const { blocks, kind } = await extractBlocks(m.bytes, m.filename);
@@ -70,6 +76,7 @@ export const guessKind = (name: string) => (/年間|行事|計画/.test(name) ? 
  * 新しいファイルが読めなかったときは、前の中身を残して replaced: false を返す。
  */
 export async function replaceMaterial(db: Db, ai: Ai, orgId: string, id: string, f: { filename: string; bytes: Uint8Array }): Promise<{ id: string; status: string; note: string; chunkCount: number; replaced: boolean }> {
+  await onlyTrial(db, orgId);
   const cur = await db.one<{ title: string; fiscal_year: number | null; status: string; note: string; chunk_count: number }>('select title, fiscal_year, status, note, chunk_count from materials where org_id = $1 and id = $2', [orgId, id]);
   if (!cur) throw new MaterialError('資料が見つかりませんでした。');
   let chunks: { ordinal: number; heading: string; locator: string; body: string }[] = []; let note = '';
@@ -104,7 +111,7 @@ export function visibleWhere(me: Me, alias = 'm'): string {
   return `${alias}.org_id = $1 and ${scope} and ${aud}`;
 }
 
-export interface Hit { chunkId: string; materialId: string; title: string; locator: string; heading: string; body: string; fiscalYear: number | null; score: number }
+export interface Hit { chunkId: string; materialId: string; title: string; locator: string; heading: string; body: string; fiscalYear: number | null; score: number; /** 保存先から その場で読んだもの（本文を DB に残さない） */ remote?: boolean }
 /** 質問に関係するかたまりを、見てよい資料の中からさがす。 */
 export async function search(db: Db, ai: Ai, me: Me, query: string, opts: { fiscalYear: number; topK?: number } ): Promise<Hit[]> {
   const rows = await db.q(`select c.id, c.material_id, c.heading, c.locator, c.body, c.tokens, c.emb, m.title, m.fiscal_year

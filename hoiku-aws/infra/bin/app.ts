@@ -19,6 +19,9 @@ const certArn = ctx('certArn');           // HTTPS 用の証明書（ACM）。�
 const aiSecretArn = ctx('aiSecretArn');   // AI の API キーを入れたシークレットの ARN。なければ「見本の返事」で動く
 const aiModel = ctx('aiModel');           // 相談・下書きに使う AI モデルの名前
 const aiModelEmbed = ctx('aiModelEmbed'); // 資料さがしに使う埋め込みモデルの名前（なくても動く）
+const geminiSecretArn = ctx('geminiSecretArn'); // Gemini の API キーを入れたシークレットの ARN（省略可。GPT と両方入れてもよい）
+const loginSecretArn = ctx('loginSecretArn');   // 「Google／Microsoft でログイン」の鍵をまとめたシークレットの ARN（運営者画面のログインにも使う）。docs/login.md
+const operatorEmails = ctx('operatorEmails');   // 運営者画面 /operator に入れる Google アカウント（カンマ区切り）。空なら、運営者画面には だれも入れない
 const connectSecretArn = ctx('connectSecretArn'); // ドライブ・OneDrive 連携の鍵をまとめたシークレットの ARN（なければ連携は「準備中」と出る）。docs/connect.md
 const baseUrl = ctx('baseUrl');           // 利用者が開く https の住所（例：https://hoiku.example.jp）。連携の戻り先（リダイレクト URI）に使う
 
@@ -50,6 +53,9 @@ const db = new rds.DatabaseInstance(stack, 'Db', {
 const environment: Record<string, string> = { PORT: '8080', COOKIE_SECURE: certArn ? '1' : '0' };
 if (aiModel) environment.AI_MODEL_CHAT = aiModel;
 if (aiModelEmbed) environment.AI_MODEL_EMBED = aiModelEmbed;
+// モデルの名前は、ここ（環境変数）か、運営者画面の「モデルの設定」で決める（コードには書かない）
+for (const [k, name] of [['aiProvider', 'AI_PROVIDER'], ['aiModelFast', 'AI_MODEL_FAST'], ['aiModelPremium', 'AI_MODEL_PREMIUM'], ['geminiModel', 'GEMINI_MODEL_CHAT'], ['geminiModelPremium', 'GEMINI_MODEL_PREMIUM']] as const) if (ctx(k)) environment[name] = ctx(k);
+if (operatorEmails) environment.OPERATOR_EMAILS = operatorEmails;   // OPERATOR_DEV（仮の入口）は、ここでは決して入れない
 if (ctx('seedDemo') === 'true') environment.SEED_DEMO = '1';
 if (baseUrl) environment.APP_BASE_URL = baseUrl.replace(/\/+$/, '');
 const secrets: Record<string, ecs.Secret> = {
@@ -60,6 +66,12 @@ const secrets: Record<string, ecs.Secret> = {
   DB_NAME: ecs.Secret.fromSecretsManager(db.secret!, 'dbname'),
 };
 if (aiSecretArn) secrets.OPENAI_API_KEY = ecs.Secret.fromSecretsManager(sm.Secret.fromSecretCompleteArn(stack, 'AiKey', aiSecretArn));
+if (geminiSecretArn) secrets.GEMINI_API_KEY = ecs.Secret.fromSecretsManager(sm.Secret.fromSecretCompleteArn(stack, 'GeminiKey', geminiSecretArn));
+if (loginSecretArn) {
+  // 1 つのシークレット（JSON）に 4 つのキーを入れておく。使わない方式のキーも、空の文字で入れておく（キーがないとタスクが起動しない）
+  const login = sm.Secret.fromSecretCompleteArn(stack, 'LoginKeys', loginSecretArn);
+  for (const k of ['LOGIN_GOOGLE_CLIENT_ID', 'LOGIN_GOOGLE_CLIENT_SECRET', 'LOGIN_MS_CLIENT_ID', 'LOGIN_MS_CLIENT_SECRET']) secrets[k] = ecs.Secret.fromSecretsManager(login, k);
+}
 if (connectSecretArn) {
   // 1 つのシークレット（JSON）に 5 つのキーを入れておく。使わない保存先のキーも、空の文字で入れておく（キーがないとタスクが起動しない）
   const connect = sm.Secret.fromSecretCompleteArn(stack, 'ConnectKeys', connectSecretArn);
