@@ -479,6 +479,44 @@ gcloud run services logs read hoiku --region asia-northeast1 --limit 100    # �
 - Secret Manager・Artifact Registry・Cloud Scheduler・Cloud Build・Cloud Logging は、この使い方なら月に数ドルまで（無料枠に おさまることが多い。**個別の料金表は確かめていません**）。
 - 2 つのゾーンにまたがる Cloud SQL（止まりにくい構成）にすると、Cloud SQL の分が約 2 倍になります。
 
+### 9.1 開発・テストの間は、使うときだけ動かす（`infra/devcost.sh`）
+
+```bash
+PROJECT_ID=my-project infra/devcost.sh start
+```
+
+```bash
+PROJECT_ID=my-project infra/devcost.sh stop
+```
+
+```bash
+PROJECT_ID=my-project infra/devcost.sh status
+```
+
+- `start`：Cloud SQL を起こす → 定期の仕事（Cloud Scheduler）を再開 → アプリの `/health` が 200 になるのを確かめる。
+- `stop`：定期の仕事を一時停止 → Cloud SQL を止める。止めている間にアプリを開くとエラーになります（データベースが止まっているため）。
+- `status`：動いているもの・止まっているもの・固定費のもとを表示する。
+- Cloud Run は、どちらのときも「最小 0 台・リクエスト課金」に そろえます（ちがっていたときだけ直す）。
+- **何も消しません。** 使うのは Cloud SQL の起動／停止、Cloud Scheduler の一時停止／再開、Cloud Run の設定の変更だけです。データベースの中身・バックアップ・設定・鍵（Secret Manager）・イメージは そのまま残ります。
+- Terraform を使っていても、`terraform apply` が止めた Cloud SQL を勝手に起こさないようにしてあります（`activation_policy` の差を無視）。
+
+**止めている間も かかるもの（固定費）**
+
+| もの | 止めている間 | めやす（**料金表で東京の数字は未確認**） |
+|---|---|---|
+| Cloud SQL の CPU・メモリ | かからない | 動かしている間だけ。既定の大きさで 1 時間 0.07〜0.09 ドルほど |
+| Cloud SQL のディスク（SSD 10 GB〜） | **かかる** | 月 2〜3 ドル（1 GB 月 約 0.17〜0.22 ドル） |
+| Cloud SQL のバックアップ・時点復元のログ | **かかる** | 月 1 ドル前後（たまった GB ぶん。止めている間は新しく増えない） |
+| Cloud SQL の公開 IP アドレス | かかることがある | 止めている間は「使っていない IP」あつかいで 月 数ドルの場合あり |
+| Cloud Run | かからない | リクエストがなければ 0（開けば その時間だけ） |
+| ロードバランサ（独自ドメインで付けたとき） | **かかる** | 月 18 ドル〜。固定費で いちばん大きい。開発中は付けず、`run.app` の URL を使う |
+| Artifact Registry（イメージ） | かかる | 月 0〜1 ドル（0.5 GB まで無料。古いイメージがたまると増える） |
+| Secret Manager | かかる | 月 0〜1 ドル（有効な版 6 つまで無料） |
+| Cloud Scheduler | かかる | 0（ジョブ 3 つまで無料。一時停止でも数える） |
+| Cloud Build のソース置き場・ログ | かかる | ほぼ 0（無料の枠の中） |
+
+ロードバランサを付けていなければ、止めている間は **月 3〜8 ドルほど**の見こみです。実際の額は、コンソールの「お支払い → レポート」で確かめてください。使い忘れに備えて、「お支払い → 予算とアラート」で月の予算を決めておくと安心です。
+
 ## 10. 仕組みのメモ
 
 - `server/`：API（Hono）。法人の分離はすべての問い合わせで `org_id` を条件にする。見えないものは「ない」と同じ返事（404）。書き込みは `x-hoiku: 1` のヘッダーが要る。

@@ -12,6 +12,7 @@
 #   PROJECT_ID=my-project CUSTOM_DOMAIN=hoiku.example.jp infra/deploy.sh lb       独自ドメイン（ロードバランサ＋証明書）
 #   PROJECT_ID=my-project CUSTOM_DOMAIN=hoiku.example.jp infra/deploy.sh mapping  独自ドメイン（ドメイン マッピング。プレビュー）
 #   PROJECT_ID=my-project infra/deploy.sh status       いまの入口の URL などを見る
+#   （開発中に 止める／起こす のは infra/devcost.sh start・stop・status）
 #
 # ・何回 動かしてもよい（もう あるものは作らない。設定は そろえ直す）。
 # ・鍵・トークンの値は、このファイルにも画面にもログにも出さない（Secret Manager にだけ入れる）。

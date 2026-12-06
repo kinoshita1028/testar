@@ -296,6 +296,11 @@ resource "google_sql_database_instance" "db" {
     }
   }
 
+  # infra/devcost.sh が「止める／起こす」で変える値。terraform apply で勝手に起こさない（止めたままにする）
+  lifecycle {
+    ignore_changes = [settings[0].activation_policy]
+  }
+
   depends_on = [google_project_service.enabled]
 }
 
