@@ -1,0 +1,20 @@
+/* ログインの「ほかの入り方」、共有アカウント、機能と権限の画面 */
+.login-others { margin-top: 18px; display: grid; gap: 10px; }
+.login-or { display: flex; align-items: center; gap: 10px; margin: 0 0 2px; font-size: 14px; font-weight: 800; color: var(--text-2); }
+.login-or::before, .login-or::after { content: ""; flex: 1; border-top: 2px dashed var(--line-strong); }
+.login-others .btn { justify-content: center; text-decoration: none; }
+.login-others .tiny { margin: 0; }
+.sso-mark { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 8px; background: var(--surface); box-shadow: 0 0 0 2px var(--ink); font-weight: 900; font-size: 15px; line-height: 1; }
+
+.people-add { flex-wrap: wrap; }
+.people-add .btn { flex: 1 1 180px; }
+.shared-h { margin: 14px 0 0; font-size: 16px; }
+.shared-pw { margin-top: 12px; padding-top: 12px; border-top: 2px dashed var(--line); }
+
+.acc-roles { margin-bottom: 10px; }
+.acc-group { margin: 16px 0 6px; font-size: 14.5px; color: var(--text-2); }
+.acc-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0 18px; }
+.acc-item { align-items: flex-start; padding: 6px 0; min-width: 0; }
+.acc-item > span { min-width: 0; overflow-wrap: anywhere; }
+.acc-item .chip { margin-left: 6px; }
+.acc-item.locked { opacity: .6; cursor: default; }

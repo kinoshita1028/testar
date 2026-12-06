@@ -1,0 +1,101 @@
+/* あそびば：でんしゃ（train）。絵はすべて 1 まいの SVG。長さは --gt-u（1 目もり）で持つ */
+.g-train { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; background: #A5DC6C; --gt-u: 50px; --gt-amp: 1; }
+.gt-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.gt-svg * { pointer-events: none; }
+.gt-svg [data-hit], .gt-svg [data-hit] * { pointer-events: auto; cursor: pointer; }
+.gt-svg .gt-hitc { fill: transparent; pointer-events: all; }
+.gt-svg .gt-seat:empty { pointer-events: none; }
+
+/* ---- そらの色・くらさ（ひる → ゆうがた → よる）。ゆっくり かわる ---- */
+.gt-skyc { fill: #BFE8FF; transition: fill 1.6s; }
+.gt-eve .gt-skyc { fill: #FFC79A; } .gt-night .gt-skyc { fill: #2A3975; }
+.gt-dusk { fill: #FF8A4A; opacity: 0; transition: opacity 1.6s; } .gt-eve .gt-dusk { opacity: .13; }
+.gt-dark { fill: #131D4F; opacity: 0; transition: opacity 1.6s; } .gt-night .gt-dark { opacity: .44; }
+.gt-lights { opacity: 0; transition: opacity 1.6s; } .gt-eve .gt-lights { opacity: .45; } .gt-night .gt-lights { opacity: 1; }
+.gt-stars { opacity: 0; transition: opacity 1.6s; } .gt-night .gt-stars { opacity: 1; }
+.g-train:not(.gt-night) .gt-stars, .g-train:not(.gt-night) .gt-stars * { pointer-events: none; }
+.gt-sunc { fill: #F7C531; transition: fill 1.6s; } .gt-eve .gt-sunc { fill: #F5902A; }
+.gt-sun, .gt-moon { transition: opacity 1.2s; } .gt-moon { opacity: 0; } .gt-night .gt-sun { opacity: 0; } .gt-night .gt-moon { opacity: 1; }
+.gt-rays { transform-box: fill-box; transform-origin: 50% 50%; animation: gt-turn 26s linear infinite; }
+.gt-bow { opacity: 0; transition: opacity 1.4s; } .gt-bow.on { opacity: 1; } .gt-bow:not(.on), .gt-bow:not(.on) * { pointer-events: none; }
+.gt-win { fill: #BFE8FF; transition: fill 1.6s; } .gt-night .gt-win, .gt-eve .gt-win { fill: #FFE27A; }
+.gt-lamp0 { fill: #FFF2A8; }
+.gt-ff { animation: gt-ff 6s ease-in-out infinite; }
+
+/* ---- でんしゃ・くるま ---- */
+.gt-body { fill: var(--c, #E8473B); } .gt-autob { fill: var(--c, #F7C531); }
+.gt-puff { fill: #fff; stroke: #3B2A1F; stroke-width: 2.5; opacity: 0; }
+
+/* ---- しんごう・ふみきり ---- */
+.gt-lr { fill: #6B5A4E; } .gt-lg { fill: #7BE35F; } .gt-sig.red .gt-lr { fill: #FF5A4A; } .gt-sig.red .gt-lg { fill: #6B5A4E; }
+.gt-lamp { fill: #B9A99B; } .gt-cross.on .gt-lamp { fill: #FF5A4A; } .gt-cross.on .gt-lamp.a { animation: gt-blink .7s steps(1) infinite; } .gt-cross.on .gt-lamp.b { animation: gt-blink .7s steps(1) -.35s infinite; }
+
+/* ---- さわったときの みじかい動き ---- */
+.gt-a { transform-box: fill-box; transform-origin: 50% 100%; }
+.gt-car .gt-a, [data-hit="sun"] .gt-a, [data-hit="star"] .gt-a, [data-hit="cloud"] .gt-a, [data-hit="auto"] .gt-a, [data-hit="hand"] .gt-a, [data-hit="balloon"] .gt-a, [data-hit="bug"] .gt-a, .gt-seat .gt-a { transform-origin: 50% 50%; }
+.gt-hop { animation: gt-hop .5s cubic-bezier(.3, 1.4, .5, 1); }
+.gt-shake { animation: gt-shake .5s ease-in-out; }
+.gt-pop { animation: gt-pop .4s cubic-bezier(.3, 1.6, .5, 1); }
+.gt-pulse { animation: gt-pulse .36s ease-out; }
+.gt-spin { animation: gt-spin .6s ease-out; }
+.gt-owl { opacity: 0; transform-box: fill-box; transform-origin: 50% 100%; } .gt-owl.on { opacity: 1; animation: gt-pop .4s cubic-bezier(.3, 1.6, .5, 1); }
+.gt-fish { opacity: 0; transform-box: fill-box; transform-origin: 50% 50%; } .gt-fish.on { opacity: 1; animation: gt-jump .85s ease-in-out; }
+.gt-float { animation: gt-float 1.05s ease-out forwards; transform-box: fill-box; transform-origin: 50% 50%; }
+.gt-fall { animation: gt-fall 1.1s ease-in forwards; }
+.gt-ring { animation: gt-ring .65s ease-out forwards; transform-box: fill-box; transform-origin: 50% 50%; }
+.gt-drop { opacity: 0; animation: gt-drop .9s ease-in forwards; }
+.gt-twinkle { animation: gt-twinkle .65s ease-out forwards; transform-box: fill-box; transform-origin: 50% 50%; }
+.gt-shoot { animation: gt-shoot .7s ease-out forwards; }
+
+@keyframes gt-turn { to { transform: rotate(360deg); } }
+@keyframes gt-hop { 0% { transform: translateY(0) scale(1, 1); } 35% { transform: translateY(calc(var(--gt-u) * -.42 * var(--gt-amp))) scale(.94, 1.08); } 70% { transform: translateY(0) scale(1.08, .92); } 100% { transform: translateY(0) scale(1, 1); } }
+@keyframes gt-shake { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(calc(-9deg * var(--gt-amp))); } 45% { transform: rotate(calc(8deg * var(--gt-amp))); } 70% { transform: rotate(calc(-5deg * var(--gt-amp))); } }
+@keyframes gt-pop { 0% { transform: scale(.2); } 100% { transform: scale(1); } }
+@keyframes gt-pulse { 0% { transform: scale(1); } 40% { transform: scale(calc(1 + .22 * var(--gt-amp))); } 100% { transform: scale(1); } }
+@keyframes gt-spin { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(1.25); } 100% { transform: rotate(360deg) scale(1); } }
+@keyframes gt-jump { 0% { transform: translateY(0) rotate(-60deg) scale(.6); } 45% { transform: translateY(calc(var(--gt-u) * -1.25)) rotate(-10deg) scale(1.15); } 100% { transform: translateY(0) rotate(70deg) scale(.6); } }
+@keyframes gt-float { 0% { transform: translateY(0) scale(.5); opacity: 1; } 30% { transform: translateY(calc(var(--gt-u) * -.5)) scale(1.1); opacity: 1; } 100% { transform: translateY(calc(var(--gt-u) * -1.3)) scale(1); opacity: 0; } }
+@keyframes gt-fall { 0% { transform: translateY(0); opacity: 1; } 45% { transform: translateY(calc(var(--gt-u) * .95)); opacity: 1; } 55% { transform: translateY(calc(var(--gt-u) * .8)); } 65% { transform: translateY(calc(var(--gt-u) * .95)); opacity: 1; } 100% { transform: translateY(calc(var(--gt-u) * .95)); opacity: 0; } }
+@keyframes gt-ring { 0% { transform: scale(.3); opacity: 1; } 100% { transform: scale(1.7); opacity: 0; } }
+@keyframes gt-drop { 0% { transform: translateY(0); opacity: 1; } 85% { opacity: 1; } 100% { transform: translateY(calc(var(--gt-u) * 1.5)); opacity: 0; } }
+@keyframes gt-twinkle { 0% { transform: scale(.3) rotate(-40deg); opacity: 1; } 60% { transform: scale(1.25) rotate(10deg); opacity: 1; } 100% { transform: scale(1) rotate(20deg); opacity: 0; } }
+@keyframes gt-shoot { 0% { transform: translate(calc(var(--gt-u) * 1.6), calc(var(--gt-u) * -.7)); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(calc(var(--gt-u) * -1.6), calc(var(--gt-u) * .7)); opacity: 0; } }
+@keyframes gt-blink { 0% { fill: #FF5A4A; } 50% { fill: #7A3A32; } }
+@keyframes gt-ff { 0%, 100% { transform: translate(0, 0); opacity: .25; } 25% { transform: translate(calc(var(--gt-u) * .5), calc(var(--gt-u) * -.35)); opacity: 1; } 50% { transform: translate(calc(var(--gt-u) * .1), calc(var(--gt-u) * -.6)); opacity: .4; } 75% { transform: translate(calc(var(--gt-u) * -.45), calc(var(--gt-u) * -.2)); opacity: 1; } }
+
+/* ---- 下の えボタン ---- */
+.gt-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: clamp(6px, 2vw, 14px); padding: 6px calc(8px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); pointer-events: none; }
+.gt-btn { pointer-events: auto; width: clamp(64px, 16vw, 76px); height: clamp(64px, 16vw, 76px); flex: none; padding: 7px; border-radius: 22px; border: 3px solid #3B2A1F; background: #fff; box-shadow: 4px 5px 0 #3B2A1F; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; display: grid; place-items: center; }
+.gt-btn svg { width: 100%; height: 100%; display: block; pointer-events: none; overflow: visible; }
+.gt-btn.gt-yellow { background: #FFD84A; }
+.gt-btn:active, .gt-btn.gt-press { animation: gt-press .22s ease-out; }
+.gt-btn.gt-dim svg { opacity: .38; }
+.gt-btn.gt-nudge { animation: gt-nudge .6s ease-in-out; }
+.gt-btn:focus-visible { outline: 4px solid #4470D0; outline-offset: 3px; }
+.gt-dot { fill: var(--gt-next, #45A3E6); } .gt-mini { fill: var(--gt-now, #E8473B); }
+@keyframes gt-press { 0% { transform: translate(0, 0); box-shadow: 4px 5px 0 #3B2A1F; } 40% { transform: translate(3px, 4px); box-shadow: 1px 1px 0 #3B2A1F; } 100% { transform: translate(0, 0); box-shadow: 4px 5px 0 #3B2A1F; } }
+@keyframes gt-nudge { 0%, 100% { transform: translateY(0) scale(1); } 25% { transform: translateY(-9px) scale(1.08); } 50% { transform: translateY(0) scale(1); } 75% { transform: translateY(-5px) scale(1.04); } }
+
+/* ---- はじめの あんない（さわったら きえる） ---- */
+.gt-hint { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; z-index: 2; }
+.gt-hint i { position: absolute; left: -22px; top: 2px; width: 60px; height: 60px; display: block; animation: gt-tap 1.1s ease-in-out infinite; filter: drop-shadow(2px 3px 0 rgba(59, 42, 31, .35)); }
+.gt-hint i svg { width: 100%; height: 100%; display: block; }
+.gt-hint b { position: absolute; left: 0; top: 70px; transform: translateX(-50%); white-space: nowrap; padding: 5px 14px; border-radius: 999px; border: 3px solid #3B2A1F; background: #fff; box-shadow: 3px 4px 0 #3B2A1F; font: 400 17px/1.4 var(--f-pop); color: #33251B; }
+@keyframes gt-tap { 0%, 100% { transform: translateY(12px); } 50% { transform: translateY(0) scale(.94); } }
+
+/* ---- しずかモード：動きは小さく、ゆっくり。それでも さわった手ごたえは のこす ---- */
+html.quiet .g-train { --gt-amp: .45; }
+html.quiet .g-train .gt-hop, html.quiet .g-train .gt-shake, html.quiet .g-train .gt-pulse, html.quiet .g-train .gt-pop, html.quiet .g-train .gt-owl.on { animation-duration: .5s !important; }
+html.quiet .g-train .gt-float, html.quiet .g-train .gt-fall, html.quiet .g-train .gt-ring, html.quiet .g-train .gt-twinkle, html.quiet .g-train .gt-fish.on, html.quiet .g-train .gt-drop, html.quiet .g-train .gt-shoot { animation-duration: 1s !important; }
+html.quiet .g-train .gt-skyc, html.quiet .g-train .gt-dusk, html.quiet .g-train .gt-dark, html.quiet .g-train .gt-lights, html.quiet .g-train .gt-stars, html.quiet .g-train .gt-bow, html.quiet .g-train .gt-sun, html.quiet .g-train .gt-moon { transition-duration: 2s !important; }
+html.quiet .g-train .gt-spin { animation-name: gt-pulse; animation-duration: .5s !important; }
+html.quiet .g-train .gt-cross.on .gt-lamp, html.quiet .g-train .gt-rays, html.quiet .g-train .gt-ff, html.quiet .g-train .gt-hint i { animation: none !important; }
+html.quiet .g-train .gt-ff { opacity: .8; }
+@media (prefers-reduced-motion: reduce) {
+  .g-train { --gt-amp: .45; }
+  .g-train .gt-rays, .g-train .gt-ff, .g-train .gt-cross.on .gt-lamp, .g-train .gt-hint i { animation: none; }
+  .g-train .gt-spin { animation-name: gt-pulse; }
+}
+
+/* ---- あそびばの カードの絵 ---- */
+.pc-art .gt-card { width: 100%; height: 100%; display: block; overflow: visible; }
