@@ -75,7 +75,7 @@ export async function storageSection(host, opts = {}) {
         ${mine.length ? `<div class="btn-row"><button class="btn" data-st-pick="${mine[0].id}">${icon('folder')}べつのフォルダを えらぶ</button></div>` : ''}
         <div class="cn-provs" style="margin:12px 0">${d.providers.map(provBtn).join('')}</div>
         <label class="check st-opt"><input type="checkbox" id="st-zip" ${d.zipImport ? 'checked' : ''}><span><b>ZIP の一括取り込みを使う</b><br><span class="small muted">フォルダを ZIP にしたものを、保存先の「資料」の中に そのまま広げて置きます。</span></span></label>
-        ${d.zipImport ? `<form id="st-zip-form" class="st-zipform"><label for="st-zip-file" class="small"><b>ZIP ファイル</b>（60MB まで）</label><input class="input" type="file" id="st-zip-file" name="file" accept=".zip" required><button class="btn" type="submit">${icon('archive')}「資料」に置く</button><div id="st-zip-res" role="status"></div></form>` : ''}
+        ${d.zipImport ? `<form id="st-zip-form" class="st-zipform"><label for="st-zip-file" class="small"><b>ZIP ファイル</b>（30MB まで。大きいときは、いくつかに分けてください）</label><input class="input" type="file" id="st-zip-file" name="file" accept=".zip" required><button class="btn" type="submit">${icon('archive')}「資料」に置く</button><div id="st-zip-res" role="status"></div></form>` : ''}
       </details>` : '';
 
     host.innerHTML = `<section class="section"><h3 class="section-title">${icon('archive')}法人の保存先</h3>
@@ -133,6 +133,7 @@ export async function storageSection(host, opts = {}) {
     if (zip) zip.onchange = async () => { try { const r = await api('/storage/options', { method: 'PUT', body: { zipImport: zip.checked } }); d.zipImport = r.zipImport; UI.toast(r.zipImport ? 'ZIP の一括取り込みを「入」にしました' : 'ZIP の一括取り込みを「切」にしました'); draw(); $('#st-zip', host)?.closest('details')?.setAttribute('open', ''); } catch (e) { UI.error(e); zip.checked = !zip.checked; } };
     const zf = $('#st-zip-form', host);
     if (zf) zf.onsubmit = (e) => { e.preventDefault(); const btn = $('button[type="submit"]', zf); const box = $('#st-zip-res', zf);
+      if (($('#st-zip-file', zf).files[0]?.size ?? 0) > 30 * 1024 * 1024) return UI.toast('ZIP が大きすぎます（30MB まで）。いくつかに分けて、もう一度ためしてください。', true);
       UI.busy(btn, async () => {
         box.innerHTML = `<div class="cn-working"><div class="spinner"></div><p>保存先に置いています…</p></div>`;
         try {

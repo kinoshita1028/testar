@@ -1,8 +1,8 @@
 /* 書類：業務 → 書類 → ひな形 を選ぶ画面と、書類ボタンの設定（本部） */
 .doc-steps { list-style: none; display: flex; gap: 6px; padding: 0; margin: 0 0 14px; font-size: 13px; color: var(--text-2); flex-wrap: wrap; }
 .doc-steps li { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--surface); }
-.doc-steps li span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--line, #ddd); color: var(--ink, #333); font-weight: 800; font-size: 12px; }
-.doc-steps li.on { color: var(--ink, #222); font-weight: 800; box-shadow: 0 0 0 2px var(--ink, #333); }
+.doc-steps li span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--line, #ddd); color: var(--text, #333); font-weight: 800; font-size: 12px; }   /* 字の色は --text（--ink は線の色。デザインによっては うすい） */
+.doc-steps li.on { color: var(--text, #222); font-weight: 800; box-shadow: 0 0 0 2px var(--ink, #333); }
 .doc-steps li.on span, .doc-steps li.done span { background: var(--cr-green, #8fd19e); }
 .doc-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; font-size: 14.5px; min-height: 44px; }
 .doc-crumbs .linklike { min-height: 44px; display: inline-flex; align-items: center; gap: 4px; }

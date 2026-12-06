@@ -1,5 +1,11 @@
-node_modules
 node_modules/
 data/
 *.log
-cdk.out
+.env
+.env.*
+# Terraform（状態ファイルには DB のパスワードが入る。git に入れない）
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example

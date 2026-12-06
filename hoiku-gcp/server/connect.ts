@@ -9,8 +9,10 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { hasRealDb, type Db } from './db.ts';
+import { localTimersEnabled } from './gcp.ts';
 import { isLeader, type Me } from './auth.ts';
 import { HttpError, bad, forbidden, notFound, audit, readUpload, uuidOrNull, can, type Deps, type Env, type C } from './http.ts';
+import { storageInfo } from './storage.ts';
 import { addMaterial, replaceMaterial, visibleWhere, KINDS, SUPPORTED_EXT, extOf, guessKind } from './materials.ts';
 
 type ProviderId = 'google' | 'microsoft';
@@ -27,7 +29,7 @@ const MAX_FOLDERS = 200;                  // 1 回の取り込みで開くフォ
 const MAX_JSON = 4 * 1024 * 1024;
 const MAX_CONNECTIONS = 30;               // 1 法人あたり
 const STATE_MINUTES = 10;
-const SYNC_BUDGET_MS = 60_000;            // 画面から押したとき。長くなったら いったん止めて、続きは次に回す（ロードバランサーの待ち時間より短く）
+const SYNC_BUDGET_MS = 60_000;            // 画面から押したとき。長くなったら いったん止めて、続きは次に回す（Cloud Run のリクエストの制限時間より短く）
 const AUTO_BUDGET_MS = 10 * 60_000;       // 自動の見回りのとき
 const AUTO_EVERY_MS = 60 * 60_000;        // 見回りの間隔
 const MISSING_NOTE = '保存先から なくなりました';
@@ -355,15 +357,18 @@ type ItemResult = 'added' | 'updated' | 'unchanged' | 'skipped' | 'failed' | 'mi
 interface SyncItem { name: string; result: ItemResult; reason?: string; materialId?: string }
 export interface SyncSummary { at: string; by: 'hand' | 'auto'; counts: Record<ItemResult, number>; items: SyncItem[]; partial: boolean; error?: string }
 const running = new Set<string>();
+const STORE_LINKED = () => new HttpError(409, 'STORE_LINKED', '法人の保存先が つながっているので、取り込みは使いません。資料は、保存先の「資料」フォルダに置いてください（AI は そこから読みます）。');
 const BUSY = () => new HttpError(409, 'SYNC_BUSY', 'いま、取り込みの途中です。少し待ってから、もう一度ためしてください。');
 
 async function syncConnection(deps: Deps, conn: Conn, actorId: string | null, budgetMs: number): Promise<SyncSummary> {
   const { db } = deps;
   if (!conn.folder_id) throw bad('はじめに、取り込むフォルダを えらんでください。', 'NO_FOLDER');
+  // 保存先がつながっている法人では、取り込み（本文を ほいくAI の中に写すこと）はしない。ファイルを読みに行く前に、理由を返す
+  if (!(await storageInfo(db, conn.org_id)).trial) throw STORE_LINKED();
   if (running.has(conn.id)) throw BUSY();
   running.add(conn.id);
   try {
-    // 同じ連携を、別のサーバー（タスク）が同時に取り込まないようにする。20 分たっても終わっていない印は、止まったものとみなす
+    // 同じ連携を、別の台（Cloud Run のインスタンス）が同時に取り込まないようにする。20 分たっても終わっていない印は、止まったものとみなす
     const lock = await db.one(`update connections set sync_started_at = now() where org_id = $1 and id = $2 and (sync_started_at is null or sync_started_at < now() - interval '20 minutes') returning id`, [conn.org_id, conn.id]);
     if (!lock) throw BUSY();
     const sum: SyncSummary = { at: deps.now().toISOString(), by: actorId ? 'hand' : 'auto', counts: { added: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, missing: 0 }, items: [], partial: false };
@@ -450,14 +455,24 @@ async function runSync(deps: Deps, conn: Conn, token: string, actorId: string | 
   }
 }
 
-/** しばらく取り込んでいない連携を、順に取り込む（自動の見回り）。確かめのために外からも呼べる。 */
-export async function syncDue(deps: Deps, staleHours = 24, limit = 3): Promise<number> {
-  const rows = await deps.db.q<Conn>(`select * from connections where folder_id <> '' and not needs_reconnect and coalesce(last_sync_at, created_at) < now() - make_interval(hours => $1::int)
-    and (sync_started_at is null or sync_started_at < now() - interval '20 minutes') order by coalesce(last_sync_at, created_at) limit $2`, [staleHours, limit]);
+/**
+ * しばらく取り込んでいない連携を、順に取り込む（自動の見回り）。Cloud Scheduler からの仕事（POST /tasks/sync-drive）と、手元のタイマーから呼ぶ。
+ * budgetMs＝この回に使ってよい時間。途中で止めた連携（partial）は、24 時間を待たずに 次の回（1 時間後）に続きを取り込む。
+ */
+export async function syncDue(deps: Deps, staleHours = 24, limit = 3, budgetMs = AUTO_BUDGET_MS * limit): Promise<number> {
+  const started = Date.now();
+  const rows = await deps.db.q<Conn>(`select * from connections where folder_id <> '' and not needs_reconnect
+    and (coalesce(last_sync_at, created_at) < now() - make_interval(hours => $1::int)
+      or (last_sync->>'partial' = 'true' and last_sync->>'by' = 'auto' and last_sync_at < now() - interval '50 minutes'))
+    and (sync_started_at is null or sync_started_at < now() - interval '20 minutes')
+    and not exists (select 1 from orgs o where o.id = connections.org_id and o.settings->'storage'->>'kind' in ('gdrive','onedrive'))
+    order by coalesce(last_sync_at, created_at) limit $2`, [staleHours, limit]);   // 保存先がつながっている法人は、見回らない（取り込みを使わない）
   let done = 0;
   for (const conn of rows) {
+    const rest = budgetMs - (Date.now() - started);
+    if (rest < 5_000) break;   // 残りは次の回に
     if (!cfgOf(conn.provider)) continue;
-    try { await syncConnection(deps, conn, null, AUTO_BUDGET_MS); done++; }
+    try { await syncConnection(deps, conn, null, Math.min(AUTO_BUDGET_MS, rest)); done++; }
     catch (e) { console.error('[connect] 自動の取り込みに失敗', conn.provider, (e as any)?.code ?? (e as Error)?.name ?? ''); }
   }
   return done;
@@ -657,8 +672,12 @@ export function connectRoutes(app: Hono<Env>, deps: Deps): void {
     return c.json({ material: { id: r.id, status: r.status, note: r.note, chunkCount: r.chunkCount } });
   });
 
-  // 自動の見回り：1 時間ごとに、24 時間 取り込んでいない連携を取り込む。終了や確かめを待たせないよう unref する
-  let ticking = false;
-  const tick = async () => { if (ticking) return; ticking = true; try { await syncDue(deps); } catch { /* DB が閉じているときなど。次の回にまかせる */ } finally { ticking = false; } };
-  setInterval(tick, AUTO_EVERY_MS).unref();
+  // 自動の見回り：24 時間 取り込んでいない連携を取り込む。
+  // Cloud Run では台数が 0 になったり、リクエストのない間は CPU が止まったりするので、メモリ上のタイマーには頼らない。
+  // Cloud Scheduler が 1 時間ごとに POST /tasks/sync-drive を呼ぶ（tasks.ts）。タイマーは手元で動かすときだけ。
+  if (localTimersEnabled()) {
+    let ticking = false;
+    const tick = async () => { if (ticking) return; ticking = true; try { await syncDue(deps); } catch { /* DB が閉じているときなど。次の回にまかせる */ } finally { ticking = false; } };
+    setInterval(tick, AUTO_EVERY_MS).unref();
+  }
 }

@@ -1,0 +1,15 @@
+# gcloud builds submit が Cloud Build へ送らないもの（イメージを作るのに要らないもの・秘密になりうるもの）
+.git
+.gitignore
+node_modules
+data
+docs
+tests
+infra
+*.log
+.env
+.env.*
+*.tfvars
+*.tfstate
+*.tfstate.*
+.terraform

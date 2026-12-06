@@ -1,4 +1,4 @@
--- ほいくAI（AWS版 MVP）の表。何度流しても同じ結果になる書き方にする。
+-- ほいくAI（Google Cloud 版 MVP）の表。何度流しても同じ結果になる書き方にする。
 create table if not exists orgs (
   id uuid primary key default gen_random_uuid(),
   code text not null unique,
@@ -451,3 +451,27 @@ create table if not exists biz_files (
 -- ログインの試行制限を、接続元ごとにも数える（共有アカウントを、ほかの人が かんたんに締め出せないように）
 alter table login_attempts add column if not exists ip text not null default '';
 create index if not exists login_attempts_ip_idx on login_attempts (ip, at);
+
+-- ===== Google Cloud（Cloud Run）で動かすための表 =====
+-- スキーマのしるし：起動のたびに全部を当て直さないため（db.ts の applySchema）
+create table if not exists schema_meta (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
+-- 同じ相談への書き込みを、何台あっても 1 つずつにするための札（server/consult.ts の withLock）。
+-- 中身は、札の名前（相談の ID など）・持ち主（その場で作った番号）・期限だけ。本文は入れない。終わったら行を消す。
+create table if not exists work_locks (
+  key text primary key,
+  owner text not null,
+  until timestamptz not null
+);
+-- 定期の仕事（Cloud Scheduler → POST /tasks/<名前>）：同じ仕事を 2 台で同時に走らせないための札と、前回の結果（数だけ。本文は入れない）
+create table if not exists task_runs (
+  name text primary key,
+  owner text not null default '',
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  ok boolean,
+  result jsonb not null default '{}'::jsonb
+);

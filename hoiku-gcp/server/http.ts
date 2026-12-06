@@ -46,15 +46,22 @@ export async function audit(db: Db, me: { orgId: string; id: string | null }, ac
 export async function bump(db: Db, me: Me, counter: string): Promise<void> {
   await db.q(`update users set counters = counters || jsonb_build_object($2::text, coalesce((counters->>$2)::int, 0) + 1) where id = $1`, [me.id, counter]);
 }
+/**
+ * 1 回のリクエストで受け取れる大きさの上限。Cloud Run（HTTP/1）は 1 回のリクエストが 32MB まで。
+ * フォームの区切りなどの分を見て、ファイルは 30MB までにする（これより大きい上限は、ここで切りつめる）。
+ */
+export const MAX_UPLOAD_BYTES = 30 * 1024 * 1024;
 export async function readUpload(c: C, maxBytes = 20 * 1024 * 1024): Promise<{ fields: Record<string, string>; file: { name: string; bytes: Uint8Array } | null }> {
+  maxBytes = Math.min(maxBytes, MAX_UPLOAD_BYTES);
+  const tooLarge = () => bad(`ファイルが大きすぎます（${Math.floor(maxBytes / 1024 / 1024)}MB まで）。`, 'TOO_LARGE');
   const len = Number(c.req.header('content-length') ?? 0);
-  if (len > maxBytes + 100_000) throw bad('ファイルが大きすぎます（20MB まで）。', 'TOO_LARGE');
+  if (len > maxBytes + 100_000) throw tooLarge();
   const body = await c.req.parseBody();
   const fields: Record<string, string> = {}; let file: { name: string; bytes: Uint8Array } | null = null;
   for (const [k, v] of Object.entries(body)) {
     if (typeof v === 'string') fields[k] = v;
     else if (v && typeof (v as File).arrayBuffer === 'function') {
-      const f = v as File; if (f.size > maxBytes) throw bad('ファイルが大きすぎます（20MB まで）。', 'TOO_LARGE');
+      const f = v as File; if (f.size > maxBytes) throw tooLarge();
       file = { name: f.name.normalize('NFC').replace(/[\\/\u0000-\u001f]/g, '_').slice(-120), bytes: new Uint8Array(await f.arrayBuffer()) };
     }
   }

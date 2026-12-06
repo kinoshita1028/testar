@@ -130,3 +130,29 @@ export async function verifyIdToken(cfg: SsoCfg, idToken: string, want: { nonce:
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new OidcError('unverified');
   return { email, sub: String(claims.sub ?? '') };
 }
+
+/**
+ * Google のサービスアカウントの ID トークンを確かめる（Cloud Scheduler が /tasks/<名前> を呼ぶときに付けるもの）。
+ * 確かめること：署名（RS256・Google の公開鍵）、発行元（iss）、あて先（aud が決めた URL のどれか）、期限、サービスアカウントのメール（確かめ済み）。
+ * Cloud Run が署名を外して渡してきたトークン（署名の所が置きかえられたもの）は、ここでは通さない（本物かどうか、アプリからは確かめられないため）。
+ */
+export async function verifyGoogleServiceToken(idToken: string, want: { audiences: string[]; email: string; now?: Date }): Promise<{ email: string; sub: string; aud: string }> {
+  const bad = (why: string) => new OidcError('token', why);
+  const seg = String(idToken ?? '').split('.'); if (seg.length !== 3 || idToken.length > 20_000) throw bad('shape');
+  const head = part(seg[0]!), claims = part(seg[1]!);
+  if (!head || !claims || typeof claims !== 'object') throw bad('shape');
+  if (head.alg !== 'RS256' || typeof head.kid !== 'string') throw bad('alg');
+  const jwk = await jwkFor(`${base('GOOGLE_API_BASE')}/oauth2/v3/certs`, head.kid); if (!jwk) throw bad('kid');
+  let ok = false;
+  try { ok = verifySignature('RSA-SHA256', Buffer.from(`${seg[0]}.${seg[1]}`), createPublicKey({ key: { kty: 'RSA', n: jwk.n, e: jwk.e } as any, format: 'jwk' }), Buffer.from(seg[2]!, 'base64url')); } catch { ok = false; }
+  if (!ok) throw bad('signature');
+  if (claims.iss !== 'https://accounts.google.com' && claims.iss !== 'accounts.google.com') throw bad('iss');
+  const aud = typeof claims.aud === 'string' ? claims.aud : '';
+  if (!aud || !want.audiences.some((a) => a && same(a, aud))) throw bad('aud');
+  const now = Math.floor((want.now ?? new Date()).getTime() / 1000);
+  if (typeof claims.exp !== 'number' || claims.exp <= now - 60) throw bad('exp');
+  if (typeof claims.iat === 'number' && claims.iat > now + 300) throw bad('iat');
+  const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : '';
+  if (!email || claims.email_verified !== true || !want.email || !same(email, want.email.trim().toLowerCase())) throw bad('email');
+  return { email, sub: String(claims.sub ?? ''), aud };
+}

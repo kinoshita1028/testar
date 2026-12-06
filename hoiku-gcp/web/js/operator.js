@@ -138,7 +138,7 @@ function editOrg(o) {
 
 /* ================= 利用量と原価 ================= */
 const GROUPS = [['org', '法人ごと'], ['nursery', '園ごと'], ['user', 'アカウントごと'], ['feature', '機能ごと'], ['model', 'モデルごと'], ['day', '日ごと']];
-const FEATURE = { consult: '相談', docs_draft: '書類の下書き', materials: '資料の読み取り', image: '画像' };
+const FEATURE = { consult: '相談', consult_terms: '相談（資料さがしの言葉づくり）', docs_draft: '書類の下書き', docs_ask: '書類（足りない項目の確かめ）', docs_layout: '書類（書式の案づくり）', materials: '資料の読み取り', materials_sync: '資料の読み取り（取り込み）', setup: 'はじめの設定（AI の確かめ）', shift_draft: 'シフトの案づくり', image: '画像' };
 const usageState = { from: '', to: '', group: 'org', orgId: '' };
 /** 日ごとの棒グラフ（1 つの図に 1 つの数。回数と原価は目盛りがちがうので、図を分ける） */
 function barChart(title, days, pick, fmt, cls) {
@@ -207,7 +207,7 @@ async function pricesView(view) {
   view.innerHTML = `<p class="op-note">モデルごとの単価を入れると、AI を使うたびに その時点の単価で原価を出して残します。単価が変わったときは、直さずに、新しい適用開始日で足してください（前の単価で出した原価は変わりません）。</p>
     ${missing.length ? `<p class="op-note"><span class="op-badge warn">単価がまだ無いモデル</span> ${missing.map((m) => `<button class="linklike" data-fill="${esc(m.provider)}|${esc(m.model)}">${esc(m.provider)} / ${esc(m.model)}（${num(m.calls)} 回）</button>`).join('、')}</p>` : ''}
     <div class="op-panel"><h2>単価を足す</h2><form id="pf"><div class="op-form-grid">
-      <div class="field"><label for="p-provider">提供元</label><input class="input" id="p-provider" required list="p-providers" autocapitalize="off" placeholder="openai か gemini"><datalist id="p-providers"><option value="openai"><option value="gemini"></datalist></div>
+      <div class="field"><label for="p-provider">提供元</label><input class="input" id="p-provider" required list="p-providers" autocapitalize="off" placeholder="openai か gemini（Vertex AI は vertex）"><datalist id="p-providers"><option value="openai"><option value="gemini"><option value="vertex"></datalist></div>
       <div class="field"><label for="p-model">モデルの名前</label><input class="input" id="p-model" required maxlength="80" autocapitalize="off"></div>
       <div class="field"><label for="p-in">入力（100 万トークンあたり）</label><input class="input" id="p-in" inputmode="decimal" required></div>
       <div class="field"><label for="p-out">出力（100 万トークンあたり）</label><input class="input" id="p-out" inputmode="decimal" required></div>
@@ -228,8 +228,8 @@ async function pricesView(view) {
 /* ================= モデルの設定 ================= */
 async function modelsView(view) {
   const d = await api('/settings'); const n = d.now;
-  const keyLine = n ? d.providers.map((p) => `${esc(p)}：${n.providers[p] ? '鍵あり' : '鍵なし'}`).join('／') : '';
-  view.innerHTML = `<p class="op-note">全部の法人で使うモデルを決めます。空の欄は、環境変数の設定のままです。名前の頭に「gemini:」「openai:」を付けると、提供元を指定できます（付けなければ、既定の提供元）。新しいモデルは、ここに名前を入れるだけで使えます。</p>
+  const keyLine = n ? Object.keys(n.providers).map((p) => `${esc(p)}：${p === 'vertex' ? '鍵なしで使う（Google Cloud のサービスアカウント）' : n.providers[p] ? '鍵あり' : '鍵なし'}`).join('／') : '';
+  view.innerHTML = `<p class="op-note">全部の法人で使うモデルを決めます。空の欄は、環境変数の設定のままです。名前の頭に「gemini:」「openai:」を付けると、提供元を指定できます（付けなければ、既定の提供元）。Gemini を Vertex AI 経由で使う設定のときは、「gemini:」と書いたものも Vertex AI で動き、利用の記録と単価は「vertex」になります。新しいモデルは、ここに名前を入れるだけで使えます。</p>
     <p class="op-note">${d.aiSample ? '<span class="op-badge warn">見本の返事</span> いまは AI の鍵が無いので、見本の返事で動いています。ここの設定は、鍵を入れたあとに効きます。' : !d.aiReal ? '<span class="op-badge warn">鍵なし</span> AI の鍵が入っていません。AI を使うとエラーになります。' : `いまの提供元：${keyLine}（既定：${esc(n.defaultProvider)}）。鍵は環境変数で入れます（この画面には出ません）。`}</p>
     <div class="op-panel"><form id="mf"><div class="op-form-grid">
       <div class="field"><label for="m-chat">標準モデル（相談）</label><input class="input" id="m-chat" maxlength="80" autocapitalize="off" value="${esc(d.ai.chat)}" placeholder="${esc(n?.envModels.chat ?? '')}"></div>

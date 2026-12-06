@@ -60,10 +60,19 @@ export async function loadSession(db: Db, token: string | undefined, now = new D
 export const dropSession = (db: Db, token: string) => db.q('delete from sessions where token_hash = $1', [sha(token)]);
 export const dropUserSessions = (db: Db, userId: string) => db.q('delete from sessions where user_id = $1', [userId]);
 
-/** 接続元（ALB が X-Forwarded-For の最後に足したアドレス。先頭は送る側が書きかえられるので使わない）。分からなければ '' */
-export function clientIp(xff: string | undefined): string {
-  const last = String(xff ?? '').split(',').pop()!.trim();
-  return /^[0-9A-Fa-f:.]{3,45}$/.test(last) ? last.toLowerCase() : '';
+/** X-Forwarded-For の、後ろから何番目を接続元とみなすか（CLIENT_IP_FROM_RIGHT。既定 1＝いちばん後ろ） */
+export function clientIpFromRight(env: NodeJS.ProcessEnv = process.env): number { const n = Number(env.CLIENT_IP_FROM_RIGHT); return Number.isInteger(n) && n >= 1 && n <= 5 ? n : 1; }
+/**
+ * 接続元（ログインの試行制限に使う）。分からなければ ''。
+ * X-Forwarded-For は「送る側が書いた値, …, Google の入口が足した値」の順。先頭は送る側が自由に書けるので使わない。後ろから数える。
+ * ・Cloud Run に直接つなぐとき（run.app の URL や ドメインのマッピング）：Google の入口が、見えた接続元を最後に足す → いちばん後ろ（fromRight = 1。既定）
+ * ・外部アプリケーション ロードバランサを前に置くとき：ロードバランサが「接続元, ロードバランサのアドレス」の 2 つを足す → 後ろから 2 番目（CLIENT_IP_FROM_RIGHT=2）
+ * 数をまちがえると、(a) 大きすぎ＝送る側が書いた値を信じてしまう (b) 小さすぎ＝全員が同じ接続元に見える。配置を変えたら、必ず見直す。
+ */
+export function clientIp(xff: string | undefined, fromRight = clientIpFromRight()): string {
+  const list = String(xff ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const v = list[list.length - fromRight] ?? '';
+  return /^[0-9A-Fa-f:.]{3,45}$/.test(v) ? v.toLowerCase() : '';
 }
 /**
  * 続けてまちがえたら 15 分のあいだ止める（存在しない ID でも同じ答えにする）。

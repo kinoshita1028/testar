@@ -5,19 +5,21 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, normalize, extname } from 'node:path';
 import { type Me, hashPassword, verifyPassword, initialPassword, createSession, loadSession, dropSession, dropUserSessions, tooManyFailures, clientIp, isLeader, idleMinutes, sessionHash } from './auth.ts';
-import { HttpError, bad, forbidden, notFound, type Deps, type Env, str, isUuid, uuidOrNull, can, requireRole, audit, bump, readUpload, ROLE_WORDS, ROLE_LABEL } from './http.ts';
+import { HttpError, bad, forbidden, notFound, type Deps, type Env, type C, str, isUuid, uuidOrNull, can, requireRole, audit, bump, readUpload, ROLE_WORDS, ROLE_LABEL } from './http.ts';
 import { consultRoutes, migrateConsult } from './consult.ts';
 import { knowledgeRoutes, remotePlan, rejectChildTable, migrateMaterials } from './knowledge.ts';
 import { docRoutes, migrateDocs } from './docs.ts';
 import { connectRoutes } from './connect.ts';
 import { storageRoutes } from './storage_drive.ts';
-import { featureRoutes, featuresOf, featureForPath } from './features.ts';
+import { featureRoutes, featuresOf, featureForPath, hasFeature } from './features.ts';
 import { portalRoutes, cleanTheme } from './portal.ts';
 import { loginRoutes, accountRoutes, guardPath, normEmail, userByEmail, emailTaken, EMAIL_DUP } from './accounts.ts';
 import { storageInfo } from './storage.ts';
 import { fiscalYearOf, todayJst, visibleWhere, extOf } from './materials.ts';
 import type { Db } from './db.ts';
 import { operatorRoutes, orgUsageRoutes } from './operator.ts';
+import { taskRoutes } from './tasks.ts';
+import { logEvent, traceOf } from './log.ts';
 import { canPremium } from './usage.ts';
 import { bizRoutes } from './biz.ts';
 import { setupRoutes, setupBrief } from './setup.ts';
@@ -287,7 +289,12 @@ export function createApp(deps: Deps): Hono<Env> {
     if (e instanceof HttpError) return c.json({ error: { code: e.code, message: e.message } }, e.status as any);
     const code = (e as any)?.code;
     if (typeof code === 'string' && code.startsWith('AI_')) return c.json({ error: { code, message: (e as Error).message } }, 502);
-    console.error('[error]', c.req.method, new URL(c.req.url).pathname, (e as Error)?.name, String((e as Error)?.message ?? '').slice(0, 200));
+    // こわれた JSON が送られてきたとき（c.req.json() の失敗）は、500 ではなく 400。記録もしない
+    if (e instanceof SyntaxError && c.req.method !== 'GET' && /json/i.test(c.req.header('content-type') ?? '')) return c.json({ error: { code: 'BAD_REQUEST', message: '送られた内容を読み取れませんでした。画面を読み込み直して、もう一度ためしてください。' } }, 400);
+    const path = new URL(c.req.url).pathname;   // ? より後ろ（入力が入りうる）は記録しない
+    // エラーは種類（name）だけを記録する。中の文には、送られた文字が まざることがある
+    logEvent('ERROR', `[error] ${c.req.method} ${path} ${(e as Error)?.name ?? ''}`,
+      { httpRequest: { requestMethod: c.req.method, requestUrl: path, status: 500 }, ...traceOf(c.req.header('x-cloud-trace-context')) });
     return c.json({ error: { code: 'SERVER', message: 'うまくいきませんでした。少し待ってから、もう一度ためしてください。' } }, 500);
   });
 
@@ -299,7 +306,10 @@ export function createApp(deps: Deps): Hono<Env> {
     c.header('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
   });
 
-  app.get('/healthz', async (c) => { await db.one('select 1 as ok'); return c.json({ ok: true }); });
+  // 動いているかの確かめ（DB に 1 回 問い合わせる）。Cloud Run では「z で終わる道」が使えないことがあるので、/health を使う。/healthz は手元と Docker 用に残す
+  const health = async (c: C) => { await db.one('select 1 as ok'); return c.json({ ok: true }); };
+  app.get('/health', health); app.get('/healthz', health);
+  taskRoutes(app, deps);       // 定期の仕事の入口 /tasks/<名前>（Cloud Scheduler から。OIDC トークンで守る）
   operatorRoutes(app, deps);   // 運営者画面 /operator（別の入口・別のセッション。法人の API とは交わらない）
 
   /* ---------- API：ログインの前に使えるもの ---------- */
@@ -399,8 +409,9 @@ export function createApp(deps: Deps): Hono<Env> {
   /* ---------- ホーム（役割ごと） ---------- */
   app.get('/api/home', async (c) => {
     const me = c.get('me');
-    const conversations = await db.q(`select id, title, updated_at from conversations cv where org_id = $1 and user_id = $2 and not archived and cv.msg_count > 0 order by updated_at desc limit 3`, [me.orgId, me.id]);
-    const drafts = me.role === 'hq' ? [] : await db.q(`select id, title, status, doc_date, updated_at from documents where org_id = $1 and user_id = $2 and status in ('draft','returned') order by updated_at desc limit 3`, [me.orgId, me.id]);
+    // 機能を外された人には、その機能の題名も返さない
+    const conversations = !hasFeature(me, 'consult') ? [] : await db.q(`select id, title, updated_at from conversations cv where org_id = $1 and user_id = $2 and not archived and cv.msg_count > 0 order by updated_at desc limit 3`, [me.orgId, me.id]);
+    const drafts = me.role === 'hq' || !hasFeature(me, 'docs') ? [] : await db.q(`select id, title, status, doc_date, updated_at from documents where org_id = $1 and user_id = $2 and status in ('draft','returned') order by updated_at desc limit 3`, [me.orgId, me.id]);
     const out: Record<string, unknown> = { conversations, drafts, unlocks: unlocksOf(me) };
     const pins: string[] = Array.isArray(me.prefs.pinnedTemplates) ? me.prefs.pinnedTemplates.filter(isUuid) : [];
     out.pinnedTemplates = pins.length ? await db.q(`select id, name from templates where org_id = $1 and id = any($2::uuid[]) and published and (nursery_id is null or nursery_id = $3 or $4)`, [me.orgId, pins, me.nurseryId, me.role === 'hq']) : [];

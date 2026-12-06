@@ -37,10 +37,12 @@ export async function materialsView(_p, view) {
   });
   $('#zip')?.addEventListener('click', () => {
     const m = UI.modal('フォルダごと取り込む', `<div class="notice small">${icon('bulb')}<div><b>Google ドライブ・OneDrive のフォルダを、そのまま取り込めます。</b><br>1. ドライブ／OneDrive で、取り込みたいフォルダを右クリックして「ダウンロード」を選ぶ（ZIP ファイルになります）<br>2. その ZIP を、下で選ぶ</div></div>
-      <form id="zf"><div class="field"><label for="z-f">ZIP ファイル <span class="hint">60MB まで・中の Excel / Word / PDF / テキストを読みます</span></label><input class="input" type="file" id="z-f" name="file" accept=".zip" required></div>
+      <form id="zf"><div class="field"><label for="z-f">ZIP ファイル <span class="hint">30MB まで・中の Excel / Word / PDF / テキストを読みます</span></label><input class="input" type="file" id="z-f" name="file" accept=".zip" required></div>
       ${scopeFields(ns.nurseries, true)}
       <div class="btn-row end"><button class="btn btn-primary btn-lg" id="z-go">${icon('archive')}取り込む</button></div></form><div id="z-res"></div>`, { sticky: true });
-    $('#zf', m.el).onsubmit = (e) => { e.preventDefault(); UI.busy($('#z-go', m.el), async () => {
+    $('#zf', m.el).onsubmit = (e) => { e.preventDefault();
+      if (($('#z-f', m.el).files[0]?.size ?? 0) > 30 * 1024 * 1024) return UI.toast('ZIP が大きすぎます（30MB まで）。いくつかに分けて、もう一度ためしてください。', true);
+      UI.busy($('#z-go', m.el), async () => {
       $('#z-res', m.el).innerHTML = UI.loading('読み取っています…（少し時間がかかります）');
       const r = await api('/materials/zip', { form: new FormData(e.target) }).catch((er) => { $('#z-res', m.el).innerHTML = ''; throw er; });
       $('#z-res', m.el).innerHTML = `<h3>${r.results.length} 件を取り込みました</h3><ul class="plain">${r.results.map((x) => `<li>${x.status === 'failed' ? '⚠️' : '✅'} ${esc(x.title)}${x.status === 'failed' ? `<br><span class="tiny">${esc(x.note ?? '')}</span>` : ''}</li>`).join('')}</ul>${r.skipped.map((s) => `<p class="tiny">${esc(s)}</p>`).join('')}<div class="btn-row end"><button class="btn btn-primary" data-close>とじる</button></div>`;
@@ -391,7 +393,7 @@ export async function usageView(_p, view) {
     <div class="table-wrap"><table class="tbl"><tr><th>園</th><th>職員</th><th>相談</th><th>書類</th></tr>${d.nurseries.map((n) => `<tr><td><b>${esc(n.name)}</b></td><td>${n.staff} 人</td><td>${n.consults} 件</td><td>${n.documents} 件</td></tr>`).join('')}</table></div><div id="ai-usage"></div>`;
   // AI を使った回数（この法人の分だけ）。原価の目安は、提供元が「見せる」にしたときだけ出る
   try {
-    const a = await api('/usage/ai'); const F = { consult: '相談', docs_draft: '書類の下書き', materials: '資料の読み取り', image: '画像' };
+    const a = await api('/usage/ai'); const F = { consult: '相談', consult_terms: '相談（資料さがしの言葉づくり）', docs_draft: '書類の下書き', docs_ask: '書類（足りない項目の確かめ）', docs_layout: '書類（書式の案づくり）', materials: '資料の読み取り', materials_sync: '資料の読み取り（取り込み）', setup: 'はじめの設定（AI の確かめ）', shift_draft: 'シフトの案づくり', image: '画像' };
     const money = (v) => `${Number(v).toLocaleString('ja-JP', { maximumFractionDigits: 4 })} ${esc(a.currency || '')}`;
     $('#ai-usage', view).innerHTML = `<h3 style="margin:22px 2px 8px">AI を使った回数（この ${a.days} 日間）</h3>
       <p class="hint" style="margin:0 2px 10px">合わせて <b>${a.calls} 回</b>${a.errors ? `（うち うまくいかなかった ${a.errors} 回）` : ''}${a.showCost ? `／原価の目安 <b>${money(a.cost)}</b>${a.unpriced ? `（単価が未設定の ${a.unpriced} 回は入っていません）` : ''}` : ''}${a.images.limit != null ? `／画像：今月 ${a.images.used} 枚（上限 ${a.images.limit} 枚）` : ''}</p>

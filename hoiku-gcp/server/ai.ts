@@ -1,6 +1,10 @@
-// AI の入口。本物（提供元を差し替えられる：OpenAI 互換＝GPT など／Gemini＝generateContent の REST）と、キーなしで動く見本（fake）。
+// AI の入口。本物（提供元を差し替えられる：OpenAI 互換＝GPT など／Gemini＝generateContent の REST／Vertex AI＝同じ generateContent を Google Cloud の中から鍵なしで）と、キーなしで動く見本（fake）。
+// 既定は GPT（OPENAI_API_KEY）。Gemini は GEMINI_API_KEY、または GEMINI_VIA=vertex（Cloud Run のサービスアカウントで Vertex AI を呼ぶ。鍵は要らない）。
 // モデル名は環境変数か運営者設定（app_settings の ai 行）で渡す（コードに一覧を持たない）。モデルを足すのは設定だけでよい。
 // 呼ぶ側の決まり：じかに呼ばず、usage.ts の meteredAi(deps, me, '機能の名前') を通す（利用の記録がもれないように）。
+import { hasRealDb } from './db.ts';
+import { accessToken, forgetAccessToken, vertexBase, vertexEnabled, GcpAuthError } from './gcp.ts';
+
 /** 画像の入力（base64。data: の頭は付けない） */
 export interface ChatImage { mime: string; data: string }
 export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string; images?: ChatImage[] }
@@ -30,7 +34,7 @@ export class AiError extends Error { code: string; provider = ''; model = ''; co
 
 const est = (s: string) => Math.ceil(s.length / 1.5);
 /** 見本の返事を使ってよいか：AI_SAMPLE=1、または 手元の内蔵 DB で動かしているとき（AI_SAMPLE=0 で切れる） */
-export const sampleAllowed = (env: NodeJS.ProcessEnv = process.env): boolean => env.AI_SAMPLE === '1' || (env.AI_SAMPLE !== '0' && !(env.DATABASE_URL || env.DB_HOST));
+export const sampleAllowed = (env: NodeJS.ProcessEnv = process.env): boolean => env.AI_SAMPLE === '1' || (env.AI_SAMPLE !== '0' && !hasRealDb(env));
 
 /* ---------- 提供元の差し替え口。足すときは、ここに 1 つ書いて PROVIDERS に入れる ---------- */
 interface Target { provider: string; model: string; key: string; base: string }
@@ -125,22 +129,34 @@ const geminiText = (j: any): string => (Array.isArray(j?.candidates?.[0]?.conten
 /** トークン数。考えるのに使った分（thoughtsTokenCount）は出力に数える */
 const geminiUsage = (j: any): Usage | null => (j?.usageMetadata && typeof j.usageMetadata === 'object' ? { in: num(j.usageMetadata.promptTokenCount), out: num(j.usageMetadata.candidatesTokenCount) + num(j.usageMetadata.thoughtsTokenCount) } : null);
 
-const PROVIDERS: Record<string, Provider> = { openai: openaiProvider, gemini: geminiProvider };
+/**
+ * Vertex AI：Gemini と同じ generateContent（本文の形も同じ）。ちがうのは あて先と、鍵のかわりにサービスアカウントのトークンを使うこと。
+ * あて先とトークンは makeAi の post が用意する（ここには鍵を持たない）。利用の記録には provider='vertex' で残る（単価が Gemini API と別になりうるため）。
+ */
+const vertexProvider: Provider = { ...geminiProvider, keyEnv: '', baseEnv: 'VERTEX_BASE_URL', defaultBase: '', headers: (token) => ({ authorization: `Bearer ${token}` }) };
+
+const PROVIDERS: Record<string, Provider> = { openai: openaiProvider, gemini: geminiProvider, vertex: vertexProvider };
 /** 使える提供元の名前（運営者の画面の選択肢） */
 export const PROVIDER_IDS = Object.keys(PROVIDERS);
 const SPEC = new RegExp(`^(${PROVIDER_IDS.join('|')}):(.+)$`);
 
 export function makeAi(env: NodeJS.ProcessEnv = process.env): Ai {
-  const keys: Record<string, string | undefined> = Object.fromEntries(PROVIDER_IDS.map((id) => [id, (env[PROVIDERS[id]!.keyEnv] ?? '').trim() || undefined]));
+  const viaVertex = (env.GEMINI_VIA ?? '').trim().toLowerCase() === 'vertex';
+  const keys: Record<string, string | undefined> = Object.fromEntries(PROVIDER_IDS.map((id) => [id, (PROVIDERS[id]!.keyEnv ? (env[PROVIDERS[id]!.keyEnv] ?? '').trim() : '') || undefined]));
+  if (vertexEnabled(env)) keys.vertex = 'service-account';   // 鍵ではない。「使える」というしるしだけ（トークンは呼ぶたびにメタデータサーバーから）
+  // 「gemini」と書かれた指定を Vertex AI に回すか：GEMINI_VIA=vertex のとき、または Gemini の鍵がなくて Vertex が使えるとき
+  const route = (id: string) => (id === 'gemini' && keys.vertex && (viaVertex || !keys.gemini) ? 'vertex' : id);
   // 鍵がないとき：見本用の設定のときだけ見本の返事。本番ではエラーにする（見本を本物とまちがえないように）
   if (!PROVIDER_IDS.some((id) => keys[id])) return sampleAllowed(env) ? fakeAi() : missingAi();
   const bases: Record<string, string> = Object.fromEntries(PROVIDER_IDS.map((id) => [id, (env[PROVIDERS[id]!.baseEnv] || PROVIDERS[id]!.defaultBase).replace(/\/$/, '')]));
-  const defProvider = env.AI_PROVIDER && keys[env.AI_PROVIDER] ? env.AI_PROVIDER : PROVIDER_IDS.find((id) => keys[id])!;
+  const wanted = route((env.AI_PROVIDER ?? '').trim().toLowerCase());
+  const defProvider = wanted && keys[wanted] ? wanted : PROVIDER_IDS.find((id) => keys[id])!;   // 既定は GPT（鍵があれば）
   // 提供元ごとの名前（GEMINI_MODEL_CHAT など）は、AI_MODEL_* が空のときに使う。上位だけ別の提供元にもできる。
-  const own = (name: string | undefined, provider: string) => (name && keys[provider] ? `${provider}:${name.trim()}` : undefined);
+  const own = (name: string | undefined, provider: string) => (name && keys[route(provider)] ? `${provider}:${name.trim()}` : undefined);
+  const isGemini = defProvider === 'gemini' || defProvider === 'vertex';
   const envModels: AiModels = {
-    chat: env.AI_MODEL_CHAT || (defProvider === 'gemini' ? own(env.GEMINI_MODEL_CHAT, 'gemini') : undefined),
-    fast: env.AI_MODEL_FAST || (defProvider === 'gemini' ? own(env.GEMINI_MODEL_FAST, 'gemini') : undefined),
+    chat: env.AI_MODEL_CHAT || (isGemini ? own(env.GEMINI_MODEL_CHAT, 'gemini') : undefined),
+    fast: env.AI_MODEL_FAST || (isGemini ? own(env.GEMINI_MODEL_FAST, 'gemini') : undefined),
     premium: env.AI_MODEL_PREMIUM || own(env.GEMINI_MODEL_PREMIUM, 'gemini'),
     embed: env.AI_MODEL_EMBED,
   };
@@ -148,7 +164,7 @@ export function makeAi(env: NodeJS.ProcessEnv = process.env): Ai {
   const target = (kind: 'chat' | 'fast' | 'premium' | 'embed', over?: AiModels): Target | null => {
     const m1 = { chat: over?.chat || models.chat, fast: over?.fast || (over?.chat ? undefined : models.fast), premium: over?.premium || models.premium, embed: models.embed };
     const spec = (kind === 'premium' ? m1.premium || m1.chat : kind === 'fast' ? m1.fast || m1.chat : m1[kind]) || '';
-    const m = SPEC.exec(spec); const provider = m ? m[1]! : defProvider; const model = (m ? m[2]! : spec).trim();
+    const m = SPEC.exec(spec); const provider = m ? route(m[1]!) : defProvider; const model = (m ? m[2]! : spec).trim();
     return model && keys[provider] ? { provider, model, key: keys[provider]!, base: bases[provider]! } : null;
   };
   const need = (kind: 'chat' | 'fast' | 'premium', over?: AiModels): Target => { const t = target(kind, over); if (!t) throw new AiError('AI_MODEL', 'AI の設定（モデル名）がまだ入っていません。提供元に知らせてください。'); return t; };
@@ -156,10 +172,17 @@ export function makeAi(env: NodeJS.ProcessEnv = process.env): Ai {
   const post: Post = async (t, path, body, signal) => {
     for (let i = 0; ; i++) {
       let res: Response;
-      try { res = await fetch(t.base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...PROVIDERS[t.provider]!.headers(t.key) }, body: JSON.stringify(body), signal: signal ?? AbortSignal.timeout(120_000) }); }
+      // Vertex AI は、あて先（プロジェクトと場所）とトークンを その場で用意する。トークンは Cloud Run のサービスアカウントのもの（鍵は持たない）
+      let base = t.base, key = t.key;
+      if (t.provider === 'vertex') {
+        try { base = await vertexBase(env); key = await accessToken(env); }
+        catch (e) { if (e instanceof GcpAuthError) throw new AiError('AI_KEY', 'AI の設定（Google Cloud の権限）が正しくありません。提供元に知らせてください。'); throw e; }
+      }
+      try { res = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...PROVIDERS[t.provider]!.headers(key) }, body: JSON.stringify(body), signal: signal ?? AbortSignal.timeout(120_000) }); }
       catch (e) { if (i < 1 && !signal?.aborted) continue; throw new AiError('AI_NETWORK', 'AI につながりませんでした。少し待ってから、もう一度ためしてください。'); }
       if (res.ok) return res;
       const text = await res.text().catch(() => '');
+      if (res.status === 401 && t.provider === 'vertex' && i < 1) { forgetAccessToken(); continue; }   // トークンの期限切れ：取り直して もう 1 回
       if ((res.status === 429 || res.status >= 500) && i < 2 && !/insufficient_quota/.test(text)) { await new Promise((r) => setTimeout(r, 1500 * (i + 1))); continue; }
       if (res.status === 401 || res.status === 403) throw new AiError('AI_KEY', 'AI の設定（キー）が正しくありません。提供元に知らせてください。');
       if (res.status === 404 || /model/.test(text) && res.status === 400) throw new AiError('AI_MODEL', 'AI の設定（モデル名）が正しくありません。提供元に知らせてください。');
@@ -171,7 +194,7 @@ export function makeAi(env: NodeJS.ProcessEnv = process.env): Ai {
   return {
     name: 'real', real: true, sample: false,
     setModels(m) { models = { chat: m.chat || envModels.chat, fast: m.fast || envModels.fast, premium: m.premium || envModels.premium, embed: m.embed || envModels.embed }; },
-    describe() { return { providers: Object.fromEntries(PROVIDER_IDS.map((id) => [id, !!keys[id]])), defaultProvider: defProvider, models: { ...models }, envModels: { ...envModels } }; },
+    describe() { return { providers: Object.fromEntries(PROVIDER_IDS.filter((id) => id !== 'vertex' || keys.vertex).map((id) => [id, !!keys[id]])), defaultProvider: defProvider, models: { ...models }, envModels: { ...envModels } }; },
     async chatStream(messages, onDelta, signal, opts) {
       const t = need(opts?.tier === 'premium' ? 'premium' : 'chat', opts?.models);
       return tag(t, async () => {

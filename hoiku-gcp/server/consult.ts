@@ -92,10 +92,35 @@ const iso = (v: unknown) => { const d = new Date(v as string); return Number.isN
 /** 画面に返す形（AI 用の添付の文字は返さない） */
 const pub = (m: StoredMsg) => ({ id: m.id, role: m.role, content: m.content, citations: m.citations ?? [], created_at: m.created_at, attachments: m.attachments ?? [], images: m.images ?? [], sample: !!m.sample });
 
-/** 同じ相談への書き込みが重ならないように、順番に並べる（共有アカウントで 2 人が同時に送ったときのため。1 台のサーバーの中だけ） */
+/**
+ * 同じ相談への書き込みが重ならないように、順番に並べる（共有アカウントで 2 人が同時に送ったときのため）。
+ *  1) 1 台の中：メモリ上の列に並ぶ
+ *  2) 台をまたいで：DB の work_locks の行を札にする（Cloud Run は、新しい版へ切りかえる間や、台数を増やしたとき、2 台以上が同時に受ける）
+ * 札には期限（LOCK_LEASE_MS）があり、持っている間は のばし続ける。台が急に止まっても、期限が切れれば ほかの台が引きつぐ。
+ */
+const LOCK_LEASE_MS = 60_000, LOCK_RENEW_MS = 15_000, LOCK_POLL_MS = 150;
+/** 札を取る。取れるまで待つ（waitMs まで）。取れなければ false */
+export async function acquireLock(db: Db, key: string, owner: string, waitMs = 300_000, leaseMs = LOCK_LEASE_MS): Promise<boolean> {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const r = await db.one(`insert into work_locks (key, owner, until) values ($1, $2, now() + make_interval(secs => $3::float8))
+      on conflict (key) do update set owner = excluded.owner, until = excluded.until where work_locks.until < now() returning owner`, [key, owner, leaseMs / 1000]);
+    if (r) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((ok) => setTimeout(ok, LOCK_POLL_MS + Math.floor(Math.random() * 100)));
+  }
+}
+export const releaseLock = (db: Db, key: string, owner: string) => db.q('delete from work_locks where key = $1 and owner = $2', [key, owner]).then(() => {});
 const locks = new Map<string, Promise<unknown>>();
-function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const next = (locks.get(key) ?? Promise.resolve()).catch(() => {}).then(fn);
+function withLock<T>(db: Db, key: string, fn: () => Promise<T>): Promise<T> {
+  const guarded = async (): Promise<T> => {
+    const owner = randomUUID();
+    if (!(await acquireLock(db, key, owner))) throw new HttpError(409, 'BUSY', 'ほかの人が、同じ相談に送っているところです。少し待ってから、もう一度ためしてください。');
+    const renew = setInterval(() => { db.q(`update work_locks set until = now() + make_interval(secs => $3::float8) where key = $1 and owner = $2`, [key, owner, LOCK_LEASE_MS / 1000]).catch(() => {}); }, LOCK_RENEW_MS);
+    renew.unref();
+    try { return await fn(); } finally { clearInterval(renew); await releaseLock(db, key, owner).catch(() => {}); }
+  };
+  const next = (locks.get(key) ?? Promise.resolve()).catch(() => {}).then(guarded);
   locks.set(key, next);
   next.catch(() => {}).finally(() => { if (locks.get(key) === next) locks.delete(key); });
   return next;
@@ -133,7 +158,7 @@ export async function migrateConsult(db: Db, orgId: string, budgetMs = 40_000): 
   const rows = await db.q<{ id: string; user_id: string; title: string; created_at: string }>('select cv.id, cv.user_id, cv.title, cv.created_at from conversations cv where cv.org_id = $1 and exists (select 1 from messages m where m.conversation_id = cv.id) order by cv.created_at limit 2000', [orgId]);
   for (const cv of rows) {
     if (Date.now() - started > budgetMs) break;
-    await withLock(cv.id, async () => {
+    await withLock(db, cv.id, async () => {
       const path = convPath(cv.user_id, cv.id);
       // もう保存先にあるのに古い行が残っているとき（前回の途中で止まった）は、古い行だけ消す
       if (await store.exists(path)) await db.q('delete from messages where org_id = $1 and conversation_id = $2', [orgId, cv.id]);
@@ -232,7 +257,7 @@ export function consultRoutes(app: Hono<Env>, deps: Deps): void {
   /** 自分の相談を消す（E07）。保存先の本文・添付・つくった絵も消す */
   app.delete('/api/conversations/:id', async (c) => {
     const me = c.get('me'); const cv = await own(me, c.req.param('id'));
-    await withLock(cv.id, async () => {
+    await withLock(db, cv.id, async () => {
       const store = await storeFor(db, me.orgId);
       const file = await getJson<ConvFile>(store, convPath(me.id, cv.id));
       for (const m of file?.messages ?? []) {
@@ -304,7 +329,10 @@ export function consultRoutes(app: Hono<Env>, deps: Deps): void {
     const today = todayJst(deps.now());
     const classes = await db.q(`select c.name, c.age, c.headcount, (cs.user_id is not null) as mine from classes c left join class_staff cs on cs.class_id = c.id and cs.user_id = $2
       where c.org_id = $1 and c.fiscal_year = $3 and c.nursery_id = $4`, [me.orgId, me.id, fiscalYearOf(today), me.nurseryId]);
-    return streamSSE(c, (stream) => withLock(cv.id, async () => {
+    // Cloud Run でも 少しずつ届くように：途中の中継にためこませない（x-accel-buffering）・形を変えさせない（no-transform）。
+    // 返事のない時間が続くと切られることがあるので、15 秒ごとに合図（ping）を送る。Cloud Run のリクエストの制限時間（既定 5 分）より長い相談は できない。
+    c.header('x-accel-buffering', 'no');
+    const res = streamSSE(c, (stream) => withLock(db, cv.id, async () => {
       const send = (event: string, data: unknown) => stream.writeSSE({ event, data: JSON.stringify(data) });
       const ping = setInterval(() => { stream.writeSSE({ event: 'ping', data: '{}' }).catch(() => {}); }, 15_000);
       try {
@@ -313,8 +341,12 @@ export function consultRoutes(app: Hono<Env>, deps: Deps): void {
         if (ctx && !file.context && !history.length) file.context = ctx;    // 文脈は、その相談（＝そのアカウント）の中だけに置く
         const userMsg: StoredMsg = { id: randomUUID(), role: 'user', content: text, citations: [], created_at: new Date().toISOString(), ...(atts.length ? { attachments: atts } : {}), ...(attachText ? { attachText } : {}) };
         file.messages.push(userMsg);
-        if (!cv.title) { file.title = (text || `添付：${atts[0]!.name}`).replace(/\s+/g, ' ').slice(0, 28); await db.q('update conversations set title = $2 where id = $1 and org_id = $3', [cv.id, file.title, me.orgId]); } else file.title = cv.title;
+        const had = cv.title || file.title;   // ほかの台が先に題名を付けていたら、それを使う
+        const newTitle = !had;
+        file.title = newTitle ? (text || `添付：${atts[0]!.name}`).replace(/\s+/g, ' ').slice(0, 28) : had;
         await saveConv(db, store, me.orgId, me.id, file);    // 質問は、答えの前に保存先へ（途中で切れても残る）
+        // 題名は、保存先に置けたあとで DB に書く（保存先に置けなかったときに、題名だけが DB に残らないように）
+        if (newTitle) await db.q('update conversations set title = $2 where id = $1 and org_id = $3', [cv.id, file.title, me.orgId]);
         await send('status', { text: atts.length ? '添付を読んで、資料をさがしています…' : '資料をさがしています…' });
         const ask = text || '添付したファイルを見て、内容をかんたんに教えてください。';
         const lastUser = [...history].reverse().find((m) => m.role === 'user')?.content ?? '';
@@ -333,10 +365,14 @@ export function consultRoutes(app: Hono<Env>, deps: Deps): void {
         await send('done', { message: pub(answer), userMessage: pub(userMsg) });
         await writeIndex(db, store, me.orgId, me.id);
       } catch (e) {
-        if (!(e instanceof AiError || e instanceof HttpError)) console.error('[consult]', (e as Error)?.name, String((e as Error)?.message ?? '').slice(0, 200));
+        if (!(e instanceof AiError || e instanceof HttpError)) console.error('[consult]', (e as Error)?.name);   // 種類だけ（中の文には、入力が まざることがある）
         await send('error', { message: e instanceof AiError || e instanceof HttpError ? e.message : 'うまく答えられませんでした。もう一度ためしてください。' }).catch(() => {});
       } finally { clearInterval(ping); }
+    }).catch(async (e) => {   // 札が取れなかったとき（ほかの台が、同じ相談に長く書いている）
+      await stream.writeSSE({ event: 'error', data: JSON.stringify({ message: e instanceof HttpError ? e.message : 'うまく答えられませんでした。もう一度ためしてください。' }) }).catch(() => {});
     }));
+    res.headers.set('cache-control', 'no-cache, no-transform');
+    return res;
   });
 
   /* ---------- 絵をつくる（E06）：月の上限（アカウントごと・法人ごと）。できた絵は保存先の 画像/<userId>/ へ ---------- */
@@ -351,7 +387,7 @@ export function consultRoutes(app: Hono<Env>, deps: Deps): void {
   app.post('/api/conversations/:id/images', async (c) => {
     const me = requireFeature(c, 'image'); const cv = await own(me, c.req.param('id'));
     const body = await c.req.json().catch(() => ({})); const prompt = str(body.prompt, 1000); if (!prompt) throw bad('どんな絵にするか、ことばで入れてください。');
-    const out = await withLock(`img:${me.orgId}`, async () => {
+    const out = await withLock(db, `img:${me.orgId}`, async () => {
       const q = await quotas(me);
       if (q.user.left <= 0) throw new HttpError(429, 'IMAGE_LIMIT', `今月 つくれる絵の数（${q.user.limit} 枚）に なりました。来月 また つくれます。`);
       if (q.org.left <= 0) throw new HttpError(429, 'IMAGE_LIMIT', '法人で 今月 つくれる絵の数に なりました。来月 また つくれます。（急ぎのときは本部に知らせてください）');
@@ -371,13 +407,15 @@ export function consultRoutes(app: Hono<Env>, deps: Deps): void {
     const store = await storeFor(db, me.orgId);
     const imageId = `${randomUUID()}.${out.ext}`;
     await store.put(`画像/${me.id}/${imageId}`, out.bytes, out.mime);
-    const added = await withLock(cv.id, async () => {
+    const added = await withLock(db, cv.id, async () => {
       const file = await loadConv(db, store, me.orgId, cv); const at = new Date().toISOString();
       const u: StoredMsg = { id: randomUUID(), role: 'user', content: `絵をつくる：${prompt}`, citations: [], created_at: at };
       const a: StoredMsg = { id: randomUUID(), role: 'assistant', content: out.sample ? '見本の絵です。（AI のキーを設定すると、本物の AI が絵をつくります）' : '絵が できました。', citations: [], created_at: at, images: [{ id: imageId }], ...(out.sample ? { sample: true } : {}) };
       file.messages.push(u, a);
-      if (!cv.title) { file.title = `絵：${prompt}`.replace(/\s+/g, ' ').slice(0, 28); await db.q('update conversations set title = $2 where id = $1 and org_id = $3', [cv.id, file.title, me.orgId]); } else file.title = cv.title;
+      const had = cv.title || file.title; const newTitle = !had;
+      file.title = newTitle ? `絵：${prompt}`.replace(/\s+/g, ' ').slice(0, 28) : had;
       await saveConv(db, store, me.orgId, me.id, file);
+      if (newTitle) await db.q('update conversations set title = $2 where id = $1 and org_id = $3', [cv.id, file.title, me.orgId]);   // 題名は、保存先に置けたあとで
       await writeIndex(db, store, me.orgId, me.id);
       return [pub(u), pub(a)];
     });
@@ -426,7 +464,7 @@ export function consultRoutes(app: Hono<Env>, deps: Deps): void {
     const cv = await db.one(`select cv.id, cv.title, cv.updated_at, cv.created_at, u.id as user_id, u.name as user_name, u.role, coalesce(n.name,'本部') as nursery
       from conversations cv join users u on u.id = cv.user_id left join nurseries n on n.id = u.nursery_id where cv.org_id = $1 and cv.id = $2`, [me.orgId, uuidOrNull(c.req.param('id'))]);
     if (!cv) throw notFound();
-    const file = await withLock(cv.id, async () => loadConv(db, await storeFor(db, me.orgId), me.orgId, cv));
+    const file = await withLock(db, cv.id, async () => loadConv(db, await storeFor(db, me.orgId), me.orgId, cv));
     await audit(db, me, 'audit_open', cv.id, { owner: cv.user_id });
     return c.json({ conversation: cv, messages: file.messages.map(pub) });
   });

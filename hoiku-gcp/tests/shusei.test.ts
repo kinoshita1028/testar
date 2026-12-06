@@ -69,7 +69,7 @@ test('ホームの「あたらしく ひらきました」：見たしるしは 
 });
 
 test('ログインの試行制限：接続元ごとに数える。ほかの接続元からの まちがいで、共有アカウントは止まらない', async () => {
-  assert.equal(clientIp('1.2.3.4, 198.51.100.7'), '198.51.100.7', 'いちばん後ろ（ALB が足したもの）を使う');
+  assert.equal(clientIp('1.2.3.4, 198.51.100.7'), '198.51.100.7', 'いちばん後ろ（Google の入口が足したもの）を使う');
   assert.equal(clientIp('<script>'), ''); assert.equal(clientIp(undefined), '');
   for (let i = 0; i < 5; i++) assert.equal(await tryLogin('shunin1', 'まちがい', '198.51.100.1'), 401);
   assert.equal(await tryLogin('shunin1', DEMO_PASSWORD, '198.51.100.1'), 429, 'まちがえた接続元は 15 分 止まる');

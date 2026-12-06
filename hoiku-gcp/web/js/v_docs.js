@@ -35,7 +35,7 @@ export async function docNewView(_p, view) {
   const kids = d.categories.filter((c) => (c.parentId ?? '') === (cat?.id ?? ''));
   const here = d.buttons.filter((b) => (b.categoryId ?? '') === (cat?.id ?? ''));
   const countIn = (id) => { const ids = new Set([id]); for (let grew = true; grew;) { grew = false; for (const c of d.categories) if (c.parentId && ids.has(c.parentId) && !ids.has(c.id)) { ids.add(c.id); grew = true; } } return d.buttons.filter((b) => ids.has(b.categoryId)).length; };
-  const btnRow = (b) => `<div class="doc-pick"><button class="pick" data-b="${esc(b.id)}">${icon('doc')}<span><b>${esc(b.name)}</b><small>${esc(b.note || b.templateName || '')}</small><span class="doc-chips">${optChips(b)}</span></span></button>
+  const btnRow = (b) => `<div class="doc-pick"><button class="pick" data-b="${esc(b.id)}">${icon('doc')}<span><b>${esc(b.name)}</b><small>${esc(b.note || (b.templateName && b.templateName !== b.name ? b.templateName : String(b.id).startsWith('tpl:') ? '園の書式' : ''))}</small><span class="doc-chips">${optChips(b)}</span></span></button>
     <button class="doc-fav ${b.fav ? 'on' : ''}" data-fav="${esc(b.id)}" aria-pressed="${b.fav ? 'true' : 'false'}" aria-label="${b.fav ? 'お気に入りから外す' : 'お気に入りに入れる'}：${esc(b.name)}" title="お気に入り">${b.fav ? '★' : '☆'}</button></div>`;
   const favs = d.buttons.filter((b) => b.fav);
   if (!d.buttons.length) { view.innerHTML = UI.empty('まだ使える書類が ありません', d.canManage ? '「書類ボタンの設定」から、書類を足してください。' : '本部の人が書類を用意すると、ここに出ます。') + (d.canManage ? `<div class="btn-row" style="justify-content:center"><button class="btn btn-primary" id="to-set">書類ボタンの設定</button></div>` : ''); $('#to-set')?.addEventListener('click', () => go('/docset')); return; }

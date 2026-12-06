@@ -5,7 +5,7 @@ import type { Me } from './auth.ts';
 import type { Db } from './db.ts';
 import { hasFeature } from './features.ts';
 import { isLeader } from './auth.ts';
-import { HttpError, bad, forbidden, notFound, type Deps, type Env, str, isUuid, uuidOrNull, can, audit, bump, readUpload, download } from './http.ts';
+import { HttpError, bad, forbidden, notFound, type Deps, type Env, str, isUuid, uuidOrNull, can, audit, bump, readUpload, download, MAX_UPLOAD_BYTES } from './http.ts';
 import { addMaterial, visibleWhere, KINDS, extOf, fiscalYearOf, todayJst } from './materials.ts';
 import { scanTemplate, fillTemplate, autoValues, groundingFlags, FormError, AUTO_LABELS, AUTO_SOURCES, type Field } from './forms.ts';
 import { parseYmd, type AutoContext } from './lib/ooxml/fields.ts';
@@ -50,7 +50,7 @@ export function docRoutes(app: Hono<Env>, deps: Deps): void {
   /** Google ドライブ・OneDrive のフォルダを ZIP にしたものを、まとめて取り込む */
   app.post('/api/materials/zip', async (c) => {
     const me = c.get('me'); if (me.role === 'staff') throw forbidden();
-    const { fields, file } = await readUpload(c, 60 * 1024 * 1024); if (!file || extOf(file.name) !== 'zip') throw bad('ZIP ファイルを選んでください。');
+    const { fields, file } = await readUpload(c, MAX_UPLOAD_BYTES /* Cloud Run の 1 回のリクエストの上限（32MB）に収める */); if (!file || extOf(file.name) !== 'zip') throw bad('ZIP ファイルを選んでください。');
     const { nurseryId, audience } = scopeOf(me, fields);
     let total = 0, count = 0; const picked: { name: string; bytes: Uint8Array }[] = []; const skipped: string[] = [];
     let entries: Record<string, Uint8Array>;

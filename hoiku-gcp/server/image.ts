@@ -1,7 +1,8 @@
-// 画像生成（「絵をつくる」）の入口。提供元は GPT（OpenAI 互換の /images/generations）と Gemini（generateContent の画像出力）。
+// 画像生成（「絵をつくる」）の入口。提供元は GPT（OpenAI 互換の /images/generations）と Gemini（generateContent の画像出力。GEMINI_API_KEY か、鍵なしの Vertex AI）。
 // モデル名は環境変数 AI_MODEL_IMAGE（「gemini:名前」「openai:名前」のように頭に提供元を付けられる）か、運営者設定（app_settings の ai 行の image）。
 // 鍵がないとき：見本用の設定（AI_SAMPLE）のときだけ、見本の絵（SVG）を返す。本番ではエラーにする。
 import { AiError, sampleAllowed } from './ai.ts';
+import { accessToken, forgetAccessToken, vertexBase, vertexEnabled, GcpAuthError } from './gcp.ts';
 
 export interface ImageResult { bytes: Uint8Array; mime: string; ext: 'png' | 'jpg' | 'webp' | 'svg'; provider: string; model: string; sample: boolean }
 export interface Imager {
@@ -43,28 +44,37 @@ export function sampleSvg(): Uint8Array {
 export function makeImager(env: NodeJS.ProcessEnv = process.env): Imager {
   const keys: Record<string, string> = {};
   for (const id of Object.keys(KEY_ENV)) { const k = (env[KEY_ENV[id]!] ?? '').trim(); if (k) keys[id] = k; }
+  if (vertexEnabled(env)) keys.vertex = 'service-account';   // 鍵ではない。「使える」というしるしだけ
+  const viaVertex = (env.GEMINI_VIA ?? '').trim().toLowerCase() === 'vertex';
+  const route = (id: string) => (id === 'gemini' && keys.vertex && (viaVertex || !keys.gemini) ? 'vertex' : id);
   const ids = Object.keys(keys);
   if (!ids.length) {
     if (sampleAllowed(env)) return { sample: true, async generate() { return { bytes: sampleSvg(), mime: 'image/svg+xml', ext: 'svg', provider: 'sample', model: 'sample', sample: true }; } };
     return { sample: false, async generate() { throw new AiError('AI_KEY_MISSING', 'AI の設定（キー）が まだ入っていません。提供元に知らせてください。'); } };
   }
-  const defProvider = env.AI_PROVIDER && keys[env.AI_PROVIDER] ? env.AI_PROVIDER : ids[0]!;
+  const wanted = route((env.AI_PROVIDER ?? '').trim().toLowerCase());
+  const defProvider = wanted && keys[wanted] ? wanted : ids[0]!;
   return {
     sample: false,
     async generate(prompt, modelOverride) {
       const spec = (modelOverride || env.AI_MODEL_IMAGE || '').trim();
-      const m = /^(openai|gemini):(.+)$/.exec(spec); const provider = m ? m[1]! : defProvider; const model = (m ? m[2]! : spec).trim();
+      const m = /^(openai|gemini|vertex):(.+)$/.exec(spec); const provider = m ? route(m[1]!) : defProvider; const model = (m ? m[2]! : spec).trim();
       if (!model || !keys[provider]) throw new AiError('AI_MODEL', '絵をつくる AI の設定（モデル名）が まだ入っていません。提供元に知らせてください。');
-      const base = (env[BASE[provider]![0]] || BASE[provider]![1]).replace(/\/$/, '');
       const fail = (code: string, message: string) => { const e = new AiError(code, message); e.provider = provider; e.model = model; return e; };
-      const post = async (path: string, body: unknown): Promise<any> => {
-        let res: Response;
+      const post = async (path: string, body: unknown, again = false): Promise<any> => {
+        let res: Response; let base: string; let key = keys[provider]!;
+        if (provider === 'vertex') {
+          // Vertex AI：あて先とトークンを その場で用意する（Cloud Run のサービスアカウント。鍵は持たない）
+          try { base = await vertexBase(env); key = await accessToken(env); }
+          catch (e) { if (e instanceof GcpAuthError) throw fail('AI_KEY', 'AI の設定（Google Cloud の権限）が正しくありません。提供元に知らせてください。'); throw e; }
+        } else base = (env[BASE[provider]![0]] || BASE[provider]![1]).replace(/\/$/, '');
         try {
           res = await fetch(base + path, { method: 'POST', signal: AbortSignal.timeout(120_000), body: JSON.stringify(body),
-            headers: { 'content-type': 'application/json', ...(provider === 'gemini' ? { 'x-goog-api-key': keys[provider]! } : { authorization: `Bearer ${keys[provider]!}` }) } });
+            headers: { 'content-type': 'application/json', ...(provider === 'gemini' ? { 'x-goog-api-key': key } : { authorization: `Bearer ${key}` }) } });
         } catch { throw fail('AI_NETWORK', 'AI につながりませんでした。少し待ってから、もう一度ためしてください。'); }
         if (res.ok) return res.json();
         const text = await res.text().catch(() => '');
+        if (res.status === 401 && provider === 'vertex' && !again) { forgetAccessToken(); return post(path, body, true); }   // トークンの期限切れ
         if (res.status === 401 || res.status === 403) throw fail('AI_KEY', 'AI の設定（キー）が正しくありません。提供元に知らせてください。');
         if (res.status === 404) throw fail('AI_MODEL', '絵をつくる AI の設定（モデル名）が正しくありません。提供元に知らせてください。');
         if (res.status === 429) throw fail('AI_BUSY', 'いま AI がこみあっています。少し待ってから、もう一度ためしてください。');
@@ -72,7 +82,7 @@ export function makeImager(env: NodeJS.ProcessEnv = process.env): Imager {
         throw fail('AI_FAILED', '絵を つくれませんでした。もう一度ためしてください。');
       };
       let b64 = '';
-      if (provider === 'gemini') {
+      if (provider === 'gemini' || provider === 'vertex') {
         const j = await post(`/models/${encodeURIComponent(model)}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } });
         const part = (j?.candidates?.[0]?.content?.parts ?? []).find((p: any) => p?.inlineData?.data);
         b64 = part?.inlineData?.data ?? '';

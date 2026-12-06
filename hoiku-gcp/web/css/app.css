@@ -1,4 +1,4 @@
-/* AWS版で足したところ。色・紙の質感・クレヨンの線は legacy.css（試作から引きついだ見た目）を使う。 */
+/* クラウド版（いまは Google Cloud 版）で足したところ。色・紙の質感・クレヨンの線は legacy.css（試作から引きついだ見た目）を使う。 */
 .boot-msg { text-align: center; padding: 80px 16px; color: var(--text-2); font-family: var(--f-pop); }
 .bottomnav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .linklike { border: 0; background: none; color: var(--text-2); font: inherit; font-size: 15px; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 4px; text-align: left; }
@@ -31,7 +31,9 @@ html.quiet .home-train { display: none; }
 .who-swap { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 13.5px; font-weight: 900; padding: 6px 10px; border-radius: 999px; background: var(--surface); box-shadow: 0 0 0 2px var(--ink), 2px 3px 0 2px var(--shadow-ink); }
 .who-swap .icon { width: 18px; height: 18px; }
 .who-card { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; font-size: 18px; } .who-card .mascot { width: 72px; height: 72px; flex: none; }
-@media (max-width: 380px) { .who-name small { display: none; } }
+@media (max-width: 380px) { .who-name small { display: none; }
+  /* せまい画面では役割の行を出さないので、名前を 2 行まで折り返す（共有アカウントの「… 主任」「… 職員」が切れないように） */
+  .who-name b { white-space: normal; overflow-wrap: anywhere; text-align: right; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
 
 /* ---------- ホーム：いちばん大きな入口 ---------- */
 .entry { position: relative; margin-top: 22px; padding: 20px 16px 14px; border-radius: 26px; background: var(--t-yellow); box-shadow: 0 0 0 2.5px var(--ink), 5px 6px 0 2.5px var(--shadow-ink); }

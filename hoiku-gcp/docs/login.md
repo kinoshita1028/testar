@@ -26,6 +26,19 @@
 
 鍵がそろっていない方式は、ログイン画面にボタンが出ず、入口（`/api/login/…/start`）も 404 になる。
 
+### Google Cloud での入れ方
+
+- `LOGIN_GOOGLE_CLIENT_SECRET`・`LOGIN_MS_CLIENT_SECRET` は **Secret Manager**（`hoiku-login-google-client-secret`・`hoiku-login-ms-client-secret`）に入れ、Cloud Run が環境変数として差し込む。`LOGIN_GOOGLE_CLIENT_ID`・`LOGIN_MS_CLIENT_ID`・`LOGIN_MS_TENANT`・`OPERATOR_EMAILS`・`APP_BASE_URL` は、ふつうの環境変数。
+  - gcloud：`PROJECT_ID=… infra/deploy.sh secrets` で値を入れ、`ENV_VARS='LOGIN_GOOGLE_CLIENT_ID=…|LOGIN_MS_CLIENT_ID=…' OPERATOR_EMAILS=… APP_BASE_URL=https://… infra/deploy.sh deploy`。
+  - Terraform：`gcloud secrets versions add … --data-file=-` で値を入れ、`terraform.tfvars` の `secrets_enabled`・`env`・`operator_emails`・`app_base_url` に書いて `terraform apply`。
+  - 使わない方式のシークレットは、値を入れず、差し込みもしない（AWS 版のように、空の文字を入れておく必要は ない）。
+- **OAuth 同意画面は、Cloud Run を置くのと同じ Google Cloud プロジェクトのものを使える。** 同意画面はプロジェクトに 1 つで、ドライブ連携（`docs/connect.md`）・「Google でログイン」・運営者画面のログインが共通で使う。OAuth クライアントを 1 つにまとめるときは、「承認済みのリダイレクト URI」に次の 3 つを登録し、`GOOGLE_CLIENT_…` と `LOGIN_GOOGLE_CLIENT_…` に同じ値を入れる。
+  - `https://（公開の入口）/api/login/google/callback`（Google でログイン）
+  - `https://（公開の入口）/operator/api/login/callback`（運営者画面）
+  - `https://（公開の入口）/api/connect/google/callback`（ドライブ連携・保存先）
+- 「公開の入口」は、独自ドメインを使うなら そのドメイン、使わないなら Cloud Run の既定の URL（`https://…run.app`）。**独自ドメインに切りかえたら、戻り先も登録し直す**（両方を登録しておいてもよい）。
+- Google Workspace の契約は要らない（個人の Google アカウントでも、Google Cloud のプロジェクトと OAuth クライアントは作れる）。ログインだけなら、求めるのは `openid email profile` だけで、Google の「アプリの確認」が要るスコープは使わない。
+
 ### しくみ（`server/oidc.ts`・`server/accounts.ts`）
 
 - OpenID Connect の認可コード＋PKCE（S256）。`state` は 1 回きり・10 分（DB には SHA-256 だけ）。

@@ -7,7 +7,7 @@ import type { Hono } from 'hono';
 import { unzipSync } from 'fflate';
 import type { Db } from './db.ts';
 import type { Me } from './auth.ts';
-import { HttpError, bad, notFound, audit, readUpload, requireRole, uuidOrNull, isUuid, type Deps, type Env } from './http.ts';
+import { HttpError, bad, notFound, audit, readUpload, requireRole, uuidOrNull, isUuid, MAX_UPLOAD_BYTES, type Deps, type Env } from './http.ts';
 import { registerStore, cleanPath, storeFor, storageInfo, migrateBuiltin, legacyLeft, memo, memoClear, type Store, type StoreItem, type StorePut, type StoreHit, type StorageConf } from './storage.ts';
 import { base, cfgOf, safeFetch, readCapped, failKind, qs, cleanName, RemoteError, withToken, msItem, MS_PART, G_FOLDER, G_EXPORT, DRIVERS, type Conn, type RemoteKind } from './connect.ts';
 
@@ -524,7 +524,7 @@ export function storageRoutes(app: Hono<Env>, deps: Deps, migrators: Migrator[] 
   app.post('/api/storage/zip', async (c) => {
     const me = c.get('me'); requireRole(me, 'hq');
     if ((await settingsOf(me.orgId)).storage?.zipImport !== true) throw new HttpError(409, 'ZIP_OFF', 'ZIP の一括取り込みは、いま「切」になっています。保存先の設定で「入」にしてください。');
-    const { file } = await readUpload(c, 60 * 1024 * 1024); if (!file || !/\.zip$/i.test(file.name)) throw bad('ZIP ファイルを選んでください。');
+    const { file } = await readUpload(c, MAX_UPLOAD_BYTES /* Cloud Run の 1 回のリクエストの上限（32MB）に収める */); if (!file || !/\.zip$/i.test(file.name)) throw bad('ZIP ファイルを選んでください。');
     let total = 0, count = 0; let entries: Record<string, Uint8Array>;
     try {
       entries = unzipSync(file.bytes, { filter: (f) => { if (f.name.endsWith('/') || /(^|\/)(\.|__MACOSX)/.test(f.name)) return false; count++; total += f.originalSize; if (count > 300 || total > 200 * 1024 * 1024) throw new Error('too big'); return f.originalSize <= 20 * 1024 * 1024; } });

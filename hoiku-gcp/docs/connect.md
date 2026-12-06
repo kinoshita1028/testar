@@ -18,8 +18,8 @@
 | `CONNECT_KEY` | 更新用トークンを暗号化する鍵（32 バイトを base64 にしたもの） | 本番（PostgreSQL につなぐとき）では必ず |
 
 - 片方の保存先だけを設定しても動きます（設定した保存先だけ「つなぐ」ボタンが出ます）。
-- `APP_BASE_URL` がないときは、届いたリクエストの住所（`X-Forwarded-Proto` と `Host`）から戻り先を作ります。ロードバランサーの名前と独自ドメインが食いちがうと、保存先に登録した戻り先と合わずに失敗するので、本番では必ず入れてください。
-- 手元・お試し（`DATABASE_URL` も `DB_HOST` もない）では、`CONNECT_KEY` がなくても動きます。そのときは起動のたびに鍵を作るので、**再起動すると つなぎ直しが要ります**（画面に「もう一度つなぐ」と出ます）。
+- `APP_BASE_URL` がないときは、届いたリクエストの住所（`X-Forwarded-Proto` と `Host`）から戻り先を作ります。Cloud Run の既定の URL（`…run.app`）と独自ドメインの両方で開けるあいだは、どちらで開いたかで戻り先が変わり、保存先に登録した戻り先と合わずに失敗するので、本番では必ず入れてください。
+- 手元・お試し（`DATABASE_URL` も `INSTANCE_CONNECTION_NAME` も `DB_HOST` もない）では、`CONNECT_KEY` がなくても動きます。そのときは起動のたびに鍵を作るので、**再起動すると つなぎ直しが要ります**（画面に「もう一度つなぐ」と出ます）。
 - 本番で `CONNECT_KEY` がない・長さがちがうときは、どちらの保存先も「準備中」になります。
 
 ### CONNECT_KEY の作り方
@@ -30,7 +30,7 @@ openssl rand -base64 32
 node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 ```
 
-この鍵を変えると、それまでに保存した更新用トークンは開けなくなります（利用者の画面に「もう一度つなぐ」と出ます。取り込んだ資料は そのまま残ります）。鍵はソースコード・ログ・DB には置かず、Secrets Manager に入れてください。
+この鍵を変えると、それまでに保存した更新用トークンは開けなくなります（利用者の画面に「もう一度つなぐ」と出ます。取り込んだ資料は そのまま残ります）。鍵はソースコード・ログ・DB には置かず、Secret Manager に入れてください（4 章）。
 
 ## 2. Google 側の準備（Google Cloud）
 
@@ -66,26 +66,49 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
    - シークレットには期限があります（最長 24 か月）。切れる前に作り直して入れかえてください。切れると、取り込みが「保存先から返事がありませんでした」で止まります。
 4. SharePoint のフォルダを取り込みたい法人には、SharePoint（または Teams）のそのフォルダで **「OneDrive へのショートカットを追加」** をしてもらいます。すると、つないだ人の OneDrive の中にそのフォルダが見え、えらべるようになります（追加の許可は要りません）。
 
-## 4. AWS への入れ方（CDK）
+## 4. Google Cloud への入れ方（Secret Manager と Cloud Run）
 
-Secrets Manager に、次の 5 つのキーを持つ JSON のシークレットを 1 つ作ります。**使わない保存先のキーも、空の文字（`""`）で入れておいてください**（キーがないと、タスクが起動しません）。
+秘密のもの（`GOOGLE_CLIENT_SECRET`・`MS_CLIENT_SECRET`・`CONNECT_KEY`）は **Secret Manager** に 1 つずつ入れ、Cloud Run が環境変数として差し込みます。秘密でないもの（`GOOGLE_CLIENT_ID`・`MS_CLIENT_ID`・`APP_BASE_URL`）は、ふつうの環境変数です。
 
-```json
-{ "GOOGLE_CLIENT_ID": "…", "GOOGLE_CLIENT_SECRET": "…", "MS_CLIENT_ID": "…", "MS_CLIENT_SECRET": "…", "CONNECT_KEY": "…" }
-```
+| 環境変数 | 置き場所 | シークレットの名前（`NAME=hoiku` のとき） |
+|---|---|---|
+| `GOOGLE_CLIENT_SECRET` | Secret Manager | `hoiku-google-client-secret` |
+| `MS_CLIENT_SECRET` | Secret Manager | `hoiku-ms-client-secret` |
+| `CONNECT_KEY` | Secret Manager | `hoiku-connect-key` |
+| `GOOGLE_CLIENT_ID` `MS_CLIENT_ID` `APP_BASE_URL` | Cloud Run の環境変数 | — |
 
-デプロイのときに、そのシークレットの ARN と、利用者が開く住所を渡します。
+**gcloud（`infra/deploy.sh`）のとき**
 
 ```sh
-cd infra
-npx cdk deploy -c certArn=… -c connectSecretArn=arn:aws:secretsmanager:ap-northeast-1:…:secret:hoiku/connect-XXXXXX -c baseUrl=https://hoiku.example.jp
+# 値を たずねられる（画面には出ない）。使わない保存先は、空のまま Enter で とばす。CONNECT_KEY は空のまま Enter で自動で作る
+PROJECT_ID=my-project infra/deploy.sh secrets
+
+# 秘密でないものを渡して、Cloud Run に出す（値のあるシークレットだけが差し込まれる）
+PROJECT_ID=my-project APP_BASE_URL=https://hoiku.example.jp \
+  ENV_VARS='GOOGLE_CLIENT_ID=（クライアント ID）|MS_CLIENT_ID=（クライアント ID）' infra/deploy.sh deploy
 ```
 
-- `connectSecretArn`：5 つのキーが、コンテナのシークレットとして入ります（値はテンプレートにもログにも出ません）。
-- `baseUrl`：`APP_BASE_URL` として入ります。
-- どちらも指定しなければ、これまでどおり（連携は「準備中」）です。
-- アプリのタスクは、Google と Microsoft のサーバーへ https で出ていきます（いまの構成は公開サブネットなので、追加の設定は要りません）。
-- シークレットの中身を変えたときは、サービスを入れかえ（新しいデプロイ）てください。
+**Terraform（`infra/terraform`）のとき**
+
+```sh
+# 値を入れる（入れ物は terraform apply で できている）
+printf '%s' "（クライアント シークレット）" | gcloud secrets versions add hoiku-google-client-secret --data-file=-
+openssl rand -base64 32 | tr -d '\n' | gcloud secrets versions add hoiku-connect-key --data-file=-
+```
+
+```hcl
+# terraform.tfvars
+app_base_url    = "https://hoiku.example.jp"
+secrets_enabled = ["CONNECT_KEY", "GOOGLE_CLIENT_SECRET"]          # 値を入れ終わったものだけ
+env             = { GOOGLE_CLIENT_ID = "（クライアント ID）" }
+```
+
+- 使わない保存先のシークレットは、**値を入れず、差し込みもしません**（AWS 版のように、空の文字を入れておく必要は ありません）。値のないシークレットを差し込むと、Cloud Run が起動しません。
+- どれも入れなければ、これまでどおり（連携は「準備中」）です。
+- Cloud Run は、Google と Microsoft のサーバーへ https で出ていけます（追加のネットワークの設定は要りません）。
+- シークレットの値を入れかえたとき（新しい版を足したとき）は、Cloud Run の新しいリビジョンを出してください（`infra/deploy.sh deploy` をもう一度、など）。動いている台は、起動したときの値を持ったままです。
+- **同じ Google Cloud プロジェクトを使えます。** 2 章の「OAuth 同意画面」と OAuth クライアントは、Cloud Run を置くプロジェクトに作って かまいません。同意画面はプロジェクトに 1 つなので、「Google でログイン」・運営者画面のログイン（`docs/login.md`）とも共通です。OAuth クライアントも 1 つを共用でき、そのときは「承認済みのリダイレクト URI」に、連携・ログイン・運営者の 3 つの戻り先を並べ、`GOOGLE_CLIENT_…` と `LOGIN_GOOGLE_CLIENT_…` に同じ値を入れます。ログインの同意画面にドライブのスコープは出ません（アプリが、その場で要るスコープだけを求めるため）。
+- 法人が Google Workspace を契約している必要は ありません（アプリを置く Google Cloud と、法人の Google ドライブは べつのものです）。OneDrive の連携も、Google Cloud の上で そのまま使えます。
 
 ## 5. だれが・何を できるか
 
@@ -108,7 +131,7 @@ npx cdk deploy -c certArn=… -c connectSecretArn=arn:aws:secretsmanager:ap-nort
 - **変わっていないファイル** → 何もしません（ダウンロードもしません）。
 - **保存先から なくなったファイル** → 資料は消さずに「保存先から なくなりました」の印を付け、画面で知らせます。消すか、このまま残すかは人が決めます（自動では消しません）。
 - 画面の「いま取り込む」は、長くなると約 1 分で いったん止まります。もう一度押すと、続きから取り込みます。
-- **自動の見回り**：サーバーが 1 時間ごとに、24 時間 取り込んでいない連携を取り込みます。同じ連携を 2 つのタスクが同時に取り込まないよう、DB に印（`connections.sync_started_at`）を付けています。
+- **自動の見回り**：1 時間ごとに、24 時間 取り込んでいない連携を取り込みます。Google Cloud では、Cloud Scheduler が OIDC トークン付きで `POST /tasks/sync-drive` を呼びます（Cloud Run は、使われていない間は止まるので、サーバーの中のタイマーには頼りません。手元で動かすときだけタイマーが動きます）。同じ連携を 2 台が同時に取り込まないよう、DB に印（`connections.sync_started_at`）を付けています。
 
 ## 7. 保存するもの・しないもの
 

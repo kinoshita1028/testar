@@ -1,5 +1,5 @@
 {
-  "name": "hoiku-aws",
+  "name": "hoiku-gcp",
   "version": "0.1.0",
   "private": true,
   "type": "module",

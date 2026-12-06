@@ -48,6 +48,7 @@ export async function connectView(_p, view) {
     $('#cn-mat', view).onclick = () => go('/materials'); return;
   }
   const years = [S.fiscalYear + 1, S.fiscalYear, S.fiscalYear - 1];
+  const linked = S.storage?.kind === 'gdrive' || S.storage?.kind === 'onedrive';   // 法人の保存先が つながっている（取り込みは使わない）
 
   const connCard = (c) => {
     const hqScope = !c.ownerNurseryId;
@@ -72,7 +73,7 @@ export async function connectView(_p, view) {
         <div class="row">${hqScope && isHq() ? `<div class="field"><label for="n-${c.id}">どこの資料？</label><select class="input" id="n-${c.id}" data-f="nurseryId"><option value="">法人全体（すべての園）</option>${d.nurseries.map((n) => `<option value="${n.id}" ${n.id === c.nurseryId ? 'selected' : ''}>${esc(n.name)} だけ</option>`).join('')}</select></div>` : ''}
         <div class="field"><label for="a-${c.id}">だれが見てよい？</label><select class="input" id="a-${c.id}" data-f="audience">${['all', 'leaders', ...(hqScope && isHq() ? ['hq'] : [])].map((a) => `<option value="${a}" ${a === c.audience ? 'selected' : ''}>${AUD[a]}</option>`).join('')}</select></div></div>
         <p class="tiny">これから取り込む資料に付きます。すでに取り込んだ資料は変わりません。${hqScope ? '' : `この連携の資料は「${esc(c.scope)}」の資料になります。`}</p></details>
-      <button class="btn btn-primary btn-lg btn-block" data-act="sync" ${c.needsReconnect || !c.available ? 'disabled' : ''}>${icon('archive')}いま取り込む</button>
+      <button class="btn btn-primary btn-lg btn-block" data-act="sync" ${c.needsReconnect || !c.available || linked ? 'disabled' : ''}>${icon('archive')}いま取り込む</button>
       <p class="cn-last">${icon('history')}<span data-last>${esc(lastLine(c))}</span>${c.materialCount ? `<span>・取り込んだ資料 ${c.materialCount}</span>` : ''}</p>
       <div data-result>${c.lastSync && c.lastSyncAt ? `<details class="cn-prev"><summary>さいごの取り込みの結果を見る</summary>${resultHtml(c.lastSync)}</details>` : ''}</div>` : ''}
       ${missing}
@@ -84,10 +85,11 @@ export async function connectView(_p, view) {
     : `<div class="cn-prov off"><span class="cn-logo">${icon('folder')}</span><div class="cn-prov-t"><b>${esc(p.name)}<span class="chip draft">準備中</span></b><small>まだ準備ができていません。提供元（このアプリを用意している会社）が設定すると、ここに「つなぐ」ボタンが出ます。</small></div></div>`;
   const anyOff = d.providers.some((p) => !p.available);
 
-  view.innerHTML = `${isHq() ? '<div id="st-host"></div>' : ''}<p class="lead-note">${icon('bulb')}Google ドライブや OneDrive のフォルダを えらぶと、中の資料を AI が読めるように取り込みます。保存先のファイルを直したあとに もう一度取り込むと、こちらの資料も新しくなります。</p>
+  view.innerHTML = `${isHq() ? '<div id="st-host"></div>' : ''}${linked ? `<div class="notice small" id="cn-linked">${icon('bulb')}<div><b>法人の保存先が つながっているので、下の「資料の取り込み」は使いません。</b><br>資料は、保存先の「資料」フォルダに置いてください（AI は そこから読みます）。前に取り込んだ資料は、そのまま残っています。</div></div>`
+      : `<p class="lead-note">${icon('bulb')}<span><b>資料の取り込み</b>：Google ドライブや OneDrive のフォルダを えらぶと、中の資料を AI が読めるように取り込みます（試用モードのあいだの使い方です）。元のファイルを直したあとに もう一度取り込むと、こちらの資料も新しくなります。</span></p>`}
     ${err ? `<div class="notice warn small" id="cn-back">${icon('alert')}<div>${esc(BACK_MSG[err] ?? BACK_MSG.failed)}</div></div>` : ''}
-    ${d.connections.length ? `<section class="section cn-list"><h3 class="section-title">${icon('link')}つないでいる保存先（${d.connections.length}）</h3>${d.connections.map(connCard).join('')}</section>` : ''}
-    <section class="section"><h3 class="section-title">${icon('plus')}${d.connections.length ? 'べつの保存先を つなぐ' : '保存先を つなぐ'}</h3>
+    ${d.connections.length ? `<section class="section cn-list"><h3 class="section-title">${icon('link')}資料の取り込み元（${d.connections.length}）</h3>${d.connections.map(connCard).join('')}</section>` : ''}
+    <section class="section"><h3 class="section-title">${icon('plus')}${d.connections.length ? 'べつの取り込み元を つなぐ' : '資料の取り込み元を つなぐ'}</h3>
       <div class="cn-provs">${d.providers.map(providerCard).join('')}</div>
       ${anyOff ? `<div class="notice small cn-zip">${icon('bulb')}<div><b>準備中のあいだも、フォルダごと取り込めます。</b><br>ドライブや OneDrive でフォルダを「ダウンロード」して、できた ZIP を資料の画面の「フォルダごと（ZIP）」で選んでください。<div class="btn-row" style="margin-top:8px"><button class="btn" id="cn-zip">${icon('archive')}資料の画面へ</button></div></div></div>` : ''}
       <ul class="cn-notes"><li>つなぐときは、保存先（Google や Microsoft）の画面に移って、<b>見るだけの許可</b>を出します。このアプリが、保存先のファイルを変えたり消したりすることは ありません。</li>

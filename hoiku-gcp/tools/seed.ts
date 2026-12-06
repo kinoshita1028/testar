@@ -14,7 +14,10 @@ const enc = (s: string) => new TextEncoder().encode(s);
 export async function seedDemo(db: Db, ai: Ai, code = 'mihon'): Promise<boolean> {
   if (await db.one('select 1 as x from orgs where code = $1', [code])) return false;
   const fy = fiscalYearOf(todayJst()); const pw = await hashPassword(DEMO_PASSWORD);
-  const org = (await db.one('insert into orgs (code, name) values ($1,$2) returning id', [code, 'みほん福祉会（デモ）']))!.id as string;
+  // 2 台が同時に起動したとき：先に入れた台だけが続ける（あとの台は、何もしないで返る）
+  const made = await db.one<{ id: string }>('insert into orgs (code, name) values ($1,$2) on conflict (code) do nothing returning id', [code, 'みほん福祉会（デモ）']);
+  if (!made) return false;
+  const org = made.id;
   const nursery = async (name: string, sort: number) => (await db.one('insert into nurseries (org_id, name, sort) values ($1,$2,$3) returning id', [org, name, sort]))!.id as string;
   const n1 = await nursery('みほん第一保育園', 1), n2 = await nursery('みほん第二保育園', 2);
   const cls = async (n: string, name: string, age: string, head: number, sort: number) => (await db.one('insert into classes (org_id, nursery_id, name, age, headcount, fiscal_year, sort) values ($1,$2,$3,$4,$5,$6,$7) returning id', [org, n, name, age, head, fy, sort]))!.id as string;

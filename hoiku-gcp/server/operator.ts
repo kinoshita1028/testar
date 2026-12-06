@@ -7,14 +7,14 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { hashPassword, initialPassword } from './auth.ts';
+import { hashPassword, initialPassword, clientIp, clientIpFromRight } from './auth.ts';
 import { type Deps, type Env, type C, HttpError, bad, notFound, str, uuidOrNull, audit } from './http.ts';
 import { ssoConfig, pkceOf, authorizeUrl, exchangeCode, verifyIdToken, OidcError } from './oidc.ts';
 import { requireFeature } from './features.ts';
 import { syncAiSettings } from './usage.ts';
 import { PROVIDER_IDS } from './ai.ts';
 import { listPrices, jstDate, imageQuota } from './pricing.ts';
-import type { Db } from './db.ts';
+import { hasRealDb, type Db } from './db.ts';
 
 const OP_HTML = fileURLToPath(new URL('../web/operator.html', import.meta.url));
 const OP_COOKIE = 'hoiku_op';            // 法人の画面のクッキー（hoiku_sid）とは別。/operator の下にだけ送られる
@@ -29,7 +29,7 @@ const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
 const DEV_EMAIL = 'operator@example.jp';
 
 /** 手元の確認用の仮の入口を使ってよいか。本番（COOKIE_SECURE=1、または本物のデータベースにつないでいるとき）では、かならず無効。 */
-export const operatorDevEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env.OPERATOR_DEV === '1' && env.COOKIE_SECURE !== '1' && !(env.DATABASE_URL || env.DB_HOST);
+export const operatorDevEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env.OPERATOR_DEV === '1' && env.COOKIE_SECURE !== '1' && !hasRealDb(env);
 /** 運営者として入れるメールアドレス（小文字）。OPERATOR_EMAILS をカンマか空白で区切る。 */
 export function operatorEmails(env: NodeJS.ProcessEnv = process.env): string[] {
   const list = [...new Set((env.OPERATOR_EMAILS ?? '').toLowerCase().split(/[,\s]+/).map((s) => s.trim()).filter((s) => EMAIL.test(s) && s.length <= 254))];
@@ -302,6 +302,13 @@ export function operatorRoutes(app: Hono<Env>, deps: Deps): void {
       returning a.id`);
     await opLog(db, c.get('op').email, 'usage_recost', '', { rows: r.length });
     return c.json({ updated: r.length });
+  });
+
+  /* ---------- 配置の確かめ：接続元の見分け方（CLIENT_IP_FROM_RIGHT）が合っているか ---------- */
+  // 開いた運営者 自身の接続元と、X-Forwarded-For に入っていた数だけを返す（記録には残さない）。使い方は README の 8.6
+  op.get('/client-ip', (c) => {
+    const xff = c.req.header('x-forwarded-for');
+    return c.json({ count: String(xff ?? '').split(',').map((v) => v.trim()).filter(Boolean).length, fromRight: clientIpFromRight(), picked: clientIp(xff) });
   });
 
   /* ---------- 操作の記録 ---------- */
