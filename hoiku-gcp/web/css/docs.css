@@ -1,0 +1,45 @@
+/* 書類：業務 → 書類 → ひな形 を選ぶ画面と、書類ボタンの設定（本部） */
+.doc-steps { list-style: none; display: flex; gap: 6px; padding: 0; margin: 0 0 14px; font-size: 13px; color: var(--text-2); flex-wrap: wrap; }
+.doc-steps li { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--surface); }
+.doc-steps li span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--line, #ddd); color: var(--text, #333); font-weight: 800; font-size: 12px; }   /* 字の色は --text（--ink は線の色。デザインによっては うすい） */
+.doc-steps li.on { color: var(--text, #222); font-weight: 800; box-shadow: 0 0 0 2px var(--ink, #333); }
+.doc-steps li.on span, .doc-steps li.done span { background: var(--cr-green, #8fd19e); }
+.doc-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; font-size: 14.5px; min-height: 44px; }
+.doc-crumbs .linklike { min-height: 44px; display: inline-flex; align-items: center; gap: 4px; }
+.doc-crumbs .icon { width: 18px; height: 18px; }
+.doc-pick { display: flex; gap: 8px; align-items: stretch; }
+.doc-pick .pick { flex: 1; min-width: 0; }
+.doc-pick .pick > span { min-width: 0; overflow-wrap: anywhere; }
+.doc-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.doc-chips .chip { font-size: 11.5px; }
+.doc-fav { flex: none; width: 48px; min-height: 48px; border: 0; border-radius: 14px; background: var(--surface); font-size: 24px; line-height: 1; color: var(--text-2); cursor: pointer; }
+.doc-fav.on { color: #d98a00; background: var(--t-yellow, #fff3c4); }
+.doc-fav:focus-visible { outline: 3px solid var(--ink, #333); outline-offset: 2px; }
+.doc-tpl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.doc-opts { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 6px; font-size: 14.5px; }
+.doc-opts li { display: flex; gap: 8px; align-items: flex-start; }
+.doc-opts .icon { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.doc-rows { display: grid; gap: 8px; margin: 12px 0; }
+.doc-row { display: flex; gap: 8px; align-items: center; }
+.doc-row .input { flex: 1; min-width: 0; }
+.doc-row .check { flex: none; font-size: 14px; gap: 6px; }
+#ground-note .icon { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
+/* 設定（本部） */
+.ds-tree { display: grid; gap: 10px; }
+.ds-cat { border-radius: 14px; background: var(--surface); padding: 10px 12px; }
+.ds-cat > .ds-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ds-cat > .ds-head b { flex: 1; min-width: 8em; font-size: 16.5px; overflow-wrap: anywhere; }
+.ds-cat .ds-cat { background: var(--bg, #fff); margin-top: 8px; }
+.ds-btns { display: grid; gap: 6px; margin-top: 8px; }
+.ds-btn { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; border-radius: 10px; padding: 10px 12px; min-height: 48px; background: var(--bg, #fff); cursor: pointer; font: inherit; }
+.ds-cat .ds-cat .ds-btn { background: var(--surface); }
+.ds-btn > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ds-btn .icon { width: 20px; height: 20px; flex: none; }
+.ds-inputs { display: grid; gap: 8px; }
+.ds-input { display: grid; grid-template-columns: 1fr 1.4fr 1.2fr auto; gap: 6px; align-items: center; }
+.ds-pickers { display: grid; gap: 4px; max-height: 220px; overflow: auto; padding: 6px; border-radius: 10px; background: var(--surface); }
+@media (max-width: 640px) {
+  .ds-input { grid-template-columns: 1fr auto; }
+  .ds-input .input:nth-child(2), .ds-input .input:nth-child(3) { grid-column: 1 / -1; }
+  .doc-steps li { padding-right: 8px; font-size: 12px; }
+}

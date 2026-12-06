@@ -1,0 +1,1687 @@
+<script>
+/* ===== ほいくAI 画面の土台（共通の道具・通信・画面の切り替え・骨組み）。WS-D のファイル（音声入力・ファイル選びは js_input） ===== */
+'use strict';
+const S = { boot: window.BOOT || {}, route: '/', params: {}, cache: {}, pending: null, dirty: false };
+
+/* ---------- アイコン（クレヨンで描いた線＋はみ出したぬり） ----------
+   線は少したわんだ手描きの形。下にクレヨンのぬり（ICON_FILLS）を少しずらして重ねる。フィルターは使わない */
+const ICON_PATHS = {
+  home: 'M3 11Q7.68 7.21 12 3Q16.27 7.25 21 11M5 10Q5.21 15 5 20Q7.5 20.18 10 20Q10.23 17 10 14Q12 14.15 14 14Q14.22 17 14 20Q16.5 20.2 19 20Q18.78 15 19 10',
+  book: 'M5 4Q10 3.71 15 4A3 3 0 0 1 18 7Q17.59 13.5 18 20Q13 20.38 8 20A3 3 0 0 1 5 17Q5.42 10.5 5 4ZM5 17A3 3 0 0 1 8 14Q13 14.25 18 14M9 8Q11.5 7.85 14 8',
+  calendar: 'M4 6Q12 6.23 20 6Q20.35 13 20 20Q12 19.75 4 20Q4.31 13 4 6ZM4 10Q12 10.31 20 10M8 3Q8.22 5.5 8 8M16 3Q16.24 5.5 16 8M8 14Q9.5 14.18 11 14M13 14Q14.5 13.88 16 14M8 17Q9.5 17.15 11 17',
+  month: 'M4 6Q12 5.68 20 6Q19.71 13 20 20Q12 20.33 4 20Q4.38 13 4 6ZM4 10Q12 9.59 20 10M8 3Q7.74 5.5 8 8M16 3Q15.77 5.5 16 8M7.5 13.5L8.5 13.5M11.5 13.5L12.5 13.5M15.5 13.5L16.5 13.5M7.5 16.5L8.5 16.5M11.5 16.5L12.5 16.5',
+  mail: 'M3 6Q12 6.3 21 6Q20.68 12 21 18Q12 18.33 3 18Q3.34 12 3 6ZM3 7Q7.28 10.79 12 14Q16.75 10.82 21 7',
+  news: 'M4 5Q10.5 4.64 17 5Q16.69 12 17 19Q11.5 18.62 6 19A2 2 0 0 1 4 17Q4.33 11 4 5ZM17 9Q18.5 8.88 20 9Q20.33 13 20 17A2 2 0 0 1 18 19M7 9Q10.5 9.38 14 9M7 12.5Q10.5 12.22 14 12.5M7 16Q9 15.81 11 16',
+  flag: 'M5 21Q4.76 12.5 5 4M5 4Q10.5 3.72 16 4Q14.8 5.9 14 8Q15.21 9.9 16 12Q10.5 12.39 5 12',
+  alert: 'M12 3.5Q16.49 11.9 21.5 20Q12 20.27 2.5 20Q6.9 11.55 12 3.5ZM12 10Q11.82 12.25 12 14.5M12 17.2L12 17.5',
+  mic: 'M12 3A3 3 0 0 1 15 6Q15.23 9 15 12A3 3 0 0 1 9 12Q9.26 9 9 6A3 3 0 0 1 12 3ZM5.5 11A6.5 6.5 0 0 0 18.5 11M12 17.5Q11.85 19.25 12 21M9 21Q12 20.75 15 21',
+  chat: 'M4 5Q12 4.73 20 5Q19.72 10.5 20 16Q15 15.62 10 16Q7.28 17.73 5 20Q4.79 18 5 16L4 16Q3.77 10.5 4 5Z',
+  search: 'M11 4A7 7 0 1 1 11 18A7 7 0 0 1 11 4ZM20 20Q17.69 18.11 15.8 15.8',
+  stamp: 'M9.5 3.5Q12 3.29 14.5 3.5Q14.17 6.25 14.5 9Q15.83 10.67 17.5 12Q12 11.77 6.5 12Q7.84 10.34 9.5 9Q9.28 6.25 9.5 3.5ZM5 15Q12 15.31 19 15Q18.9 16.5 19 18Q12 18.31 5 18Q4.87 16.5 5 15ZM5 21Q12 21.29 19 21',
+  folder: 'M3 6Q6 5.82 9 6Q9.89 7.11 11 8Q16 7.7 21 8Q21.42 13.5 21 19Q12 19.39 3 19Q2.76 12.5 3 6Z',
+  layout: 'M4 4Q12 3.62 20 4Q20.41 12 20 20Q12 19.74 4 20Q3.68 12 4 4ZM4 10Q12 9.63 20 10M10 10Q10.25 15 10 20',
+  users: 'M9 11A3.5 3.5 0 1 0 9 4A3.5 3.5 0 0 0 9 11ZM3 20A6 6 0 0 1 15 20M15.5 4.3A3.5 3.5 0 0 1 15.5 10.7M17.5 14.2A6 6 0 0 1 21 20',
+  chart: 'M4 20Q4.22 12 4 4M4 20Q12 20.36 20 20M8 16Q8.12 14 8 12M12 16Q11.75 12 12 8M16 16Q15.67 13 16 10',
+  shield: 'M12 3Q15.89 4.78 20 6Q20.19 9 20 12C20 17 16.5 20 12 21C7.5 20 4 17 4 12Q4.24 9 4 6Q7.88 4.18 12 3ZM9 12Q10.1 12.9 11 14Q13.14 12.14 15 10',
+  trash: 'M4 7Q12 6.7 20 7M9 7Q9.12 5.5 9 4Q12 3.78 15 4Q14.85 5.5 15 7M6 7Q6.13 13.53 7 20Q12 19.61 17 20Q17.12 13.47 18 7M10 11Q9.8 14 10 17M14 11Q13.71 14 14 17',
+  settings: 'M4 7Q8.5 6.68 13 7M17 7Q18.5 7.13 20 7M15 5Q15.19 7 15 9M4 12Q5.5 12.11 7 12M11 12Q15.5 12.24 20 12M9 10Q8.83 12 9 14M4 17Q9.5 17.31 15 17M19 17L20 17M17 15Q17.22 17 17 19',
+  help: 'M12 21A9 9 0 1 1 12 3A9 9 0 0 1 12 21ZM9.5 9.2A2.5 2.5 0 1 1 12.9 11.6C12.3 11.9 12 12.4 12 13L12 13.6M12 16.8L12 17.2',
+  back: 'M15 5Q11.76 8.76 8 12Q11.26 15.74 15 19',
+  next: 'M9 5Q12.78 8.22 16 12Q12.33 15.33 9 19',
+  plus: 'M12 5Q11.65 12 12 19M5 12Q12 11.65 19 12',
+  print: 'M7 9Q6.78 6 7 3Q12 2.63 17 3Q16.7 6 17 9M7 17Q5.5 17.13 4 17Q3.59 13 4 9Q12 9.24 20 9Q19.71 13 20 17Q18.5 17.15 17 17M7 14Q12 14.41 17 14Q17.3 17.5 17 21Q12 21.41 7 21Q6.62 17.5 7 14Z',
+  copy: 'M8 8Q14 8.41 20 8Q20.26 14 20 20Q14 19.65 8 20Q7.67 14 8 8ZM16 8Q15.8 6 16 4Q10 3.72 4 4Q3.7 10 4 16Q6 15.8 8 16',
+  sparkle: 'M12 3Q12.69 5.65 13.9 8.1Q16.56 8.76 19 10Q16.39 10.79 13.9 11.9Q12.72 14.36 12 17Q10.85 14.53 10.1 11.9Q7.45 11.23 5 10Q7.45 8.79 10.1 8.1Q11.31 5.65 12 3ZM19 15.5Q19.52 16.56 19.8 17.7Q20.87 18.18 22 18.5Q20.93 18.99 19.8 19.3Q19.52 20.44 19 21.5Q18.47 20.45 18.2 19.3Q17.15 18.77 16 18.5Q17.13 18.19 18.2 17.7Q18.71 16.64 19 15.5Z',
+  file: 'M6 3Q10 2.68 14 3Q16.18 4.82 18 7Q18.35 14 18 21Q12 20.65 6 21Q5.58 12 6 3ZM14 3Q13.84 5 14 7Q16 6.77 18 7M9 12Q12 11.81 15 12M9 16Q12 15.69 15 16',
+  upload: 'M12 16Q11.74 10 12 4M7 9Q9.32 6.32 12 4Q14.7 6.3 17 9M4 20Q12 19.64 20 20',
+  camera: 'M4 7Q6 7.18 8 7Q9.11 5.57 10 4Q12 3.78 14 4Q15.14 5.41 16 7Q18 7.23 20 7Q19.69 13 20 19Q12 19.34 4 19Q3.79 13 4 7ZM12 17A4 4 0 1 0 12 9A4 4 0 0 0 12 17Z',
+  history: 'M4 12A8 8 0 1 0 6.4 6.3M4 4Q3.84 6 4 8Q6 8.21 8 8M12 8Q11.84 10 12 12Q13.61 12.84 15 14',
+  x: 'M6 6Q12.22 11.78 18 18M18 6Q12.15 12.15 6 18',
+  more: 'M5 12L5.01 12M12 12L12.01 12M19 12L19.01 12',
+  send: 'M4 12Q11.88 7.77 20 4Q16.63 11.86 14 20Q12.21 16.63 11 13Q7.46 12.77 4 12Z',
+  stop: 'M7 7Q12 6.79 17 7Q17.21 12 17 17Q12 17.26 7 17Q7.28 12 7 7Z',
+  edit: 'M4 20Q6 20.19 8 20Q13.31 14.31 19 9Q16.82 7.18 15 5Q9.24 10.24 4 16Q4.17 18 4 20ZM13.5 6.5Q15.63 8.37 17.5 10.5',
+  menu: 'M4 6Q12 6.34 20 6M4 12Q12 11.63 20 12M4 18Q12 18.24 20 18',
+  doc: 'M6 3Q10 2.78 14 3Q15.77 5.23 18 7Q18.29 14 18 21Q12 21.25 6 21Q5.62 12 6 3ZM9 13Q12 13.31 15 13M9 17Q12 16.75 15 17M9 9Q10 9.12 11 9',
+  archive: 'M3 4Q12 4.22 21 4Q21.24 6 21 8Q12 7.67 3 8Q3.15 6 3 4ZM5 8Q5.3 14 5 20Q12 19.65 19 20Q19.24 14 19 8M10 12Q12 12.15 14 12',
+  undo: 'M9 14Q6.78 11.22 4 9Q6.78 6.78 9 4M4 9Q9 8.61 14 9A6 6 0 0 1 14 21Q12.5 21.17 11 21',
+  user: 'M12 12A4 4 0 1 0 12 4A4 4 0 0 0 12 12ZM4 21A8 8 0 0 1 20 21',
+  check: 'M4 12.5Q6.7 14.8 9 17.5Q14.3 11.8 20 6.5',
+  bulb: 'M9 18Q12 17.74 15 18M10 21Q12 21.21 14 21M12 3A6 6 0 0 0 8 13.5C8.6 14.1 9 14.9 9 16Q12 16.36 15 16C15 14.9 15.4 14.1 16 13.5A6 6 0 0 0 12 3Z',
+  minutes: 'M9 4Q12 3.77 15 4Q15.13 5.5 15 7Q12 7.31 9 7Q8.89 5.5 9 4ZM7 5.5Q6 5.4 5 5.5Q4.71 13.25 5 21Q12 21.25 19 21Q19.34 13.25 19 5.5Q18 5.57 17 5.5M8 11Q12 11.4 16 11M8 15Q12 15.25 16 15M8 19Q10.5 18.84 13 19',
+  translate: 'M4 5Q8 4.62 12 5M8 3Q8.12 4 8 5M6 5C6 9 8 12 11 13M10.5 5C9.5 9 7.5 12 4.5 13M13 21Q14.77 16.4 17 12Q18.68 16.64 21 21M14.4 18Q17 18.24 19.6 18',
+  link: 'M10 14A4 4 0 0 0 16 14Q17.62 12.62 19 11A4 4 0 0 0 13 5Q12.45 5.45 12 6M14 10A4 4 0 0 0 8 10Q6.35 11.35 5 13A4 4 0 0 0 11 19Q11.46 18.46 12 18',
+  external: 'M14 4Q17 4.21 20 4Q19.72 7 20 10M20 4Q15.74 8.74 11 13M18 14Q17.82 17 18 20Q11 19.76 4 20Q4.34 13 4 6Q7 6.27 10 6',
+  grip: 'M9 6L9.01 6M15 6L15.01 6M9 12L9.01 12M15 12L15.01 12M9 18L9.01 18M15 18L15.01 18',
+  up: 'M6 15Q8.73 11.73 12 9Q14.75 12.25 18 15',
+  down: 'M6 9Q8.75 12.25 12 15Q15.2 12.2 18 9',
+  keyboard: 'M3 7Q12 7.3 21 7Q20.78 12 21 17Q12 16.65 3 17Q3.33 12 3 7ZM7 10L7.01 10M11 10L11.01 10M15 10L15.01 10M7 14Q12 13.76 17 14',
+  sun: 'M12 7.5A4.5 4.5 0 1 1 12 16.5A4.5 4.5 0 0 1 12 7.5ZM12 2.5Q11.94 3.5 12 4.5M12 19.5Q11.9 20.5 12 21.5M2.5 12Q3.5 12.11 4.5 12M19.5 12Q20.5 12.1 21.5 12M5.3 5.3Q6.06 5.94 6.7 6.7M17.3 17.3Q17.94 18.06 18.7 18.7M5.3 18.7Q5.94 17.94 6.7 17.3M17.3 6.7Q18.08 6.08 18.7 5.3',
+  moon: 'M19 14.5A7.5 7.5 0 0 1 9.5 5A7.5 7.5 0 1 0 19 14.5Z',
+  board: 'M3 5Q12 4.68 21 5Q20.61 11 21 17Q12 17.25 3 17Q2.6 11 3 5ZM8 21Q8.83 18.91 10 17M16 21Q15.14 18.93 14 17M6 9Q9 7 11 9T16 9'
+};
+// wax under the line (nudged +1.2px by CSS); arrows, x, plus, check, menu, more, grip, up/down, undo, back/next have none
+const ICON_FILLS = {
+  home: 'M5 10.5l7-6.2 7 6.2V20H5z',
+  book: 'M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z',
+  calendar: 'M4 6h16v14H4z',
+  month: 'M4 6h16v14H4z',
+  mail: 'M3 6h18v12H3z',
+  news: 'M4 5h13v14H6a2 2 0 0 1-2-2z',
+  flag: 'M5 4h11l-2 4 2 4H5z',
+  alert: 'M12 3.5l9.5 16.5h-19z',
+  mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z',
+  chat: 'M4 5h16v11H10l-5 4v-4H4z',
+  search: 'M11 4a7 7 0 1 1 0 14a7 7 0 0 1 0-14z',
+  stamp: 'M9.5 3.5h5v5.5l3 3h-11l3-3zM5 15h14v3H5z',
+  folder: 'M3 6h6l2 2h10v11H3z',
+  layout: 'M4 4h16v6H4z',
+  users: 'M9 11a3.5 3.5 0 1 0 0-7a3.5 3.5 0 0 0 0 7zM3 20a6 6 0 0 1 12 0z',
+  chart: 'M7 12h2.4v4H7zM10.8 8h2.4v8h-2.4zM14.8 10h2.4v6h-2.4z',
+  shield: 'M12 3l8 3v6c0 5-3.5 8-8 9c-4.5-1-8-4-8-9V6z',
+  trash: 'M6 7l1 13h10l1-13z',
+  settings: 'M13.5 5h3v4h-3zM7.5 10h3v4h-3zM15.5 15h3v4h-3z',
+  help: 'M12 21a9 9 0 1 1 0-18a9 9 0 0 1 0 18z',
+  print: 'M4 9h16v8H4z',
+  copy: 'M8 8h12v12H8z',
+  sparkle: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z',
+  file: 'M6 3h8l4 4v14H6z',
+  camera: 'M4 7h4l2-3h4l2 3h4v12H4z',
+  history: 'M12 20a8 8 0 1 0 0-16a8 8 0 0 0 0 16z',
+  send: 'M4 12l16-8-6 16-3-7z',
+  stop: 'M7 7h10v10H7z',
+  edit: 'M4 20h4L19 9l-4-4L4 16z',
+  doc: 'M6 3h8l4 4v14H6z',
+  archive: 'M3 4h18v4H3zM5 8h14v12H5z',
+  user: 'M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8z',
+  bulb: 'M12 3a6 6 0 0 0-4 10.5c.6.6 1 1.4 1 2.5h6c0-1.1.4-1.9 1-2.5A6 6 0 0 0 12 3z',
+  minutes: 'M5 5.5h14V21H5z',
+  translate: 'M13 21l4-9 4 9z',
+  keyboard: 'M3 7h18v10H3z',
+  upload: 'M4 18h16v3H4z',
+  external: 'M4 6h10v14H4z',
+  link: 'M9 9h6v6H9z',
+  sun: 'M12 7.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 0 1 0-9z',
+  moon: 'M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z',
+  board: 'M3 5h18v12H3z'
+};
+function icon(name, cls) {
+  const d = ICON_PATHS[name] || ICON_PATHS.file;
+  const w = ICON_FILLS[name];
+  const sw = name === 'more' || name === 'grip' ? 3.2 : 2.1;
+  return '<svg class="icon i-' + name + ' ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
+    + (w ? '<path class="ic-wax" d="' + w + '"/>' : '')
+    + '<path class="ic-ink" d="' + d + '" stroke-width="' + sw + '"/>'
+    + '<path class="ic-pass" d="' + d + '"/></svg>';
+}
+
+/* ---------- なかまたち・シール・小物（index.html の sprite を使う。飾りなので読み上げない） ---------- */
+const BUDDY = { 'うさぎ': 'mimi', 'ひよこ': 'piyo', 'くま': 'moko' };
+function buddyOf(name) { for (const k in BUDDY) if ((name || '').indexOf(k) >= 0) return BUDDY[k]; return 'mojapo'; }
+function mascot(name, pose, cls) { return `<svg class="mascot ${pose || ''} ${cls || ''}" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><use href="#m-${name}"/></svg>`; }
+function sticker(name, cls) { return `<svg class="sticker ${cls || ''}" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><use href="#s-${name}"/></svg>`; }
+function prop(name, cls) { return `<svg class="prop ${cls || ''}" aria-hidden="true" focusable="false"><use href="#p-${name}"/></svg>`; }
+const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+const store = {
+  get(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* 保存できない環境（プライベートモードなど） */ } }
+};
+/** タップしたところからクレヨンのかけらがはじける（動きを減らす設定のときは出さない） */
+const BITS = ['#E8473B', '#F5902A', '#F7C531', '#5DB548', '#45A3E6', '#9061CF', '#EE6FA6'];
+function burst(x, y, n) {
+  if (reduceMotion() || !document.body.animate) return;
+  for (let i = 0; i < n; i++) {
+    const b = document.createElement('i');
+    const a = Math.random() * Math.PI * 2, d = 30 + Math.random() * 46;
+    b.setAttribute('aria-hidden', 'true');
+    b.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:${5 + Math.random() * 5}px;height:${10 + Math.random() * 8}px;border-radius:3px;background:${BITS[i % 7]};z-index:150;pointer-events:none;`;
+    document.body.appendChild(b);
+    const an = b.animate([
+      { transform: `translate(-50%,-50%) rotate(${a}rad) scale(1)`, opacity: 1 },
+      { transform: `translate(calc(-50% + ${Math.cos(a) * d}px), calc(-50% + ${Math.sin(a) * d}px)) rotate(${a + 3}rad) scale(.6)`, opacity: 0 }
+    ], { duration: 560 + Math.random() * 200, easing: 'cubic-bezier(.2,.8,.4,1)' });
+    an.onfinish = () => b.remove();
+    setTimeout(() => b.remove(), 1200);
+  }
+}
+/** 提出のお祝いの紙ふぶき（カードのうしろに降る） */
+function confetti(box, n) {
+  if (reduceMotion() || !box || !box.animate) return;
+  const w = box.clientWidth, h = box.clientHeight;
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement('i');
+    c.style.left = (Math.random() * w) + 'px'; c.style.background = BITS[i % 7];
+    if (i % 5 === 0) { c.style.borderRadius = '50%'; c.style.width = c.style.height = '11px'; }
+    box.appendChild(c);
+    const dx = (Math.random() - .5) * 160, rot = (Math.random() - .5) * 900;
+    c.animate([{ transform: 'translate(0,-30px) rotate(0)', opacity: 1 }, { transform: `translate(${dx}px,${h + 40}px) rotate(${rot}deg)`, opacity: .9 }],
+      { duration: 1800 + Math.random() * 1600, delay: Math.random() * 500, easing: 'cubic-bezier(.25,.6,.5,1)', fill: 'both' }).onfinish = () => c.remove();
+  }
+}
+
+/* ---------- 書類の種類ごとの見た目（sub は「書類をつくる」のカードのひとこと） ---------- */
+const DOC_LOOK = {
+  diary: { icon: 'book', color: 'var(--c-green)', sub: '話すだけで、今日の日誌の下書き' },
+  weekly: { icon: 'calendar', color: 'var(--c-teal)', sub: '先週の日誌から来週の計画を' },
+  monthly: { icon: 'month', color: 'var(--c-blue)', sub: '前月の姿から今月の計画を' },
+  notice: { icon: 'mail', color: 'var(--c-orange)', sub: 'お知らせ・お願いの文章を作って配る' },
+  newsletter: { icon: 'news', color: 'var(--c-pink)', sub: '日誌から各クラスの様子を集めて' },
+  event: { icon: 'flag', color: 'var(--c-purple)', sub: '計画書と保護者向けの案内を一緒に' },
+  incident: { icon: 'alert', color: 'var(--c-red)', sub: 'その場で話して、報告書に' },
+  minutes: { icon: 'minutes', color: 'var(--c-indigo)', sub: '録音から議事録を作る' },
+  custom: { icon: 'file', color: 'var(--c-brown)', sub: '園独自の書式で作る' }
+};
+
+/* ---------- 書類のまとまり（spec 1.5） ----------
+   「書類をつくる」（/make）・サイドメニュー・AIに相談の「書類にする」・記録をさがすの種類・書式の登録の順番は、ここ1つから決める。
+   本部の書類は本部・管理者だけ。園の書式には、見られる独自の書式（その他の書類）を1つずつ自分の名前で出す */
+const DOC_GROUPS = [
+  { id: 'daily', label: '毎日の記録', types: ['diary', 'incident'] },
+  { id: 'plan', label: '計画', types: ['weekly', 'monthly'] },
+  { id: 'parents', label: '保護者へ', types: ['notice', 'newsletter'] },
+  { id: 'events', label: '行事・会議', types: ['event', 'minutes'] },
+  { id: 'forms', label: '園の書式', types: ['custom'], templates: true },
+  { id: 'hq', label: '本部の書類', hq: true, items: [
+    { type: 'minutes', label: '会議・研修の記録', sub: '園長会・法人の研修など（本部の書類）' },
+    { type: 'notice', label: '法人全体のお知らせ', sub: 'すべての園へのお知らせ（本部の書類）' },
+    { type: 'custom', label: '本部の書式', sub: '法人で決めた書式で作る（本部の書類）' }
+  ] },
+  { id: 'unsure', label: 'まよったら', items: [
+    { key: 'consult', label: 'AIに相談（何を書くか相談する）', sub: 'どの書類にするか・何を書けばよいかを相談できます', path: '/consult', icon: 'chat', color: 'var(--c-indigo)' }
+  ] }
+];
+/** 書類の種類の順番（記録をさがす・書式の登録・AIに相談の「書類にする」） */
+function docTypeOrder() {
+  const all = Object.keys(S.boot.docTypes || {});
+  const out = [];
+  DOC_GROUPS.forEach(g => (g.types || []).forEach(t => { if (all.indexOf(t) >= 0 && out.indexOf(t) < 0) out.push(t); }));
+  all.forEach(t => { if (out.indexOf(t) < 0) out.push(t); });
+  return out;
+}
+/** よく作る書類がまだないときの、役割ごとのおすすめ */
+const MAKE_TOP_DEFAULT = {
+  staff: ['diary', 'incident', 'weekly', 'notice', 'monthly', 'newsletter', 'event', 'minutes'],
+  leader: ['diary', 'weekly', 'incident', 'minutes', 'monthly', 'notice', 'newsletter', 'event'],
+  director: ['notice', 'newsletter', 'minutes', 'incident', 'event', 'diary'],
+  hq: ['hq:minutes', 'hq:notice', 'minutes', 'notice', 'hq:custom'], admin: ['hq:minutes', 'hq:notice', 'minutes', 'notice', 'hq:custom']
+};
+/** 「書類をつくる」のカード（サーバーの home.counts の mine・make を使う。どれも呼ばれたときに S.boot を見る） */
+const Make = {
+  /** 作れない理由（作れるときは ''）。サーバーが make を返さないとき（前の版）は、担当クラスのない保育者のクラスの書類だけ灰色に */
+  why(type, templateId) {
+    const m = (S.boot.counts || {}).make;
+    if (m) return (templateId ? (m.templates || {})[templateId] : (m.types || {})[type]) || '';
+    const dt = (S.boot.docTypes || {})[type] || {};
+    if (user().role === 'staff' && !(user().classIds || []).length && dt.view === 'class') return 'クラスの書類は、担当クラスがある人が作ります';
+    return '';
+  },
+  hqWhy() { const m = (S.boot.counts || {}).make; return m ? (m.hq || '') : ''; },
+  /** 自分の書類の数（{ n60, last, drafts }）。key は書類の種類か「custom:書式ID」 */
+  mine(key) { return ((((S.boot.counts || {}).mine) || {}).types || {})[key] || null; },
+  /**
+   * 見られる独自の書式（その他の書類の書式）。別保存の書式と、法人共通の「いつも使う」書式（初期設定の「その他の書類（法人標準）」など）は出さない：
+   * それは「その他の書類」のカードが開く書式なので、同じカードが2枚にならないように（ほかの書式に切りかえるのは、書類の画面の「書式」から）
+   */
+  templates() {
+    return (S.boot.templates || []).filter(t => t.docType === 'custom' && !t.conflictOf && !t.builtin && !(t.facilityId === 'ALL' && t.isDefault))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
+  },
+  typeEntry(type) {
+    const look = DOC_LOOK[type] || DOC_LOOK.custom;
+    return { key: type, type, label: docLabel(type), sub: look.sub || '', icon: look.icon, color: look.color, path: '/make/' + type, why: Make.why(type), mine: Make.mine(type) };
+  },
+  templateEntry(t) {
+    const look = DOC_LOOK.custom;
+    const sub = t.facilityId === 'ALL' ? '法人共通の書式' : ((S.boot.facilities || []).length > 1 ? facName(t.facilityId) + 'の書式' : '園の書式');
+    const q = 'templateId=' + encodeURIComponent(t.id) + (t.facilityId && t.facilityId !== 'ALL' ? '&facilityId=' + encodeURIComponent(t.facilityId) : '');
+    return { key: 'custom:' + t.id, type: 'custom', templateId: t.id, facilityId: t.facilityId === 'ALL' ? '' : t.facilityId, label: t.name || docLabel('custom'), sub,
+      icon: look.icon, color: look.color, path: '/make/custom?' + q, why: Make.why('custom', t.id), mine: Make.mine('custom:' + t.id) };
+  },
+  /** まとまりごとのカード → [{ id, label, entries }]。opts.consult：AIに相談の「書類にする」（「まよったら」は出さない） */
+  groups(opts) {
+    opts = opts || {};
+    const hqRole = ['hq', 'admin'].indexOf(user().role) >= 0;
+    const types = S.boot.docTypes || {};
+    return DOC_GROUPS.filter(g => (!g.hq || hqRole) && !(opts.consult && g.id === 'unsure')).map(g => {
+      let entries = (g.types || []).filter(t => types[t]).map(Make.typeEntry);
+      if (g.templates) entries = entries.concat(Make.templates().map(Make.templateEntry));
+      if (g.hq) {
+        entries = g.items.filter(i => types[i.type]).map(i => {
+          const look = DOC_LOOK[i.type] || DOC_LOOK.custom;
+          return { key: 'hq:' + i.type, type: i.type, facilityId: 'ALL', label: i.label, sub: i.sub, icon: look.icon, color: look.color, path: '/make/' + i.type + '?facilityId=ALL', why: Make.hqWhy(), mine: null };
+        });
+      }
+      if (g.id === 'unsure') entries = g.items.map(i => Object.assign({ type: '', why: '', mine: null }, i));
+      return { id: g.id, label: g.label, entries };
+    }).filter(g => g.entries.length);
+  },
+  /** key → カード */
+  byKey() {
+    const all = {};
+    Make.groups().forEach(g => g.entries.forEach(e => { if (!all[e.key]) all[e.key] = e; }));
+    return all;
+  },
+  /** よく作る書類（60日・4つまで）。4つに足りないときは役割のおすすめで埋める。作れないものは出さない（本部の人は本部の書類に置きかえる） */
+  top() {
+    const all = Make.byKey();
+    const pick = k => { const e = all[k]; if (e && !e.why) return e; const h = all['hq:' + k]; return h && !h.why ? h : null; };
+    const keys = ((S.boot.counts || {}).mine || {}).top || [];
+    let out = [];
+    keys.forEach(k => { const e = pick(k); if (e && out.indexOf(e) < 0) out.push(e); });
+    (MAKE_TOP_DEFAULT[user().role] || MAKE_TOP_DEFAULT.staff).forEach(k => { const e = out.length < 4 ? pick(k) : null; if (e && out.indexOf(e) < 0) out.push(e); });
+    return out.slice(0, 4);
+  },
+  /** カードの札：「下書き 2」「前回 11/28」 */
+  badges(e) {
+    const m = e.mine;
+    if (!m) return '';
+    const d = dUtc(m.last);
+    return (m.drafts ? `<span class="chip mk-draft">下書き ${m.drafts}</span>` : '') + (d ? `<span class="chip mk-last">前回 ${d.getUTCMonth() + 1}/${d.getUTCDate()}</span>` : '');
+  },
+  /** カード1枚（button）。灰色のカードも押せて、理由を伝える */
+  card(e) {
+    const b = e.why ? '' : Make.badges(e);
+    return `<button type="button" class="item mk-card${e.why ? ' blocked' : ''}" data-make="${esc(e.key)}"${e.why ? ' aria-disabled="true"' : ''}>
+      <span class="ti" style="background:${e.color}">${icon(e.icon)}</span>
+      <span class="mk-body"><span class="t">${softBreak(e.label)}</span>${e.why ? `<span class="mk-why">${softBreak(e.why)}</span>` : `<span class="s">${softBreak(e.sub || '')}</span>`}${b ? `<span class="mk-badges">${b}</span>` : ''}</span></button>`;
+  },
+  /** カードを押したとき：灰色なら理由を伝え、作れるなら書類の画面へ（extra は書類の画面に渡すもの：相談の答えなど） */
+  open(e, extra) {
+    if (!e) return;
+    if (e.why) { UI.toast(e.why, true); return; }
+    if (extra) S.pending = Object.assign({}, extra, e.facilityId ? { facilityId: e.facilityId } : {}, e.templateId ? { templateId: e.templateId } : {});
+    openPathQ(e.path);
+  }
+};
+/** パス（?つき）を開く（? のあとは S.query に入れる） */
+function openPathQ(p) {
+  const i = String(p).indexOf('?');
+  S.query = {};
+  if (i >= 0) String(p).slice(i + 1).split('&').filter(Boolean).forEach(kv => { const j = kv.indexOf('='); const k = j < 0 ? kv : kv.slice(0, j); S.query[decodeURIComponent(k)] = decodeURIComponent(j < 0 ? '' : kv.slice(j + 1)); });
+  go(i >= 0 ? String(p).slice(0, i) : p);
+}
+
+/* ---------- 小さな道具 ---------- */
+const $ = (sel, el) => (el || document).querySelector(sel);
+const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function nl2br(s) { return esc(s).replace(/\n/g, '<br>'); }
+/** ことばの切れ目（を・が・に…、。）で折り返せるように <wbr> を入れる（「ありま/す」のように切れないように） */
+function softBreak(t) { return esc(t).replace(/([をがにでへとは、。…])(?!$)/g, '$1<wbr>'); }
+/** AIの文章の **太字**・見出し・箇条書きだけを表示用に整える（それ以外はそのまま文字として出す） */
+function mdLite(s) {
+  return String(s || '').split('\n').map(line => {
+    let h = esc(line).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    const m = /^(#{1,4})\s+(.*)$/.exec(h);
+    if (m) return `<b class="md-h">${m[2]}</b>`;
+    h = h.replace(/^\s*[-*]\s+/, '・');
+    return h;
+  }).join('\n');
+}
+const DOW = '日月火水木金土';
+function dUtc(iso) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null; }
+function fmtDate(iso, opt) {
+  const d = dUtc(iso); if (!d) return iso || '';
+  const s = (opt === 'short' ? '' : d.getUTCFullYear() + '年') + (d.getUTCMonth() + 1) + '月' + d.getUTCDate() + '日';
+  return s + '（' + DOW[d.getUTCDay()] + '）';
+}
+function fmtMd(iso) { const d = dUtc(iso); return d ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${DOW[d.getUTCDay()]}）` : (iso || ''); }
+function fmtAt(at) { if (!at) return ''; const s = String(at); return s.slice(0, 10).replace(/-/g, '/') + ' ' + s.slice(11, 16); }
+function addDays(iso, n) { const d = dUtc(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function weekStart(iso) { const d = dUtc(iso); const dow = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dow); return d.toISOString().slice(0, 10); }
+
+/* ---------- 表の行と列（見直し1：書式を変えても、書いた文を落とさない・ちがう行に出さない。サーバーの RecordSave.alignRows と同じ決まり） ---------- */
+/** 行の見出しをくらべる形（「火曜日」「火（12/2）」→「火」。サーバーの Generate.rowKey と同じ） */
+function rowKeyOf(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[０-９Ａ-Ｚａ-ｚ：／．－，＋]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[　 ]/g, ' ').replace(/[（(][^）)]*[）)]/g, '').replace(/曜日?$/, '').replace(/\s+/g, '');
+}
+function rowHasText(r) { return !!r && typeof r === 'object' && Object.keys(r).some(k => k !== 'row' && String(r[k] === null || r[k] === undefined ? '' : r[k]).trim()); }
+/** 見出しの決まった表：書式の行の順に、見出しで合わせる → { rows: 書式の行, extra: 今の書式にない見出しの行（書いてあるものだけ） } */
+function alignRows(f, rows) {
+  rows = Array.isArray(rows) ? rows : [];
+  if (!f || !f.rows || !f.rows.length) return { rows, extra: [] };
+  const used = {};
+  const labelled = r => !!r && typeof r === 'object' && String(r.row === undefined || r.row === null ? '' : r.row).trim() !== '';
+  const out = f.rows.map((label, i) => {
+    const k = rowKeyOf(label);
+    let j = rows.findIndex((r, x) => !used[x] && labelled(r) && rowKeyOf(r.row) === k);
+    if (j < 0 && rows[i] && typeof rows[i] === 'object' && !used[i] && !labelled(rows[i])) j = i;
+    if (j < 0) return { row: label };
+    used[j] = true;
+    return Object.assign({}, rows[j], { row: label });
+  });
+  const extra = rows.filter((r, x) => !used[x] && rowHasText(r)).map(r => Object.assign({}, r, { row: String(r.row === undefined || r.row === null ? '' : r.row) }));
+  return { rows: out, extra };
+}
+/** 表の中の、今の書式にない列（書いてあるものだけ）→ [{ key, label }]。名前は書式に残した前の列の名前（retired）か、標準の列の名前 */
+function orphanCols(f, rows, docType) {
+  const have = { row: true };
+  ((f && f.columns) || []).forEach(c => { have[c.key] = true; });
+  const names = {};
+  const dt = (S.boot && S.boot.docTypes && S.boot.docTypes[docType]) || {};
+  const std = (dt.fields || []).find(x => f && x.key === f.key);
+  ((std && std.columns) || []).forEach(c => { names[c.key] = c.label; });
+  ((f && f.retired) || []).forEach(c => { if (c && c.key) names[c.key] = c.label; });
+  const out = [], seen = {};
+  (Array.isArray(rows) ? rows : []).forEach(r => {
+    if (!r || typeof r !== 'object') return;
+    Object.keys(r).forEach(k => {
+      if (have[k] || seen[k] || !String(r[k] === null || r[k] === undefined ? '' : r[k]).trim()) return;
+      seen[k] = true;
+      out.push({ key: k, label: names[k] || k });
+    });
+  });
+  return out;
+}
+/** 日本時間の今日（'yyyy-MM-dd'）。サーバーの時計に合わせた時刻（Clock.now）で決める（端末の時計がずれていても、開いたまま日付が変わっても正しい） */
+function todayIso() { return Clock.jst(Clock.now()).slice(0, 10); }
+/** いまの日時（日本時間、datetime-local の形 'yyyy-MM-ddTHH:mm'） */
+function nowLocalInput() { return Clock.jst(Clock.now()).slice(0, 16); }
+/** 時刻（ミリ秒）→ 日本時間の「12/01 13:20」 */
+function fmtMsJst(ms) { const s = Clock.jst(ms); return s.slice(5, 7) + '/' + s.slice(8, 10) + ' ' + s.slice(11, 16); }
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function uid() { return Math.random().toString(36).slice(2, 9); }
+function facName(id) { if (id === 'ALL') return '法人共通'; if (id === '本部') return '本部'; const f = (S.boot.facilities || []).find(x => x.id === id); return f ? f.name : (id || ''); }
+/** 記録の場所の名前：本部の書類（ALL）は「本部（法人全体）」（書式・資料の「法人共通」とちがい、会議の記録は本部・管理者だけが見るため。WS-B の Access） */
+function recPlace(id) { return id === 'ALL' ? '本部（法人全体）' : facName(id); }
+function className(id) { const c = (S.boot.classes || []).find(x => x.id === id); return c ? c.name : ''; }
+function classesOf(fid) { return (S.boot.classes || []).filter(c => c.facilityId === fid); }
+function docLabel(t) { return (S.boot.docTypes[t] || {}).label || t; }
+function statusChip(st) { const l = (S.boot.statuses[st] || {}).label || st; return `<span class="chip ${esc(st)}">${esc(l)}</span>`; }
+function user() { return S.boot.user || {}; }
+function can(k) { return !!(user().can || {})[k]; }
+function autosize(el) { if (!el || el.tagName !== 'TEXTAREA') return; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 2, 900) + 'px'; }
+function facilityOptions(selected, opts) {
+  opts = opts || {};
+  // 本部の書類（ALL）：会議・研修の記録は本部・管理者だけが見る、法人のお知らせはすべての園へ（WS-B の Access）。
+  // 「すべての園で共有」と取りちがえないように、どちらにも当たる「本部（法人全体）」とする。opts.allLabel で種類ごとに変えられる
+  let h = opts.all ? `<option value="ALL" ${selected === 'ALL' ? 'selected' : ''}>${esc(opts.allLabel || '本部（法人全体）')}</option>` : '';
+  if (opts.blank) h += `<option value="">${esc(opts.blank)}</option>`;
+  (S.boot.facilities || []).forEach(f => { h += `<option value="${esc(f.id)}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`; });
+  return h;
+}
+function classOptions(fid, selected, blank, only) {
+  let h = `<option value="">${esc(blank || 'クラスを選ぶ')}</option>`;
+  // only：出すクラスのIDだけにしぼる（保育者の「担当クラスの書類」。js_editor の Editor.classChoices）
+  classesOf(fid).filter(c => !only || only.indexOf(c.id) >= 0).forEach(c => { h += `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}${c.age ? '（' + esc(c.age) + '）' : ''}</option>`; });
+  return h;
+}
+
+/* ---------- 個人情報の小さな注意書きと「AIの利用ルール」 ---------- */
+/** AIに入力するところに添える、小さな注意書き（AIの利用ルールへのリンクつき）。extra は後ろに足す一言 */
+function piiNote(extra) {
+  return `<p class="pii-note">${icon('shield')}<span>個人を特定できる情報（氏名・住所・電話番号・顔写真など）は入力しないでください。${extra ? esc(extra) : ''}<button type="button" class="pii-link" data-policy>AIの利用ルール</button></span></p>`;
+}
+function policyHtml() {
+  const t = String((S.boot.settings || {}).aiPolicy || '').trim();
+  return t ? `<div class="policy-text">${nl2br(t)}</div>` : '<p class="small muted">法人のルールはまだ登録されていません。</p>';
+}
+function showPolicy() {
+  UI.modal('AIの利用ルール', `${policyHtml()}<div class="btn-row end" style="margin-top:14px"><button class="btn btn-primary" data-close>わかりました</button></div>`);
+}
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('[data-policy]') : null;
+  if (b) { e.preventDefault(); showPolicy(); }
+});
+
+/* ---------- サーバーとの通信 ---------- */
+/** サーバーからのエラー。code は種類（NOT_FOUND など）、detail は続きの案内に使う情報（サーバーの AppError の detail） */
+class AppErr extends Error { constructor(m, code, detail) { super(m); this.code = code; this.detail = detail === undefined ? null : detail; } }
+/**
+ * 操作ごとに待つ時間の上限（ミリ秒。spec 5.6）。google.script.run には時間切れがないので、画面の側で区切る。
+ * Apps Script は画面があきらめたあとも動き続けるので、自動でやり直すのは「同じ保存」だと分かる records.save だけ（saveId。js_savepath の SavePath.send）。
+ *   read   … 読むだけの操作 30秒
+ *   save   … records.save 45秒（同じ saveId で1回だけ黙ってやり直し、だめなら読み直して確かめる：js_savepath）
+ *   status … records.status・records.reopen 45秒（やり直さない。読み直して、ほんとうの状態を出す）
+ *   ai     … AIを呼ぶ操作 150秒（自動ではやり直さない）
+ *   long   … 書き出し（export.* など）・異動などの手続き（master.transition）・ドライブの点検 330秒（自動ではやり直さない）
+ *   write  … そのほかの書く操作 60秒（spec の表にないもの。やり直さない。サーバーのロック待ちの30秒より長く）
+ */
+const CALL_TIMEOUTS = { read: 30000, save: 45000, status: 45000, ai: 150000, long: 330000, write: 60000 };
+/** 読むだけの操作（サーバーの MAINTENANCE_OPEN と同じ。AIの操作はのぞく） */
+const READ_ACTIONS = ['boot', 'app.status', 'home.counts', 'records.list', 'records.get', 'records.review', 'records.refs', 'records.version', 'records.find',
+  'handover.list', 'consult.list', 'consult.get', 'templates.list', 'templates.get', 'templates.bg', 'materials.list', 'materials.get',
+  'master.load', 'access.preview', 'shares.list', 'jobs.status', 'feedback.list', 'history.list', 'trash.list', 'audit.search', 'audit.detail',
+  'dash.overview', 'dash.incidents', 'dash.trial', 'settings.get'];
+/** AIを呼ぶ操作（ai.* のほか）。資料の保存は「AIで要約して保存」のときにAIを呼ぶので、こちらに */
+const AI_ACTIONS = ['consult.send', 'dash.analyze', 'templates.ai', 'master.ai', 'materials.save', 'settings.test', 'settings.models', 'settings.key'];
+/** 長くかかる操作（export.* のほか） */
+const LONG_ACTIONS = ['master.transition', 'master.bulk', 'records.doc', 'records.pdf', 'audit.export', 'shares.scan', 'shares.step'];
+function callKind(action) {
+  if (action === 'records.save') return 'save';
+  if (action === 'records.status' || action === 'records.reopen') return 'status';
+  if (/^ai\./.test(action) || AI_ACTIONS.indexOf(action) >= 0) return 'ai';
+  if (/^export\./.test(action) || LONG_ACTIONS.indexOf(action) >= 0) return 'long';
+  if (READ_ACTIONS.indexOf(action) >= 0) return 'read';
+  return 'write';
+}
+function callTimeout(action) { return CALL_TIMEOUTS[callKind(action)] || 0; }
+/** 時間切れのときの知らせ（AI・書き出しは spec 4.1・5.6 の文） */
+const TIMEOUT_TEXT = {
+  read: '読みこみに時間がかかっています。電波のよい場所で、もう一度開いてください。',
+  save: '保存できたか確かめています…',
+  status: '時間がかかっています。いまの状態を読み直します。押したことが反映されていないときは、少し待ってから、もう一度押してください。',
+  ai: '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。',
+  long: '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。',
+  write: '時間がかかっています。少し待ってから、もう一度開いて結果を確かめてください。'
+};
+/** Apps Script の失敗（withFailureHandler）を、種類（code）つきのエラーにする */
+function callFailure(action, e) {
+  const m = String((e && e.message) || e || '');
+  if (/Exceeded maximum execution time|最大実行時間|timed out|Timeout/i.test(m)) {
+    const ai = callKind(action) === 'ai';
+    return new AppErr(ai
+      ? 'AIの処理に時間がかかりすぎて止まりました。入力を短くするか、管理者に「考える深さ」を浅くしてもらってください。'
+      : '処理に時間がかかりすぎて止まりました。まとめて書き出すときは件数を減らして、もう一度お試しください。', 'TIMEOUT', { action, server: true });
+  }
+  // ブラウザで2つ以上のGoogleアカウントにログインしていて、ちがうアカウントで開いた（Apps Script の PERMISSION_DENIED）。
+  // 電波の問題ではないので、やり直しても同じ。書いた内容は端末に残す（SavePath.failed の「そのほか」）
+  if (/PERMISSION_DENIED/.test(m)) return new AppErr('ほかのGoogleアカウントでもログインしているため、アプリとやりとりできませんでした。シークレットウィンドウか、ブラウザのプロフィールを分けて、このアプリを使うアカウントだけでログインして開いてください。', 'ACCOUNTS');
+  // ログインが切れた（Google のログインの期限）：書いている内容を端末に残して「開き直す」（Session.expired）
+  if (/authoriz|権限|ログイン|HTTP 401/i.test(m)) return new AppErr('ログインが切れました。画面を開き直してください。', 'AUTH');
+  if (/NetworkError|Failed to fetch|network|ScriptError|server error|サーバー/i.test(m)) return new AppErr('通信できませんでした。電波のよい場所でもう一度お試しください。', 'NETWORK');
+  return new AppErr('通信でエラーが起きました：' + m, 'NETWORK');
+}
+/**
+ * サーバーの api(action, payload) を呼ぶ。返事の版（v）を見て新しい版の知らせを出し、
+ * 利用停止（STOPPED など）・更新中（MAINTENANCE）・ログイン切れ（AUTH）・古い画面（OLD_CLIENT）は Net.failed で画面全体として扱う
+ */
+function call(action, payload) {
+  return new Promise((resolve, reject) => {
+    if (Lockout.on) { reject(Lockout.error()); return; }
+    if (!window.google || !google.script || !google.script.run) { reject(new AppErr('この画面はGoogleのWebアプリとして開いてください。')); return; }
+    const kind = callKind(action);
+    const limit = CALL_TIMEOUTS[kind] || 0;
+    // 時間切れのあとに返事が来ても、もう決まった結果は変わらない（Promise は1回しか決まらない）
+    let done = false;
+    const fail = (err) => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      Net.failed(action, payload, err);
+      reject(err);
+    };
+    const timer = limit ? setTimeout(() => {
+      if (done) return;
+      done = true;
+      Net.timedOut(action, payload, kind);
+      reject(new AppErr(TIMEOUT_TEXT[kind] || TIMEOUT_TEXT.write, 'TIMEOUT', { action, limit, kind }));
+    }, limit) : 0;
+    google.script.run
+      .withSuccessHandler(r => {
+        let res;
+        try { res = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { fail(new AppErr('返事を読み取れませんでした。')); return; }
+        if (res && res.v) Version.seen(res.v);
+        if (done) return;
+        if (res && res.ok) { done = true; clearTimeout(timer); Net.ok(action, kind); if (kind === 'ai' && res.data && res.data.tokensLeft) TokensLeft.warn(); resolve(res.data); }
+        else fail(new AppErr((res && res.error) || 'エラーが起きました。', res && res.code, res && res.detail));
+      })
+      .withFailureHandler(e => fail(callFailure(action, e)))
+      .api(action, payload || {});
+  });
+}
+/**
+ * AIの答えに、名前の記号（[子ども1] など）のまま残ったところがあるとき（サーバーの tokensLeft。見直し1・G2）。
+ * AIが記号を作ったり形を変えたりすると、名前に戻せない。気づかずに保存しないように、シートで知らせる
+ */
+const TokensLeft = {
+  warn() {
+    setTimeout(() => UI.alert('記号のまま残ったところがあります', '<p class="tokens-left" style="margin:0">AIの答えに、名前の記号（[子ども1] のような形）のまま残ったところがあります。その所を探して、名前に書き直してから使ってください。</p>'), 0);
+  }
+};
+/** 待つ表示つきで呼ぶ */
+async function run(action, payload, message) {
+  UI.loading(message || '読み込んでいます…');
+  try { return await call(action, payload); }
+  finally { UI.loading(false); }
+}
+function showError(e) {
+  // もう画面に出したエラー（利用停止の画面・ログイン切れ・保存できなかったときのシート）は、重ねて出さない
+  if (e && e.shown) return;
+  // サーバー・通信が種類（code）つきで返した、分かっている知らせは warn。思わぬエラー（code なし・画面のプログラムのエラー）だけ error
+  if (e instanceof AppErr && e.code && e.code !== 'ERROR') console.warn(e); else console.error(e);
+  // 部品のファイルが欠けているために動かない操作（「〜 is not defined」）は、英語のエラーではなく理由を伝える
+  const miss = App.missingParts();
+  if (miss.length && (e instanceof ReferenceError || /is not defined|is not a function/.test(String(e && e.message)))) {
+    UI.alert('この操作ができませんでした', App.partsHelp(miss, can('settings')));
+    return;
+  }
+  if (e && e.code === 'NO_KEY' && can('settings')) {
+    UI.alert('AIの設定がまだです', esc(e.message) + '<br><br>「アプリの設定」でAPIキーを登録してください。', [{ label: '設定を開く', primary: true, fn: () => go('/settings') }]);
+    return;
+  }
+  if (e && (e.code === 'AI_KEY' || e.code === 'AI_MODEL' || e.code === 'AI_QUOTA') && can('settings')) {
+    UI.alert('AIの設定を確かめてください', esc(e.message), [{ label: '設定を開く', primary: true, fn: () => go('/settings') }, { label: 'とじる' }]);
+    return;
+  }
+  // 時間切れ：自動ではやり直さない（Apps Script はまだ動いているかもしれない）。見落とさないようにシートで
+  if (e && e.code === 'TIMEOUT') {
+    UI.alert('時間がかかっています', `<p class="tmo-msg" style="margin:0">${softBreak(e.message)}</p>`, [{ label: 'わかりました', primary: true }]);
+    return;
+  }
+  if (e && e.code === 'OLD_CLIENT') {
+    UI.alert('新しい版になりました', softBreak(e.message), [{ label: 'とじる' }, { label: '開き直す', primary: true, fn: () => App.reopen() }]);
+    return;
+  }
+  UI.toast((e && e.message) || String(e), true);
+}
+
+/* ---------- 画面の部品（お知らせ・確認・読み込み中） ---------- */
+const UI = {
+  toast(msg, isErr) {
+    let el = $('#toast');
+    el.className = 'toast' + (isErr ? ' err' : '');
+    el.innerHTML = softBreak(msg);
+    el.hidden = false;
+    el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; // 続けて出たときも、ぴょんと出し直す
+    clearTimeout(UI._t);
+    UI._t = setTimeout(() => { el.hidden = true; }, isErr ? 6000 : 2600);
+  },
+  loading(msg) {
+    const el = $('#overlay');
+    const box = $('.loading-box', el);
+    if (!UI._ltrap) {
+      // 待っているあいだは、Tabでうしろの画面へ出ていかないように
+      UI._ltrap = e => { if (e.key === 'Tab' && !el.hidden) { e.preventDefault(); try { box.focus({ preventScroll: true }); } catch (x) { box.focus(); } } };
+      document.addEventListener('keydown', UI._ltrap, true);
+    }
+    if (msg === false) {
+      UI._lc = Math.max(0, (UI._lc || 1) - 1);
+      if (!UI._lc) {
+        el.hidden = true;
+        const back = UI._lback; UI._lback = null;
+        const ae = document.activeElement;
+        if (back && back.focus && document.contains(back) && (!ae || ae === document.body || box.contains(ae))) { try { back.focus({ preventScroll: true }); } catch (e) { back.focus(); } }
+      }
+      return;
+    }
+    UI._lc = (UI._lc || 0) + 1;
+    const lines = String(msg).split('\n');
+    // ことばの切れ目で折り返す（「書いていま/す…」のように切れないように）
+    const soft = softBreak;
+    $('#overlay-msg').innerHTML = soft(lines[0]) + (lines.length > 1 ? '<br><span class="tiny">' + lines.slice(1).map(soft).join('<br>') + '</span>' : '');
+    const isAi = /AI|文字に|翻訳|やさしい日本語|読み取|読んで/.test(msg);
+    el.classList.toggle('ai', isAi);
+    el.setAttribute('aria-label', isAi ? 'AIが作業中' : 'しばらくお待ちください');
+    if (el.hidden) {
+      el.hidden = false;
+      UI._lback = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+      try { box.focus({ preventScroll: true }); } catch (e) { box.focus(); }
+    }
+  },
+  /** 待っているあいだの文だけを変える（「保存できたか確かめています…」など。待つ表示の数は変えない） */
+  loadingText(msg) {
+    const ov = $('#overlay'), el = $('#overlay-msg');
+    if (!ov || ov.hidden || !el) return;
+    el.innerHTML = softBreak(msg);
+    ov.classList.toggle('ai', false);
+    ov.setAttribute('aria-label', 'しばらくお待ちください');
+  },
+  /** 提出のお祝い（全画面）。role で、はんこのことばを変える */
+  celebrate(opts) {
+    opts = opts || {};
+    const back = document.activeElement;
+    const t = $('#toast'); if (t) t.hidden = true;
+    if (typeof Voice !== 'undefined') Voice.hideBar(); // 音声入力は js_input（欠けていてもお祝いは出す）
+    const old = $('.celebrate'); if (old) old.remove();
+    const role = opts.role || 'staff';
+    const COPY = { staff: ['よくでき<br>ました', 'おつかれ<br>さま', 'はなまる'], other: ['おつかれ<br>さまでした', 'とどき<br>ました'] };
+    const copy = role === 'staff' ? COPY.staff : COPY.other;
+    const stamp = copy[Math.floor(Math.random() * copy.length)];
+    const msg = opts.message || (role === 'staff' ? '確認する先生に とどけました。<br>きょうも おつかれさま！' : '確認する人に とどけました。<br>おつかれさまでした。');
+    const wrap = document.createElement('div');
+    wrap.className = 'celebrate';
+    wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-labelledby', 'cel-t'); wrap.setAttribute('aria-describedby', 'cel-d');
+    const cast = ['mimi', 'piyo', 'mojapo', 'moko', 'ho'].map(k => mascot(k, 'cheer')).join('');
+    wrap.innerHTML = `<svg class="cel-burst" viewBox="0 0 200 200" aria-hidden="true" focusable="false"><use href="#sunburst"/></svg><div class="cel-confetti" aria-hidden="true"></div>
+      <div class="cel-card"><svg class="cel-rainbow" viewBox="0 0 260 130" aria-hidden="true" focusable="false"><use href="#rainbow-arc"/></svg>
+      <div class="cel-stamp" aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false"><use href="#hanko-ring"/></svg><svg class="cel-mark" viewBox="0 0 100 100" focusable="false"><use href="#hanamaru"/></svg><b class="${stamp.length > 12 ? 'long' : ''}">${stamp}</b></div>
+      <p class="cel-hanamaru" aria-hidden="true">はなまる！</p><h2 id="cel-t">${esc(opts.title || '提出しました！')}</h2><p id="cel-d">${msg}</p>
+      <div class="cel-cast" aria-hidden="true">${cast}</div>
+      <div class="cel-actions"><button class="btn btn-primary btn-lg btn-block" data-home>${icon('home')}ホームへもどる</button>
+      <button class="btn btn-ghost btn-block" data-close>${icon('check')}とじる（この書類を見る）</button></div></div>`;
+    document.body.appendChild(wrap);
+    const live = $('#live'); if (live) { live.textContent = ''; setTimeout(() => { live.textContent = '提出しました'; }, 30); }
+    confetti($('.cel-confetti', wrap), 90);
+    if (navigator.vibrate && store.get('hoiku-buzz') === '1') { try { navigator.vibrate(15); } catch (e) { /* 振動なし */ } }
+    const home = $('[data-home]', wrap), stay = $('[data-close]', wrap);
+    home.focus();
+    let hold = false;
+    // 画面いっぱいの層ではなく、カードの上にマウスがあるあいだだけ待つ
+    const card = $('.cel-card', wrap);
+    card.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') hold = true; });
+    card.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hold = false; });
+    wrap.addEventListener('focusin', e => { if (e.target === stay) hold = true; });
+    let done = false;
+    const close = (toHome) => {
+      if (done) return; done = true;
+      clearTimeout(auto); document.removeEventListener('keydown', onKey, true); wrap.remove();
+      if (toHome) { go('/'); return; }
+      if (back && back !== document.body && back.focus && document.contains(back)) back.focus();
+      else { const s = $('#ac-save') || $('#ac-print'); if (s) s.focus(); }
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); close(false); return; }
+      if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === home ? stay : home).focus(); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    home.onclick = () => close(true);
+    stay.onclick = () => close(false);
+    wrap.addEventListener('click', e => { if (e.target === wrap) close(false); });
+    let auto;
+    const tick = () => { if (!hold) close(false); else auto = setTimeout(tick, 1500); };
+    auto = setTimeout(tick, 5000);
+    return { el: wrap, close };
+  },
+  /** モーダル。content は HTML。戻り値の close() で閉じる */
+  modal(title, content, opts) {
+    opts = opts || {};
+    const wrap = document.createElement('div');
+    wrap.className = 'modal';
+    wrap.innerHTML = `<div class="modal-box ${opts.wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="modal-head"><h2>${softBreak(title)}</h2><button class="btn btn-ghost btn-icon" data-close aria-label="閉じる">${icon('x')}</button></div>
+      <div class="modal-body">${content}</div></div>`;
+    const opener = document.activeElement;
+    document.body.appendChild(wrap);
+    const restore = () => {
+      const ae = document.activeElement;
+      if ((!ae || ae === document.body) && opener && opener !== document.body && opener.focus && document.contains(opener) && !$('.modal')) { try { opener.focus({ preventScroll: true }); } catch (e) { opener.focus(); } }
+    };
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); opts.onClose && opts.onClose(); setTimeout(restore, 0); };
+    /*
+     * 書く欄のあるシートは、どれも同じに守る（見直し2・G3：資料を登録・職員を足す・AIでまとめて登録などは、外側を押す・×で、
+     * 書いた文が聞かれずに消えていた。引き継ぎ・こまったことだけ守っていた）。
+     *  ・書く欄（文字の入力欄・テキストエリア。検索の欄・数・日付・チェック・ファイルは数えない）があれば、外側（暗いところ）を押しても閉じない
+     *  ・人が書いた（入力・はりつけ・声の入力）あとに、開いたときとちがう文が残っていれば、×・やめる・Esc で閉じる前に聞く
+     * opts.sticky・opts.confirmClose を渡したシートは、それにしたがう（false で、守らない）
+     */
+    const writable = x => !!x && !x.disabled && !x.readOnly && (x.tagName === 'TEXTAREA' || (x.tagName === 'INPUT' && /^(text|email|tel|url)$/.test(x.type || 'text')));
+    const fields = () => $$('input, textarea', wrap).filter(writable);
+    const start = new Map(); // 開いたときの文（同じ処理の中で入れた値まで）。あとから足した欄は、描いたときの値とくらべる
+    setTimeout(() => fields().forEach(x => start.set(x, x.value)), 0);
+    let typed = false; // 人が書いたか（あとから読み込んで入れた値だけでは聞かない）
+    const onType = e => { if (writable(e.target)) typed = true; };
+    wrap.addEventListener('input', onType);
+    wrap.addEventListener('change', onType);
+    const dirty = () => typed && fields().some(x => x.value !== (start.has(x) ? start.get(x) : x.defaultValue));
+    const isSticky = () => opts.sticky !== undefined ? !!opts.sticky : fields().length > 0;
+    /*
+     * 文字の欄ではない「保存していない変更」（見直し3・G3：不在のあいだ確認を任せるの期間の一覧は、足した・取り消しただけでは
+     * 欄の文が変わらないので、×・やめる・Esc で聞かれずに消えていた）。
+     * その部分に data-unsaved（聞く文）と data-unsaved-body（説明）をつけておくと、閉じる前に聞く。隠れている部分（hidden の中）は数えない。
+     * 「もどる」を押したら、その中の data-unsaved-focus（保存のボタンなど）を見せる
+     */
+    const unsaved = () => $$('[data-unsaved]', wrap).find(x => x.dataset.unsaved && !x.closest('[hidden]'));
+    const confirmClose = opts.confirmClose !== undefined ? opts.confirmClose
+      : () => {
+        const u = unsaved();
+        if (u) return { q: u.dataset.unsaved, body: (u.dataset.unsavedBody || '閉じると、保存していない変更は残りません。') + (dirty() ? 'この画面で書いた内容も残りません。' : ''), stay: 'もどる', go: '保存しないで閉じる', focus: $('[data-unsaved-focus]', u) };
+        return dirty() ? (fields().some(x => start.get(x) && x.value !== start.get(x)) ? '書きかえた内容を消しますか？' : '書いた内容を消しますか？') : '';
+      };
+    // 人が閉じるとき（×・やめる・Esc・外側）。書いた文が消えるシートは、confirmClose が
+    // 聞く文を返したら、閉じる前に聞く（m.close() で閉じる保存のあとは聞かない。見直し1・G3）
+    // confirmClose は、聞く文か { q: 聞く文, body: 説明, stay・go: ボタンの名前, focus: もどったときに見せる所 } を返す。
+    // after：閉じたあとにすること（m.askClose。ほかの画面へ移るボタンも、閉じる前に聞く）
+    const ask = (after) => {
+      const done = () => { close(); if (typeof after === 'function') after(); };
+      const a = confirmClose ? confirmClose() : '';
+      const q = a && typeof a === 'object' ? a.q : a;
+      if (!q) { done(); return; }
+      const body = a && a.body ? a.body : /書きかえた/.test(q) ? '閉じると、書きかえたところは残りません（前に保存した内容は、そのままです）。' : '閉じると、書いた内容は残りません。';
+      const back = a && typeof a === 'object' ? a.focus : null;
+      UI.alert(q, esc(body), [
+        { label: (a && a.stay) || '書きつづける', primary: true, fn: () => {
+          if (!back || !document.contains(back)) return;
+          try { back.scrollIntoView({ block: 'nearest' }); back.focus({ preventScroll: true }); } catch (e) { if (back.focus) back.focus(); }
+        } },
+        { label: (a && a.go) || '消して閉じる', danger: true, fn: () => { if (document.contains(wrap)) done(); } }
+      ]);
+    };
+    const isTop = () => { const all = $$('.modal'); return all[all.length - 1] === wrap; };
+    const onKey = e => {
+      if (!document.contains(wrap)) { document.removeEventListener('keydown', onKey); setTimeout(restore, 0); return; }
+      if (!isTop()) return;
+      if (e.key === 'Escape') { ask(); return; }
+      if (e.key === 'Tab') { // シートの中だけをめぐる
+        const f = $$('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])', wrap).filter(x => !x.disabled && x.offsetParent !== null);
+        if (!f.length) return;
+        const a = f[0], z = f[f.length - 1];
+        if (!wrap.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? z : a).focus(); }
+        else if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
+        else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    // 外側（暗いところ）を押して閉じるのは、sticky でないシートだけ（書く欄のあるシートは、キーボードを閉じようとして押しても消えない）。
+    // 押しはじめも外側のときだけ（文を選ぼうとして、シートの外で指・ボタンを離しただけで閉じない。見直し2・G3）
+    let downAt = null;
+    wrap.addEventListener('pointerdown', e => { downAt = e.target; });
+    wrap.addEventListener('click', e => {
+      const from = downAt; downAt = null;
+      if (e.target === wrap) { if ((from === null || from === wrap) && !isSticky()) ask(); }
+      else if (e.target.closest('[data-close]')) ask();
+    });
+    $$('textarea', wrap).forEach(autosize);
+    const first = $('input, textarea, select', wrap);
+    if (opts.focus !== false) {
+      // 大きな画面では最初の入力欄へ。スマホではキーボードが出ないように、閉じるボタンへ
+      const target = first && window.innerWidth > 720 ? first : $('.modal-head [data-close]', wrap);
+      setTimeout(() => { if (document.contains(wrap) && target) { try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); } } }, 30);
+    }
+    // askClose(after)：×と同じに、保存していない変更があれば聞いてから閉じ、閉じたら after をする
+    return { el: wrap, close, askClose: after => ask(after) };
+  },
+  alert(title, html, buttons) {
+    const btns = (buttons || [{ label: 'OK', primary: true }]);
+    const m = UI.modal(title, `<div class="stack"><div>${html}</div><div class="btn-row end">${btns.map((b, i) => `<button class="btn ${b.primary ? 'btn-primary' : ''} ${b.danger ? 'btn-danger' : ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div></div>`);
+    $$('[data-i]', m.el).forEach(el => el.onclick = () => { m.close(); const b = btns[+el.dataset.i]; b.fn && b.fn(); });
+    return m;
+  },
+  confirm(title, html, okLabel, danger) {
+    return new Promise(res => {
+      UI.alert(title, html, [{ label: 'やめる', fn: () => res(false) }, { label: okLabel || 'OK', primary: !danger, danger: !!danger, fn: () => res(true) }]);
+    });
+  },
+  prompt(title, label, value, opts) {
+    opts = opts || {};
+    return new Promise(res => {
+      const m = UI.modal(title, `<div class="field"><label>${esc(label)}</label>${opts.multiline ? `<textarea class="input" id="pr-in" rows="4">${esc(value || '')}</textarea>` : `<input class="input" id="pr-in" value="${esc(value || '')}">`}</div>
+        <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="pr-ok">${esc(opts.ok || 'OK')}</button></div>`, { onClose: () => res(null) });
+      $('#pr-ok', m.el).onclick = () => { const v = $('#pr-in', m.el).value; m.el.remove(); res(v); };
+    });
+  },
+  /** 新しいタブで開く（埋め込みで開けないときはリンクを出す） */
+  openTab(url, label) {
+    let w = null;
+    try { w = window.open(url, '_blank'); if (w) w.opener = null; } catch (e) { w = null; }
+    if (!w) {
+      UI.alert(label || '新しいタブで開く', `下のボタンを押すと開きます。<br><br><a class="btn btn-primary" href="${esc(url)}" target="_blank" rel="noopener">${icon('external')}${esc(label || '開く')}</a>`, [{ label: '閉じる' }]);
+    }
+  },
+  copy(text) {
+    const done = () => UI.toast('コピーしました。貼り付けて使えます。');
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done).catch(() => UI.copyFallback(text, done));
+    } else UI.copyFallback(text, done);
+  },
+  copyFallback(text, done) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    if (ok) done();
+    else UI.modal('コピーできませんでした', `<p class="small muted">下の文章を長押し（右クリック）してコピーしてください。</p><textarea class="input" rows="10">${esc(text)}</textarea>`);
+  }
+};
+
+/* ---------- こまったこと・ほしいこと（spec 1.6・N6。保存はサーバーの feedback.add → 「意見」のシート） ---------- */
+const Feedback = {
+  /** 一緒に送る「画面の場所」：画面のパスだけ（書いた内容・記録の中身・? のあとは入れない）。メニューから開いたときは、その前の画面 */
+  place() {
+    const st = S.stack || [];
+    let p = S.route || '/';
+    if (p === '/menu' && st.length > 1) p = st[st.length - 2] || p;
+    return String(p).split('?')[0].slice(0, 200);
+  },
+  /** 画面の場所の呼び名（画面の名前。名前のない画面はパスのまま） */
+  placeLabel(p) {
+    const m = match(p);
+    const t = m && m.r && m.r.title;
+    return t ? t + '（' + p + '）' : p;
+  },
+  /** 使っている端末のおおまかな種類（機種・ブラウザ・画面の幅）。問い合わせの手がかりにだけ使う */
+  device() {
+    const ua = navigator.userAgent || '';
+    const touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+    const kind = /iPad/.test(ua) || touchMac ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : 'その他';
+    const br = /Edg\//.test(ua) ? 'Edge' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
+    return [kind, br, (window.innerWidth || 0) + 'px'].filter(Boolean).join('・');
+  },
+  open() {
+    const where = Feedback.place();
+    const m = UI.modal('こまったこと・ほしいこと', `
+      <p class="small muted" style="margin-top:0">使っていてこまったこと、こうなるといいなと思うことを、本部に送れます。だれが送ったかは本部に伝わります。子どもや保護者の名前など、個人を特定できることは書かないでください。</p>
+      <div class="field"><label for="fb-text">こまったこと・ほしいこと</label><textarea class="input" id="fb-text" rows="5" maxlength="2000" placeholder="例：日誌の「出欠」を毎日同じように書くのが手間です"></textarea></div>
+      <label class="check small"><input type="checkbox" id="fb-where" checked><span>この画面の場所を一緒に送る（書いた内容は送りません）</span></label>
+      <p class="tiny fb-place" id="fb-place">送る場所：${esc(Feedback.placeLabel(where))}</p>
+      <div class="btn-row end"><button class="btn" data-close>やめる</button><button class="btn btn-primary" id="fb-send">${icon('send')}送る</button></div>`,
+    // 外側を押しても閉じない。書いたあとに閉じるときは聞く（引き継ぎのシートと同じ。見直し1・G3）
+    { sticky: true, confirmClose: () => { const t = $('#fb-text', m.el); return t && t.value.trim() ? '書いた内容を消しますか？' : ''; } });
+    const ta = $('#fb-text', m.el), chk = $('#fb-where', m.el), btn = $('#fb-send', m.el);
+    chk.onchange = () => { $('#fb-place', m.el).hidden = !chk.checked; };
+    btn.onclick = async () => {
+      const text = ta.value.trim();
+      if (!text) { UI.toast('こまったこと・ほしいことを書いてから送ってください。', true); ta.focus(); return; }
+      btn.disabled = true;
+      try {
+        await run('feedback.add', { text, route: chk.checked ? where : '', device: Feedback.device() }, '送っています…');
+        m.close();
+        UI.toast('ありがとうございます。本部に届きました。');
+      } catch (e) {
+        // 送れなかったときは、書いた文はシートに残したまま（もう一度「送る」を押せる）
+        btn.disabled = false;
+        if (e && e.code === 'NOT_READY') UI.toast('いまはまだ送れません（準備中です）。あとでもう一度お試しください。', true);
+        else showError(e);
+      }
+    };
+    return m;
+  }
+};
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('[data-feedback]') : null;
+  if (b) { e.preventDefault(); Feedback.open(); }
+});
+
+/* ---------- 時計（spec 5.7・N4）：サーバーの時計に合わせ、開いたまま日付が変わったら知らせる ---------- */
+const Clock = {
+  /** サーバーの時刻（ミリ秒）で、端末の時計とのずれ（S.clockSkew）を合わせる。起動の boot.nowMs と、ホームの件数の nowMs で */
+  set(nowMs) {
+    const n = Number(nowMs);
+    if (n > 0 && isFinite(n)) S.clockSkew = n - Date.now();
+  },
+  /** サーバーに合わせたいまの時刻（ミリ秒）。サーバーの時刻を知らないとき（前の版）は端末の時計 */
+  now() { return Date.now() + (typeof S.clockSkew === 'number' ? S.clockSkew : 0); },
+  /** ミリ秒 → 日本時間の 'yyyy-MM-ddTHH:mm:ss'（日本は夏時間がないので、9時間足すだけ） */
+  jst(ms) { return new Date(Number(ms) + 9 * 3600 * 1000).toISOString().slice(0, 19); },
+  _fns: [],
+  /** 日付が変わったときに呼ぶ（fn(前の日, 今日)） */
+  onDay(fn) { Clock._fns.push(fn); },
+  start() {
+    Clock.set(S.boot.nowMs);
+    S.lastDay = todayIso();
+    if (Clock._t) return;
+    // 見えているあいだは1分ごとに、日付が変わったかを確かめる（計算だけ。サーバーは呼ばない）
+    Clock._t = setInterval(() => { if (!document.hidden) Clock.check(); }, 60000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { Clock._hiddenAt = Date.now(); return; }
+      const away = Clock._hiddenAt ? Date.now() - Clock._hiddenAt : 0;
+      Clock._hiddenAt = 0;
+      // 10分より長く隠れていたあと（タブレットを閉じていたなど）は、サーバーの時計・件数とも合わせ直す
+      if (away > 10 * 60000) Shell.refreshCounts(); else Clock.check();
+    });
+  },
+  /** 日付が変わっていたら、知らせる（ホームは描き直す・書類の画面は js_savepath が「今日の日誌にしますか？」） */
+  check() {
+    const t = todayIso();
+    if (!S.lastDay) { S.lastDay = t; return; }
+    if (t === S.lastDay) return;
+    const prev = S.lastDay;
+    S.lastDay = t;
+    Clock._fns.forEach(fn => { try { fn(prev, t); } catch (e) { console.error(e); } });
+  },
+  stop() { clearInterval(Clock._t); Clock._t = 0; }
+};
+Clock.onDay(() => {
+  // ホームを開いたままなら、今日の日誌・件数を新しい日付で描き直す（シートを開いているときはじゃましない）
+  if (S.route === '/' && !$('.modal')) render('/');
+  else Shell.refreshCounts();
+});
+
+/* ---------- 書きかけ（spec 4.4・N2）：保存していない内容を、この端末（ブラウザ）に一時的に残す ----------
+   キーは hoiku-draft:<メール>:<記録ID か new:<種類>:<画面のキー>>。72時間（共有アカウントは12時間）で消え、1人10件まで。
+   ブラウザの保存は、使えない・消える・Apps Script の版で分かれることがあるので、いつも「できればよい」もの（try/catch）。
+   ここだけが唯一の写しにならないように、保存したら消す。書類の画面とのつなぎ（いつ残す・戻すカード）は js_savepath */
+const Draft = {
+  PREFIX: 'hoiku-draft:',
+  MAX: 10,
+  HOURS: 72,
+  SHARED_HOURS: 12,
+  /** 残しておく時間（ミリ秒）。共有アカウント（クラスのiPadなど）は短く */
+  ttl() { return (user().shared ? Draft.SHARED_HOURS : Draft.HOURS) * 3600 * 1000; },
+  ls() { try { return window.localStorage || null; } catch (e) { return null; } },
+  prefix(email) { return Draft.PREFIX + String(email || user().email || '').toLowerCase() + ':'; },
+  /** 残す → 残せたら true */
+  write(id, data) {
+    const ls = Draft.ls();
+    if (!ls || !user().email || !id) return false;
+    let text;
+    try { text = JSON.stringify(Object.assign({}, data, { at: Clock.now() })); } catch (e) { return false; }
+    for (let i = 0; i < 3; i++) {
+      try { ls.setItem(Draft.prefix() + id, text); Draft.trim(id); return true; }
+      catch (e) { if (!Draft.dropOldest(id)) return false; } // いっぱいなら、いちばん古い書きかけを消してもう一度
+    }
+    return false;
+  },
+  read(id) { const d = Draft.list().find(x => x.id === id); return d ? d.data : null; },
+  remove(id) { try { const ls = Draft.ls(); if (ls && id) ls.removeItem(Draft.prefix() + id); } catch (e) { /* 消せない環境 */ } },
+  /** この人の書きかけ（新しい順）。期限を過ぎたものは、ここで消す */
+  list() {
+    const ls = Draft.ls();
+    if (!ls || !user().email) return [];
+    const pre = Draft.prefix(), ttl = Draft.ttl(), now = Clock.now(), out = [];
+    Draft.keys(ls, pre).forEach(k => {
+      let d = null;
+      try { d = JSON.parse(ls.getItem(k)); } catch (e) { d = null; }
+      if (!d || typeof d !== 'object' || !(d.at > 0) || now - d.at > ttl || d.at - now > ttl) { try { ls.removeItem(k); } catch (e) { /* なし */ } return; }
+      out.push({ id: k.slice(pre.length), data: d });
+    });
+    return out.sort((a, b) => b.data.at - a.data.at);
+  },
+  keys(ls, pre) {
+    const out = [];
+    try { for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k && k.indexOf(pre) === 0) out.push(k); } } catch (e) { /* 読めない環境 */ }
+    return out;
+  },
+  /**
+   * 1人10件まで（古いものから消す。keep は消さない）。保存したあとの「話した内容・メモ」だけの書きかけ（memo）は、
+   * 保存していない書きかけより先に消す（見直し1・G4）
+   */
+  order(keep) {
+    const rest = Draft.list().filter(x => x.id !== keep);
+    return rest.filter(x => !x.data.memo).concat(rest.filter(x => x.data.memo));
+  },
+  trim(keep) { Draft.order(keep).slice(Draft.MAX - 1).forEach(x => Draft.remove(x.id)); },
+  dropOldest(keep) {
+    const all = Draft.order(keep);
+    if (!all.length) return false;
+    Draft.remove(all[all.length - 1].id);
+    return true;
+  },
+  /** この人の書きかけをすべて消す → 消した数（利用停止のとき・「この端末の書きかけを消す」） */
+  clearUser(email) {
+    const ls = Draft.ls();
+    if (!ls) return 0;
+    const ks = Draft.keys(ls, Draft.prefix(email));
+    ks.forEach(k => { try { ls.removeItem(k); } catch (e) { /* なし */ } });
+    return ks.length;
+  },
+  /** 起動のとき：期限を過ぎた書きかけを消す（ほかの人の分は、長いほうの72時間で） */
+  sweep() {
+    Draft.list();
+    const ls = Draft.ls();
+    if (!ls) return;
+    const now = Clock.now(), max = Draft.HOURS * 3600 * 1000;
+    Draft.keys(ls, Draft.PREFIX).forEach(k => {
+      let d = null;
+      try { d = JSON.parse(ls.getItem(k)); } catch (e) { d = null; }
+      if (!d || !(d.at > 0) || now - d.at > max) { try { ls.removeItem(k); } catch (e) { /* なし */ } }
+    });
+  },
+  /** メニューの「この端末の書きかけを消す」（共有アカウント） */
+  async clearDialog() {
+    const n = Draft.list().length;
+    if (!n) { UI.toast('この端末に、保存していない書きかけはありません。'); return; }
+    const ok = await UI.confirm('この端末の書きかけを消しますか？', `この端末に残っている、保存していない書きかけ（${n}件）を消します。消したものは戻せません。保存した記録は消えません。`, '消す', true);
+    if (!ok) return;
+    Draft.clearUser();
+    if (typeof E !== 'undefined') E.draftOffer = null;
+    const card = $('#sp-draft'); if (card) card.remove();
+    UI.toast('この端末の書きかけを消しました。');
+  }
+};
+
+/* ---------- 画面の上の知らせの帯（更新中・新しい版・ログイン切れ） ---------- */
+const Banners = {
+  show(id, html, cls) {
+    const box = $('#app-banners');
+    if (!box) return null;
+    let el = $('#bn-' + id);
+    if (!el) { el = document.createElement('div'); el.id = 'bn-' + id; box.appendChild(el); }
+    el.className = 'app-banner ' + (cls || '');
+    el.setAttribute('role', 'status');
+    el.innerHTML = html;
+    return el;
+  },
+  hide(id) { const el = $('#bn-' + id); if (el) el.remove(); }
+};
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('[data-reopen]') : null;
+  if (b) { e.preventDefault(); App.reopen(); }
+});
+
+/* ---------- 更新中（spec 1.6）：書く操作は断られる。読むことはでき、書いている内容は端末に残す ---------- */
+const Maint = {
+  info: null,
+  show(m) {
+    Maint.info = m || {};
+    const done = Math.max(0, Number(Maint.info.done) || 0), total = Math.max(0, Number(Maint.info.total) || 0);
+    const pct = total ? Math.min(100, Math.floor(done * 100 / total)) : 0;
+    // 端末に残るのは書類の画面だけ（引き継ぎなどは残らない。見直し1・G4）
+    Banners.show('maint', `${icon('settings')}<div class="grow"><b>アプリを更新しています（数分）。</b>読むことはできます。書類の画面で書いている内容は、この端末に残ります。引き継ぎなどは、更新が終わってから残してください。` +
+      (total ? `<div class="bn-prog"><progress max="${total}" value="${Math.min(done, total)}" aria-label="更新の進み具合"></progress><span class="tiny nw">${pct}%（${done} / ${total}）</span></div>` : '') +
+      '</div>', 'warn');
+    // 更新が終わったかを、軽い読み取り（app.status。boot のようにシートをたくさん読まない）で確かめる。
+    // はじめは1分ごと、続くと1.5倍ずつ5分まであける。少しずらして、たくさんの端末が同じときに呼ばないようにする。
+    // 見ていない画面（ほかのタブ・閉じたiPadの画面）は確かめない。画面に戻ったら、すぐに1回確かめる
+    if (!Maint._t) Maint.next();
+    if (!Maint._vis) {
+      Maint._vis = () => { if (Maint.info && !document.hidden) Maint.poll(); };
+      document.addEventListener('visibilitychange', Maint._vis);
+    }
+  },
+  /** 確かめるあいだ（ミリ秒）：1分 → 1.5分 → 2.25分 … 5分まで。±10% ずらす */
+  FIRST: 60000, MAX: 300000,
+  next() {
+    Maint.stop();
+    Maint._wait = Math.min(Maint.MAX, Maint._wait ? Math.round(Maint._wait * 1.5) : Maint.FIRST);
+    const jitter = Math.round(Maint._wait * (Math.random() * 0.2 - 0.1));
+    Maint._t = setTimeout(async () => { Maint._t = 0; await Maint.poll(); if (Maint.info && !Maint._t) Maint.next(); }, Maint._wait + jitter);
+  },
+  stop() { if (Maint._t) clearTimeout(Maint._t); Maint._t = 0; },
+  async poll() {
+    if (document.hidden || Maint._busy) return;
+    Maint._busy = true;
+    try {
+      const b = await call('app.status');
+      Clock.set(b && b.nowMs);
+      if (b && b.maintenance) Maint.show(b.maintenance); else Maint.done();
+    } catch (e) { /* 次の確かめで */ }
+    finally { Maint._busy = false; }
+  },
+  done() {
+    if (!Maint.info) return;
+    Maint.info = null;
+    Maint.stop(); Maint._wait = 0;
+    Banners.hide('maint');
+    UI.toast('アプリの更新が終わりました。いつもどおり保存できます。');
+  }
+};
+
+/* ---------- 新しい版（spec 5.7）：返事の v が、開いたときの版とちがったら、1回だけ知らせる ---------- */
+const Version = {
+  shown: false,
+  seen(v) {
+    const mine = (S.boot.app || {}).version;
+    if (!v || !mine || String(v) === String(mine)) return;
+    Version.banner();
+  },
+  banner() {
+    if (Version.shown) return;
+    Version.shown = true;
+    Banners.show('ver', `${icon('sparkle')}<div class="grow"><b>新しい版になりました。</b>保存してから『開き直す』を押してください。</div><button type="button" class="btn btn-sm btn-primary" data-reopen>${icon('undo')}開き直す</button>`, 'info');
+  }
+};
+
+/* ---------- ログインが切れたとき（spec 4.1）：書いている内容を端末に残して「開き直す」 ---------- */
+const Session = {
+  expired() {
+    if (Session._shown) return;
+    Session._shown = true;
+    // 書類の画面なら、いまの内容を書きかけとして残す（null：残すものがない・true：残せた・false：残せなかった）
+    let kept = null;
+    try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
+    const text = kept === true ? 'ログインが切れました。いまの内容はこの端末に一時保存しました。『開き直す』を押すと続きから書けます。'
+      : kept === false ? 'ログインが切れました。いまの内容を、この端末に残せませんでした。『開き直す』の前に「内容をコピー」で写しておいてください。'
+      : 'ログインが切れました。『開き直す』を押して、もう一度ログインしてください。';
+    const btns = [{ label: '開き直す', primary: true, fn: () => App.reopen() }];
+    if (kept === false && typeof Editor !== 'undefined') btns.unshift({ label: '内容をコピー', fn: () => { UI.copy(Editor.plainText()); } });
+    UI.alert('ログインが切れました', `<p class="auth-msg" style="margin:0">${softBreak(text)}</p>`, btns);
+    Banners.show('auth', `${icon('alert')}<div class="grow"><b>ログインが切れました。</b>『開き直す』を押すと、続きから使えます。</div><button type="button" class="btn btn-sm btn-primary" data-reopen>${icon('undo')}開き直す</button>`, 'danger');
+  }
+};
+
+/* ---------- 利用が止められたとき（spec 4.1「Stopped while open」）：画面を空にして、書きかけも消す ---------- */
+const Lockout = {
+  on: false,
+  error() { const e = new AppErr('このアカウントは現在利用が止められています。管理者にお問い合わせください。', 'STOPPED'); e.shown = true; return e; },
+  lock(err) {
+    if (Lockout.on) return;
+    Lockout.on = true;
+    const email = user().email;
+    const app = S.boot.app || {};
+    S.dirty = false;
+    try { if (typeof Voice !== 'undefined') Voice.stop(); } catch (e) { /* なし */ }
+    $$('.modal, .celebrate').forEach(m => m.remove());
+    const ov = $('#overlay'); if (ov) ov.hidden = true;
+    UI._lc = 0;
+    const t = $('#toast'); if (t) t.hidden = true;
+    const v = $('#view'); if (v) v.innerHTML = '';
+    // 見ていた記録・一時的な読みこみ・書きかけ（この人の hoiku-draft:*）を消す
+    if (typeof E !== 'undefined') Object.keys(E).forEach(k => { delete E[k]; });
+    S.cache = {}; S.pending = null; S.query = {}; S.stack = []; S.params = {};
+    Draft.clearUser(email);
+    Clock.stop();
+    Maint.stop();
+    if (Shell._footObs) { Shell._footObs.disconnect(); Shell._footObs = null; }
+    S.boot = { state: 'register', code: 'STOPPED', message: (err && err.message) || Lockout.error().message, email: '', app: { name: app.name || 'ほいくAI', url: app.url || '' } };
+    Register.render();
+  }
+};
+
+/* ---------- 通信のあとしまつ（call から呼ぶ） ---------- */
+const Net = {
+  /** 失敗したとき：画面全体にかかわるものは、ここで扱う（shown にしたものは showError が重ねて出さない） */
+  failed(action, payload, err) {
+    const c = err && err.code;
+    if (c === 'STOPPED' || c === 'NOT_REGISTERED' || c === 'PENDING') { err.shown = true; Lockout.lock(err); return; }
+    if (c === 'MAINTENANCE') { Maint.show(err.detail || {}); return; }
+    if (c === 'OLD_CLIENT') { Version.banner(); return; }
+    if (c === 'AUTH') { err.shown = true; Session.expired(); }
+  },
+  /** 時間切れのとき：確認・差し戻し・開き直しは、やり直さずに読み直して、ほんとうの状態を出す */
+  timedOut(action, payload, kind) {
+    if (kind === 'status' && payload && payload.id) setTimeout(() => Net.reread(payload.id), 0);
+  },
+  /** うまくいったとき：書く操作が通ったら、更新は終わっている */
+  ok(action, kind) {
+    if (Maint.info && (kind === 'save' || kind === 'status' || kind === 'write')) Maint.done();
+  },
+  async reread(id) {
+    if (typeof E === 'undefined' || !E.rec || E.rec.id !== id) return;
+    try {
+      const fresh = await call('records.get', { id });
+      if (typeof E === 'undefined' || !E.rec || E.rec.id !== id || S.route !== '/record/' + id || S.dirty) return;
+      E.rec = fresh; E.content = fresh.content;
+      Editor.render($('#view'));
+      UI.toast('いまの状態を読み直しました。');
+    } catch (e) { /* 読み直せないときは、そのまま（開き直しは画面から） */ }
+  }
+};
+
+/* ---------- ファイル・写真を選ぶ（pickFile・FileChoice・Img）と音声入力（Voice）は js_input にあります ---------- */
+
+/* ---------- 画面の切り替え ---------- */
+const ROUTES = [];
+function route(pattern, title, view, opts) { ROUTES.push(Object.assign({ pattern, title, view }, opts || {})); }
+function match(path) {
+  for (const r of ROUTES) {
+    const keys = [];
+    const re = new RegExp('^' + r.pattern.replace(/:([a-zA-Z]+)/g, (m, k) => { keys.push(k); return '([^/]+)'; }) + '$');
+    const m = re.exec(path);
+    if (m) { const params = {}; keys.forEach((k, i) => params[k] = decodeURIComponent(m[i + 1])); return { r, params }; }
+  }
+  return null;
+}
+async function go(path, opts) {
+  opts = opts || {};
+  // 話している途中・文字にしている途中なら、話した分を欄に入れてから（そのあと「保存していない内容があります」）。
+  // 文字にできなかったとき（録音を残すシートが出ている）は移動しない（見直し1・G4）
+  if (!opts.force && typeof Voice !== 'undefined' && (Voice.cur || Voice._busy) && typeof Voice.settle === 'function') {
+    let ok = true;
+    try { ok = await Voice.settle(); } catch (e) { ok = true; }
+    if (!ok) return;
+  }
+  // 「話した内容・メモ」に書いて、まだどこにも残していない分も「保存していない内容」（記録には入らないので。見直し1・G4）
+  let memo = false;
+  try { memo = typeof SavePath !== 'undefined' && SavePath.memoPending ? SavePath.memoPending() : false; } catch (e) { memo = false; }
+  if ((S.dirty || memo) && !opts.force) {
+    // 書類の画面なら、移動する前に書きかけとしてこの端末に残す（残せたときだけ「残ります」と伝える）
+    let kept = null;
+    try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
+    const ok = await UI.confirm('保存していない内容があります', kept === true
+      ? '保存していない内容は、書きかけとしてこの端末に残ります（同じ書類をもう一度開くと戻せます）。移動しますか？'
+      : 'このまま移動すると、保存していない内容は消えます。移動しますか？', '移動する', true);
+    if (!ok) return;
+  }
+  S.dirty = false;
+  if (typeof Voice !== 'undefined') Voice.stop(); // 音声入力は js_input（欠けていても画面は切りかえる）
+  const t = $('#toast'); if (t && !t.classList.contains('err')) t.hidden = true;
+  render(path);
+  if (!opts.replace && window.google && google.script && google.script.history) {
+    try { google.script.history.push({ path }, {}, path === '/' ? '' : path); } catch (e) { /* 履歴なし */ }
+  }
+}
+function back() {
+  if (S.stack && S.stack.length > 1) { S.stack.pop(); const prev = S.stack.pop(); go(prev); return; }
+  go('/');
+}
+async function render(path) {
+  let m = match(path);
+  if (!m) {
+    // 画面の部品が欠けているときは、黙ってホームに戻らずに理由を伝える（部品がそろっていれば、古いリンクなのでホームへ）
+    const miss = App.missingParts();
+    m = miss.length ? { r: { pattern: path, title: '開けませんでした', view: async (el) => { el.innerHTML = App.partsCard(miss); } }, params: {} } : match('/');
+  }
+  S.route = path; S.params = m.params;
+  S.viewSeq = (S.viewSeq || 0) + 1; // 画面を開いた回数（書類の画面の描き直しと、新しく開いたのを見分ける。js_savepath）
+  // その画面についてのシート（data-view：同じ書類があるとき・日付が変わったとき）は、画面を移ったら閉じる
+  $$('.modal[data-view]').forEach(x => { x.parentNode.removeChild(x); });
+  S.stack = S.stack || [];
+  if (S.stack[S.stack.length - 1] !== path) S.stack.push(path);
+  if (S.stack.length > 40) S.stack.shift();
+  Shell.update(m.r, path);
+  const main = $('#view');
+  main.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+  window.scrollTo(0, 0);
+  try {
+    await m.r.view(main, m.params);
+  } catch (e) {
+    // 部品が欠けているせいで動かない画面（「〜 is not defined」など）は、英語のエラーではなく理由を伝える。
+    // 通信のエラーなど、部品と関係のないものは、そのまま伝える
+    const miss = App.missingParts();
+    const byParts = miss.length && (e instanceof ReferenceError || /is not defined|before initialization|is not a function/.test(String(e && e.message)));
+    main.innerHTML = byParts ? App.partsCard(miss)
+      : `<div class="card"><h2>${icon('alert')}開けませんでした</h2><p>${esc(e.message || e)}</p><button class="btn" onclick="go('/')">ホームに戻る</button></div>`;
+    console.error(e);
+  }
+  $$('textarea', main).forEach(autosize);
+  document.documentElement.toggleAttribute('data-quiet', !/^\/$|^\/consult/.test(path));
+  App.observe(main);
+  tabsToOn(main);
+}
+/** 横にスクロールするタブで、選んでいるタブが見えるようにする（ページ自体は動かさない） */
+function tabsToOn(root) {
+  $$('.tabs', root || document).forEach(t => {
+    const on = $('.on', t);
+    if (!on || t.scrollWidth <= t.clientWidth) return;
+    const tr = t.getBoundingClientRect(), r = on.getBoundingClientRect();
+    if (r.left < tr.left + 8) t.scrollLeft += r.left - tr.left - 24;
+    else if (r.right > tr.right - 8) t.scrollLeft += r.right - tr.right + 24;
+  });
+}
+function setTitle(t) { const h = $('#page-title'); if (h) h.textContent = t; }
+
+/* ---------- 共通の骨組み（サイドメニュー・下のメニュー） ---------- */
+/** メニューのクレヨンの色（ホームのタイルと同じ色） */
+const NAV_COLOR = {
+  home: 'orange', make: 'yellow', diary: 'green', weekly: 'teal', notice: 'orange', incident: 'red', consult: 'indigo', records: 'sky', review: 'red',
+  materials: 'brown', dashboard: 'teal', audit: 'gray', templates: 'blue', master: 'purple', trash: 'gray', settings: 'gray', help: 'gray',
+  guideStaff: 'green', guideLeader: 'pink', feedback: 'yellow', handover: 'teal', drafts: 'gray'
+};
+/**
+ * サイドメニューとスマホの「メニュー」（spec 1.5）。path の代わりに action を持つ項目は、押すとその場で開く（こまったこと・ほしいこと）。
+ * 「つくる」の日誌・ヒヤリハットは、作れない人には出さない（理由は「書類をつくる」のカードで伝える）
+ */
+const NAV = [
+  { group: 'つくる', items: [
+    { id: 'home', label: 'ホーム', icon: 'home', path: '/' },
+    { id: 'make', label: '書類をつくる', icon: 'edit', path: '/make' },
+    { id: 'diary', label: '保育日誌', icon: 'book', path: '/make/diary', show: () => !Make.why('diary') },
+    { id: 'incident', label: 'ヒヤリハット', icon: 'alert', path: '/make/incident', show: () => !Make.why('incident') },
+    { id: 'consult', label: 'AIに相談', icon: 'chat', path: '/consult' }
+  ]},
+  { group: 'さがす・確認する', items: [
+    { id: 'records', label: '記録をさがす', icon: 'search', path: '/records' },
+    { id: 'handover', label: '今日の引き継ぎ', icon: 'board', path: '/handover', show: () => typeof Handover !== 'undefined' && Handover.can() },
+    { id: 'review', label: '確認・承認', icon: 'stamp', path: '/review', show: () => can('approve'), badge: () => (S.boot.counts || {}).review },
+    { id: 'materials', label: '園の資料', icon: 'folder', path: '/materials' },
+    { id: 'dashboard', label: '園の状況', icon: 'chart', path: '/dashboard', show: () => can('dashboard') || can('approve') },
+    { id: 'audit', label: '利用記録の確認', icon: 'shield', path: '/audit', show: () => user().auditor }
+  ]},
+  { group: '設定', items: [
+    { id: 'templates', label: '書式の登録', icon: 'layout', path: '/templates', show: () => can('manageTemplates') },
+    { id: 'master', label: 'クラス・職員', icon: 'users', path: '/master', show: () => can('manageClasses') || can('manageUsers') },
+    { id: 'trash', label: '削除したもの', icon: 'trash', path: '/trash' },
+    { id: 'drafts', label: 'この端末の書きかけを消す', icon: 'trash', action: () => Draft.clearDialog(), show: () => !!user().shared },
+    { id: 'settings', label: 'アプリの設定', icon: 'settings', path: '/settings', show: () => can('settings') }
+  ]},
+  { group: 'こまったとき', items: [
+    { id: 'help', label: '使い方', icon: 'help', path: '/help' },
+    { id: 'guideStaff', label: '保育者のための1枚ガイド', icon: 'file', path: '/guide/staff' },
+    { id: 'guideLeader', label: '園長・主任のための1枚ガイド', icon: 'file', path: '/guide/leader', show: () => ['leader', 'director', 'hq', 'admin'].indexOf(user().role) >= 0 },
+    { id: 'feedback', label: 'こまったこと・ほしいこと', icon: 'bulb', action: () => Feedback.open() }
+  ]}
+];
+/** メニューの項目（id から） */
+function navItem(id) {
+  for (const g of NAV) for (const i of g.items) if (i.id === id) return i;
+  return null;
+}
+/** メニューの項目を押したとき（action があればその場で開き、なければその画面へ） */
+function navGo(id) {
+  const i = navItem(id);
+  if (!i) return;
+  if (i.action) i.action(); else go(i.path);
+}
+/** きせかえ：じどう（端末の設定に合わせる）→ ノート → 黒板 → よぞら */
+const THEMES = [['', 'じどう'], ['light', 'ノート'], ['board', '黒板'], ['night', 'よぞら']];
+const Shell = {
+  mount() {
+    const u = user();
+    const corp = (S.boot.app || {}).corpName;
+    document.getElementById('app').innerHTML = `
+      <div class="shell">
+        <nav class="sidebar" aria-label="メニュー">
+          <div class="side-brand"><span class="brand-mark">ほ</span><div><b>${esc(S.boot.app.name)}</b><small>${esc(corp || '')}</small></div></div>
+          <div class="side-blocks" aria-hidden="true"><span>ほ</span><span>い</span><span>く</span><span>A</span><span>I</span></div>
+          <div id="side-nav"></div>
+          <div class="side-toybox" aria-hidden="true">${['mimi', 'piyo', 'mojapo', 'moko', 'ho'].map((m, i) => mascot(m, '', 'side-m' + (i + 1))).join('')}<div class="side-box"></div></div>
+          <div class="side-user">${icon('user')} ${esc(u.name)}<br><span class="tiny">${esc(u.roleLabel)}・${esc(['hq', 'admin'].includes(u.role) ? (u.facilities || []).length + '園を担当' : facName(u.facilityId))}</span></div>
+        </nav>
+        <div class="main">
+          <header class="topbar">
+            <button class="btn btn-ghost btn-icon" id="btn-back" aria-label="戻る">${icon('back')}</button>
+            <div class="brand" id="brand"><span class="brand-mark">ほ</span></div>
+            <h1 id="page-title"></h1>
+            <span class="shh" aria-hidden="true">しーっ おひるね中</span>
+            <button class="btn btn-ghost btn-icon" id="btn-theme" aria-label="きせかえ" title="きせかえ">${icon('sun', 't-light')}${icon('board', 't-board')}${icon('moon', 't-night')}</button>
+            <button class="btn btn-ghost btn-icon" id="btn-help" aria-label="使い方">${icon('help')}</button>
+          </header>
+          <div id="app-banners" class="app-banners no-print" aria-live="polite"></div>
+          <main class="content" id="view"></main>
+        </div>
+        <nav class="bottomnav" aria-label="メニュー">
+          <button data-path="/">${icon('home')}<span>ホーム</span></button>
+          <button data-path="/make">${icon('edit')}<span>つくる</span></button>
+          <button data-path="/consult">${icon('chat')}<span>AIに相談</span></button>
+          <button data-path="/records">${icon('search')}<span>さがす</span></button>
+          <button data-path="/menu">${icon('menu')}<span>メニュー</span></button>
+        </nav>
+      </div>`;
+    $('#btn-back').onclick = back;
+    $('#btn-help').onclick = () => go('/help');
+    $$('.bottomnav button').forEach(b => b.onclick = () => go(b.dataset.path));
+    Shell.applyTheme(document.documentElement.getAttribute('data-theme') || '');
+    $('#btn-theme').onclick = () => {
+      const cur = document.documentElement.getAttribute('data-theme') || '';
+      const i = THEMES.findIndex(x => x[0] === cur);
+      const next = THEMES[(i + 1) % THEMES.length][0];
+      Shell.applyTheme(next);
+      store.set('hoiku-theme', next);
+      UI.toast('きせかえ：' + THEMES.find(x => x[0] === next)[1]);
+    };
+    // ロゴの積み木を5回つづけて押すと…
+    let taps = 0, tapT;
+    $$('.side-blocks, #brand, .side-brand').forEach(el => el.addEventListener('click', () => {
+      taps++; clearTimeout(tapT); tapT = setTimeout(() => { taps = 0; }, 900);
+      if (taps >= 5) {
+        taps = 0;
+        $$('.side-blocks').forEach(b => { b.classList.toggle('tumble', false); void b.offsetWidth; b.classList.add('tumble'); });
+        UI.toast('ほ・い・く・A・I！');
+      }
+    }));
+    Shell.renderSide();
+    Shell.foot();
+  },
+  /** どの画面のいちばん下にも「こまったこと・ほしいこと」（画面を描き直しても、いつもいちばん下に戻す） */
+  foot() {
+    const main = $('#view');
+    if (!main || Shell._footObs) return;
+    const ensure = () => {
+      // 画面の骨組みが外されたら（利用停止の画面など）見張るのをやめる。探すのは #view の中だけ（外したあとに作り直し続けないように）
+      if (!document.contains(main)) { if (Shell._footObs) Shell._footObs.disconnect(); return; }
+      let f = $('#view-foot', main);
+      if (!f) {
+        f = document.createElement('div');
+        f.id = 'view-foot'; f.className = 'view-foot no-print';
+        f.innerHTML = `<button type="button" class="btn btn-ghost btn-sm" data-feedback>${icon('bulb')}こまったこと・ほしいこと</button>`;
+      }
+      if (main.lastElementChild !== f) main.appendChild(f);
+    };
+    if (typeof MutationObserver === 'function') { Shell._footObs = new MutationObserver(ensure); Shell._footObs.observe(main, { childList: true }); }
+    ensure();
+  },
+  applyTheme(t) {
+    const R = document.documentElement;
+    if (t) R.setAttribute('data-theme', t); else R.removeAttribute('data-theme');
+    const name = (THEMES.find(x => x[0] === (t || '')) || THEMES[0])[1];
+    const b = $('#btn-theme');
+    if (b) b.setAttribute('aria-label', 'きせかえ：' + name + '（押すと切りかえ）');
+  },
+  renderSide() {
+    const el = $('#side-nav');
+    if (!el) return;
+    el.innerHTML = NAV.map(g => {
+      const items = g.items.filter(i => !i.show || i.show());
+      if (!items.length) return '';
+      return `<div class="side-group"><span>${esc(g.group)}</span>${items.map(i => {
+        const b = i.badge ? i.badge() : 0;
+        return `<button class="side-link" ${i.path ? `data-path="${esc(i.path)}" ` : ''}data-id="${i.id}" style="--sc:var(--cr-${NAV_COLOR[i.id] || 'orange'})">${icon(i.icon)}<span>${esc(i.label)}</span>${b ? `<span class="badge">${b}</span>` : ''}</button>`;
+      }).join('')}</div>`;
+    }).join('');
+    $$('.side-link', el).forEach(b => b.onclick = () => navGo(b.dataset.id));
+    Shell.markSide();
+  },
+  /** いまの画面のメニューに印をつける（件数の更新で描き直したあとも消えないように）。いちばんよく合う1つだけ（/make/diary は「保育日誌」） */
+  markSide() {
+    const p = Shell._path || '';
+    let best = null;
+    $$('.side-link').forEach(b => {
+      const bp = b.dataset.path;
+      if (!bp) return;
+      const hit = bp === p || (bp !== '/' && p.indexOf(bp) === 0 && p.charAt(bp.length) === '/');
+      if (hit && (!best || bp.length > best.dataset.path.length)) best = b;
+    });
+    $$('.side-link').forEach(b => b.classList.toggle('on', b === best));
+  },
+  update(r, path) {
+    Shell._path = path;
+    setTitle(r.title || S.boot.app.name);
+    const isHome = path === '/';
+    $('#btn-back').style.display = isHome ? 'none' : '';
+    $('#brand').style.display = isHome ? '' : 'none';
+    Shell.markSide();
+    const tab = Shell.tabFor(path, Shell._tab);
+    Shell._tab = tab;
+    $$('.bottomnav button').forEach(b => b.classList.toggle('on', b.dataset.path === tab));
+  },
+  /**
+   * 下のメニューで印をつけるタブ（見直し1・G3）。確認・承認・今日の引き継ぎはホームから開くので「ホーム」。
+   * 書類（/record/…）は開いたもとの画面のタブのまま（確認・承認から開いた書類で「さがす」が光らないように。直接開いたときは「さがす」）。
+   * 使い方・設定など、メニューから開く画面は「メニュー」
+   */
+  tabFor(path, prev) {
+    const p = String(path || '').split('?')[0];
+    if (p === '/' || p === '/review' || p.indexOf('/review/') === 0 || p === '/handover') return '/';
+    if (p === '/make' || p.indexOf('/make/') === 0) return '/make';
+    if (p.indexOf('/consult') === 0) return '/consult';
+    if (p === '/records' || p.indexOf('/records/') === 0) return '/records';
+    if (p.indexOf('/record/') === 0) return prev || '/records';
+    return '/menu';
+  },
+  /** ホームの描き方にかかわるものの印：件数と、管理者の導入の準備・お知らせ（サーバーの時刻 nowMs は毎回変わるので入れない） */
+  homeSig() {
+    const o = Object.assign({}, S.boot.counts || {});
+    delete o.nowMs; delete o.banners; delete o.setup;
+    try { return JSON.stringify([o, S.boot.banners || [], S.boot.setup || null]); } catch (e) { return ''; }
+  },
+  async refreshCounts() {
+    try {
+      const before = Shell.homeSig();
+      const c = await call('home.counts');
+      S.boot.counts = c;
+      // 管理者：導入の準備とお知らせも件数と一緒に新しくする（済ませたら、読み込み直さなくてもホームから消える。見直し1・G3）
+      if (c && Array.isArray(c.banners)) S.boot.banners = c.banners;
+      if (c && Array.isArray(c.setup)) S.boot.setup = c.setup;
+      // サーバーの時計に合わせ直す（開いたまま日付が変わったかも、ここで確かめる）
+      Clock.set(c && c.nowMs);
+      Shell.renderSide();
+      Clock.check();
+      if (Shell.homeSig() !== before) Shell.redrawHome();
+    } catch (e) { /* 表示だけなので無視 */ }
+  },
+  /**
+   * ホームを開いたまま件数が変わったら、ホームを描き直す（差し戻し・引き継ぎ・不在の任せが、2回目に開くまで出なかった。見直し1・G3）。
+   * シートを開いているとき・ほかの画面にいるときは描き直さない。描き直しでは件数をもう一度読まない（quiet）。
+   * ホームに足す部品（確認のお知らせ・管理者のお知らせ）も、包んだ view ごと描き直す
+   */
+  redrawHome() {
+    if (S.route !== '/' || $('.modal')) return;
+    const m = match('/');
+    const main = $('#view');
+    if (!m || !main) return;
+    const seq = S.viewSeq;
+    Promise.resolve(m.r.view(main, { quiet: true }))
+      .then(() => { if (seq === S.viewSeq) App.observe(main); })
+      .catch(e => console.warn('ホームを描き直せませんでした', e));
+  }
+};
+
+/* ---------- 起動 ---------- */
+const App = {
+  start() {
+    const b = S.boot;
+    App.decorate();
+    if (b.state === 'register') {
+      // 開いたときにはもう利用が止められていた・名簿から外れていた：この人の書きかけ（子どもの情報が入る）を、この端末から消す
+      // （開いているあいだに止められたとき（Lockout.lock）と同じ。前は開き直すと残っていた。見直し1・G4）
+      if ((b.code === 'STOPPED' || b.code === 'NOT_REGISTERED') && b.email) { try { Draft.clearUser(b.email); } catch (e) { /* 消せない環境 */ } }
+      return Register.render();
+    }
+    if (b.state !== 'ok') return App.message(b);
+    Clock.start();
+    Draft.sweep();
+    Shell.mount();
+    if (b.maintenance) Maint.show(b.maintenance);
+    window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+    if (window.google && google.script && google.script.history) {
+      google.script.history.setChangeHandler(async e => {
+        const p = (e.state && e.state.path) || (e.location && e.location.hash) || '/';
+        // ブラウザの「戻る」は止められないので、話している途中なら話した分を欄に入れて、書きかけとしてこの端末に残してから移る（見直し1・G4）
+        try { if (typeof Voice !== 'undefined' && (Voice.cur || Voice._busy) && Voice.settle) await Voice.settle(); } catch (x) { /* そのまま */ }
+        try { if (typeof SavePath !== 'undefined' && SavePath.flush) SavePath.flush(true); } catch (x) { /* 残せない */ }
+        S.dirty = false;
+        render(p.charAt(0) === '/' ? p : '/' + p);
+      });
+    }
+    const startAt = p => render(p && p.charAt(0) === '/' ? p : (p ? '/' + p : '/'));
+    if (window.google && google.script && google.script.url) google.script.url.getLocation(loc => startAt(loc.hash));
+    else startAt('/');
+  },
+  /**
+   * 開き直す（新しい版・ログイン切れ）：書類の画面なら書きかけを端末に残してから、いまの画面のアドレスで読み込み直す。
+   * Apps Script の画面は iframe の中なので、いちばん外（_top）をアプリのアドレスで開き直す（押したときだけ動かせる）
+   */
+  reopen() {
+    let kept = null;
+    try { kept = typeof SavePath !== 'undefined' && SavePath.flush ? SavePath.flush(true) : null; } catch (e) { kept = false; }
+    if (kept !== false) S.dirty = false; // 端末に残したので「移動しますか？」を出さない
+    const url = (S.boot.app || {}).url || '';
+    const path = S.route && S.route !== '/' ? S.route : '';
+    try {
+      if (!url) throw new Error('no url');
+      // 同じアドレス（# だけ同じ）だと読み込み直さないので、毎回ちがう印（reopen=…）を付ける。サーバーはこの印を使わない
+      const target = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'reopen=' + Date.now().toString(36) + (path ? '#' + path : '');
+      // Googleサイトの埋め込みなどで上の画面を変えられないときは、window.open が null を返すだけで何も起きない：新しいタブで開く
+      const w = window.open(target, '_top');
+      if (!w) {
+        const w2 = window.open(target, '_blank');
+        if (w2) UI.toast('新しいタブで開き直しました。書いていた内容はこの端末に残っています。続きは新しいタブで書いてください。');
+        else location.reload();
+      }
+    } catch (e) { try { location.reload(); } catch (e2) { /* なし */ } }
+  },
+  /** 読み込めなかった画面の部品（ファイル名） */
+  missingParts() {
+    try { return typeof window.hoikuMissingParts === 'function' ? window.hoikuMissingParts() : []; } catch (e) { return []; }
+  },
+  /** 動いた部品のうち、版（最後の行の HOIKU_PV）がアプリの版とちがうもの。サーバーがすでに知らせているものは除く */
+  oddVersions() {
+    let odd = [];
+    try { odd = typeof window.hoikuOddVersions === 'function' ? window.hoikuOddVersions() : []; } catch (e) { odd = []; }
+    const told = (window.HOIKU_WARN || []).map(w => w.name);
+    const want = (S.boot.app || {}).version;
+    return odd.filter(p => told.indexOf(p) < 0).map(p => ({ name: p, code: 'ver',
+      problem: '版が ' + ((window.HOIKU_PV || {})[p] || '（目印なし）') + ' で、アプリの版（' + want + '）とちがいます。配布されたファイルをすべて同じ版にそろえて貼り付け直してください' }));
+  },
+  /** 部品が欠けているときの説明（管理者には直し方まで） */
+  partsHelp(miss, admin) {
+    const files = miss.map(p => `<b>${esc(p)}.html</b>`).join('・');
+    const errs = (window.HOIKU_ERRORS || []).slice(0, 3);
+    return `<p style="margin-top:0">アプリのファイル ${files} がうまく読み込めなかったため、${esc(App.partsPages(miss))}などの画面が開けません。</p>` +
+      (admin
+        ? `<p>Apps Script エディタで ${files} を開き、配布されたファイルの中身を<b>最初の行から最後の行まで</b>すべて選んで貼り付け直してください（最後の行は <code>&lt;/script&gt;</code> です）。そのあと「デプロイを管理」→ 編集 →「新バージョン」で更新します。</p>` +
+          (errs.length ? `<p class="small muted">ブラウザのエラー：${errs.map(esc).join(' ／ ')}</p>` : '')
+        : '<p>管理者に、この画面のファイル名をお知らせください。</p>');
+  },
+  /** 部品ごとの、使えなくなる画面の名前（ほかのファイルから使われる部品は、その画面も） */
+  partsPages(miss) {
+    const pages = {
+      js_input: '書類をつくる・AIに相談・書式の登録・園の資料（話す・写真・ファイル）', js_export: 'ホーム・印刷・保存',
+      js_home: 'ホーム・書類をつくる・今日の引き継ぎ・記録をさがす・使い方・1枚ガイド', js_editor: '書類をつくる・書類の履歴・書式の登録・クラスと職員',
+      js_review: '書類をつくる・ひらく・確認・承認', js_savepath: '書類の保存・提出',
+      js_consult: 'AIに相談', js_manage: '書式の登録・クラスと職員・園の資料', js_admin: '園の状況・利用記録・設定'
+    };
+    return miss.map(p => pages[p] || p).join('、');
+  },
+  partsCard(miss) {
+    // ホームそのものが開けないときは「ホームに戻る」を出さない（押しても同じ画面になるため）
+    const homeOk = S.route !== '/' && miss.indexOf('js_home') < 0 && miss.indexOf('js_export') < 0;
+    return `<div class="card"><h2>${icon('alert')}この画面を開けませんでした</h2>${App.partsHelp(miss, can('settings'))}` +
+      (homeOk ? '<button class="btn" onclick="go(\'/\')">ホームに戻る</button>' : '<p class="small muted">ファイルを直したあと、アプリを開き直してください。</p>') + '</div>';
+  },
+  /** 起動したときに部品がそろっているかを確かめ、欠けていれば知らせる（管理者には、ファイルの気になるところも） */
+  checkParts() {
+    const st = S.boot.state;
+    if (st !== 'ok' && st !== 'setup') return; // 利用申請・ログインの画面は、これらの部品を使わない
+    const admin = st === 'setup' || can('settings'); // 初期設定の前に開くのは、入れた管理者だけ
+    const miss = App.missingParts();
+    const warn = admin ? (window.HOIKU_WARN || []).concat(App.oddVersions()) : [];
+    if (miss.length) console.error('ほいくAI: 読み込めなかった画面の部品: ' + miss.join(', '), window.HOIKU_ERRORS || []);
+    if (!miss.length && !warn.length) return;
+    let html = miss.length ? App.partsHelp(miss, admin) : '';
+    if (warn.length) {
+      html += `<p${miss.length ? '' : ' style="margin-top:0"'}>ファイルに気になるところがあります（いまは動いていても、あとで困ることがあります）：</p><ul>` +
+        warn.map(w => `<li><b>${esc(w.name)}.html</b>：${esc(w.problem)}</li>`).join('') + '</ul>' +
+        (miss.length ? '' : '<p>Apps Script エディタで上のファイルを開き、配布されたファイルの中身を最初の行から最後の行まで貼り付け直してください。</p>');
+    }
+    UI.alert(miss.length ? 'アプリの一部が読み込めませんでした' : 'アプリのファイルを確かめてください', html);
+  },
+  /** 季節・時間帯・クラスの動物・きせかえ（見た目だけ。保存できない環境でも動く） */
+  decorate() {
+    const R = document.documentElement, now = new Date(), H = now.getHours(), M = now.getMonth() + 1, D = now.getDate();
+    R.dataset.season = M <= 2 || M === 12 ? 'winter' : M <= 5 ? 'spring' : M <= 8 ? 'summer' : 'autumn';
+    R.dataset.daypart = H < 11 ? 'morning' : H >= 13 && H < 15 ? 'nap' : H < 17 ? 'day' : 'evening';
+    R.dataset.buddy = buddyOf(className((user().classIds || [])[0]));
+    const md = M * 100 + D;
+    const ev = md >= 1201 && md <= 1225 ? 'santa' : md >= 201 && md <= 203 ? 'oni' : md >= 301 && md <= 303 ? 'crown' : md >= 701 && md <= 707 ? 'tanzaku' : md >= 720 && md <= 831 ? 'straw' : '';
+    if (ev) R.dataset.event = ev; else R.removeAttribute('data-event');
+    const t = store.get('hoiku-theme');
+    if (t && THEMES.some(x => x[0] === t)) R.setAttribute('data-theme', t);
+    App.bindDecor();
+  },
+  bindDecor() {
+    if (App._decor) return;
+    App._decor = true;
+    const R = document.documentElement;
+    const typing = 'textarea, input:not([type=checkbox]):not([type=radio]):not([type=file]), select';
+    // スマホで文字を打つあいだは、下のメニューを隠して飾りの動きを止める
+    document.addEventListener('focusin', e => { if (window.innerWidth < 1024 && e.target.matches && e.target.matches(typing)) R.classList.add('kbd-up'); });
+    document.addEventListener('focusout', () => setTimeout(() => { const a = document.activeElement; if (!a || !a.matches || !a.matches(typing)) R.classList.toggle('kbd-up', false); }, 80));
+    document.addEventListener('visibilitychange', () => R.classList.toggle('is-hidden', document.hidden));
+    // タイル・今日のカード・下のメニューを押したとき、クレヨンのかけらがはじける
+    document.addEventListener('pointerdown', e => {
+      const t = e.target.closest && e.target.closest('.tile, .today-item, .bottomnav button');
+      if (!t) return;
+      const ic = $('.ti, .icon', t); const r = (ic || t).getBoundingClientRect();
+      burst(r.left + r.width / 2, r.top + r.height / 2, 12);
+      t.classList.toggle('tapped', false); void t.offsetWidth; t.classList.add('tapped');
+      setTimeout(() => t.classList.toggle('tapped', false), 600);
+    });
+    if ('IntersectionObserver' in window) App._io = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle('is-off', !e.isIntersecting)), { rootMargin: '80px' });
+  },
+  /** 画面の外にある飾りの動きを止める */
+  observe(root) {
+    if (!App._io) return;
+    App._io.disconnect();
+    $$('.hello, .byebye, .fbox, .empty, .shiru, .doc-head, .stamp-row', root || document).forEach(el => App._io.observe(el));
+  },
+  message(b) {
+    const msgs = {
+      nologin: ['ログインが必要です', '法人のGoogleアカウントでログインしてから、もう一度開いてください。複数のアカウントでログインしている場合は、法人のアカウントだけでログインした画面（シークレットウィンドウなど）で開くとうまくいきます。'],
+      setup: ['初期設定がまだです', '管理者が、Apps Script で「setup」を実行してください。']
+    };
+    const m = msgs[b.state] || ['開けませんでした', b.message || ''];
+    document.getElementById('app').innerHTML = `<div class="content" style="max-width:560px"><div class="welcome" aria-hidden="true">${mascot('ho', 'special')}${mascot('mimi', '')}</div><div class="card"><h2>${icon('alert')}${esc(m[0])}</h2><p>${esc(b.message || '')}</p><p class="muted">${esc(m[1])}</p></div></div>`;
+  }
+};
+
+/* ---------- まだ登録されていない人 ---------- */
+const Register = {
+  render() {
+    const b = S.boot;
+    const pending = b.code === 'PENDING';
+    const stopped = b.code === 'STOPPED';
+    document.getElementById('app').innerHTML = `
+      <div class="content" style="max-width:560px">
+        <div class="side-brand register-brand"><span class="brand-mark">ほ</span><div><b>${esc(b.app.name)}</b><small>保育の仕事を、AIでもっと楽に</small></div></div>
+        <div class="welcome" aria-hidden="true">${['mimi', 'piyo', 'mojapo', 'moko', 'ho'].map(m => mascot(m, pending ? 'cheer' : 'wave')).join('')}</div>
+        <div class="card">
+          ${pending ? `<h2>${icon('check')}申請を受け付けました</h2><p>園長または管理者が承認すると使えるようになります。承認されたら、この画面を開き直してください。</p>`
+          : stopped ? `<h2>${icon('alert')}利用が止められています</h2><p>${esc(b.message)}</p>`
+          : `<h2>はじめて使う方へ</h2>
+          <p class="muted small">このアカウント（${esc(b.email || '不明')}）はまだ登録されていません。必要なことを入れて、利用を申請してください。</p>
+          <div class="field"><label for="rg-name">お名前</label><input class="input" id="rg-name" autocomplete="name" placeholder="例：山田 花子"></div>
+          <div class="field"><label for="rg-fac">所属している園</label><select class="input" id="rg-fac"><option value="">選んでください</option>${(b.facilities || []).map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select></div>
+          <div class="field"><label for="rg-role">役割</label><select class="input" id="rg-role"><option value="staff">保育者</option><option value="leader">主任</option><option value="director">園長</option></select><p class="tiny" style="margin:6px 0 0">本部・経営の方は、法人の管理者に登録を頼んでください。</p></div>
+          <div class="field"><label for="rg-note">ひとこと（担当クラスなど）</label><input class="input" id="rg-note" placeholder="例：りす組の担任です"></div>
+          <button class="btn btn-primary btn-lg btn-block" id="rg-send">利用を申請する</button>`}
+        </div>
+      </div>`;
+    const btn = $('#rg-send');
+    if (btn) btn.onclick = async () => {
+      try {
+        await run('register.request', { name: $('#rg-name').value, facilityId: $('#rg-fac').value, role: $('#rg-role').value, note: $('#rg-note').value }, '送っています…');
+        S.boot.code = 'PENDING';
+        Register.render();
+      } catch (e) { showError(e); }
+    };
+  }
+};
+/* この行までが js_core。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_core'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_core = '6.0.0';
+</script>

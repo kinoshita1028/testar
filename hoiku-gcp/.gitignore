@@ -1,0 +1,11 @@
+node_modules/
+data/
+*.log
+.env
+.env.*
+# Terraform（状態ファイルには DB のパスワードが入る。git に入れない）
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example

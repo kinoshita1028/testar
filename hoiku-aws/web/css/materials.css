@@ -1,0 +1,14 @@
+/* 資料の画面（保存先がつながっている法人） */
+.mat-ai { display: grid; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
+.mat-ai li { display: flex; gap: 10px; align-items: center; background: var(--surface); border-radius: 12px; padding: 8px 12px; box-shadow: 0 0 0 1.5px var(--line); min-width: 0; }
+.mat-ai li .icon { flex: none; width: 22px; height: 22px; }
+.mat-ai li span { display: grid; min-width: 0; }
+.mat-ai li b, .mat-ai li small { overflow-wrap: anywhere; }
+.mat-ai li small { color: var(--text-2); }
+.mat-folder { display: flex; gap: 6px; align-items: center; margin: 16px 2px 8px; font-size: 14.5px; color: var(--text-2); overflow-wrap: anywhere; }
+.mat-folder .icon { flex: none; width: 20px; height: 20px; }
+.mat-path { display: flex; gap: 6px; align-items: flex-start; }
+.mat-path .icon { flex: none; width: 18px; height: 18px; margin-top: 2px; }
+.mat-path span { overflow-wrap: anywhere; min-width: 0; }
+.item .t .chip.ok { margin-left: 6px; }
+.notice + .mat-add { margin-top: 14px; }

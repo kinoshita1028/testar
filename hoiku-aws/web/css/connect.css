@@ -1,0 +1,123 @@
+/* ドライブ・OneDrive との連携（/connect）。色・紙の質感は legacy.css のものを使う。 */
+.cn-card { padding-bottom: 8px; }
+.cn-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.cn-logo { width: 48px; height: 48px; flex: none; display: grid; place-items: center; border-radius: 14px; border: 2px solid var(--ink); background: var(--surface-2); color: #33251B; }
+.cn-logo .icon { width: 26px; height: 26px; --ic-wax: #fff; --ic-wax-o: .55; }
+.cn-title { min-width: 0; flex: 1; }
+.cn-title h2 { margin: 0 0 4px; font-size: 18.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.cn-title p { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.cn-card .notice { margin-bottom: 14px; }
+
+/* えらんだフォルダ */
+.cn-folder { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border-radius: 14px; background: var(--t-yellow); box-shadow: 0 0 0 2px var(--ink); }
+.cn-folder > .icon { width: 28px; height: 28px; flex: none; --ic-wax: #fff; --ic-wax-o: .6; }
+.cn-folder > div { flex: 1; min-width: 0; }
+.cn-folder small { display: block; font-size: 13px; font-weight: 700; color: var(--text-2); }
+.cn-folder b { display: block; font-size: 17px; font-weight: 900; line-height: 1.45; overflow-wrap: anywhere; }
+.cn-folder .btn { flex: none; background: var(--surface); }
+.cn-step { padding: 14px; margin-bottom: 14px; border-radius: 14px; border: 2px dashed var(--line-strong); background: var(--surface-2); }
+.cn-step p { margin: 0 0 12px; line-height: 1.7; }
+.cn-quiet { display: flex; gap: 8px; align-items: flex-start; margin: 0 2px 14px; font-size: 14.5px; font-weight: 600; color: var(--text-2); line-height: 1.7; }
+.cn-quiet .icon { width: 20px; height: 20px; flex: none; margin-top: 3px; }
+
+/* 取り込むときの決まり（たたんでおく） */
+.cn-rules { margin: 0 0 16px; border-radius: 12px; background: var(--surface-2); padding: 2px 14px; }
+.cn-rules > summary { cursor: pointer; min-height: 48px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 8px 0; font-weight: 900; font-size: 15.5px; list-style: none; }
+.cn-rules > summary::-webkit-details-marker { display: none; }
+.cn-rules > summary::before { content: "▸"; color: var(--text-2); }
+.cn-rules[open] > summary::before { content: "▾"; }
+.cn-rules-now { font-size: 14px; font-weight: 600; color: var(--text-2); }
+.cn-rules .row { margin-top: 6px; }
+.cn-rules .field { margin-bottom: 12px; }
+.cn-rules .tiny { margin: 0 0 12px; }
+
+.cn-last { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 12px 2px 6px; font-size: 14px; font-weight: 700; color: var(--text-2); }
+.cn-last .icon { width: 18px; height: 18px; flex: none; }
+.cn-working { display: flex; gap: 14px; align-items: center; padding: 14px; margin-top: 8px; border-radius: 14px; background: var(--info-soft); }
+.cn-working p { margin: 0; font-weight: 800; line-height: 1.6; }
+.cn-working .spinner { flex: none; margin: 0; }
+.cn-done { margin-top: 10px; padding: 14px; border-radius: 14px; background: var(--ok-soft); box-shadow: 0 0 0 2px var(--nb-ok); }
+.cn-done h3 { margin: 0 0 10px; font-size: 17px; }
+.cn-prev > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 14.5px; font-weight: 800; color: var(--text-2); text-decoration: underline; text-underline-offset: 4px; list-style: none; }
+.cn-prev > summary::-webkit-details-marker { display: none; }
+.cn-prev[open] { padding-bottom: 8px; }
+
+/* 結果の一覧 */
+.cn-counts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
+.cn-count { display: inline-flex; align-items: center; gap: 6px; padding: 3px 12px; min-height: 30px; border-radius: 999px; font-size: 14px; font-weight: 800; background: var(--surface); color: var(--text-2); border: 2px solid var(--line-strong); }
+.cn-count b { font-size: 16px; color: var(--text); }
+.cn-count.ok { border-color: var(--ok); color: var(--ok); }
+.cn-count.bad { border-color: var(--danger); color: var(--danger); }
+.cn-count.warn { border-color: var(--warn); }
+ul.cn-items { margin: 12px 0 0; gap: 0; max-height: 360px; overflow: auto; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 1.5px var(--line-strong); }
+.cn-items li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; }
+.cn-items li + li { border-top: 1.5px dashed var(--line-strong); }
+.cn-mark { flex: none; width: 24px; text-align: center; line-height: 1.6; }
+.cn-what { flex: 1; min-width: 0; }
+.cn-what b { display: block; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.cn-what small { display: block; font-size: 13.5px; font-weight: 600; color: var(--text-2); line-height: 1.6; }
+.cn-items li.bad small { color: var(--danger); }
+.cn-items .linklike { flex: none; min-height: 32px; font-size: 14px; }
+
+/* 保存先から なくなった資料 */
+.cn-missing { margin-top: 14px; }
+.cn-missing > div { flex: 1; min-width: 0; }
+.cn-missing ul { margin: 10px 0 6px; }
+.cn-missing li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 10px; border-radius: 12px; background: var(--surface); }
+.cn-mt { font-weight: 900; overflow-wrap: anywhere; }
+.cn-missing .btn-sm { min-height: 40px; }
+
+.cn-foot { display: flex; justify-content: flex-end; margin-top: 6px; border-top: 2px dashed var(--line-strong); padding-top: 2px; }
+
+/* 保存先をつなぐ */
+.cn-provs { display: grid; gap: 12px; }
+.cn-prov { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 2px var(--ink), 3px 4px 0 2px var(--shadow-ink); }
+.cn-prov-t { flex: 1; min-width: 0; }
+.cn-prov-t b { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 17.5px; font-weight: 900; }
+.cn-prov-t small { display: block; font-size: 13.5px; font-weight: 600; color: var(--text-2); line-height: 1.6; }
+.cn-prov .btn { flex: none; }
+.cn-prov.off { background: var(--surface-2); box-shadow: 0 0 0 2px var(--line-strong); }
+.cn-prov.off .cn-logo { border-color: var(--line-strong); color: var(--text-2); }
+.cn-prov.off { align-items: flex-start; }
+.cn-prov.off .chip { flex: none; }
+.cn-prov.off small { margin-top: 4px; }
+.cn-zip { margin-top: 16px; }
+.cn-notes { margin: 18px 2px 0; padding-left: 1.3em; display: grid; gap: 6px; font-size: 14px; font-weight: 600; color: var(--text-2); line-height: 1.75; }
+.cn-notes b { color: var(--text); }
+@media (min-width: 720px) { .cn-provs { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 420px) {
+  .cn-prov:not(.off) { flex-wrap: wrap; }
+  .cn-prov .btn { width: 100%; }
+}
+
+/* フォルダをえらぶ小窓 */
+.cn-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 0 0 10px; font-weight: 800; color: var(--text-2); }
+.cn-crumb { border: 0; background: none; font: inherit; font-size: 14.5px; font-weight: 800; color: var(--text); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; min-height: 40px; padding: 0 4px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.cn-crumb:last-child { text-decoration: none; cursor: default; }
+.cn-flist { display: grid; gap: 8px; max-height: min(46vh, 420px); overflow: auto; padding: 3px; margin: 0 -3px; }
+.cn-flist .pick { width: 100%; }
+.cn-flist .pick span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cn-flist .pick .icon:last-child { width: 20px; height: 20px; color: var(--text-2); }
+.cn-flist .empty { padding: 18px 8px; }
+.cn-pickbar { margin-top: 14px; padding-top: 12px; border-top: 2px dashed var(--line-strong); }
+.cn-pickbar p { margin: 0 0 10px; min-height: 1.6em; overflow-wrap: anywhere; }
+.cn-pickbar .btn-row { flex-wrap: nowrap; }
+.cn-pickbar .btn-lg { flex: 1; min-width: 0; }
+@media (min-width: 720px) { .cn-pickbar .btn-lg { flex: none; } }
+
+/* 法人の保存先（v_storage.js） */
+.st-card .cn-folder .chip { flex: none; }
+.st-card .cn-provs { margin-bottom: 4px; }
+ul.st-ai { margin: 6px 0 12px; gap: 8px; }
+.st-ai-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px) auto; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 1.5px var(--line-strong); }
+.st-ai-path { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.st-ai-path .icon { width: 22px; height: 22px; flex: none; }
+.st-ai-path b { overflow-wrap: anywhere; line-height: 1.45; }
+.st-ai-row .btn { min-width: 44px; min-height: 44px; }
+.st-opt { align-items: flex-start; padding: 10px 0; line-height: 1.6; }
+.st-zipform { display: grid; gap: 8px; margin: 0 0 14px; }
+.st-card .cn-rules .btn-row { margin-bottom: 12px; }
+@media (max-width: 560px) {
+  .st-ai-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .st-ai-path { grid-column: 1 / -1; }
+}

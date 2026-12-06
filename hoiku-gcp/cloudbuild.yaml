@@ -1,0 +1,58 @@
+# ほいくAI：イメージを作って Artifact Registry に置き、Cloud Run に出す（Cloud Build）。
+#
+# 手で動かす：
+#   gcloud builds submit . --config=cloudbuild.yaml --region=asia-northeast1 \
+#     --service-account=projects/（プロジェクト ID）/serviceAccounts/hoiku-build@（プロジェクト ID）.iam.gserviceaccount.com
+# GitHub などへの push で動かす：Cloud Build のトリガーに、このファイルと上のサービスアカウントを指定する。
+#
+# ・Cloud Run のサービスが まだ無いとき（はじめて）は、イメージを置く所まで（設定のないサービスを作ってしまわないため）。
+#   はじめの 1 回は infra/terraform か infra/deploy.sh で、DB・鍵・環境変数つきのサービスを作る。
+# ・2 回目からは、イメージだけを入れかえる（環境変数・鍵・台数などの設定は そのまま）。
+# ・ここには、鍵・トークンも、AI のモデルの名前も書かない。
+
+substitutions:
+  _REGION: asia-northeast1 # 置く場所（東京）
+  _REPO: hoiku             # Artifact Registry のリポジトリ名
+  _SERVICE: hoiku          # Cloud Run のサービス名
+  _TAG: latest             # 「いちばん新しいもの」に付けるタグ
+  _DEPLOY: "true"          # false にすると、イメージを置くだけ
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    env:
+      - DOCKER_BUILDKIT=1
+    args:
+      - build
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/app:${BUILD_ID}
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/app:${_TAG}
+      - .
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - --all-tags
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/app
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        if [ "${_DEPLOY}" != "true" ]; then echo "イメージを置きました（Cloud Run には出しません）。"; exit 0; fi
+        if ! gcloud run services describe "${_SERVICE}" --region="${_REGION}" --format='value(metadata.name)' >/dev/null 2>&1; then
+          echo "Cloud Run のサービス ${_SERVICE} が まだ ありません。はじめの 1 回は infra/terraform か infra/deploy.sh で作ってください。イメージは置きました。"
+          exit 0
+        fi
+        gcloud run deploy "${_SERVICE}" --region="${_REGION}" --quiet \
+          --image="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/app:${BUILD_ID}"
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/app:${BUILD_ID}
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/app:${_TAG}
+
+options:
+  logging: CLOUD_LOGGING_ONLY # 自分で決めたサービスアカウントで動かすときは、ログの置き場を決める必要がある
+timeout: 1200s

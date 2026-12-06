@@ -1,0 +1,26 @@
+# 見本。terraform.tfvars に写して、自分の値に直す（terraform.tfvars は git に入れない）。
+# 鍵・トークンの値は、ここには書かない。
+
+project_id = "my-hoiku-project"
+
+# 1 回目は image を空のままにする（イメージの置き場・DB・シークレットの入れ物だけができる）。
+# イメージを作って、シークレットに値を入れてから、下の 1 行を入れて 2 回目の apply をする。
+# image = "asia-northeast1-docker.pkg.dev/my-hoiku-project/hoiku/app:latest"
+
+# 値を入れ終わった鍵だけを書く
+# secrets_enabled = ["OPENAI_API_KEY", "CONNECT_KEY", "GOOGLE_CLIENT_SECRET", "LOGIN_GOOGLE_CLIENT_SECRET"]
+
+# 秘密でない設定（モデルの名前は、ここか運営者画面で決める）
+# env = {
+#   AI_MODEL_CHAT          = "（相談・下書きに使うモデルの名前）"
+#   GOOGLE_CLIENT_ID       = "（Google の OAuth クライアント ID）"
+#   LOGIN_GOOGLE_CLIENT_ID = "（同じ値でよい）"
+# }
+
+# operator_emails = "op@example.jp"
+# app_base_url    = "https://hoiku.example.jp"
+# custom_domain   = "hoiku.example.jp"
+# domain_method   = "load_balancer"
+
+# 定期の仕事の入口の守り方。配置のあと「今すぐ実行」が 401 になるときだけ "secret" にする（README の 8.5）
+# tasks_auth = "secret"

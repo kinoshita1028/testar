@@ -1,0 +1,163 @@
+<script>
+/* ===== AIに相談（続けてやり取りできる） ===== */
+
+const STARTERS = {
+  staff: [
+    '友だちをたたいてしまう2歳の子に、どう声をかけたらいい？',
+    '登園のときに泣いて離れられない子と、保護者への声かけを教えて',
+    '雨の日に室内でできる、4歳児が盛り上がる遊びは？',
+    '午睡で眠れない子への関わり方を知りたい',
+    '保護者から「家ではできるのに」と言われたときの返し方は？',
+    '日誌の「子どもの姿」がいつも同じ書き方になってしまう'
+  ],
+  leader: [
+    '新人の先生に、日誌の書き方をどう伝えたらいい？',
+    '保護者からのクレームに、主任としてどう対応したらいい？',
+    'クラス間の連携がうまくいかない。会議で何を話し合えばいい？',
+    '先輩の先生に意見を伝えるとき、角が立たない言い方は？',
+    'ヒヤリハットを職員が出しやすくするには？'
+  ],
+  director: [
+    '職員が辞めずに長く働ける園にするには、何から始めたらいい？',
+    '運営指導（監査）の前に、確認しておくべき書類は？',
+    '保護者アンケートで出た不満に、どう答えたらいい？',
+    '園内研修のテーマを、今の課題から一緒に考えて',
+    '感染症が広がり始めたときの、保護者へのお知らせのポイントは？'
+  ],
+  hq: [
+    '複数の園で、保育の質をそろえるためにできることは？',
+    '採用面接で、保育士の適性を見るための質問を考えて',
+    'ヒヤリハットの報告から、法人全体の研修計画を立てたい',
+    '園長会議で話し合うべき議題を整理したい'
+  ]
+};
+STARTERS.admin = STARTERS.hq;
+
+route('/consult', 'AIに相談', async (el) => {
+  const list = await call('consult.list');
+  const starters = STARTERS[user().role] || STARTERS.staff;
+  el.innerHTML = `
+    <div class="card"><h2>${icon('chat')}どんなことでも、普段の言葉で</h2>
+      <p class="small muted" style="margin-top:0">保育のこと、保護者対応、職員のこと…。困っていることを話しかけるように聞いてください。続けて質問もできます。</p>
+      <div class="starters">${starters.map(s => `<button class="starter" data-s="${esc(s)}">${icon('bulb')}<span>${esc(s)}</span></button>`).join('')}</div>
+      <button class="btn btn-primary btn-lg btn-block" id="cs-new" style="margin-top:12px">${icon('plus')}自分のことばで相談する</button>
+    </div>
+    <div class="section"><h2 class="section-title">${icon('history')}これまでの相談</h2>
+      <div class="list">${list.length ? list.map(t => `<button class="item" data-id="${esc(t.id)}"><span class="ti" style="background:var(--c-indigo)">${icon('chat')}</span><div class="body"><div class="t">${esc(t.title)}</div><div class="m">${esc(fmtAt(t.updatedAt))}・${Math.ceil((t.count || 0) / 2)}回のやり取り</div></div>${icon('next')}</button>`).join('') : '<div class="empty small">まだ相談はありません。</div>'}</div>
+    </div>`;
+  $$('[data-s]', el).forEach(b => b.onclick = () => { S.pending = { consultText: b.dataset.s }; go('/consult/new'); });
+  $('#cs-new').onclick = () => go('/consult/new');
+  $$('[data-id]', el).forEach(b => b.onclick = () => go('/consult/' + b.dataset.id));
+});
+
+route('/consult/:id', 'AIに相談', async (el, p) => {
+  const pend = S.pending || {};
+  S.pending = null;
+  let thread = { id: '', title: '新しい相談', messages: [] };
+  if (p.id !== 'new') thread = await call('consult.get', { id: p.id });
+  setTitle(thread.title);
+  const notice = S.boot.settings.consultNotice;
+  el.innerHTML = `
+    ${notice ? `<div class="notice small" style="margin-bottom:12px">${icon('shield')}<div>${esc(notice)}</div></div>` : ''}
+    <div class="chat" id="cs-chat"></div>
+    <div id="cs-attach"></div>
+    ${piiNote(S.boot.settings.aiFiles ? '写真・PDFは「AIで読む」を選んだときだけ、そのままAIに送られます。' : '')}
+    ${MaskOff.line()}
+    <div class="composer">
+      <button class="btn btn-icon" id="cs-mic" aria-label="話して入力" data-mic>${icon('mic')}</button>
+      <button class="btn btn-icon" id="cs-file" aria-label="資料をつける">${icon('camera')}</button>
+      <textarea class="input" id="cs-text" rows="1" placeholder="相談したいことを入力…（Enterで改行）"></textarea>
+      <button class="btn btn-primary btn-icon" id="cs-send" aria-label="送る" data-ai>${icon('send')}</button>
+    </div>
+    ${thread.id ? `<div class="btn-row" style="justify-content:center;margin-top:10px"><button class="btn btn-ghost btn-sm" id="cs-rename">${icon('edit')}名前を変える</button><button class="btn btn-ghost btn-sm" id="cs-del">${icon('trash')}この相談を削除</button></div>` : ''}`;
+  let attach = null;
+  const chat = $('#cs-chat');
+  const draw = () => {
+    if (!thread.messages.length) {
+      chat.innerHTML = `<div class="empty small">${icon('chat')}<p>下の入力欄に相談を書いて送ってください。<br>マイクのボタンで話して入力もできます。</p></div>`;
+      return;
+    }
+    chat.innerHTML = thread.messages.map((m, i) => m.role === 'user'
+      ? `<div class="msg user">${esc(m.content)}</div>`
+      : `<div class="msg assistant">${mdLite(m.content)}<div class="msg-tools"><button class="btn btn-sm" data-copy="${i}">${icon('copy')}コピー</button><button class="btn btn-sm" data-doc="${i}">${icon('file')}書類にする</button></div></div>`).join('');
+    $$('[data-copy]', chat).forEach(b => b.onclick = () => UI.copy(thread.messages[+b.dataset.copy].content));
+    $$('[data-doc]', chat).forEach(b => b.onclick = () => toDocument(thread.messages[+b.dataset.doc].content));
+  };
+  // 「書類にする」（WS-D）：書類の種類は「書類をつくる」と同じまとまり（DOC_GROUPS）から。作れない書類は灰色で理由つき
+  const toDocument = (text) => {
+    const groups = Make.groups({ consult: true });
+    const byKey = {};
+    groups.forEach(g => g.entries.forEach(e => { byKey[e.key] = e; }));
+    const m = UI.modal('この内容から書類をつくる', `<p class="small muted" style="margin-top:0">AIの答えを材料にして、書類の下書きを作ります。</p>
+      ${groups.map(g => `<h3 class="mk-sub">${esc(g.label)}</h3><div class="mk-grid">${g.entries.map(Make.card).join('')}</div>`).join('')}`);
+    $$('[data-make]', m.el).forEach(b => b.onclick = () => {
+      const e = byKey[b.dataset.make];
+      if (!e || e.why) { if (e) UI.toast(e.why, true); return; }
+      m.close();
+      Make.open(e, { input: '', refs: [{ kind: 'text', title: 'AIへの相談の答え', text, label: '相談の答え：' + thread.title }], instruction: '参考資料（相談の答え）の内容をもとに作ってください。' });
+    });
+  };
+  draw();
+  const ta = $('#cs-text');
+  ta.oninput = () => autosize(ta);
+  if (pend.consultText) { ta.value = pend.consultText; autosize(ta); }
+  window.scrollTo(0, document.body.scrollHeight);
+  $('#cs-mic').onclick = () => Voice.toggle(ta, null, $('#cs-mic'));
+  /* 資料をつける：写真・PDF は「文字だけ読む（AIに送らない）」か「AIで読む」を選ぶ（WS-C。js_input の FileChoice）。つけた文は、相談の文と同じく名前を置き換えて送る */
+  $('#cs-file').onclick = async () => {
+    const r = await FileChoice.read({ accept: 'image/*,application/pdf,.pdf,.heic,.heif,.doc,.docx,.xls,.xlsx,.txt,.csv', purpose: '相談の参考資料', facilityId: user().facilityId });
+    if (!r) return;
+    attach = { name: r.name, text: r.text };
+    $('#cs-attach').innerHTML = `<div class="ref-chip" style="margin-top:8px">${icon('file')}<span>${esc(r.name)}${r.mode === 'ai' ? '（AIで読んだ）' : ''} をつけて送ります</span><button class="btn btn-sm btn-ghost" id="cs-unattach" aria-label="つけた資料を外す">${icon('x')}</button></div>`;
+    $('#cs-unattach').onclick = () => { attach = null; $('#cs-attach').innerHTML = ''; };
+  };
+  const send = async () => {
+    // 話している途中で送っても、話した分まで入れてから送る（録音は文字になるまで待つ。見直し1・G2）
+    if (!(await Voice.settle())) return;
+    const text = ta.value.trim();
+    if (!text) { ta.focus(); return; }
+    if (!S.boot.settings.aiReady) { showError(new AppErr('AIの設定がまだ終わっていません。管理者に設定を頼んでください。', 'NO_KEY')); return; }
+    ta.value = ''; autosize(ta);
+    thread.messages.push({ role: 'user', content: text + (attach ? '\n\n📎 ' + attach.name : '') });
+    draw();
+    chat.insertAdjacentHTML('beforeend', '<div class="msg assistant" id="cs-typing"><span class="typing"><span></span><span></span><span></span></span> <span class="small muted">モコが考えています…</span></div>');
+    window.scrollTo(0, document.body.scrollHeight);
+    $('#cs-send').disabled = true;
+    try {
+      const res = await call('consult.send', { threadId: thread.id, text, attachText: attach ? attach.text : '', facilityId: user().facilityId });
+      attach = null; $('#cs-attach').innerHTML = '';
+      thread.messages.pop();
+      thread.messages.push(...res.messages);
+      if (!thread.id) {
+        thread.id = res.threadId; thread.title = res.title; setTitle(res.title);
+        const path = '/consult/' + res.threadId;
+        S.stack[S.stack.length - 1] = path; S.route = path;
+        try { google.script.history.replace({ path }, {}, path); } catch (e) { /* 履歴なし */ }
+      }
+      draw();
+      const last = $$('.msg.assistant', chat).pop();
+      if (last) last.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) {
+      const t = $('#cs-typing'); if (t) t.remove();
+      ta.value = text; autosize(ta);
+      thread.messages.pop(); draw();
+      showError(e);
+    } finally { $('#cs-send').disabled = false; }
+  };
+  $('#cs-send').onclick = send;
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+  const rn = $('#cs-rename');
+  if (rn) rn.onclick = async () => {
+    const v = await UI.prompt('相談の名前を変える', '名前', thread.title);
+    if (!v) return;
+    try { await call('consult.rename', { id: thread.id, title: v }); thread.title = v; setTitle(v); UI.toast('変更しました。'); } catch (e) { showError(e); }
+  };
+  const dl = $('#cs-del');
+  if (dl) dl.onclick = async () => {
+    if (!(await UI.confirm('この相談を削除しますか？', '「削除したもの」から元に戻せます。なお、AIの利用記録は法人の規程により残ります。', '削除する', true))) return;
+    try { await run('consult.delete', { id: thread.id }, '削除しています…'); UI.toast('削除しました。'); go('/consult'); } catch (e) { showError(e); }
+  };
+});
+/* この行までが js_consult。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_consult'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_consult = '6.0.0';
+</script>

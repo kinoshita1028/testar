@@ -1,0 +1,1151 @@
+<script>
+/* ===== 園の状況（園長・本部）・利用記録の確認・アプリの設定 ===== */
+
+/** 横棒（1系列・多い順）。値は棒の先に。マウスを重ねると詳しく表示 */
+function barChart(items, unit) {
+  if (!items || !items.length) return '<div class="tiny">まだありません</div>';
+  const max = Math.max(...items.map(x => x.value), 1);
+  return `<div class="bars" role="list">${items.map(x => `<div class="bar-row" role="listitem" title="${esc(x.label)}：${x.value}${unit || '件'}">
+    <span class="lbl">${esc(x.label)}</span><span class="bar-track"><span class="bar-fill" style="width:${Math.max(2, x.value / max * 100)}%"></span></span><span class="val">${x.value}</span></div>`).join('')}</div>`;
+}
+/** 縦棒（月ごとの件数） */
+function columnChart(items) {
+  if (!items || !items.length) return '<div class="tiny">まだありません</div>';
+  const max = Math.max(...items.map(x => x.value), 1);
+  return `<div class="col-chart" style="display:flex;align-items:flex-end;gap:8px;height:140px;padding-top:18px">${items.map(x => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%" title="${esc(x.label)}：${x.value}件">
+    <span class="tiny" style="color:var(--text)">${x.value}</span><span class="col-fill" style="width:min(28px,70%);height:${Math.max(2, x.value / max * 100)}%"></span></div>`).join('')}</div>
+    <div style="display:flex;gap:8px">${items.map(x => `<span class="tiny" style="flex:1;text-align:center">${esc(x.label.slice(5).replace(/^0/, ''))}月</span>`).join('')}</div>`;
+}
+
+route('/dashboard', '園の状況', async (el) => {
+  const month = S.dashMonth || todayIso().slice(0, 7);
+  const canOverview = can('dashboard');
+  el.innerHTML = `<div class="filters"><label class="small" for="db-month">対象の月</label><input class="input" type="month" id="db-month" value="${esc(month)}" style="max-width:200px">
+    ${(S.boot.facilities || []).length > 1 ? `<select class="input" id="db-fac" style="max-width:260px">${facilityOptions(S.dashFac || '', { blank: 'すべての園' })}</select>` : ''}</div>
+    <div id="db-overview"></div><div id="db-incidents" class="section"></div>`;
+  const load = async () => {
+    S.dashMonth = $('#db-month').value;
+    S.dashFac = $('#db-fac') ? $('#db-fac').value : '';
+    const ov = $('#db-overview'), inc = $('#db-incidents');
+    ov.innerHTML = inc.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+    try {
+      if (canOverview) {
+        const d = await call('dash.overview', { month: S.dashMonth });
+        const rows = d.facilities.filter(f => !S.dashFac || f.id === S.dashFac);
+        const sum = k => rows.reduce((a, f) => a + (f[k] || 0), 0);
+        ov.innerHTML = `<div class="card"><h2>${icon('chart')}${esc(S.dashMonth.replace('-', '年'))}月のようす <span class="tiny">（平日 ${d.weekdays}日 ${S.dashMonth === todayIso().slice(0, 7) ? '・今日まで' : ''}）</span></h2>
+          <div class="stat-grid">
+            <div class="stat"><div class="v">${sum('diaryDone')}<span class="small">／${sum('diaryExpected')}</span></div><div class="k">提出された日誌／目安</div></div>
+            <div class="stat"><div class="v">${sum('waiting')}</div><div class="k">確認待ちの書類</div></div>
+            <div class="stat"><div class="v">${sum('incidents')}</div><div class="k">ヒヤリハット（先月 ${sum('incidentsPrev')}件）</div></div>
+            <div class="stat"><div class="v">${sum('ai')}</div><div class="k">AIを使った回数</div></div>
+          </div>
+          ${sum('waiting') || sum('returned') ? `<div class="btn-row db-go" style="margin-top:12px">${sum('waiting') ? `<button class="btn btn-sm" data-recs="submitted">${icon('search')}確認待ちの書類を見る</button>` : ''}${sum('returned') ? `<button class="btn btn-sm" data-recs="returned">${icon('search')}差し戻しの書類を見る</button>` : ''}</div>` : ''}
+          <div class="table-wrap" style="margin-top:14px"><table class="tbl"><thead><tr><th>園</th><th>日誌の提出</th><th>確認待ち</th><th>差し戻し</th><th>ヒヤリハット</th><th>書類の数</th><th>AI利用</th></tr></thead>
+          <tbody>${rows.map(f => { const rate = f.diaryExpected ? Math.round(f.diaryDone / f.diaryExpected * 100) : 0; return `<tr><td><b>${esc(f.name)}</b><div class="tiny">${f.classes}クラス</div>${rows.length > 1 ? `<button class="btn btn-sm db-fac" data-fac="${esc(f.id)}" aria-label="${esc(f.name)}の記録を見る">${icon('search')}記録を見る</button>` : ''}</td><td>${f.diaryDone}／${f.diaryExpected}${f.diaryExpected ? ` <span class="chip ${rate >= 80 ? 'ok' : rate >= 50 ? 'submitted' : 'returned'}">${rate}%</span>` : ''}</td><td>${f.waiting}</td><td>${f.returned}</td><td>${f.incidents}<span class="tiny">（先月${f.incidentsPrev}）</span></td><td>${f.documents}</td><td>${f.ai}</td></tr>`; }).join('')}</tbody></table></div>
+          <p class="tiny">日誌の目安は「クラス数×平日の日数」です。土曜保育などは園の実情に合わせて見てください。</p></div>`;
+        // 数から、その記録の一覧へ（園長・本部が「どの書類か」をすぐ開けるように。見られる記録だけが出る）
+        const recs = (q) => { S.query = Object.assign({ period: 'all' }, q); go('/records'); };
+        $$('[data-recs]', ov).forEach(b => b.onclick = () => recs(Object.assign({ status: b.dataset.recs }, S.dashFac ? { facilityId: S.dashFac } : {})));
+        $$('[data-fac]', ov).forEach(b => b.onclick = () => recs({ facilityId: b.dataset.fac, period: '1m' }));
+      } else ov.innerHTML = '';
+      const from = S.dashMonth + '-01';
+      const to = addDays(addDays(from, 32).slice(0, 7) + '-01', -1);
+      const from3 = addDays(addDays(from, -62).slice(0, 7) + '-01', 0);
+      const d2 = await call('dash.incidents', { from: from3, to, facilityId: S.dashFac });
+      inc.innerHTML = `<div class="card"><h2>${icon('alert')}ヒヤリハットの傾向 <span class="tiny">（${esc(from3.slice(0, 7).replace('-', '/'))}〜${esc(to.slice(0, 7).replace('-', '/'))}・${d2.total}件）</span></h2>
+        ${d2.total ? `<div class="grid2">
+          <div><h3>月ごとの件数</h3>${columnChart(d2.byMonth)}</div>
+          <div><h3>場所</h3>${barChart(d2.byPlace.slice(0, 8))}</div>
+          <div><h3>種類</h3>${barChart(d2.byCategory.slice(0, 8))}</div>
+          <div><h3>時間帯</h3>${barChart(d2.byHour)}</div>
+          <div><h3>けがの程度</h3>${barChart(d2.byLevel)}</div>
+          ${(S.boot.facilities || []).length > 1 && !S.dashFac ? `<div><h3>園ごと</h3>${barChart(d2.byFacility)}</div>` : ''}
+        </div>
+        <div class="btn-row" style="margin-top:14px"><button class="btn btn-primary" id="db-ai">${icon('sparkle')}AIで傾向と対策をまとめる（安全会議の資料に）</button></div>
+        <div id="db-ai-out"></div>
+        <h3>最近の報告</h3><div class="list">${d2.items.slice(0, 10).map(recordItem).join('')}</div>` : '<div class="empty small">この期間のヒヤリハット報告はありません。</div>'}</div>`;
+      $$('#db-incidents [data-id]').forEach(b => b.onclick = () => go('/record/' + b.dataset.id));
+      const ai = $('#db-ai');
+      if (ai) ai.onclick = async () => {
+        try {
+          const r = await run('dash.analyze', { from: from3, to, facilityId: S.dashFac }, 'AIが報告を読んで、傾向と対策をまとめています…');
+          $('#db-ai-out').innerHTML = `<div class="card" style="margin-top:12px;background:var(--surface-2);box-shadow:none"><div class="prewrap small">${mdLite(r.text)}</div>
+            <div class="btn-row" style="margin-top:10px"><button class="btn btn-sm" id="db-copy">${icon('copy')}コピー</button><button class="btn btn-sm btn-primary" id="db-min">${icon('minutes')}安全会議の記録を作る</button></div></div>`;
+          $('#db-copy').onclick = () => UI.copy(r.text);
+          $('#db-min').onclick = () => { S.pending = { facilityId: S.dashFac || user().facilityId, content: { kind: '安全会議' }, refs: [{ kind: 'text', title: 'ヒヤリハットの傾向分析', text: r.text, label: 'ヒヤリハットの傾向分析' }], instruction: '安全会議の資料として、議題・話し合う内容・決めることの案を作ってください。' }; go('/make/minutes'); };
+        } catch (e) { showError(e); }
+      };
+    } catch (e) { ov.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`; inc.innerHTML = ''; }
+  };
+  $('#db-month').onchange = load;
+  const fs = $('#db-fac'); if (fs) fs.onchange = load;
+  load();
+});
+
+/* ---------- 利用記録の確認（指名された人だけ） ---------- */
+route('/audit', '利用記録の確認', async (el) => {
+  if (!user().auditor) { el.innerHTML = '<div class="notice warn">この画面は、法人が指名した人だけが使えます。</div>'; return; }
+  const st = S.audit = S.audit || { kind: 'ai', from: addDays(todayIso(), -30), to: todayIso(), facilityId: '', email: '', q: '', feature: '' };
+  el.innerHTML = `
+    <div class="notice" style="margin-bottom:12px">${icon('shield')}<div class="small">担当する園の職員が、AIにどんな指示を出し、何を入力・相談したかを確認できます。<b>この画面で確認したことも記録に残ります。</b>職員の評価ではなく、適切な利用と個人情報の保護のために使ってください。</div></div>
+    <div class="tabs"><button data-k="ai">AIへの指示・相談</button><button data-k="op">操作の記録</button><button data-k="history">変更の記録</button></div>
+    <div class="filters">
+      <input class="input" type="date" id="au-from" value="${esc(st.from)}" aria-label="いつから"><span class="small">〜</span><input class="input" type="date" id="au-to" value="${esc(st.to)}" aria-label="いつまで">
+      ${(S.boot.facilities || []).length > 1 ? `<select class="input" id="au-fac">${facilityOptions(st.facilityId, { blank: '担当するすべての園' })}</select>` : ''}
+      <input class="input" id="au-email" placeholder="職員（名前・メール）" value="${esc(st.email)}">
+      <input class="input" id="au-feature" placeholder="機能（例：相談、日誌）" value="${esc(st.feature)}">
+      <input class="input" id="au-q" type="search" placeholder="ことばで探す" value="${esc(st.q)}">
+      <button class="btn btn-primary" id="au-go">${icon('search')}表示</button>
+      <button class="btn" id="au-export">${icon('upload')}スプレッドシートに書き出す</button>
+    </div>
+    <div id="au-list"></div>`;
+  const read = () => Object.assign(st, { from: $('#au-from').value, to: $('#au-to').value, facilityId: $('#au-fac') ? $('#au-fac').value : '', email: $('#au-email').value.trim(), feature: $('#au-feature').value.trim(), q: $('#au-q').value.trim() });
+  const drawTabs = () => { $$('[data-k]', el).forEach(b => b.classList.toggle('on', b.dataset.k === st.kind)); tabsToOn(el); };
+  $$('[data-k]', el).forEach(b => b.onclick = () => { st.kind = b.dataset.k; drawTabs(); load(); });
+  drawTabs();
+  const load = async () => {
+    read();
+    const box = $('#au-list');
+    box.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+    try {
+      const res = await call('audit.search', st);
+      let head, rows;
+      if (st.kind === 'ai') {
+        head = '<th>日時</th><th>職員</th><th>園</th><th>機能</th><th>AIへの指示</th><th>入力・相談の内容</th>';
+        rows = res.items.map((r, i) => `<tr class="click" data-i="${i}" tabindex="0" role="button" aria-label="${esc(fmtAt(r.at))} ${esc(r.name)}の記録を開く"><td class="small">${esc(fmtAt(r.at))}</td><td><b>${esc(r.name)}</b><div class="tiny">${esc(r.role)}</div></td><td class="small">${esc(facName(r.facilityId))}</td><td class="small">${esc(r.feature)}${r.ok === false ? ' <span class="chip returned">失敗</span>' : ''}${r.masked ? `<div class="tiny">名前の置き換え ${r.masked}件</div>` : ''}</td><td class="small">${esc(r.instruction)}</td><td class="small">${esc(r.input)}</td></tr>`);
+      } else if (st.kind === 'op') {
+        head = '<th>日時</th><th>職員</th><th>園</th><th>操作</th><th>内容</th>';
+        rows = res.items.map((r, i) => `<tr class="click" data-i="${i}" tabindex="0" role="button" aria-label="${esc(fmtAt(r.at))} ${esc(r.name)}の記録を開く"><td class="small">${esc(fmtAt(r.at))}</td><td><b>${esc(r.name)}</b><div class="tiny">${esc(r.email)}</div></td><td class="small">${esc(facName(r.facilityId))}</td><td class="small">${esc(r.action)}</td><td class="small">${esc(r.detail)}</td></tr>`);
+      } else {
+        head = '<th>日時</th><th>職員</th><th>園</th><th>対象</th><th>操作</th><th>変えた項目</th>';
+        rows = res.items.map((r, i) => `<tr class="click" data-i="${i}" tabindex="0" role="button" aria-label="${esc(fmtAt(r.at))} ${esc(r.name)}の記録を開く"><td class="small">${esc(fmtAt(r.at))}</td><td><b>${esc(r.name)}</b></td><td class="small">${esc(facName(r.facilityId))}</td><td class="small">${esc(r.entity)}</td><td class="small">${esc(r.action)}</td><td class="small">${esc(r.fields)}</td></tr>`);
+      }
+      box.innerHTML = `<div class="tiny" style="margin-bottom:6px">${esc(res.from)}〜${esc(res.to)}：${res.total}件${res.total > res.items.length ? '（新しい' + res.items.length + '件を表示。すべて見るには書き出してください）' : ''}</div>
+        ${rows.length ? `<div class="table-wrap"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<div class="empty">この条件の記録はありません。</div>'}`;
+      $$('[data-i]', box).forEach(tr => {
+        tr.onclick = () => auditDetail(st.kind, res.items[+tr.dataset.i]);
+        tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); auditDetail(st.kind, res.items[+tr.dataset.i]); } };
+      });
+    } catch (e) { box.innerHTML = `<div class="notice danger">${esc(e.message)}</div>`; }
+  };
+  $('#au-go').onclick = load;
+  $('#au-q').addEventListener('keydown', e => { if (e.key === 'Enter') load(); });
+  $('#au-export').onclick = async () => {
+    read();
+    try { const r = await run('audit.export', st, 'スプレッドシートに書き出しています…'); UI.toast(r.count + '件を書き出しました。'); UI.openTab(r.url, 'スプレッドシートを開く'); } catch (e) { showError(e); }
+  };
+  load();
+});
+async function auditDetail(kind, row) {
+  if (kind === 'history') {
+    if (row.entityKey === 'records') { HistoryView.open('records', row.entityId, row.entity + ' ' + row.entityId); return; }
+  }
+  try {
+    const d = await run('audit.detail', { kind, id: row.id, part: row.part }, '開いています…');
+    let html;
+    if (kind === 'ai') {
+      html = `<div class="small muted">${esc(fmtAt(d.at))}・${esc(d.name)}（${esc(d.email)}）・${esc(d.role)}・${esc(facName(d.facilityId))}・${d.provider ? esc(d.provider) + '・' : ''}${esc(d.model || '')}${d.tokens ? '・' + d.tokens + 'トークン' : ''}</div>
+        <h3>機能</h3><div>${esc(d.feature)}${d.ok === false ? ' <span class="chip returned">エラー</span>' : ''}</div>
+        <h3>AIへの指示</h3><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px">${esc(d.instruction)}</div>
+        <h3>入力・相談の内容</h3><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px;max-height:40vh;overflow:auto">${esc(d.input)}</div>
+        ${d.error ? `<h3>${d.ok === false ? 'エラー' : 'メモ'}</h3><div class="prewrap small">${esc(d.error)}</div>` : ''}
+        <h3>AIの回答</h3><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px;max-height:40vh;overflow:auto">${esc(d.output)}</div>
+        ${d.masked ? `<p class="tiny">AIに送るときに、名前を${d.masked}か所記号に置き換えました。</p>` : ''}
+        ${auditSentHtml(d)}
+        ${d.thread ? `<h3>この相談のやり取り全体</h3><div class="chat">${d.thread.map(m => `<div class="msg ${m.role === 'AI' ? 'assistant' : 'user'}" style="font-size:14px">${m.role === 'AI' ? mdLite(m.content) : esc(m.content)}</div>`).join('')}</div>` : ''}`;
+    } else {
+      html = `<div class="small muted">${esc(fmtAt(d.at))}・${esc(d.name)}（${esc(d.email)}）・${esc(facName(d.facilityId))}</div>
+        <h3>${esc(d.action || d.entity || '')}</h3><div class="prewrap small" style="background:var(--surface-2);padding:10px;border-radius:10px">${esc(d.target || d.entityId || '')}\n${esc(d.detail || '')}${d.before ? '\n\n変更前：' + esc(JSON.stringify(d.before, null, 1)) + '\n変更後：' + esc(JSON.stringify(d.after, null, 1)) : ''}</div>`;
+    }
+    UI.modal('利用記録の詳細', html, { wide: true });
+  } catch (e) { showError(e); }
+}
+
+/* ---------- アプリの設定（管理者） ----------
+   設定の画面は、カードの一覧（SettingsCards）から組み立てます。流れ（WS）ごとに1つの関数がカードを返し、
+   各流れは自分の関数の中だけを書きかえます。カードは order の小さい順に並びます
+   （今までのカード：10 導入の準備・20 AI・40 個人情報とお知らせ・60 配布と埋め込み・90 AIの利用ルール。新しいカードはこの間に）。
+   カード：{ id, order, html(s, v) → HTML, bind(el, s, v)（任意） }。s は settings.get の返事、v は s.values */
+const SettingsCards = [settingsCardsBase, settingsCardsA, settingsCardsB, settingsCardsC, settingsCardsE];
+
+/** 今までのカード */
+function settingsCardsBase(s, v) {
+  const bool = k => String(v[k]).toUpperCase() === 'TRUE';
+  return [
+    { id: 'setup', order: 10, html: () => `
+    <div class="card"><h2>${icon('check')}導入の準備</h2><ol class="checklist small" style="padding-left:1.3em;margin:0">${s.checklist.map(x => `<li>${x.done ? '<span class="ck done" aria-hidden="true"></span><span class="sr-only">済み：</span>' : '<span class="ck" aria-hidden="true"></span><span class="sr-only">まだ：</span>'}${x.done ? esc(x.label) : `<button class="btn btn-sm btn-ghost" data-path="${esc(x.route)}" style="padding:0 4px;min-height:30px">${esc(x.label)} ${icon('next')}</button>`}</li>`).join('')}</ol></div>` },
+    { id: 'ai', order: 20, html: () => aiSettingsHtml(s.ai, v), bind: el => aiSettingsBind(el, s) },
+    { id: 'privacy', order: 40, html: () => `
+    <div class="card" id="st-privacy"><h2>${icon('shield')}個人情報とお知らせ</h2>
+      <label class="check"><input type="checkbox" data-b="autoPdf" ${bool('autoPdf') ? 'checked' : ''}>確認済みになった書類を、自動でPDFにしてドライブに保管する</label>
+      <div class="field"><label for="st-notice">相談画面に出す注意書き</label><textarea class="input" id="st-notice" rows="2">${esc(v.consultNotice)}</textarea></div>
+      <div class="field"><label for="st-corp">法人名</label><input class="input" id="st-corp" value="${esc(v.corpName)}"></div>
+      <button class="btn btn-primary" id="st-save">${icon('check')}設定を保存</button></div>`,
+      bind: el => {
+        $('#st-save').onclick = async () => {
+          const values = { consultNotice: $('#st-notice').value, corpName: $('#st-corp').value };
+          $$('[data-b]', $('#st-privacy', el)).forEach(c => { values[c.dataset.b] = c.checked ? 'TRUE' : 'FALSE'; });
+          try {
+            await run('settings.save', { values }, '保存しています…');
+            S.boot.settings.consultNotice = values.consultNotice;
+            S.boot.app.corpName = values.corpName;
+            UI.toast('設定を保存しました。');
+          } catch (e) { showError(e); }
+        };
+      } },
+    { id: 'embed', order: 60, html: () => `
+    <div class="card"><h2>${icon('link')}配布・埋め込み</h2>
+      <div class="field"><label for="st-appurl">アプリのURL（Googleサイトの「埋め込む」→「URL」に貼り付け）</label><div class="row"><input class="input" id="st-appurl" readonly value="${esc(s.appUrl)}" style="flex:3 1 260px"><button class="btn" id="st-copyurl">${icon('copy')}コピー</button></div></div>
+      <ul class="small" style="line-height:1.9;padding-left:1.2em">
+        <li>Googleサイトでは、ページ全体に大きく埋め込み、すぐ下に「アプリを別のタブで開く」ボタン（同じURL）を置くと、スマホでもマイクや印刷が使いやすくなります。</li>
+        <li>スマホでは、このURLを開いて「ホーム画面に追加」するとアプリのように使えます。</li>
+      </ul>
+      <div class="btn-row">${s.dbUrl ? `<a class="btn" href="${esc(s.dbUrl)}" target="_blank" rel="noopener">${icon('external')}データのスプレッドシート</a>` : ''}${s.folderUrl ? `<a class="btn" href="${esc(s.folderUrl)}" target="_blank" rel="noopener">${icon('folder')}ドライブのフォルダ</a>` : ''}</div>
+      <p class="tiny">データのスプレッドシートは職員に共有しないでください。閲覧の範囲はアプリが役割に応じて管理しています。</p></div>`,
+      bind: () => { $('#st-copyurl').onclick = () => UI.copy(s.appUrl); } },
+    { id: 'policy', order: 90, html: () => `
+    <div class="card" id="st-policy-card"><h2>${icon('check')}AIの利用ルール</h2>
+      <p class="small muted" style="margin-top:0">職員が「使い方」の画面や、AIに入力するところの「AIの利用ルール」から読めます。法人の個人情報保護の決まりに合わせて書きかえてください。空にすると初期の文章になります。</p>
+      ${policyStale(v.aiPolicy, s.aiPolicyDefault) ? `<div class="notice warn" id="st-policy-stale" role="status">${icon('alert')}<div>書きかえたルールの文章が、v6 の「AIに送るもの」（写真・PDFは「AIで読む」を選んだときだけAIに送る・録音の送り先など）と合っていません。「初期の文章に戻す」で今の文を見て、法人の文に取り入れてください。</div></div>` : ''}
+      <div class="field"><label for="st-policy">ルールの文章</label><textarea class="input" id="st-policy" rows="10">${esc(String(v.aiPolicy || '').trim() || s.aiPolicyDefault || '')}</textarea></div>
+      <div class="btn-row"><button class="btn btn-primary" id="st-policy-save">${icon('check')}ルールを保存</button><button class="btn" id="st-policy-reset">${icon('undo')}初期の文章に戻す</button></div></div>`,
+      bind: () => {
+        const savePolicy = async (text) => {
+          const def = String(s.aiPolicyDefault || '').trim();
+          const t = String(text || '').trim();
+          const value = t === def ? '' : t;
+          try {
+            await run('settings.save', { values: { aiPolicy: value } }, '保存しています…');
+            v.aiPolicy = value;
+            // 名前の置き換えがオフの法人は、職員に見える文のはじめに「いまは、名前の置き換えをしない設定です」がつく（サーバーの Ai.policyText と同じ）
+            S.boot.settings.aiPolicy = (S.boot.settings.maskNames === false && s.aiMaskOffPolicy ? s.aiMaskOffPolicy + '\n' : '') + (value || def);
+            $('#st-policy').value = value || def;
+            autosize($('#st-policy'));
+            UI.toast(value ? 'AIの利用ルールを保存しました。' : '初期の文章にしました。');
+          } catch (e) { showError(e); }
+        };
+        $('#st-policy-save').onclick = () => savePolicy($('#st-policy').value);
+        $('#st-policy-reset').onclick = async () => {
+          if (!(await UI.confirm('初期の文章に戻しますか？', '書きかえたルールの文章は消えます。', '戻す'))) return;
+          savePolicy('');
+        };
+      } }
+  ];
+}
+/**
+ * WS-A：「確認の流れ」と「メール」のカード（spec 4.3・2.6）。
+ * 確認の流れ：書類の種類ごとの approveRoute・reopenBy、directorDocCheck、approverEdit、おすすめに戻す、確認する人がいない園・書類の一覧。
+ * 独自の書式（その他の書類）は書式ごとの確認の流れ（書式の編集で決める）。メール：notify の設定と、今日あと何通送れるか
+ */
+function settingsCardsA(s, v) {
+  const types = Object.keys(S.boot.docTypes || {});
+  const def = {};
+  (s.defs || []).forEach(d => { def[d[0]] = d[2]; });
+  const ROUTES = [['any', '主任か園長のどちらか1人'], ['director', '園長（主任も途中で確認可）'], ['both', '主任と園長の両方']];
+  const REOPEN = [['creator', '作った人も直せる'], ['approver', '確認する人だけ']];
+  const ROUTE_TEXT = { any: '主任か園長のどちらか1人', director: '園長', both: '主任と園長の両方' };
+  const pick = (attr, key, list, cur, label) => `<label class="rt-sel"><span class="tiny">${esc(label)}</span><select class="input" ${attr}="${esc(key)}">${list.map(o => `<option value="${o[0]}" ${cur === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>`;
+  const radio = (name, value, cur, label, sub) => `<label class="rt-radio"><input type="radio" name="${name}" value="${value}" ${cur === value ? 'checked' : ''}><span>${esc(label)}${sub ? `<span class="tiny" style="display:block">${esc(sub)}</span>` : ''}</span></label>`;
+  const bool = k => String(v[k]).toUpperCase() === 'TRUE';
+  const customs = (S.boot.templates || []).filter(t => t.docType === 'custom' && String(t.id).indexOf('builtin-') !== 0);
+  const cov = (s.checklist || []).find(x => x.key === 'coverage') || {};
+  // 確認待ちのまま、確認できる人がいない書類の数（ホームの件数 home.counts.noApprover。見直し2・G1）
+  const stuckN = Number((S.boot.counts || {}).noApprover) || 0;
+  // 確認する人がいない園・書類：園と作った人ごとにまとめる（「青空保育園：園長が作った 保育日誌・週案…」）
+  const who = { staff: '保育者', leader: '主任', director: '園長' };
+  const groups = [];
+  (cov.items || []).forEach(i => {
+    const key = i.facilityName + '|' + i.creator;
+    let g = groups.find(x => x.key === key);
+    if (!g) { g = { key, fac: i.facilityName, who: who[i.creator] || i.creator, labels: [] }; groups.push(g); }
+    if (g.labels.indexOf(i.label) < 0) g.labels.push(i.label);
+  });
+  const mail = s.mail || {};
+  const check = (k, label, sub) => `<label class="check rt-check"><input type="checkbox" data-mail="${k}" ${bool(k) ? 'checked' : ''}><span>${esc(label)}${sub ? `<span class="tiny" style="display:block">${esc(sub)}</span>` : ''}</span></label>`;
+  const ddcNow = String(v.directorDocCheck || def.directorDocCheck || 'leader');
+  const aeNow = String(v.approverEdit || def.approverEdit || 'notice');
+  return [{
+    id: 'approval', order: 45,
+    html: () => `
+    <div class="card" id="st-route"><h2>${icon('stamp')}確認の流れ</h2>
+      <p class="small muted" style="margin-top:0">書類の種類ごとに、だれが確認したら「確認済み」になるか、確認済みの書類をだれが直せるかを決めます。作った人は、自分の書類を確認できません。</p>
+      <div class="rt-list">${types.map(k => `<div class="rt-row"><div class="rt-name">${esc(docLabel(k))}${k === 'custom' ? '<span class="tiny">（書式で決めていないとき）</span>' : ''}</div>
+        <div class="rt-sels">${pick('data-route', k, ROUTES, String(v['approveRoute.' + k] || def['approveRoute.' + k] || 'any'), '確認が完了するのは')}${pick('data-reopen', k, REOPEN, String(v['reopenBy.' + k] || def['reopenBy.' + k] || 'creator'), '確認済みの書類を直せるのは')}</div></div>`).join('')}</div>
+      ${customs.length ? `<h3 class="rt-h">その他の書類の、書式ごとの確認の流れ</h3><ul class="rt-custom">${customs.map(t => `<li><span><b>${esc(t.name)}</b>（${esc(facName(t.facilityId))}）：${t.route ? esc(ROUTE_TEXT[t.route] || t.route) + 'が確認したら完了' : '上の「その他の書類」と同じ'}</span><button type="button" class="btn btn-sm" data-path="/template/${esc(t.id)}">${icon('edit')}書式で変える</button></li>`).join('')}</ul>` : ''}
+      <fieldset class="rt-set"><legend>園長が作った書類を確認する人</legend>
+        ${radio('st-ddc', 'leader', ddcNow, '主任（主任がいない園は、代理で確認する本部の人）')}
+        ${radio('st-ddc', 'hq', ddcNow, '本部の担当者（いないときは主任）', '本部の人に「確認できる園」を設定しておきます（クラス・職員 → 職員）。')}</fieldset>
+      <fieldset class="rt-set"><legend>確認する人が内容を直したとき</legend>
+        ${radio('st-aedit', 'notice', aeNow, 'そのまま確認できる（おすすめ）', '印は「修正して確認」になり、作成した人に知らせます。')}
+        ${radio('st-aedit', 'strict', aeNow, 'ほかの確認する人の確認が要る', '直した人は、その版を確認できません。確認する人が1人だけの園では、その人が直すと確認できる人がいなくなります（直す前に画面で知らせ、直したら管理者にも知らせます）。')}</fieldset>
+      <div class="rt-cov ${groups.length ? 'warn' : 'ok'}" role="status"><h3 class="rt-h">${icon(groups.length ? 'alert' : 'check')}確認する人がいない園・書類</h3>
+        ${groups.length ? `<ul>${groups.map(g => `<li><b>${esc(g.fac)}</b>：${esc(g.who)}が作った ${esc(g.labels.join('・'))}</li>`).join('')}</ul>
+          <p class="tiny" style="margin:6px 0 0">この書類が提出されても、確認する人がいません（提出はできます）。主任・園長を登録するか、本部の人に「確認できる園」を設定してください。保存すると、この一覧も新しくなります。</p>
+          <div class="btn-row" style="margin-top:8px"><button type="button" class="btn btn-sm" data-path="/master/users">${icon('users')}職員の登録を開く</button></div>`
+        : '<p class="small" style="margin:0">どの園・書類にも、確認する人がいます。</p>'}
+        ${stuckN ? `<p class="small rt-stuck" style="margin:8px 0 0"><b>確認待ちのまま、確認する人がいない書類が ${esc(stuckN)}件あります</b>（確認する人が直したため など）。</p>
+          <div class="btn-row" style="margin-top:6px"><button type="button" class="btn btn-sm" data-path="/review/noApprover">${icon('search')}その書類の一覧を見る</button></div>` : ''}</div>
+      <p class="tiny rt-change" style="margin:12px 0 0">流れを変えると、確認待ちの書類は新しい流れで数え直します。前の流れの段で受けた確認は数えません（もう一度確認が要ります）。確認済みの書類はそのままです。</p>
+      <div class="btn-row" style="margin-top:14px"><button class="btn" id="st-route-reset">${icon('undo')}おすすめに戻す</button><button class="btn btn-primary" id="st-route-save">${icon('check')}確認の流れを保存</button></div></div>`,
+    bind: (el) => {
+      const card = $('#st-route', el);
+      $('#st-route-reset', card).onclick = () => {
+        $$('[data-route]', card).forEach(x => { x.value = def['approveRoute.' + x.dataset.route] || 'any'; });
+        $$('[data-reopen]', card).forEach(x => { x.value = def['reopenBy.' + x.dataset.reopen] || 'creator'; });
+        $$('input[name="st-ddc"]', card).forEach(x => { x.checked = x.value === (def.directorDocCheck || 'leader'); });
+        $$('input[name="st-aedit"]', card).forEach(x => { x.checked = x.value === (def.approverEdit || 'notice'); });
+        UI.toast('おすすめの決まりにしました。「確認の流れを保存」を押すと決まります。');
+      };
+      $('#st-route-save', card).onclick = async () => {
+        const values = {};
+        $$('[data-route]', card).forEach(x => { values['approveRoute.' + x.dataset.route] = x.value; });
+        $$('[data-reopen]', card).forEach(x => { values['reopenBy.' + x.dataset.reopen] = x.value; });
+        const ddc = $('input[name="st-ddc"]:checked', card), ae = $('input[name="st-aedit"]:checked', card);
+        if (ddc) values.directorDocCheck = ddc.value;
+        if (ae) values.approverEdit = ae.value;
+        try {
+          await run('settings.save', { values }, '保存しています…');
+          await render('/settings');
+          UI.toast('確認の流れを保存しました。');
+        } catch (e) { showError(e); }
+      };
+    }
+  }, {
+    id: 'mail', order: 48,
+    html: () => `
+    <div class="card" id="st-mail"><h2>${icon('mail')}メール</h2>
+      <p class="small muted" style="margin-top:0">メールには、書類の種類・クラス・日付・名前と、アプリを開くリンクだけを入れます。書いた文章は入れません。</p>
+      ${check('notifySubmit', '書類が提出されたら、確認する人にメールで知らせる', '確認の流れと「不在のあいだ確認を任せる」に合わせて送ります。')}
+      ${check('notifyIncident', 'ヒヤリハットが提出されたら、その園の園長・主任にメールで知らせる')}
+      ${check('notifyReturn', '差し戻したら、作成した人に知らせる')}
+      ${check('notifyEdited', '確認する人が直したら、作成した人に知らせる')}
+      ${check('notifyIncludeComment', 'メールにコメントの文章も入れる（名前が入ることがあります）', 'メールは転送でき、取り消せません。コメントには子どもの名前が入ることが多いので、ふだんはオフにしてください。')}
+      <p class="small rt-note">${icon('alert')}<span>受診が必要なけがの第一報は、この設定にかかわらず、その園の園長・主任に送ります。</span></p>
+      <p class="small rt-quota">${mail.quota === null || mail.quota === undefined ? '今日あと何通送れるかは、分かりませんでした。' : `今日あと <b>${esc(mail.quota)}通</b> 送れます（Googleの1日の上限）。`}${mail.failed || mail.skipped ? `<br>今月、送れなかったメール：${esc((mail.failed || 0) + (mail.skipped || 0))}件（操作記録と「通知」のシートに残っています）` : ''}</p>
+      <button class="btn btn-primary" id="st-mail-save">${icon('check')}メールの設定を保存</button></div>`,
+    bind: (el) => {
+      const card = $('#st-mail', el);
+      $('#st-mail-save', card).onclick = async () => {
+        const values = {};
+        $$('[data-mail]', card).forEach(c => { values[c.dataset.mail] = c.checked ? 'TRUE' : 'FALSE'; });
+        try { await run('settings.save', { values }, '保存しています…'); Object.assign(v, values); UI.toast('メールの設定を保存しました。'); } catch (e) { showError(e); }
+      };
+    }
+  }];
+}
+function settingsCardsB(s, v) { return settingsCardsWsB(s, v); } // WS-B（見える範囲・ドライブの共有・休園日・動作の点検。中身は下の settingsCardsWsB）
+/**
+ * WS-C：「AIに送るもの」のカード（spec 4.3・2.6）。名前の置き換え・写真とPDF・資料の要約・録音・名簿と、職員に見える「AIの利用ルール」の見本。
+ * 保存したら、この画面の S.boot.settings も同じにする（AIのボタンの「名前の置き換え：オフ」もすぐ変わる）
+ */
+function settingsCardsC(s, v) {
+  const bool = k => String(v[k]).toUpperCase() === 'TRUE';
+  const files = /^drive$/i.test(String(v.aiFiles || '').trim()) ? 'drive' : 'ask';
+  const check = (k, label, sub) => `<label class="check" style="align-items:flex-start"><input type="checkbox" data-c="${k}" ${bool(k) ? 'checked' : ''} style="margin-top:2px"><span>${esc(label)}${sub ? `<span class="tiny" style="display:block">${esc(sub)}</span>` : ''}</span></label>`;
+  return [{
+    id: 'aisend', order: 30,
+    html: () => `
+    <div class="card" id="st-aisend"><h2>${icon('shield')}AIに送るもの</h2>
+      <p class="small muted" style="margin-top:0">AIの会社に何を送るかを、法人で決めます。職員の画面の案内と「AIの利用ルール」も、この設定に合わせて変わります。</p>
+      ${check('maskNames', 'AIに送る前に、子どもと職員の名前を記号に置き換える（おすすめ）', 'オフにすると、AIのボタンに「名前の置き換え：オフ」が出て、AIの利用ルールのはじめに「いまは、名前の置き換えをしない設定です」と出ます。')}
+      <fieldset class="field" style="border:0;padding:0;margin:8px 0 4px"><legend class="label">写真・PDFの読み取り</legend>
+        <label class="radio"><input type="radio" name="st-aifiles" value="ask" ${files === 'ask' ? 'checked' : ''}><span>使う人が毎回えらぶ（「文字だけ読む（AIに送らない）」か「AIで読む（手書きに強い）」）<span class="tiny" style="display:block">「AIで読む」を選んだときだけ、写真・PDFがそのままAIの会社に送られます。</span></span></label>
+        <label class="radio"><input type="radio" name="st-aifiles" value="drive" ${files === 'drive' ? 'checked' : ''}><span>法人のGoogleドライブの中で読むだけ（AIに送らない）<span class="tiny" style="display:block">手書きの文字は読みにくくなります。用紙の写真から書式を作ることもできなくなります。</span></span></label>
+      </fieldset>
+      ${check('aiSummary', '資料をAIで要約できる', '「AIで要約して保存」を押したときだけ、資料の本文を名前を置き換えて送ります。「保存する」はAIに送りません。')}
+      ${check('useAudioAI', '録音をAIで文字にする（音声はそのままAIの会社に送られます）', 'オフにすると、「この画面で話す」とキーボードのマイクだけ使えます。')}
+      ${check('aiRoster', '名簿をAIで読み取れる', '名簿の名前・写真は、名前を読み取るため置き換えずに送ります。送る前に毎回確かめます。')}
+      <details style="margin-top:10px"><summary class="small" style="cursor:pointer;font-weight:800">職員に見える「AIの利用ルール」（この設定で）</summary><div class="policy-text policy-preview" id="st-aisend-preview"></div></details>
+      <div class="btn-row" style="margin-top:12px"><button class="btn btn-primary" id="st-aisend-save">${icon('check')}AIに送るものを保存</button></div></div>`,
+    bind: (el) => {
+      const card = $('#st-aisend', el);
+      const read = () => {
+        const values = {};
+        $$('[data-c]', card).forEach(c => { values[c.dataset.c] = c.checked ? 'TRUE' : 'FALSE'; });
+        const r = $('input[name="st-aifiles"]:checked', card);
+        values.aiFiles = r ? r.value : 'ask';
+        return values;
+      };
+      const preview = () => {
+        const off = !$('[data-c="maskNames"]', card).checked;
+        const text = String(v.aiPolicy || '').trim() || String(s.aiPolicyDefault || '');
+        $('#st-aisend-preview', card).innerHTML = nl2br((off && s.aiMaskOffPolicy ? s.aiMaskOffPolicy + '\n' : '') + text);
+      };
+      preview();
+      $('[data-c="maskNames"]', card).addEventListener('change', preview);
+      // 名前の置き換えをオフにする前に確かめる（×・まわりで閉じたら「やめる」と同じ）
+      const offOk = () => new Promise(res => {
+        let done = false;
+        const end = x => { if (!done) { done = true; res(x); } };
+        const m = UI.modal('名前の置き換えをオフにしますか？', `<p style="margin-top:0">文章の中の子どもと職員の名前が、そのままAIの会社に送られるようになります。</p><p class="small muted">AIのボタンに「名前の置き換え：オフ」が出て、AIの利用ルールのはじめに「いまは、名前の置き換えをしない設定です」と出ます。</p>
+          <div class="btn-row end" style="margin-top:12px"><button class="btn" data-off="0">やめる</button><button class="btn btn-danger" data-off="1">オフにする</button></div>`, { onClose: () => end(false) });
+        $$('[data-off]', m.el).forEach(b => b.onclick = () => { end(b.dataset.off === '1'); m.close(); });
+      });
+      $('#st-aisend-save', card).onclick = async () => {
+        const values = read();
+        if (values.maskNames === 'FALSE' && bool('maskNames') && !(await offOk())) {
+          $('[data-c="maskNames"]', card).checked = true; preview(); return;
+        }
+        try {
+          await run('settings.save', { values }, '保存しています…');
+          Object.assign(v, values);
+          const st = S.boot.settings;
+          st.maskNames = values.maskNames === 'TRUE';
+          st.useAudioAI = values.useAudioAI === 'TRUE';
+          st.aiSummary = values.aiSummary === 'TRUE';
+          st.aiRoster = values.aiRoster === 'TRUE';
+          st.aiFiles = values.aiFiles === 'ask';
+          const text = String(v.aiPolicy || '').trim() || String(s.aiPolicyDefault || '');
+          st.aiPolicy = (st.maskNames || !s.aiMaskOffPolicy ? '' : s.aiMaskOffPolicy + '\n') + text;
+          if (typeof MaskOff !== 'undefined') MaskOff.refresh(); // 入力の部品は js_input（欠けていても保存はできる）
+          UI.toast('AIに送るものを保存しました。');
+        } catch (e) { showError(e); }
+      };
+    }
+  }];
+}
+/** 利用記録の詳細：AIの会社に実際に送ったもの（v6。spec 1.3・2.4）。前の版の記録には「記録がない」と出す */
+function auditSentHtml(d) {
+  if (!d.sentKnown) return '<h3>AIに送ったもの</h3><p class="small muted">この記録には、AIに送ったものの記録がありません（前の版のときの記録です）。</p>';
+  const size = n => !n && n !== 0 ? '' : n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  const kinds = { image: '写真', pdf: 'PDF', audio: '録音', file: 'ファイル' };
+  const refs = d.refs || null;
+  const refLine = refs ? [refs.records && refs.records.length ? '記録 ' + refs.records.length + '件' : '', refs.materials && refs.materials.length ? '資料 ' + refs.materials.length + '件' : '', refs.texts ? '文 ' + refs.texts + '件' : ''].filter(Boolean).join('・') : '';
+  const fids = (d.facilityIds || []).filter(Boolean);
+  return `<h3>AIに送ったもの</h3>
+    <div class="sent-meta small">
+      ${d.consentLabel ? `<span class="chip">${esc(d.consentLabel)}</span>` : ''}
+      <span class="chip ${d.maskOn ? 'ok' : 'returned'}">${d.maskOn ? '名前の置き換え：した' : '名前の置き換え：しない'}</span>
+      ${fids.length ? `<span class="chip">${esc(fids.map(facName).join('・'))}</span>` : ''}
+    </div>
+    ${d.sent ? `<h4 class="small" style="margin:10px 0 4px">AIに送った内容${d.maskOn ? '（名前の置き換えのあと）' : ''}</h4><div class="prewrap small sent-box">${esc(d.sent)}</div>
+      <p class="tiny" style="margin:4px 0 0">${d.sentChars ? d.sentChars + '字' : ''}${d.sentHash ? '・指紋（SHA-256）' + esc(String(d.sentHash).slice(0, 16)) + '…' : ''}</p>
+      ${/〔アプリの決まった指示 \d+字/.test(d.sent) ? '<p class="tiny muted" style="margin:4px 0 0" id="au-fixed-note">〔アプリの決まった指示〕は、アプリが決めた書き方の指示です（名前や記録の内容は入っていません）。長いので、字数と指紋だけを残しています。</p>' : ''}` : ''}
+    ${d.files && d.files.length ? `<h4 class="small" style="margin:10px 0 4px">送ったファイル（ファイルそのものは保存していません）</h4>
+      <ul class="small sent-files">${d.files.map(f => `<li>${esc(kinds[f.kind] || f.kind || 'ファイル')}：${esc(f.name || '')}（${esc(f.mime || '')}・${esc(size(f.bytes))}）<span class="tiny">指紋 ${esc(String(f.sha256 || '').slice(0, 16))}…</span></li>`).join('')}</ul>` : ''}
+    ${refLine || (refs && refs.dropped) ? `<p class="small" style="margin:8px 0 0">参考にしたもの：${esc(refLine || 'なし')}${refs && refs.dropped ? `<br><span class="chip">見られないため外した参考 ${refs.dropped}件</span>` : ''}</p>` : ''}`;
+}
+function settingsCardsE(s, v) { return []; } // WS-E fills this in
+
+route('/settings', 'アプリの設定', async (el) => {
+  if (!can('settings')) { el.innerHTML = '<div class="notice warn">設定を変えられるのは管理者です。</div>'; return; }
+  const s = await call('settings.get');
+  const v = s.values;
+  const cards = [].concat(...SettingsCards.map(f => f(s, v) || [])).sort((a, b) => a.order - b.order);
+  el.innerHTML = cards.map(c => c.html(s, v)).join('\n');
+  $$('[data-path]', el).forEach(b => b.onclick = () => go(b.dataset.path));
+  cards.forEach(c => { if (c.bind) c.bind(el, s, v); });
+});
+
+/* ---------- アプリの設定：AIのつなぎ先・機能ごとのモデル ---------- */
+const AI_TIER = { flagship: '高性能', fast: '速い' };
+function aiDateJa(iso) {
+  const p = String(iso || '').split('-');
+  if (p.length < 3) return String(iso || '');
+  return (p[0] !== todayIso().slice(0, 4) ? +p[0] + '年' : '') + (+p[1]) + '月' + (+p[2]) + '日';
+}
+function aiKey(m) { return m.provider + ':' + m.id; }
+function aiSplit(v) { const i = String(v).indexOf(':'); return { provider: String(v).slice(0, i), id: String(v).slice(i + 1) }; }
+function aiFind(ai, provider, id) { return ai.models.find(m => m.provider === provider && m.id === id) || null; }
+function aiLabel(ai, provider, id) { const m = aiFind(ai, provider, id); return m ? m.label : id; }
+function aiTags(m, f, ai) {
+  const t = [];
+  if (f && f.rec[m.provider] === m.id) t.push('おすすめ');
+  if (m.latest) t.push('最新');
+  if (m.status === 'alias') t.push('いつも最新');
+  if (AI_TIER[m.tier] && m.kind !== 'transcribe') t.push(AI_TIER[m.tier]);
+  if (m.status === 'preview') t.push('プレビュー');
+  if (m.status === 'previous') t.push('前の版');
+  if (m.status === 'legacy') t.push('旧型');
+  if (m.paid) t.push('有料プランのみ');
+  if (m.unverified) t.push('要確認');
+  if (m.discovered) t.push('未確認');
+  if (m.shutdown) t.push(aiDateJa(m.shutdown) + 'で終了');
+  const list = ai.lists[m.provider];
+  if (list && list.ids.length && !m.discovered && m.status !== 'alias' && list.ids.indexOf(m.id) < 0) t.push('このキーの一覧になし');
+  return t;
+}
+function aiSelectHtml(f, ai) {
+  const groups = [];
+  Object.keys(ai.providers).forEach(p => {
+    const ok = m => m.provider === p && f.capable.indexOf(aiKey(m)) >= 0;
+    groups.push({ label: ai.providers[p].label, items: ai.models.filter(m => ok(m) && !m.discovered) });
+    const found = ai.models.filter(m => ok(m) && m.discovered);
+    if (found.length) groups.push({ label: ai.providers[p].short + '：一覧から取得（未確認）', items: found });
+  });
+  const known = groups.some(g => g.items.some(m => aiKey(m) === f.value));
+  const opt = m => { const t = aiTags(m, f, ai); return `<option value="${esc(aiKey(m))}"${aiKey(m) === f.value ? ' selected' : ''}>${esc(m.label + (t.length ? '（' + t.join('・') + '）' : ''))}</option>`; };
+  return `<select class="input" id="st-m-${esc(f.key)}" data-model="${esc(f.key)}" aria-describedby="st-w-${esc(f.key)}">`
+    + groups.filter(g => g.items.length).map(g => `<optgroup label="${esc(g.label)}">${g.items.map(opt).join('')}</optgroup>`).join('')
+    + (known ? '' : `<optgroup label="シートで指定"><option value="${esc(f.value)}" selected>${esc(f.value)}</option></optgroup>`)
+    + '</select>';
+}
+/** 選んだモデルについての注意（キーがない・終了が近い・使えなくなった など） */
+function aiWarnings(fkey, value, ai) {
+  const f = ai.features.find(x => x.key === fkey);
+  const sel = aiSplit(value);
+  const m = aiFind(ai, sel.provider, sel.id);
+  const prov = ai.providers[sel.provider];
+  const out = [];
+  if (prov && !prov.hasKey) {
+    const other = Object.keys(ai.providers).find(x => x !== sel.provider && ai.providers[x].hasKey);
+    out.push({ lv: 'danger', text: prov.label + 'のAPIキーがまだ登録されていません。' + (other ? '今は ' + ai.providers[other].short + ' のおすすめ（' + aiLabel(ai, other, f.rec[other]) + '）で動きます。' : 'このままではAIが使えません。') });
+  }
+  const issue = ai.issues.find(x => x.feature === fkey && x.provider === sel.provider && x.model === sel.id);
+  if (issue) out.push({ lv: 'danger', text: '選んだモデルが使えなくなっています' + (issue.instead ? '（いまは ' + aiLabel(ai, sel.provider, issue.instead) + ' で動いています）' : '') + '。選び直してください。' });
+  if (m) {
+    const tags = aiTags(m, f, ai);
+    out.unshift({ lv: 'tag', text: m.label + (tags.length ? '：' + tags.join('・') : '') });
+    if (m.shutdown) {
+      const soon = m.daysLeft !== null && m.daysLeft <= 60;
+      out.push({ lv: soon ? 'danger' : 'warn', text: aiDateJa(m.shutdown) + 'に提供が終わります' + (m.daysLeft !== null ? '（あと' + m.daysLeft + '日）' : '') + '。' + (m.replacement ? '代わりのおすすめ：' + aiLabel(ai, m.provider, m.replacement) : '') });
+    } else if (m.status === 'preview') out.push({ lv: 'warn', text: 'お試し版（プレビュー）です。短い予告で終わることがあります。' });
+    if (m.discovered) out.push({ lv: 'warn', text: '一覧から取得したモデルです。保存したら「接続を試す」で動くか確かめてください。' });
+    if (m.paid) out.push({ lv: 'info', text: '有料プランのキーが必要です（無料枠のキーでは、代わりにおすすめのモデルで動きます）。' });
+    if (m.note && m.status !== 'deprecated') out.push({ lv: 'info', text: m.note });
+  }
+  return out;
+}
+function aiWarnHtml(list) {
+  return list.map(w => w.lv === 'tag' ? `<p class="ai-note tag"><span>${esc(w.text)}</span></p>` : `<p class="ai-note ${w.lv}">${icon(w.lv === 'info' ? 'bulb' : 'alert')}<span>${w.lv === 'info' ? '' : '<span class="sr-only">注意：</span>'}${esc(w.text)}</span></p>`).join('');
+}
+function aiListStatus(ai) {
+  return Object.keys(ai.providers).map(p => {
+    const l = ai.lists[p];
+    if (!l) return '';
+    const n = ai.models.filter(m => m.provider === p && m.discovered).length;
+    return `<span style="display:block">${esc(ai.providers[p].short)}：${l.at ? esc(fmtAt(l.at)) + 'に取得（' + l.count + '件' + (n ? '・新しいモデル ' + n + '件' : '') + '）' : ''}${l.error ? ' 取得できませんでした：' + esc(l.error) : ''}</span>`;
+  }).filter(Boolean).join('');
+}
+
+function aiSettingsHtml(ai, v) {
+  const provs = Object.keys(ai.providers).map(p => ai.providers[p]);
+  const depth = [['fast', '速さ優先（いちばん浅く・安く）'], ['auto', 'おすすめ（機能ごとにちょうどよく）'], ['deep', 'じっくり（ていねいだが時間と費用がかかる）']];
+  const issues = ai.issues.length ? `<div class="notice danger" role="alert" style="margin-bottom:16px">${icon('alert')}<div><b>選んだモデルが使えなくなっています</b>
+      <ul class="small" style="margin:4px 0;padding-left:1.2em">${ai.issues.map(x => `<li>「${esc(x.label)}」の ${esc(aiLabel(ai, x.provider, x.model))}：${x.instead ? 'いまは ' + esc(aiLabel(ai, x.provider, x.instead)) + ' で動いています' : '動いていません'}</li>`).join('')}</ul>
+      <div class="small">下で選び直して「モデルを保存」を押してください。</div></div></div>` : '';
+  return `<div class="card" id="st-ai"><h2>${icon('sparkle')}AIのつなぎ先</h2>
+      <p class="small">GPT（OpenAI）と Gemini（Google）の、どちらか一方または両方の APIキーを登録します。キーは Apps Script の「スクリプト プロパティ」にだけ保存され、この画面・シート・記録には末尾4文字しか出ません。</p>
+      ${provs.map(pv => `<div class="ai-prov" data-prov="${esc(pv.key)}">
+        <h3>${esc(pv.label)} ${pv.hasKey ? `<span class="chip ok">登録済み（…${esc(pv.last4)}）</span>` : '<span class="chip returned">まだ登録されていません</span>'}</h3>
+        <div class="row"><label class="sr-only" for="st-key-${esc(pv.key)}">${esc(pv.label)}のAPIキー</label><input class="input" id="st-key-${esc(pv.key)}" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${esc(pv.keyHint)}を貼り付け" style="flex:3 1 220px"><button class="btn btn-primary" data-keysave="${esc(pv.key)}">${pv.hasKey ? 'キーを差し替え' : 'キーを保存'}</button>${pv.hasKey ? `<button class="btn btn-danger" data-keydel="${esc(pv.key)}">削除</button>` : ''}</div>
+        <p class="tiny">キーは <a href="${esc(pv.console)}" target="_blank" rel="noopener">${esc(pv.console.replace(/^https:\/\//, ''))}</a> で作れます。Apps Script エディタの「プロジェクトの設定」→「スクリプト プロパティ」に <code class="prop">${esc(pv.prop)}</code> という名前で入れても使えます。</p>
+      </div>`).join('')}
+      <div class="btn-row"><button class="btn" id="st-test">${icon('check')}接続を試す</button><button class="btn" id="st-list">${icon('history')}最新のモデル一覧を取得</button></div>
+      <div class="tiny" id="st-list-at" style="margin-top:8px">${aiListStatus(ai)}</div>
+      <div id="st-test-out" aria-live="polite"></div></div>
+
+    <div class="card" id="st-models"><h2>${icon('settings')}機能ごとのモデル</h2>
+      <p class="small">機能ごとに、使う AI の会社とモデルを選べます。「おすすめ」は 2026年11月30日時点の各社の最新モデルから選んだものです（はじめは GPT のおすすめ）。</p>
+      ${issues}
+      ${ai.features.map(f => `<div class="field ai-row"><label for="st-m-${esc(f.key)}">${esc(f.label)}</label><div class="hint ai-desc">${esc(f.desc)}</div>${aiSelectHtml(f, ai)}<div class="ai-warn" id="st-w-${esc(f.key)}"></div></div>`).join('')}
+      <div class="field ai-row"><label for="st-depth">考える深さ</label><div class="hint ai-desc">深いほど文章や分析がていねいになりますが、待ち時間と費用が増えます。各社のモデルに合わせた指定に自動で置きかえます。</div>
+        <select class="input" id="st-depth">${depth.map(d => `<option value="${d[0]}"${(v.aiDepth || 'auto') === d[0] ? ' selected' : ''}>${esc(d[1])}</option>`).join('')}</select></div>
+      <div class="btn-row"><button class="btn btn-primary" id="st-models-save">${icon('check')}モデルを保存</button><button class="btn" id="st-models-rec">${icon('undo')}おすすめに戻す</button>
+        ${provs.map(pv => `<button class="btn btn-ghost" data-allto="${esc(pv.key)}">すべて ${esc(pv.short)} のおすすめに</button>`).join('')}</div>
+      <p class="tiny">料金はモデルの説明にある100万トークンあたりの目安です。最新の料金は各社のページで確かめてください。新しいモデルが出たら「最新のモデル一覧を取得」で、ここから選べるようになります。</p></div>`;
+}
+
+function aiSettingsBind(el, s) {
+  const ai = s.ai;
+  const warn = k => { const sel = $('#st-m-' + k); $('#st-w-' + k).innerHTML = aiWarnHtml(aiWarnings(k, sel.value, ai)); };
+  // 一覧を取得し直す前に選んでいた（まだ保存していない）モデルを戻す
+  const pending = S.aiPending || {};
+  S.aiPending = null;
+  ai.features.forEach(f => {
+    const sel = $('#st-m-' + f.key);
+    if (pending[f.key] && $$('option', sel).some(o => o.value === pending[f.key])) sel.value = pending[f.key];
+    warn(f.key);
+    sel.onchange = () => warn(f.key);
+  });
+  if (pending.aiDepth) $('#st-depth').value = pending.aiDepth;
+  const keepPending = () => { const p = { aiDepth: $('#st-depth').value }; ai.features.forEach(f => { p[f.key] = $('#st-m-' + f.key).value; }); S.aiPending = p; };
+
+  $$('[data-keysave]', el).forEach(b => b.onclick = async () => {
+    const p = b.dataset.keysave;
+    const inp = $('#st-key-' + p);
+    const key = inp.value.trim();
+    if (!key) { UI.toast('キーを貼り付けてください。', true); inp.focus(); return; }
+    try {
+      await run('settings.key', { provider: p, key }, '保存しています…');
+      inp.value = '';
+      S.boot.settings.aiReady = true;
+      keepPending();
+      UI.toast(ai.providers[p].label + 'のAPIキーを保存しました。「接続を試す」で確かめてください。');
+      render('/settings');
+    } catch (e) { showError(e); }
+  });
+  $$('[data-keydel]', el).forEach(b => b.onclick = async () => {
+    const p = b.dataset.keydel;
+    const other = Object.keys(ai.providers).some(x => x !== p && ai.providers[x].hasKey);
+    if (!(await UI.confirm(ai.providers[p].label + 'のAPIキーを削除しますか？', other ? 'この会社のモデルを選んでいる機能は、もう一方の会社のおすすめで動きます。' : 'AIの機能が使えなくなります。', '削除する', true))) return;
+    try { await run('settings.key', { provider: p, key: '' }, '削除しています…'); S.boot.settings.aiReady = other; keepPending(); render('/settings'); } catch (e) { showError(e); }
+  });
+  $('#st-test').onclick = async () => {
+    try {
+      const r = await run('settings.test', {}, 'AIにつないでいます…\nモデルごとに短い返事をもらいます');
+      const ok = r.results.every(x => x.ok);
+      $('#st-test-out').innerHTML = `<div class="notice ${ok ? 'ok' : 'warn'}" style="margin-top:14px">${icon(ok ? 'check' : 'alert')}<div><b>${ok ? 'すべてつながりました' : 'つながらないモデルがあります'}</b>
+        <ul class="ai-test">${r.results.map(x => `<li><span class="chip ${x.ok ? 'ok' : 'returned'}">${x.ok ? 'OK' : 'エラー'}</span> <b>${esc(x.providerLabel)}・${esc(aiLabel(ai, x.provider, x.model))}</b>
+          <div class="tiny">${esc(x.features.join('・'))}${x.ms ? '・' + (x.ms / 1000).toFixed(1) + '秒' : ''}</div>
+          <div class="small">${esc(x.ok ? (x.transcribe ? x.text : 'AIの返事：「' + x.text + '」') : x.error)}</div></li>`).join('')}</ul></div></div>`;
+    } catch (e) { showError(e); }
+  };
+  $('#st-list').onclick = async () => {
+    try {
+      const r = await run('settings.models', {}, '各社のモデル一覧を取得しています…');
+      const msg = Object.keys(r.refreshed).map(p => ai.providers[p].short + '：' + (r.refreshed[p].ok ? (r.refreshed[p].extra.length ? '新しいモデル ' + r.refreshed[p].extra.length + '件（' + r.refreshed[p].extra.slice(0, 3).join('、') + '）' : '新しいモデルはありません') : '取得できませんでした')).join('／');
+      keepPending();
+      UI.toast(msg);
+      render('/settings');
+    } catch (e) { showError(e); }
+  };
+  $('#st-models-rec').onclick = () => {
+    ai.features.forEach(f => { const sel = $('#st-m-' + f.key); const p = aiSplit(sel.value).provider; if (f.rec[p]) sel.value = p + ':' + f.rec[p]; warn(f.key); });
+    $('#st-depth').value = 'auto';
+    UI.toast('おすすめにしました。「モデルを保存」で保存されます。');
+  };
+  $$('[data-allto]', el).forEach(b => b.onclick = () => {
+    const p = b.dataset.allto;
+    ai.features.forEach(f => { $('#st-m-' + f.key).value = p + ':' + f.rec[p]; warn(f.key); });
+    UI.toast('すべて ' + ai.providers[p].short + ' のおすすめにしました。「モデルを保存」で保存されます。');
+  });
+  $('#st-models-save').onclick = async () => {
+    const values = { aiDepth: $('#st-depth').value };
+    ai.features.forEach(f => { values['model.' + f.key] = $('#st-m-' + f.key).value; });
+    try {
+      const r = await run('settings.save', { values }, '保存しています…');
+      S.boot.settings.modelIssues = (r.ai && r.ai.issues || []).length;
+      UI.toast('モデルを保存しました。');
+      render('/settings');
+    } catch (e) { showError(e); }
+  };
+}
+/* ===== WS-B：見える範囲・ドライブの共有・休園日・動作の点検・試行のようす・職員からの声・管理者のお知らせ ===== */
+/**
+ * WS-B のカード（spec 4.3）：見える範囲・ドライブの共有（毎晩の自動処理）・休園日・保育日・動作の点検（最後の結果）。
+ * アプリの外で内容が変わった書類のお知らせ（settings.get の integrity。印は WS-A が付ける）は、いちばん上に
+ */
+function settingsCardsWsB(s, v) {
+  const bool = k => String(v[k]).toUpperCase() === 'TRUE';
+  const cards = [];
+  if (s.integrity && s.integrity.count > 0) {
+    cards.push({ id: 'integrity', order: 5, html: () => `<div class="notice danger" role="alert" id="st-integrity" style="margin-bottom:16px">${icon('alert')}<div><b>確認したあとに、アプリの外で内容が変わった書類があります（${s.integrity.count}件）</b>
+      <div class="small">データのスプレッドシートを直接書きかえた可能性があります。書類を開くと、どこが変わったかと、確認した版が出ます。</div>
+      <button class="btn btn-sm" data-path="/records" style="margin-top:8px">${icon('search')}記録をさがす</button></div></div>` });
+  }
+  cards.push({ id: 'visibility', order: 32, html: () => `
+    <div class="card" id="st-vis"><h2>${icon('users')}見える範囲</h2>
+      <fieldset class="radio-set"><legend>保育者が見られる記録の範囲</legend>
+        <label class="check"><input type="radio" name="st-staffview" value="class" ${v.staffView !== 'facility' ? 'checked' : ''}>担当クラスの書類と、園全体の書類（おすすめ）</label>
+        <label class="check"><input type="radio" name="st-staffview" value="facility" ${v.staffView === 'facility' ? 'checked' : ''}>同じ園のすべての記録（今までと同じ）</label>
+      </fieldset>
+      <p class="hint" style="margin-top:4px">延長保育やフリーの先生は、職員の画面で『すべてのクラス』を選んでください。前の年度・前のクラスの記録は、担任だった期間の分だけ見られます。日誌の「連絡・引き継ぎ」は「今日の引き継ぎ」で園のみんなに出ます。</p>
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="st-hqedit" ${bool('hqEdit') ? 'checked' : ''}>本部・経営の人が園の記録を直せる</label>
+      <p class="hint">オフのとき、本部の方は園の記録を見ることだけできます。本部の書類（会議・研修の記録、法人全体のお知らせ）は、いつでも作れます。</p>
+      <button class="btn btn-primary" id="st-vis-save">${icon('check')}見える範囲を保存</button></div>`,
+    bind: () => {
+      $('#st-vis-save').onclick = async () => {
+        const sv = ($('input[name="st-staffview"]:checked') || {}).value || 'class';
+        const values = { staffView: sv, hqEdit: $('#st-hqedit').checked ? 'TRUE' : 'FALSE' };
+        const changed = sv !== (v.staffView || 'class');
+        if (changed && sv === 'class' && !(await UI.confirm('保育者が見られる範囲をせまくしますか？', '保育者は、担当クラスの書類と園全体の書類だけを見られるようになります。見られなくなった記録のドライブの共有も外します。', 'せまくする'))) return;
+        try {
+          const r = await run('settings.save', { values }, '保存しています…');
+          v.staffView = sv; v.hqEdit = values.hqEdit;
+          const rv = r.revalidated;
+          // 外せなかった共有があればシートで（見直し2・G2）
+          if (rv && rv.remaining > 0) {
+            const p = await ShareSteps.run(rv.revoked, rv.remaining, {}, rv.failed);
+            const ft = p.failedText !== null ? p.failedText : (rv.failedText || '');
+            ShareSteps.tell('見える範囲を保存しました。' + (p.done ? '見られなくなった人の共有を ' + p.done + '件外しました。' : '') + (p.left ? 'のこりは毎晩の自動処理が外します。' : '') + ft, p.failedText !== null ? p.failed : rv.failed);
+          } else ShareSteps.tell('見える範囲を保存しました。' + (rv && rv.revoked ? '見られなくなった人の共有を ' + rv.revoked + '件外しました。' : '') + ((rv && rv.failedText) || ''), rv ? rv.failed : 0);
+        } catch (e) { showError(e); }
+      };
+    } });
+  cards.push({ id: 'shares', order: 52, html: () => `
+    <div class="card" id="st-shares"><h2>${icon('folder')}ドライブの共有</h2>
+      <p class="small" style="margin-top:0">アプリがドライブのファイルを人に共有するときは、いつも1人ずつ・お知らせのメールなし・期限つきです。期限が来ると、毎晩の自動処理が外します（期限のあとに開いた人には、見られる人ならまた共有します）。</p>
+      <div class="row">
+        <div class="field"><label for="st-sharedays">保管したファイルを開けるようにしておく日数</label><input class="input" type="number" inputmode="numeric" min="1" max="365" id="st-sharedays" value="${esc(v.shareDays || 7)}"></div>
+        <div class="field"><label for="st-docdays">編集用のGoogleドキュメントの日数</label><input class="input" type="number" inputmode="numeric" min="1" max="365" id="st-docdays" value="${esc(v.docShareDays || 30)}"></div>
+        <div class="field"><label for="st-auditdays">利用記録の書き出しの日数</label><input class="input" type="number" inputmode="numeric" min="1" max="365" id="st-auditdays" value="${esc(v.auditExportDays || 30)}"></div>
+      </div>
+      <p class="tiny" style="margin-top:-6px">ダウンロード用（一時）のファイルは、14日で消します。</p>
+      <label class="check"><input type="checkbox" id="st-nocopy" ${bool('shareNoCopy') ? 'checked' : ''}>保管したPDFを、見る人がコピー・ダウンロードできないようにする</label>
+      <div class="field"><label for="st-keep">残す共有（バックアップの管理者など。1行に1人のメールアドレス）</label><textarea class="input" id="st-keep" rows="2" placeholder="例：backup@your-corp.jp">${esc(v.keepShares || '')}</textarea>
+        <div class="tiny">ここに書いた人への共有は、アプリが外しません。</div></div>
+      <button class="btn btn-primary" id="st-shares-save">${icon('check')}共有の設定を保存</button>
+      <div class="jobs-box" id="st-jobs" aria-live="polite"><div class="tiny">毎晩の自動処理の状態を読んでいます…</div></div>
+      <div class="btn-row" style="margin-top:10px"><button class="btn" data-path="/shares">${icon('folder')}ドライブの共有の一覧を開く</button></div>
+      <p class="tiny">ダウンロードしたファイルや印刷した紙、ドキュメントの『コピーを作成』で作られたファイルは、アプリでは回収できません。</p></div>`,
+    bind: () => {
+      $('#st-shares-save').onclick = async () => {
+        const values = { shareDays: $('#st-sharedays').value, docShareDays: $('#st-docdays').value, auditExportDays: $('#st-auditdays').value,
+          shareNoCopy: $('#st-nocopy').checked ? 'TRUE' : 'FALSE', keepShares: $('#st-keep').value };
+        // 「残す共有」から消す人がいたら、先に何が起きるかを知らせる（打ちまちがいで消してしまわないように）
+        const mails = t => String(t || '').toLowerCase().split(/[\s,、;]+/).filter(x => /@/.test(x));
+        const now = mails(values.keepShares);
+        const gone = mails(v.keepShares).filter(x => now.indexOf(x) < 0);
+        if (gone.length && !(await UI.confirm('「残す共有」から外しますか？', esc(gone.join('、')) + ' を「残す共有」から外します。フォルダとデータのスプレッドシートの共有は外しません（「報告だけ」に戻ります）。ファイルの共有は、その記録を今も見られるならふつうの期限に戻し、見られない・期限を過ぎたものは外します。', '外す'))) return;
+        try {
+          const r = await run('settings.save', { values }, '保存しています…');
+          ['shareDays', 'docShareDays', 'auditExportDays', 'keepShares'].forEach(k => { v[k] = r.values[k]; });
+          $('#st-sharedays').value = r.values.shareDays; $('#st-docdays').value = r.values.docShareDays; $('#st-auditdays').value = r.values.auditExportDays;
+          $('#st-keep').value = r.values.keepShares || ''; autosize($('#st-keep'));
+          const rv = r.revalidated;
+          ShareSteps.tell('共有の設定を保存しました。' + (rv && rv.revoked ? '理由のなくなったファイルの共有を ' + rv.revoked + '件外しました。' : '') + ((rv && rv.failedText) || ''), rv ? rv.failed : 0);
+        } catch (e) { showError(e); }
+      };
+      JobsCard.load();
+    } });
+  cards.push({ id: 'closed', order: 56, html: () => `
+    <div class="card" id="st-closed"><h2>${icon('calendar')}休園日・保育日</h2>
+      <p class="small" style="margin-top:0">「今日の引き継ぎ」は、今日と前の保育日の日誌を出します。土日と祝日（自動でわかります）と、ここに書いた休園日（年末年始・園の行事の休みなど）をとばします。土曜保育・祝日保育のある園は、「クラス・職員」→「園」で園ごとの保育日を決めます。</p>
+      <div class="field"><label for="st-closed-in">休園日（1行に1日。うしろにメモを書けます）</label><textarea class="input" id="st-closed-in" rows="4" placeholder="例：2026-12-29 年末休み">${esc(v.closedDates || '')}</textarea></div>
+      <div class="btn-row"><button class="btn" id="st-holidays">${icon('plus')}今年の祝日を入れる</button><button class="btn" data-path="/master/facilities">${icon('home')}園ごとの保育日</button></div>
+      <p class="tiny">祝日は、ここに書かなくても休みとして数えます。「今年の祝日を入れる」は、休みの日を一覧で見たいとき用です。祝日も開く園では、祝日の名前を書いた行は休みになりません（法人で休む祝日は「2027-01-01 年始休み」のように書きます）。</p>
+      <div class="field" style="margin-top:12px;max-width:340px"><label for="st-memodays">引き継ぎメモを残す日数</label><input class="input" type="number" inputmode="numeric" min="1" max="365" id="st-memodays" value="${esc(v.memoKeepDays || 60)}"></div>
+      <button class="btn btn-primary" id="st-closed-save">${icon('check')}休園日を保存</button></div>`,
+    bind: () => {
+      // 今日から年度の終わり（3月31日）までの祝日（過ぎた祝日は入れない。保育園は4月はじまりのため）
+      $('#st-holidays').onclick = () => {
+        const today = todayIso(), y = Number(today.slice(0, 4)), mo = Number(today.slice(5, 7));
+        const end = (mo >= 4 ? y + 1 : y) + '-03-31';
+        const list = [].concat(...(s.holidays || []).map(x => x.list || [])).filter(x => x.date >= today && x.date <= end);
+        if (!list.length) { UI.toast('祝日の一覧がありません。', true); return; }
+        const ta = $('#st-closed-in');
+        const have = ta.value.split(/\r?\n/).map(l => l.trim().slice(0, 10));
+        const add = list.filter(x => have.indexOf(x.date) < 0).map(x => x.date + ' ' + x.name);
+        if (!add.length) { UI.toast('今年度の祝日は、もう入っています。'); return; }
+        ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + add.join('\n');
+        autosize(ta);
+        UI.toast('今年度の祝日（3月まで）を ' + add.length + '日入れました。「休園日を保存」で保存されます。');
+      };
+      $('#st-closed-save').onclick = async () => {
+        try {
+          const r = await run('settings.save', { values: { closedDates: $('#st-closed-in').value, memoKeepDays: $('#st-memodays').value } }, '保存しています…');
+          v.closedDates = r.values.closedDates; v.memoKeepDays = r.values.memoKeepDays;
+          $('#st-closed-in').value = r.values.closedDates || ''; $('#st-memodays').value = r.values.memoKeepDays;
+          autosize($('#st-closed-in'));
+          UI.toast('休園日を保存しました（日付の順に並べました）。');
+        } catch (e) { showError(e); }
+      };
+    } });
+  cards.push({ id: 'selftest', order: 86, html: () => selfTestCardHtml(s) });
+  return cards;
+}
+
+/** 動作の点検（最後の結果）と、v6への更新の進み具合のカード（settings.get の selfTest・migration・maintenance） */
+function selfTestCardHtml(s) {
+  const st = s.selfTest;
+  const mig = s.migration;
+  const mt = s.maintenance;
+  const at = x => esc(fmtAt(String(x || '').replace('T', ' ')));
+  let migLine;
+  if (mt) migLine = `<span class="chip st-warn">更新中</span> ${esc(mt.label || mt.step || '')}${mt.total ? `（${mt.done}／${mt.total}）` : ''}。アプリは読むことだけできます。`;
+  else if (!mig) migLine = '<span class="chip">まだ</span> スプレッドシートのメニュー「ほいくAI」→「v6への更新を始める」から始めます。';
+  else if (mig.job === 'migrate' && mig.state === 'done') migLine = `<span class="chip ok">終わっています</span> ${at(mig.doneAt)}`;
+  else if (mig.state === 'stopped') migLine = `<span class="chip st-bad">止まっています</span> ${esc(mig.lastError || '')} 原因を直してから、メニューの「v6への更新を始める」で続けてください。`;
+  else if (mig.job === 'unmigrate') migLine = `<span class="chip">元に戻しました</span> ${at(mig.doneAt || mig.startedAt)}`;
+  else migLine = `<span class="chip st-warn">途中です</span> 1分ごとに自動で続きを進めます。`;
+  const mark = x => !x.ok ? ['bad', '×', 'だめ'] : x.warn ? ['warn', '△', '注意'] : ['ok', '○', 'よい'];
+  return `<div class="card" id="st-selftest"><h2>${icon('check')}動作の点検（最後の結果）</h2>
+    <p class="small" style="margin-top:0"><b>v6への更新：</b>${migLine}</p>
+    ${!st ? `<p class="small">まだ点検していません。更新の前に、Apps Script エディタで <code class="prop">selfTest</code> を実行するか、スプレッドシートのメニュー「ほいくAI」→「動作の点検」を押してください（ためしのコピーと本番の両方で）。</p>`
+      : `<div class="notice ${st.ok ? (st.warn ? 'warn' : 'ok') : 'danger'}" style="margin-bottom:10px">${icon(st.ok ? 'check' : 'alert')}<div><b>${st.ok ? (st.warn ? 'だいじょうぶです（注意 ' + st.warn + '件）' : 'すべてよい') : 'だめなところがあります'}</b>
+          <div class="tiny">${at(st.at)}${st.version ? '・版 ' + esc(st.version) : ''}</div></div></div>
+        <ul class="selftest">${(st.items || []).map(x => { const k = mark(x); return `<li class="st-${k[0]}"><span class="st-mk" aria-hidden="true">${k[1]}</span><span class="sr-only">${k[2]}：</span><div><b>${esc(x.label)}</b>${x.detail ? `<div class="tiny">${esc(x.detail)}</div>` : ''}</div></li>`; }).join('')}</ul>
+        ${st.cut ? '<p class="tiny">結果が多いため、はじめの分だけを出しています。全部は操作記録にあります。</p>' : ''}
+        <p class="tiny">点検をやり直すときは、Apps Script エディタで <code class="prop">selfTest</code> を実行するか、メニュー「ほいくAI」→「動作の点検」を押します。</p>`}
+  </div>`;
+}
+
+/** 毎晩の自動処理の状態と、始める・止めるボタン（jobs.status / install / uninstall） */
+const JobsCard = {
+  async load() {
+    const box = $('#st-jobs');
+    if (!box) return;
+    try { JobsCard.draw(await call('jobs.status', {})); }
+    catch (e) { box.innerHTML = `<div class="notice danger small">${icon('alert')}<div>${esc(e.message)}</div></div>`; }
+  },
+  draw(j) {
+    const box = $('#st-jobs');
+    if (!box) return;
+    const lv = !j.installed || j.stale ? 'warn' : 'ok';
+    box.innerHTML = `<div class="notice ${lv}">${icon(lv === 'ok' ? 'check' : 'alert')}<div><b>${esc(j.text)}</b>
+      <div class="tiny">毎晩 ${esc(j.at)}に、期限の切れた共有を外し、古い一時ファイル・引き継ぎメモを消し、契約の終わった人の利用を止めます。</div>
+      ${j.lastErrors && j.lastErrors.length ? `<ul class="tiny" style="margin:4px 0 0;padding-left:1.2em">${j.lastErrors.slice(0, 3).map(x => `<li>${esc(typeof x === 'string' ? x : (x.step || '') + '：' + (x.error || x.message || ''))}</li>`).join('')}</ul>` : ''}
+      ${j.note ? `<div class="small">${esc(j.note)}</div>` : ''}
+      <div class="btn-row" style="margin-top:8px"><button class="btn btn-sm ${j.installed ? '' : 'btn-primary'}" id="jb-install">${icon('check')}${j.installed ? 'もう一度始める（入れ直す）' : '毎晩の自動処理を始める'}</button>${j.installed ? `<button class="btn btn-sm" id="jb-stop">${icon('x')}止める</button>` : ''}</div></div></div>`;
+    $('#jb-install', box).onclick = async () => {
+      // 導入の準備・ホームのお知らせも新しくする（ホームに戻ったとき「まだ」のままにしない。見直し1・G3）
+      try { JobsCard.draw(await run('jobs.install', {}, '毎晩の自動処理を始めています…')); UI.toast('毎晩の自動処理を始めました。'); Shell.refreshCounts(); } catch (e) { showError(e); }
+    };
+    const stop = $('#jb-stop', box);
+    if (stop) stop.onclick = async () => {
+      if (!(await UI.confirm('毎晩の自動処理を止めますか？', '止めると、期限の切れたドライブの共有が外れなくなり、契約の終わった人の利用も止まりません。', '止める', true))) return;
+      try { const r = await run('jobs.uninstall', {}, '止めています…'); JobsCard.draw(r); UI.toast(r.note || '毎晩の自動処理を止めました。'); Shell.refreshCounts(); } catch (e) { showError(e); }
+    };
+  }
+};
+
+/* のこった共有を shares.step で外しきる ShareSteps（run・tell）は js_manage（職員の手続きと同じもの。見直し2・G2） */
+
+/* ---------- ドライブの共有（管理者。spec 1.4・4.3・V4・V5） ---------- */
+/** ドライブに共有が残っている状態（サーバーの Shares.HELD と同じ。外せなかった error も） */
+const SHARE_HELD = ['active', 'revoking', 'kept', 'error'];
+const SHARE_STATES = [['live', '開ける（まだ外していない）'], ['', 'すべて'], ['revoked', '外した'], ['expired', '期限で外した'], ['reported', '報告だけ（フォルダ・データ）'], ['kept', '残す共有'], ['error', '外せなかった'], ['gone', 'ファイルがない']];
+route('/shares', 'ドライブの共有', async (el) => {
+  if (!can('settings')) { el.innerHTML = '<div class="notice warn">ドライブの共有の一覧は、管理者が使えます。</div>'; return; }
+  const st = S.sharesFilter = S.sharesFilter || { email: '', facilityId: '', state: 'live' };
+  const d = await call('shares.list', st);
+  if (!st.email && !st.facilityId) S.sharesPeople = Shares_people(d.items);
+  const people = S.sharesPeople || Shares_people(d.items);
+  const c = d.counts;
+  const lc = d.lastCheck;
+  el.innerHTML = `
+    <p class="small muted" style="margin-top:0">アプリがドライブのファイルを共有した人の一覧です（シート「ドライブの共有」）。共有はいつも期限つきで、期限が来ると毎晩の自動処理が外します。</p>
+    <div id="sh-scan">${Shares_scanHtml(d.scan)}</div>
+    <ul class="stat-line sh-stats">
+      <li>開けるようになっている共有 <b>${c.active}件</b></li>
+      <li class="${c.stoppedUsers > 0 ? 'st-bad' : ''}" id="sh-stopped">止めた職員に残っている共有 <b>${c.stoppedUsers}件</b>${d.scan && d.scan.confirmedAt ? '' : '<span class="tiny">（台帳にある共有だけ。前の版の共有は、上の「今までの共有を調べる」で見つかります）</span>'}</li>
+      <li>期限切れを待つ共有 <b>${c.waiting}件</b></li>
+      ${c.kept ? `<li>残す共有（バックアップの管理者など）<b>${c.kept}件</b></li>` : ''}
+      ${c.errors ? `<li class="st-bad" id="sh-errors">外せなかった共有 <b>${c.errors}件</b>（ドライブで共有が残っています）</li>` : ''}
+      <li>フォルダの共有（報告だけ）<b>${c.reported}件</b></li>
+      ${c.stoppedReported ? `<li class="st-bad" id="sh-stopped-folder">止めた職員のフォルダの共有 <b>${c.stoppedReported}件</b>（アプリでは外しません。ドライブで外してください）</li>` : ''}
+      <li class="${lc && !lc.ok ? 'st-warn' : ''}">${lc ? `最後の点検 <b>${esc(fmtAt(lc.at).slice(5))}</b>（外した共有 ${lc.revoked}件・失敗 ${lc.failed}件）` : '最後の点検：<b>まだ</b>'}</li>
+    </ul>
+    ${c.stoppedUsers > 0 || c.errors > 0 ? `<div class="btn-row" style="margin:-4px 0 12px">${c.stoppedUsers > 0 ? `<button class="btn btn-danger" id="sh-offall">${icon('x')}止めた職員に残っている共有をすべて外す</button>` : ''}${c.errors > 0 ? `<button class="btn btn-danger" id="sh-retry">${icon('undo')}外せなかった共有をもう一度外す</button>` : ''}</div>` : ''}
+    <div class="filters">
+      <label class="sr-only" for="sh-email">人</label><select class="input" id="sh-email"><option value="">すべての人</option>${people.map(p => `<option value="${esc(p.email)}" ${p.email === st.email ? 'selected' : ''}>${esc(p.name ? p.name + '（' + p.email + '）' : p.email)}</option>`).join('')}</select>
+      <label class="sr-only" for="sh-fac">園</label><select class="input" id="sh-fac">${facilityOptions(st.facilityId, { blank: 'すべての園' })}<option value="ALL" ${st.facilityId === 'ALL' ? 'selected' : ''}>本部</option></select>
+      <label class="sr-only" for="sh-state">状態</label><select class="input" id="sh-state">${SHARE_STATES.map(x => `<option value="${x[0]}" ${x[0] === st.state ? 'selected' : ''}>${esc(x[1])}</option>`).join('')}</select>
+    </div>
+    ${st.email && d.items.some(x => SHARE_HELD.includes(x.state)) ? `<div class="btn-row" style="margin-bottom:12px"><button class="btn btn-danger" id="sh-person">${icon('x')}この人の共有をすべて外す</button></div>` : ''}
+    <div class="tiny" style="margin-bottom:8px">${d.total}件${d.total > d.items.length ? `（新しい ${d.items.length}件を出しています）` : ''}</div>
+    <div class="list" id="sh-list">${d.items.map(Shares_rowHtml).join('') || '<div class="empty small">この条件の共有はありません。</div>'}</div>
+    <p class="notice small" style="margin-top:16px">${icon('alert')}<span>${esc(d.limitText)}</span></p>`;
+  const reload = () => render('/shares');
+  ['email', 'fac', 'state'].forEach(k => { $('#sh-' + k).onchange = () => { st.email = $('#sh-email').value; st.facilityId = $('#sh-fac').value; st.state = $('#sh-state').value; reload(); }; });
+  $$('[data-revoke]', el).forEach(b => b.onclick = async () => {
+    const it = d.items.find(x => x.id === b.dataset.revoke);
+    if (!(await UI.confirm('この共有を外しますか？', esc((it.name || it.email) + 'さんは、「' + it.fileName + '」をドライブで開けなくなります。アプリから開くと、見られる人なら、また共有します。'), '共有を外す', true))) return;
+    try {
+      const r = await run('shares.revoke', { ids: [it.id] }, '共有を外しています…');
+      UI.toast(r.failed ? '外せませんでした。もう一度お試しください。' : '共有を外しました。');
+      reload();
+    } catch (e) { showError(e); }
+  });
+  const byPerson = async (emails, title) => {
+    if (!(await UI.confirm(title, emails.length > 1 ? emails.length + '人の共有をすべて外します。' : esc(emails[0]) + ' さんへの共有をすべて外します。', '外す', true))) return;
+    let done = 0, left = 0, failed = 0;
+    try {
+      for (const em of emails) {
+        const r = await run('shares.revoke', { email: em }, 'ドライブの共有を外しています…');
+        done += r.done; left += r.remaining;
+        if (r.remaining) {
+          const p = await ShareSteps.run(0, r.remaining, { email: em }, r.failed);
+          done += p.done; left += p.left - r.remaining;
+          failed += p.failedText !== null ? p.failed : (r.failed || 0);
+        } else failed += r.failed || 0;
+      }
+      // 外せなかった共有があればシートで（一覧の「外せなかった」に出る。見直し2・G2）
+      ShareSteps.tell('共有を ' + done + '件外しました。' + (left > 0 ? 'のこりは毎晩の自動処理が外します。' : '') +
+        (failed ? '外せなかった共有が ' + failed + '件あります（一覧の状態「外せなかった」「開ける」で確かめてください。毎晩の自動処理がもう一度外します）。' : ''), failed);
+    } catch (e) { showError(e); }
+    reload();
+  };
+  const pb = $('#sh-person'); if (pb) pb.onclick = () => byPerson([st.email], 'この人の共有をすべて外しますか？');
+  const rb = $('#sh-retry'); if (rb) rb.onclick = async () => {
+    try {
+      const r = await run('shares.revoke', { errors: true }, 'ドライブの共有を外しています…');
+      UI.toast(r.failed ? '外せた共有 ' + r.done + '件・まだ外せない共有 ' + r.failed + '件です。ドライブでファイルの共有を確かめてください。' : '共有を ' + r.done + '件外しました。', !!r.failed);
+    } catch (e) { showError(e); }
+    reload();
+  };
+  const ob = $('#sh-offall'); if (ob) ob.onclick = async () => {
+    // 止めた職員（userOff）の共有。一覧（新しい500件まで）に出ていない分もあるので、サーバーが台帳ぜんぶから数えた
+    // 止めた人（stoppedEmails）ごとにまとめて外す
+    const all = await call('shares.list', { state: 'live' });
+    const emails = (all.stoppedEmails || all.items.filter(x => x.userOff).map(x => x.email)).filter((x, i, a) => x && a.indexOf(x) === i);
+    if (!emails.length) { UI.toast('止めた職員に残っている共有はありません。'); reload(); return; }
+    byPerson(emails, '止めた職員に残っている共有をすべて外しますか？');
+  };
+  Shares_scanBind(el, reload);
+});
+function Shares_people(items) {
+  const m = {};
+  (items || []).forEach(x => { if (x.email && !m[x.email]) m[x.email] = { email: x.email, name: x.name }; });
+  return Object.keys(m).sort().map(k => m[k]);
+}
+/**
+ * 法人が書きかえた「AIの利用ルール」が、今の「AIに送るもの」（初期の文の 2. の「・〜：」の決まり）を入れていないか（WS-C）。
+ * 前の版で書きかえた文には「写真・PDF・録音の音声は、そのままAIに送られます」のような、今とちがう文が残るため
+ */
+function policyStale(custom, def) {
+  const c = String(custom || '').trim();
+  if (!c) return false;
+  const heads = String(def || '').split('\n').map(l => (/^　・([^：]+)：/.exec(l) || [])[1]).filter(Boolean);
+  return heads.some(h => c.indexOf(h) < 0);
+}
+function Shares_rowHtml(x) {
+  // ドライブに共有が残っているもの（残す共有 kept・外せなかった error も、管理者は外せる）
+  const live = SHARE_HELD.includes(x.state);
+  const until = String(x.expiresAt || '').slice(0, 10);
+  return `<div class="item sh-row ${x.userOff && live ? 'sh-off' : ''}"><div class="body">
+      <div class="t">${esc(x.fileName || '（名前のないファイル）')} <span class="chip">${esc(x.kindLabel)}</span></div>
+      <div class="m">${esc(x.name || x.email)}${x.name ? `<span class="tiny">（${esc(x.email)}）</span>` : ''}${x.userOff && /@/.test(x.email || '') ? ' <span class="chip st-bad">止めた職員</span>' : ''}・${esc(x.roleLabel)}${x.facilityName ? '・' + esc(x.facilityName) : ''}</div>
+      <div class="m">${[x.grantedAt ? esc(fmtAt(x.grantedAt)) + 'から' : '', until ? esc(fmtDate(until)) + 'まで' + (x.driveExpiry ? '（ドライブも期限つき）' : '') : '', x.revokedAt ? esc(fmtAt(x.revokedAt)) + 'に外した' : ''].filter(Boolean).join('・')}</div>
+      ${(x.error || x.revokeReason || (x.reason !== x.kindLabel ? x.reason : '')) ? `<div class="tiny">${esc(x.error || x.revokeReason || x.reason)}</div>` : ''}
+    </div>
+    <div class="sh-act"><span class="chip ${x.state === 'active' ? 'ok' : x.state === 'error' ? 'st-bad' : x.state === 'revoking' ? 'st-warn' : ''}">${esc(x.stateLabel)}</span>
+      ${live ? `<button class="btn btn-sm btn-danger" data-revoke="${esc(x.id)}">${icon(x.state === 'error' ? 'undo' : 'x')}${x.state === 'error' ? 'もう一度外す' : '共有を外す'}</button>` : ''}</div></div>`;
+}
+/** 今までの共有を調べる（はじめに1回）：調べるだけ → 結果 → 「この内容で共有を外す」 */
+function Shares_scanHtml(scan) {
+  if (scan && scan.confirmedAt) {
+    return `<div class="sh-scan-done small">${icon('check')}<span>今までの共有は ${esc(fmtAt(scan.confirmedAt))} に調べて、${scan.revoked}件を外しました。</span><button class="btn btn-sm btn-ghost" id="sh-rescan">もう一度調べる</button></div>`;
+  }
+  return `<div class="card" id="sh-scan-card"><h2>${icon('search')}はじめに：今までの共有を調べる</h2>
+    <p class="small" style="margin-top:0">アプリのフォルダ「ほいくAIのファイル」の中のすべてと、データのスプレッドシートの共有を調べます。<b>はじめは調べるだけで、何も外しません。</b>外す予定と残す共有を確かめてから、「この内容で共有を外す」を押してください。</p>
+    ${scan && scan.dryAt ? `<p class="small">${esc(fmtAt(scan.dryAt))} に調べた結果：外す予定 ${scan.toRevoke}件・残す ${scan.toKeep}件${scan.reported ? '・報告だけ ' + scan.reported + '件' : ''}</p>` : ''}
+    <div class="btn-row"><button class="btn btn-primary" id="sh-dry">${icon('search')}今までの共有を調べる（まだ外しません）</button></div>
+    <div id="sh-scan-out" aria-live="polite"></div></div>`;
+}
+/** 今までの共有を調べる（外す）とき、1回の押しで shares.scan を呼ぶ回数（1回20秒まで。e2e が小さくして「まだ途中です」を確かめる） */
+var Shares_SCAN_CALLS = 50;
+function Shares_scanBind(el, reload) {
+  /**
+   * shares.scan を、終わるまで（cursor を付けて）呼ぶ。confirm なら外す。1回の押しで呼ぶのは Shares_SCAN_CALLS 回（20秒ずつ）まで。
+   * 終わらなかったとき（とても大きなドライブ）は done:false と続きの cursor を返す（画面が「まだ途中です」と出し、もう一度押すと続きから）
+   */
+  const walk = async (confirm, prev) => {
+    const all = prev || { toRevoke: [], toKeep: [], reported: [], scanned: 0, result: { revoked: 0, reset: 0, failed: 0, remaining: 0 }, done: false, cursor: '' };
+    let cursor = all.cursor || '';
+    const label = confirm ? 'ドライブの共有を外しています…' : '今までの共有を調べています（まだ外しません）…';
+    UI.loading(label);
+    try {
+      for (let i = 0; i < Shares_SCAN_CALLS; i++) {
+        const r = await call('shares.scan', confirm ? { confirm: true, cursor } : { cursor });
+        all.toRevoke = all.toRevoke.concat(r.toRevoke); all.toKeep = all.toKeep.concat(r.toKeep); all.reported = all.reported.concat(r.reported);
+        all.scanned += r.scanned;
+        if (r.result) Object.keys(all.result).forEach(k => { all.result[k] += Number(r.result[k]) || 0; });
+        const m = $('#overlay-msg'); if (m) m.textContent = label + `（${all.scanned}件を見ました）`;
+        all.done = !!r.done || !r.cursor;
+        all.cursor = all.done ? '' : r.cursor;
+        if (all.done) break;
+        cursor = r.cursor;
+      }
+    } finally { UI.loading(false); }
+    return all;
+  };
+  /** 終わらなかったとき：「まだ途中です」と、続きから調べる（外す）ボタン */
+  const unfinished = (out, r, confirm, next) => {
+    out.innerHTML = `<div class="notice warn" id="sh-scan-more" style="margin-top:12px">${icon('alert')}<div><b>まだ途中です。もう一度押して続けてください。</b>
+      <div class="small">${confirm ? 'ここまでに外した共有 ' + (r.result.revoked + r.result.reset) + '件' : 'ここまでに見たファイル・フォルダ ' + r.scanned + '件（まだ何も外していません）'}。とても大きなドライブでは、何回かに分けて${confirm ? '外します' : '調べます'}。</div>
+      <div class="btn-row" style="margin-top:8px"><button class="btn btn-primary" id="sh-more">${icon('next')}${confirm ? '続けて外す' : '続けて調べる'}</button></div></div></div>`;
+    $('#sh-more', el).onclick = next;
+  };
+  /** 調べた結果（まだ外していない）と「この内容で共有を外す」 */
+  const showDry = (r) => {
+    let out = $('#sh-scan-out', el);
+    if (!out) { $('#sh-scan', el).innerHTML = Shares_scanHtml(null); out = $('#sh-scan-out', el); bindDry(); }
+    if (!r.done) {
+      unfinished(out, r, false, async () => { try { showDry(await walk(false, r)); } catch (e) { showError(e); } });
+      return;
+    }
+    const li = x => `<li>${esc(x.fileName || '（名前なし）')}：${esc(x.email || (x.folder ? 'リンク・組織全体' : 'リンク'))}${x.role ? '（' + esc(x.role) + '）' : ''}${x.why ? `<div class="tiny">${esc(x.why)}</div>` : ''}</li>`;
+    const list = (a, title, open) => a.length ? `<details ${open ? 'open' : ''}><summary>${esc(title)}（${a.length}件）</summary><ul class="small sh-scan-list">${a.slice(0, 100).map(li).join('')}</ul>${a.length > 100 ? `<p class="tiny">ほか ${a.length - 100}件</p>` : ''}</details>` : '';
+    out.innerHTML = `<div class="notice warn" id="sh-dry-result" style="margin-top:12px">${icon('alert')}<div><b>外す予定 ${r.toRevoke.length}件・残す ${r.toKeep.length}件</b>${r.reported.length ? `<div class="small">報告だけ（フォルダ・データのスプレッドシートの人への共有。アプリは外しません）${r.reported.length}件</div>` : ''}
+      <div class="tiny">まだ何も外していません。</div></div></div>
+      ${list(r.toRevoke, '外す予定', true)}${list(r.toKeep, '残す', r.toKeep.length <= 30)}${list(r.reported, '報告だけ', r.reported.length <= 10)}
+      <div class="btn-row" style="margin-top:10px">${r.toRevoke.length ? `<button class="btn btn-danger" id="sh-go">${icon('x')}この内容で共有を外す</button>` : `<button class="btn btn-primary" id="sh-go">${icon('check')}外す共有はありません（調べ終わりにする）</button>`}</div>
+      ${r.reported.length ? '<p class="tiny">フォルダとデータのスプレッドシートの人への共有は、ドライブで確かめて、いらなければ外してください。</p>' : ''}`;
+    // 外し終わったら知らせる。終わらなかったら「まだ途中です」と、続きから外すボタン
+    const finish = async (g) => {
+      if (!g.done) {
+        unfinished(out, g, true, async () => { try { await finish(await walk(true, g)); } catch (e) { showError(e); } });
+        return;
+      }
+      let done = g.result.revoked + g.result.reset, left = g.result.remaining, failed = g.result.failed || 0;
+      if (left > 0) { const p = await ShareSteps.run(done, left, {}, failed); done = p.done; left = p.left; if (p.failedText !== null) failed = p.failed; }
+      // 外せなかった共有があればシートで（見直し2・G2）
+      ShareSteps.tell('今までの共有を調べ終わりました。外した共有 ' + done + '件' + (failed ? '・外せなかった共有 ' + failed + '件' : '') + (left ? '・のこりは毎晩の自動処理が外します' : '') + '。', failed);
+      Shell.refreshCounts(); // 導入の準備・更新の準備（v6）のお知らせも新しくする
+      reload();
+    };
+    $('#sh-go', el).onclick = async () => {
+      if (r.toRevoke.length && !(await UI.confirm('この内容で共有を外しますか？', '外す予定の ' + r.toRevoke.length + '件の共有を外します。リンク・組織全体への共有は止めます。', '共有を外す', true))) return;
+      try { await finish(await walk(true)); } catch (e) { showError(e); }
+    };
+  };
+  const dry = async () => { try { showDry(await walk(false)); } catch (e) { showError(e); } };
+  const bindDry = () => { const b = $('#sh-dry', el); if (b) b.onclick = dry; };
+  bindDry();
+  const re = $('#sh-rescan', el); if (re) re.onclick = dry;
+}
+
+/* ---------- 試行のようす（本部・管理者・園長。spec 1.6・V8） ---------- */
+function hoursText(h) {
+  if (h === null || h === undefined) return 'まだありません';
+  if (h < 1) return Math.max(1, Math.round(h * 60)) + '分';
+  if (h < 48) return (Math.round(h * 10) / 10) + '時間';
+  return (Math.round(h / 24 * 10) / 10) + '日';
+}
+/**
+ * 保存の混み合い（dash.trial の lockWaits。Db.withLock が操作記録に「保存の順番を長く待った」を残す。spec 5.6・1.6）。
+ * すべての園の保存が1つずつ順番に書かれるので、園ごとではなくアプリ全体の数
+ */
+function trialLockHtml(w) {
+  w = w || { count: 0, maxSec: 0, busy: 0 };
+  const busy = w.busy ? `・待ちきれず保存できなかった ${w.busy}回` : '';
+  const text = w.count || w.busy
+    ? `5秒より長く待った保存 <b>${w.count}回</b>${w.maxSec ? `（いちばん長くて ${w.maxSec}秒）` : ''}${busy}。ふえてきたら、園を増やす前に管理者に相談してください。`
+    : '5秒より長く待った保存はありません。';
+  return `<p class="small trial-lock">${icon(w.count || w.busy ? 'alert' : 'check')}<span><b>保存の混み合い</b>（すべての園の合計）：${text}</span></p>`;
+}
+route('/trial', '試行のようす', async (el) => {
+  if (['hq', 'admin', 'director'].indexOf(user().role) < 0) { el.innerHTML = '<div class="notice warn">試行のようすは、本部・管理者と園長が見られます。</div>'; return; }
+  const st = S.trial = S.trial || { facilityId: '', from: addDays(todayIso(), -29), to: todayIso() };
+  const multi = (S.boot.facilities || []).length > 1 && user().role !== 'director';
+  el.innerHTML = `<p class="small muted" style="margin-top:0">試行の園で、書類づくりと確認がどう進んでいるかを見ます（本番に移るかを決める材料）。数は、あなたが見られる記録だけです。</p>
+    <div class="filters">${multi ? `<label class="sr-only" for="tr-fac">園</label><select class="input" id="tr-fac">${facilityOptions(st.facilityId, { blank: '担当するすべての園' })}</select>` : ''}
+      <div class="tr-range"><label class="sr-only" for="tr-from">いつから</label><input class="input" type="date" id="tr-from" value="${esc(st.from)}"><span class="small" aria-hidden="true">〜</span><label class="sr-only" for="tr-to">いつまで</label><input class="input" type="date" id="tr-to" value="${esc(st.to)}"></div></div>
+    <div id="tr-out"><div class="empty"><div class="spinner"></div></div></div>`;
+  const load = async () => {
+    st.facilityId = $('#tr-fac') ? $('#tr-fac').value : '';
+    st.from = $('#tr-from').value; st.to = $('#tr-to').value;
+    const out = $('#tr-out');
+    out.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+    try {
+      const d = await call('dash.trial', st);
+      const fbLink = ['hq', 'admin'].indexOf(user().role) >= 0;
+      out.innerHTML = `<div class="card"><h2>${icon('chart')}${esc(fmtMd(d.from))}〜${esc(fmtMd(d.to))}</h2><p class="tiny" style="margin:-6px 0 12px">${esc(d.facilities.map(f => f.name).join('・'))}・書類 ${d.records.total}件</p>
+        <div class="stat-grid trial-grid">
+          <div class="stat"><div class="v">${esc(hoursText(d.createToSubmit.hours))}</div><div class="k">書きはじめから提出まで（中央値・${d.createToSubmit.n}件）</div></div>
+          <div class="stat"><div class="v">${esc(hoursText(d.submitToApprove.hours))}</div><div class="k">提出から確認まで（中央値・${d.submitToApprove.n}件）</div></div>
+          <div class="stat"><div class="v">${d.returns.count}<span class="small">回</span></div><div class="k">差し戻し（${d.returns.records}件の書類）</div></div>
+          <div class="stat"><div class="v">${d.checks.resolved}<span class="small">件</span></div><div class="k">確かめた要確認（確認中 ${d.checks.pending}件・まだ ${d.checks.open}件）</div></div>
+          <div class="stat"><div class="v">${d.ai.total}<span class="small">回</span></div><div class="k">AIを使った回数</div></div>
+          <div class="stat">${fbLink ? `<button class="stat-link" data-path="/feedback">` : '<div>'}<div class="v">${d.feedback.count}<span class="small">件</span></div><div class="k">職員からの声 ${d.feedback.count}件${d.feedback['new'] ? `（新しい ${d.feedback['new']}件）` : ''}${fbLink ? ' ' + icon('next') : ''}</div>${fbLink ? '</button>' : '</div>'}</div>
+        </div>${trialLockHtml(d.lockWaits)}</div>
+        <div class="grid2" style="margin-top:16px">
+          <div class="card trial-bars"><h3 style="margin-top:0">AIの使われ方（機能ごと）</h3>${barChart(d.ai.features.map(x => ({ label: x.feature, value: x.count })), '回')}</div>
+          <div class="card trial-bars"><h3 style="margin-top:0">書類の数（種類ごと）</h3>${barChart(d.records.byType.slice().sort((a, b) => b.count - a.count).map(x => ({ label: x.label, value: x.count })))}</div>
+        </div>
+        <p class="tiny">中央値は、真ん中の人の時間です（とても長くかかった1件に引っぱられません）。確認の時間は、確認済みになった書類だけで数えます。確かめた要確認は、AIからの確認を「確かめた」にした数です（文を直して消した【要確認】は数えません）。</p>`;
+      $$('[data-path]', out).forEach(b => b.onclick = () => go(b.dataset.path));
+    } catch (e) { out.innerHTML = `<div class="notice danger">${icon('alert')}<div>${esc(e.message)}</div></div>`; }
+  };
+  ['tr-fac', 'tr-from', 'tr-to'].forEach(id => { const x = $('#' + id); if (x) x.onchange = load; });
+  load();
+});
+
+/* ---------- 職員からの声（本部・管理者。「こまったこと・ほしいこと」。spec 1.6・V8） ---------- */
+route('/feedback', '職員からの声', async (el) => {
+  if (['hq', 'admin'].indexOf(user().role) < 0) { el.innerHTML = '<div class="notice warn">職員からの声は、本部・管理者が見られます。</div>'; return; }
+  const st = S.feedback = S.feedback || { state: 'new' };
+  const d = await call('feedback.list', { state: st.state });
+  const tabs = [['new', '新しい'], ['seen', '見た'], ['done', '対応した'], ['', 'すべて']];
+  const total = d.counts['new'] + d.counts.seen + d.counts.done;
+  el.innerHTML = `<p class="small muted" style="margin-top:0">職員が「こまったこと・ほしいこと」から送った声です。送られた文は、そのまま残します。</p>
+    <div class="tabs">${tabs.map(t => `<button data-fs="${t[0]}" class="${t[0] === st.state ? 'on' : ''}">${esc(t[1])}（${t[0] ? d.counts[t[0]] : total}）</button>`).join('')}</div>
+    <div class="list" id="fb-list">${d.items.map(x => `<div class="item fb-item" data-id="${esc(x.id)}"><div class="body">
+        <div class="t"><span class="chip ${x.state === 'new' ? 'st-warn' : x.state === 'done' ? 'ok' : ''}">${esc(x.stateLabel)}</span><span class="small">${esc(fmtAt(x.at))}</span></div>
+        <div class="prewrap fb-text">${esc(x.text)}</div>
+        <div class="m">${esc(x.name || x.email)}${x.roleLabel ? '・' + esc(x.roleLabel) : ''}・${esc(x.facilityName)}${x.route ? '・画面 ' + esc(x.route) : ''}</div>
+        ${x.device ? `<div class="tiny">${esc(x.device)}</div>` : ''}
+        ${x.note ? `<div class="small fb-note">${icon('edit')}<span>${esc(x.note)}</span></div>` : ''}
+        <div class="btn-row" style="margin-top:8px">${x.state !== 'seen' ? `<button class="btn btn-sm" data-mark="seen">見た</button>` : ''}${x.state !== 'done' ? `<button class="btn btn-sm btn-primary" data-mark="done">${icon('check')}対応した</button>` : ''}${x.state !== 'new' ? `<button class="btn btn-sm btn-ghost" data-mark="new">新しいに戻す</button>` : ''}<button class="btn btn-sm btn-ghost" data-note>${icon('edit')}メモ</button></div>
+      </div></div>`).join('') || `<div class="empty small">${st.state ? 'この状態の声はありません。' : 'まだ声は届いていません。'}</div>`}</div>`;
+  $$('[data-fs]', el).forEach(b => b.onclick = () => { st.state = b.dataset.fs; render('/feedback'); });
+  const mark = async (id, state, note) => {
+    try { await run('feedback.mark', note === undefined ? { id, state } : { id, state, note }, '保存しています…'); UI.toast('「' + ({ 'new': '新しい', seen: '見た', done: '対応した' })[state] + '」にしました。'); render('/feedback'); }
+    catch (e) { showError(e); }
+  };
+  $$('.fb-item', el).forEach(card => {
+    const x = d.items.find(i => i.id === card.dataset.id);
+    $$('[data-mark]', card).forEach(b => b.onclick = () => mark(x.id, b.dataset.mark));
+    $('[data-note]', card).onclick = async () => {
+      const n = await UI.prompt('メモ（対応したことなど）', 'メモ', x.note || '', { multiline: true, ok: '保存' });
+      if (n === null) return;
+      mark(x.id, x.state, n);
+    };
+  });
+});
+
+/* ---------- 管理者のホームのお知らせ（boot.banners。spec 4.3）・担当する園のない本部への知らせ ----------
+   ホームの画面（js_home・WS-D）を描いたあとに、あいさつの下へ差しこむ。「わかった」は prefs.banners[key] = at に残す。
+   毎晩の自動処理が止まっているお知らせ（sweep）は、ホームを出したあとで jobs.status { sweep: true } を1回呼ぶ */
+const AdminBanners = {
+  list() {
+    // 「アプリの外で内容が変わった書類」は、見られる記録の数があるときは js_review（WS-A）のお知らせ（#rv-home-int。一覧を見る）だけにする
+    // （同じ文を2つ出さない。数は封印の合わない記録から数えた home.counts.integrity。ここに残るのは、その数が0で印だけあるとき）
+    const ig = Number((S.boot.counts || {}).integrity) || 0;
+    const out = (S.boot.banners || []).filter(b => !(b.key === 'integrity' && ig > 0));
+    const acc = user().access || {};
+    if (user().role === 'hq' && acc.noScope) out.unshift({ key: 'noScope', sticky: true, level: 'warn', text: '担当する園が決まっていません。管理者に担当範囲を設定してもらってください。' });
+    return out;
+  },
+  mount(el) {
+    const list = AdminBanners.list();
+    const old = $('#adm-banners', el); if (old) old.remove();
+    if (!list.length) return;
+    const box = document.createElement('div');
+    box.id = 'adm-banners';
+    box.className = 'adm-banners';
+    box.innerHTML = list.map(b => `<div class="notice ${b.level === 'danger' ? 'danger' : b.level === 'warn' || b.sticky ? 'warn' : ''}" data-bkey="${esc(b.key)}">${icon(b.sticky ? 'alert' : 'bulb')}<div><div>${esc(b.text)}</div>
+      ${b.route || !b.sticky ? `<div class="btn-row" style="margin-top:8px">${b.route ? `<button class="btn btn-sm" data-bgo="${esc(b.route)}">${icon('next')}開く</button>` : ''}${b.sticky ? '' : `<button class="btn btn-sm btn-ghost" data-bok>わかった</button>`}</div>` : ''}</div></div>`).join('');
+    const hello = $('.hello', el);
+    if (hello && hello.parentNode === el) hello.insertAdjacentElement('afterend', box); else el.insertAdjacentElement('afterbegin', box);
+    $$('[data-bgo]', box).forEach(b => b.onclick = () => go(b.dataset.bgo));
+    $$('[data-bok]', box).forEach(b => b.onclick = async () => {
+      const card = b.closest('[data-bkey]');
+      const key = card.dataset.bkey;
+      const item = (S.boot.banners || []).find(x => x.key === key);
+      card.remove();
+      S.boot.banners = (S.boot.banners || []).filter(x => x.key !== key);
+      if (!box.children.length) box.remove();
+      try {
+        const prefs = user().prefs || {};
+        const banners = Object.assign({}, prefs.banners || {}, { [key]: (item && item.at) || todayIso() });
+        const saved = await call('prefs.save', { prefs: { banners } });
+        S.boot.user.prefs = saved || Object.assign({}, prefs, { banners });
+      } catch (e) { console.error(e); }
+    });
+    // 毎晩の自動処理が止まっているとき：画面を出したあとで1回だけ片づけを頼む（20秒まで。10分に1回まで。サーバーが決める）
+    if (list.some(b => b.sweep) && can('settings') && !S.jobsSwept) {
+      S.jobsSwept = true;
+      call('jobs.status', { sweep: true }).then(r => {
+        if (r && r.swept && !r.swept.skipped && (r.swept.revoked || r.swept.stopped || r.swept.expired)) {
+          UI.toast('毎晩の自動処理のかわりに、期限の切れた共有などを片づけました。');
+        }
+      }).catch(e => console.error(e));
+    }
+  }
+};
+/** 画面（ほかの流れのもの）を描いたあとに、WS-B の小さな部品を足す（元の画面の関数は書きかえない） */
+function afterRoute(pattern, fn) {
+  const r = ROUTES.find(x => x.pattern === pattern);
+  if (!r) return;
+  const view = r.view;
+  r.view = async (el, params) => {
+    await view(el, params);
+    try { fn(el, params); } catch (e) { console.error(e); }
+  };
+}
+afterRoute('/', el => AdminBanners.mount(el));
+// 園の状況：試行のようす（本部・管理者・園長）への入口
+afterRoute('/dashboard', el => {
+  if (['hq', 'admin', 'director'].indexOf(user().role) < 0 || $('#db-trial', el)) return;
+  const f = $('.filters', el);
+  if (!f) return;
+  f.insertAdjacentHTML('beforeend', `<button class="btn" id="db-trial">${icon('chart')}試行のようす</button>`);
+  $('#db-trial', el).onclick = () => go('/trial');
+});
+/* この行までが js_admin。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_admin'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_admin = '6.0.0';
+</script>

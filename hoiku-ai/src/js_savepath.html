@@ -1,0 +1,548 @@
+<script>
+/* ===== 書類の保存の送り方（WS-D のファイル） =====
+   書類の画面（js_editor）の Editor.save から Editor.hooks.send として、描いたあとに Editor.hooks.init として、使うときに呼ばれます。
+   - 保存（spec 5.6・N5）：saveId（やり直しを同じ保存と分かるように）・prevSaveId（前の保存）・clientKey（新しい記録の作り直し）。
+     45秒で返事がなければ、同じ saveId で1回だけ黙ってやり直し、それでもだめなら記録を読み直して「保存できたか」を確かめる。
+     ほかの人が保存中（BUSY）は1回だけやり直す。更新中（MAINTENANCE）はやり直さず、書きかけを端末に残す。
+   - 書きかけ（spec 4.4・N2）：保存していない内容を、この端末に残す（入力が止まって1.5秒・画面を隠したとき・閉じるとき）。
+     開いたときに新しい書きかけがあれば「書きかけを戻す」「すてる」。しまっておく道具（Draft）は js_core
+   - 同じ書類があるとき（N3）：日誌・週案・月案を新しく作るとき、同じクラス・同じ日（週・月）の記録がもうあれば知らせる（records.find）
+   - 日付が変わったとき（N4）：開いたままの新しい日誌が前の日のままなら「今日（12/2）の日誌にしますか？」 */
+
+const SavePath = {
+  /** 同じ書類を探す種類（1クラス・1日（週・月）に元の記録は1つ。サーバーの RecordFind と同じ） */
+  FIND_TYPES: ['diary', 'weekly', 'monthly'],
+  /** 書きかけを残すまで待つ時間（入力が止まってから） */
+  DEBOUNCE: 1500,
+
+  /** 画面からの ID（英数字と - だけ。サーバーは 6〜64字のものだけを使う） */
+  newId(prefix) {
+    let r = '';
+    try {
+      const a = new Uint32Array(3);
+      window.crypto.getRandomValues(a);
+      r = Array.prototype.map.call(a, n => n.toString(36)).join('');
+    } catch (e) { r = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
+    return (prefix || 'x') + '-' + Date.now().toString(36) + '-' + r.slice(0, 16);
+  },
+  /** いま書類を書いている画面か（書きかけを残す・戻す対象） */
+  active() {
+    return typeof E !== 'undefined' && !!E.template && /^\/(make|record)\//.test(S.route || '') && !!$('#mk-fields') && (!E.rec || !!E.rec.canEdit);
+  },
+  /** 書きかけのキー（js_core の Draft のキーの、メールのあと） */
+  draftId() {
+    if (E.rec) return E.rec.id;
+    if (!E.clientKey) E.clientKey = SavePath.newId('ck');
+    return 'new:' + E.docType + ':' + E.clientKey;
+  },
+  /** いまの内容（書きかけとして残すもの） */
+  snapshot() {
+    let content;
+    try { content = Editor.read(); } catch (e) { content = E.content || {}; }
+    const inp = $('#mk-input');
+    return {
+      v: 1, docType: E.docType, facilityId: E.facilityId || '', classId: E.classId || '', templateId: E.templateId || '',
+      content, input: inp ? inp.value : (E.input || ''),
+      // 戻して保存するときに使う「開いたときの版」。そのあとほかの人が直していれば、上書きせずに別保存になる
+      baseVersion: E.rec ? (E.draftBase !== undefined && E.draftBase !== null && E.draftBase !== '' ? E.draftBase : E.rec.version) : '',
+      clientKey: E.rec ? '' : (E.clientKey || ''), prevSaveId: E.lastSaveId || '', title: E.rec ? E.rec.title : '',
+      // 書いたときの書式の項目の名前と、その前の書式（戻すまでに書式が変わっていても、今の書式にない項目の文を見せて、
+      // 保存で捨てられないようにする。Editor.keepFrom。見直し3・G4）
+      labels: SavePath.labels(), opened: (E.openedTemplateIds || []).slice(0, 5)
+    };
+  },
+  /** いまの書式の項目と、画面に出している今の書式にない項目の名前（{ key: 名前 }） */
+  labels() {
+    const out = {};
+    ((E.template && E.template.fields) || []).forEach(f => { out[f.key] = f.label; });
+    Object.keys(E.extraKeys || {}).forEach(k => { if (E.extraKeys[k] && !out[k]) out[k] = E.extraKeys[k]; });
+    return out;
+  },
+  /**
+   * 「話した内容・メモ」に書いて、まだどこにも残していない分があるか（記録には入らないので、移動する前に確かめる。js_core の go。見直し1・G4）
+   */
+  memoPending() {
+    if (!SavePath.active()) return false;
+    const inp = $('#mk-input');
+    return !!(inp && inp.value.trim() && inp.value !== E.spInput0);
+  },
+  /**
+   * 保存したあとも「話した内容・メモ」をこの端末に残す（メモだけの書きかけ。記録には入らないため。保存すると書きかけを消していたので、
+   * メモがどこにも残らなかった。見直し1・G4）。同じ記録を開くと、メモの欄に戻る（offerDraft）
+   */
+  keepMemo(res, input) {
+    if (!res || !res.id || !String(input || '').trim()) return false;
+    return Draft.write(res.id, {
+      v: 1, memo: true, docType: res.docType || E.docType, facilityId: res.facilityId || E.facilityId || '', classId: res.classId || '', templateId: (res.template && res.template.id) || E.templateId || '',
+      content: res.content || {}, input, baseVersion: res.version, clientKey: '', prevSaveId: E.lastSaveId || '', title: res.title || ''
+    });
+  },
+  /** 人が書いた（変えた）ところがあるか。開いただけ・はじめから入っている内容だけなら残さない */
+  touched() {
+    const inp = $('#mk-input');
+    return !!(E.draftTouched || S.dirty || (inp && inp.value.trim() && inp.value !== E.spInput0));
+  },
+  /**
+   * いまの内容を書きかけとして端末に残す → true（残せた）・false（残せなかった）・null（書類の画面でない・書いたところがない）。
+   * force：ログイン切れ・移動・保存の前と失敗のとき（同じ内容でも書き直す）
+   */
+  flush(force) {
+    if (!SavePath.active() || !SavePath.touched()) return null;
+    clearTimeout(SavePath._deb);
+    const data = SavePath.snapshot();
+    const sig = JSON.stringify([data.content, data.input]);
+    if (!force && sig === E.spLastSig) return true;
+    const ok = Draft.write(SavePath.draftId(), data);
+    if (ok) E.spLastSig = sig;
+    return ok;
+  },
+
+  /* ---------- 保存を送る（Editor.hooks.send） ---------- */
+  /** 保存を送る。うまくいけば保存した記録を返し、だめなら AppErr を投げる（もう画面に出したものは e.shown） */
+  async send(payload, message) {
+    const submit = !!payload.submit;
+    const draftKey = SavePath.draftId();
+    const p = Object.assign({}, payload);
+    // 戻した書きかけは、書きかけを書いたときの版で送る（そのあとほかの人が直していれば、上書きせずに別保存）
+    if (p.id && E.draftBase !== undefined && E.draftBase !== null && E.draftBase !== '') { p.baseVersion = E.draftBase; p.untouched = false; }
+    // 前の保存の結果が分からないまま（通信が切れた・時間切れ）、同じ内容をもう一度保存するときは、同じ saveId で（サーバーが「もう保存した」と分かる）
+    const sig = JSON.stringify([p.id || '', p.content, submit, p.baseVersion]);
+    const again = E.pendingSave && E.pendingSave.sig === sig;
+    const saveId = again ? E.pendingSave.saveId : SavePath.newId('sv');
+    p.saveId = saveId;
+    if (E.lastSaveId && E.lastSaveId !== saveId) p.prevSaveId = E.lastSaveId;
+    if (!p.id) p.clientKey = E.clientKey || (E.clientKey = SavePath.newId('ck'));
+    E.lastSaveId = saveId;
+    E.pendingSave = { saveId, sig };
+    // 送ったときの「話した内容・メモ」。保存できたら、これを「開いたときの入力」とする（このあと変えた分だけを、書きかけとして残す）
+    const inpEl = $('#mk-input');
+    const inputAtSend = inpEl ? inpEl.value : (E.input || '');
+    SavePath.flush(true); // 送る前に、この端末にも残す（返事が来なくても書いた内容は消えない）
+    UI.loading(message || '保存しています…');
+    let res;
+    try {
+      res = await SavePath.attempt(p);
+    } catch (e) {
+      SavePath.failed(e, submit);
+      throw e;
+    } finally { UI.loading(false); }
+    // 保存できた：この書類の書きかけは消す（新しい記録は、これからは記録のIDで残す）
+    E.pendingSave = null;
+    E.draftBase = undefined;
+    E.draftTouched = false;
+    E.spLastSig = '';
+    // 保存したあと、10秒ごとの書きかけの見張りが「話した内容・メモ」を保存していない書きかけとまちがえないように
+    // （新しい記録は /record/<id> になっても描き直しなので、開いたときの入力 spInput0 が '' のままだった。見直し1・G3）
+    E.spInput0 = inputAtSend;
+    E.savedAt = Clock.now();
+    E.savedFor = res && res.id;
+    Draft.remove(draftKey);
+    if (res && res.id && res.id !== draftKey) Draft.remove(res.id);
+    // 「話した内容・メモ」は記録に入らない：メモだけの書きかけとして、この端末に残す（見直し1・G4）。
+    // 「AIで下書きを作る」に使ったメモ（そのあと書き足していない）は、記録に生かされたので残さない（見直し1・G3 と同じ）
+    const memoNow = String(inputAtSend || '').trim();
+    E.memoKept = memoNow && memoNow !== String(E.memoUsed || '').trim() ? SavePath.keepMemo(res, inputAtSend) : null;
+    return res;
+  },
+  /** 1回送る → だめなら決まりどおりにやり直す・読み直す（spec 5.6） */
+  async attempt(p) {
+    let e;
+    try { return await call('records.save', p); }
+    catch (e0) { e = e0; }
+    let c = e && e.code;
+    // ほかの人が保存中（ロックが取れない）：1回だけ黙ってやり直す（同じ saveId なので2回保存されない）。
+    // そのやり直しの返事が来なかった（時間切れ・電波）ときも、下の「同じ saveId でもう1回・読み直す」を通す
+    // （保存できていたのに「電波が弱いようです」と出さないように。WS-D の見直し）
+    let busy = false;
+    if (c === 'BUSY') {
+      busy = true;
+      UI.loadingText('ほかの人の保存が終わるのを待っています…');
+      try { return await call('records.save', p); }
+      catch (eb) { e = eb; c = eb && eb.code; }
+    }
+    // 混んでいた印（busy）：最後まで返事がなかったときに「電波が弱い」ではなく「混んでいる」と伝える（SavePath.failed）
+    const mark = (x) => {
+      if (busy && x instanceof AppErr && ['BUSY', 'TIMEOUT', 'NETWORK'].indexOf(x.code) >= 0 && !(x.detail && x.detail.server)) x.detail = Object.assign({}, x.detail || {}, { busy: true });
+      return x;
+    };
+    if (c !== 'TIMEOUT' && c !== 'NETWORK') throw mark(e);
+    if (c === 'TIMEOUT' && e.detail && e.detail.server) throw e; // サーバーの実行時間の上限で止まった（やり直しても同じ）
+    // 返事が来なかった：同じ saveId で1回だけ黙ってやり直す。そのあいだは「保存できたか確かめています…」
+    UI.loadingText('保存できたか確かめています…');
+    try { return await call('records.save', p); }
+    catch (e2) {
+      if (e2 && e2.code === 'BUSY') throw mark(e2);
+      if (!e2 || (e2.code !== 'TIMEOUT' && e2.code !== 'NETWORK')) throw e2;
+      // それでも返事がない：記録を読み直して、保存できていたかを確かめる
+      const fresh = await SavePath.reread(p);
+      if (fresh) return fresh;
+      throw mark(e2);
+    }
+  },
+  /**
+   * 読み直して、この保存が記録に入っていたか → 入っていれば記録、分からなければ null。
+   * 「入った」と言えるのは、今の内容を書いた保存の ID（records.get の lastSaveId。サーバーが同じ保存を2回書かない決まりと同じ）が
+   * この保存の saveId のときだけ。だれが保存したか（メールアドレス）は画面に来ない（WS-A）ので見ない。
+   * 同じアカウントのほかの端末・共有のiPadのほかの先生の保存を、この保存とまちがえない（書いた内容を消さない）
+   */
+  async reread(p) {
+    try {
+      if (p.id) {
+        const fresh = await call('records.get', { id: p.id });
+        const base = Number(p.baseVersion) || 0;
+        if (fresh && Number(fresh.version) > base && fresh.lastSaveId && fresh.lastSaveId === p.saveId) return fresh;
+        return null;
+      }
+      // 新しい日誌・週案・月案：開いたときに同じ書類がなかったのに、いま自分の記録があれば、それがこの保存
+      const dk = ((S.boot.docTypes || {})[p.docType] || {}).dateKey;
+      const date = dk && p.content ? String(p.content[dk] || '') : '';
+      const key = [p.docType, p.classId, date, p.templateId || ''].join('|');
+      if (SavePath.FIND_TYPES.indexOf(p.docType) < 0 || !p.classId || !date || E.slotFree !== key) return null;
+      // 書式（週のはじめの曜日がちがう週案簿）と園も送る（サーバーの書類の枠と同じ週で探す。見直し1）
+      const f = await call('records.find', { docType: p.docType, classId: p.classId, date, templateId: p.templateId || '', facilityId: p.facilityId || '' });
+      if (f && f.match && f.match.mine) {
+        const fresh = await call('records.get', { id: f.match.id });
+        // 保存の ID があれば、この保存のものか確かめる（新しい記録に ID を書かない前の版のサーバーでは、自分の記録ならこの保存）
+        if (fresh && (!fresh.lastSaveId || fresh.lastSaveId === p.saveId)) return fresh;
+      }
+    } catch (e) {
+      if (e && e.shown) throw e; // 利用停止・ログイン切れは、画面全体で知らせた
+    }
+    return null;
+  },
+  /** 保存できなかったとき：書いた内容は端末に残して、どうすればよいかを伝える（AUTH・STOPPED は js_core の Net が扱う） */
+  failed(e, submit) {
+    if (e && e.shown) return;
+    const c = e && e.code;
+    // ほかの人の保存が重なって混んでいた（BUSY が続いた・待っているあいだに返事が切れた）：電波のせいではないので、少し待ってから。
+    // 同じ内容で「もう一度保存する」は同じ saveId なので、もう保存できていても2回にならない
+    const busy = c === 'BUSY' || !!(e && e.detail && e.detail.busy && (c === 'NETWORK' || c === 'TIMEOUT'));
+    if (busy) {
+      const kept = SavePath.flush(true);
+      const text = kept === false
+        ? '保存できませんでした（ほかの人の保存が重なって、混み合っています）。この端末にも残せませんでした。画面を閉じずに、少し待ってから、もう一度『保存』を押してください。'
+        : '保存できませんでした（ほかの人の保存が重なって、混み合っています）。書いた内容はこの端末に残っています。少し待ってから、もう一度『保存』を押してください。';
+      UI.alert('保存できませんでした', `<p class="save-fail save-busy" style="margin:0">${softBreak(text)}</p>`,
+        [{ label: 'とじる' }, { label: 'もう一度保存する', primary: true, fn: () => Editor.save(!!submit) }]);
+      e.shown = true;
+      return;
+    }
+    if (c === 'NETWORK' || (c === 'TIMEOUT' && !(e.detail && e.detail.server))) {
+      const kept = SavePath.flush(true);
+      const text = kept === false
+        ? '保存できませんでした（電波が弱いようです）。この端末にも残せませんでした。画面を閉じずに、電波のよい場所で、もう一度『保存』を押してください。'
+        : '保存できませんでした（電波が弱いようです）。書いた内容はこの端末に残っています。電波のよい場所で、もう一度『保存』を押してください。';
+      UI.alert('保存できませんでした', `<p class="save-fail" style="margin:0">${softBreak(text)}</p>`,
+        [{ label: 'とじる' }, { label: 'もう一度保存する', primary: true, fn: () => Editor.save(!!submit) }]);
+      e.shown = true;
+      return;
+    }
+    if (c === 'ACCOUNTS') {
+      // 2つ以上のGoogleアカウント（PERMISSION_DENIED）：やり直しても同じ。書いた内容は端末に残し、開き方を伝える
+      const kept = SavePath.flush(true);
+      const text = e.message + (kept === false
+        ? 'この端末にも残せなかったので、画面を閉じる前に「内容をコピー」で写しておいてください。'
+        : '書いた内容はこの端末に残っています。開き直すと「書きかけを戻す」で続きから書けます。');
+      const btns = [{ label: 'わかりました', primary: true }];
+      if (kept === false && typeof Editor !== 'undefined') btns.unshift({ label: '内容をコピー', fn: () => { UI.copy(Editor.plainText()); } });
+      UI.alert('ほかのGoogleアカウントでもログインしています', `<p class="save-fail save-accounts" style="margin:0">${softBreak(text)}</p>`, btns);
+      e.shown = true;
+      return;
+    }
+    if (c === 'MAINTENANCE') {
+      // 更新中は書けない（読むことはできる）。やり直さず、書きかけを端末に残す。終わったら「保存」を押せばよい
+      const kept = SavePath.flush(true);
+      const text = kept === false
+        ? 'アプリを更新しています（数分）。読むことはできます。いまの内容をこの端末に残せなかったので、画面を閉じずに、更新が終わってから『保存』を押してください。'
+        : 'アプリを更新しています（数分）。読むことはできます。書いている内容は、この端末に残ります。更新が終わったら、もう一度『保存』を押してください。';
+      UI.alert('アプリを更新しています', `<p class="save-fail" style="margin:0">${softBreak(text)}</p>`, [{ label: 'わかりました', primary: true }]);
+      e.shown = true;
+      return;
+    }
+    // そのほか（BUSY が続いた・保存の決まりで断られた など）：書いた内容は端末に残し、知らせは showError で
+    SavePath.flush(true);
+  },
+
+  /* ---------- 書類の画面を描いたあと（Editor.hooks.init） ---------- */
+  init(el) {
+    if (typeof E === 'undefined') return;
+    const fresh = E.spSeq !== S.viewSeq;
+    if (fresh) {
+      // 新しく開いた書類（描き直しではない）：この画面の保存の手がかりを新しくする
+      E.spSeq = S.viewSeq;
+      E.clientKey = SavePath.newId('ck');
+      E.lastSaveId = ''; E.pendingSave = null; E.draftBase = undefined; E.draftTouched = false; E.spLastSig = '';
+      E.savedAt = 0; E.savedFor = ''; E.findAsked = ''; E.slotFree = ''; E.draftOffer = null; E.memoUsed = '';
+      const inp = $('#mk-input');
+      E.spInput0 = inp ? inp.value : '';
+    }
+    SavePath.bind();
+    SavePath.saveState();
+    if (fresh) SavePath.offerDraft();
+    else SavePath.drawDraftCard();
+    SavePath.findCheck(); // 同じクラス・同じ日の書類を探す（同じクラス・日付では1回だけ聞く）
+  },
+  /** 入力を見張る（1回だけ。#view は画面を切りかえても同じ要素） */
+  bind() {
+    if (SavePath._bound) return;
+    SavePath._bound = true;
+    const view = $('#view');
+    const onEdit = (ev) => {
+      if (!SavePath.active() || !ev.target || !ev.target.closest || !ev.target.closest('.make')) return;
+      E.draftTouched = true;
+      clearTimeout(SavePath._deb);
+      SavePath._deb = setTimeout(() => SavePath.flush(), SavePath.DEBOUNCE);
+    };
+    if (view) {
+      view.addEventListener('input', onEdit);
+      view.addEventListener('change', ev => {
+        onEdit(ev);
+        // クラス・日付を変えたら、同じ書類があるかを探し直す
+        const t = ev.target;
+        if (!t || typeof E === 'undefined' || E.rec) return;
+        const dk = ((S.boot.docTypes || {})[E.docType] || {}).dateKey;
+        if (t.id === 'mk-class' || t.id === 'mk-tpl' || (dk && t.dataset && t.dataset.key === dk)) setTimeout(() => SavePath.findCheck(), 0);
+      });
+    }
+    // 画面を隠した・閉じるときは、待たずに残す
+    document.addEventListener('visibilitychange', () => { if (document.hidden) SavePath.flush(); });
+    window.addEventListener('pagehide', () => SavePath.flush());
+    // 声の入力・AIの下書きなど、入力のできごとがない変更も、10秒ごとに残す
+    setInterval(() => { if (!document.hidden) SavePath.flush(); }, 10000);
+    // 開いたまま日付が変わったとき（js_core の時計が知らせる）
+    Clock.onDay((prev, today) => SavePath.dayChanged(prev, today));
+  },
+  /** 下のボタンの並びに「保存しました 13:24」（この画面で保存したあと、ずっと出しておく） */
+  saveState() {
+    const bar = $('#mk-actions');
+    if (!bar) return;
+    let s = $('#sp-state', bar);
+    if (!E.savedAt || !E.rec || E.savedFor !== E.rec.id) { if (s) s.remove(); return; }
+    if (!s) {
+      s = document.createElement('span');
+      s.id = 'sp-state'; s.className = 'save-state';
+      s.setAttribute('role', 'status');
+      bar.insertBefore(s, $('.spacer', bar) || null);
+    }
+    s.textContent = '保存しました ' + Clock.jst(E.savedAt).slice(11, 16);
+  },
+
+  /* ---------- 書きかけを戻す ---------- */
+  /** 新しい書類の書きかけは、同じ種類（独自の書式は同じ書式・本部の書類は本部）のものを */
+  fits(d) {
+    if (!d || d.docType !== E.docType) return false;
+    if (E.docType === 'custom' && d.templateId && E.templateId && d.templateId !== E.templateId) return false;
+    return (d.facilityId === 'ALL') === (E.facilityId === 'ALL');
+  },
+  /** 内容が同じか（空の項目はないのと同じ） */
+  same(a, b) {
+    const norm = o => {
+      const out = {};
+      Object.keys(o || {}).sort().forEach(k => { const v = o[k]; if (v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length)) out[k] = v; });
+      return JSON.stringify(out);
+    };
+    return norm(a) === norm(b);
+  },
+  offerDraft() {
+    let found = null;
+    if (E.rec) {
+      const d = Draft.read(E.rec.id);
+      if (d) {
+        // サーバーの内容と同じなら、もう保存されている（ほかの端末からなど）：だまって消す
+        if (SavePath.same(d.content, E.rec.content) && !String(d.input || '').trim()) { Draft.remove(E.rec.id); return; }
+        // 保存したあとの「話した内容・メモ」だけの書きかけ（メモは記録に入らない。keepMemo）：メモの欄に戻すだけ。
+        // 中の内容は保存したときのものなので、そのあとほかの人が直していても「保存していない書きかけ」として出さない（見直し1・G4）
+        if (d.memo) { SavePath.restoreMemo(d); return; }
+        found = { id: E.rec.id, data: d };
+      }
+    } else {
+      found = Draft.list().find(x => x.id.indexOf('new:' + E.docType + ':') === 0 && SavePath.fits(x.data)) || null;
+    }
+    E.draftOffer = found;
+    SavePath.drawDraftCard();
+  },
+  drawDraftCard() {
+    const o = E.draftOffer;
+    const old = $('#sp-draft');
+    if (!o) { if (old) old.remove(); return; }
+    // 書類の画面のいちばん上に（スマホでは入力パネルより前。見落とさないように）
+    const make = $('#view > .make');
+    if (!make) return;
+    let card = old;
+    if (!card) { card = document.createElement('div'); card.id = 'sp-draft'; make.parentNode.insertBefore(card, make); }
+    const d = o.data;
+    const canRestore = SavePath.active();
+    const dk = ((S.boot.docTypes || {})[d.docType] || {}).dateKey;
+    const what = !E.rec ? [d.classId ? className(d.classId) : '', dk && d.content && d.content[dk] ? fmtMd(String(d.content[dk]).slice(0, 10)) : ''].filter(Boolean).join('・') : '';
+    const stale = E.rec && Number(d.baseVersion) && Number(d.baseVersion) < Number(E.rec.version);
+    card.className = 'notice draft-card';
+    card.setAttribute('role', 'status');
+    card.innerHTML = `${icon('edit')}<div class="grow"><b>この端末に、保存していない書きかけがあります（${esc(fmtMsJst(d.at))}）</b>` +
+      (what ? `<div class="small">${esc(what)}</div>` : '') +
+      (stale && canRestore ? '<div class="small">この書きかけのあとに、記録が直されています。戻して保存すると「別保存」になり、見くらべて反映できます。</div>' : '') +
+      (!canRestore ? '<div class="small">この書類はいま直せないので、戻せません。必要なら「内容をコピー」で写してください。</div>' : '') +
+      `<div class="btn-row">${canRestore ? `<button type="button" class="btn btn-sm btn-primary" data-dr="restore">${icon('undo')}書きかけを戻す</button>` : `<button type="button" class="btn btn-sm" data-dr="copy">${icon('copy')}内容をコピー</button>`}<button type="button" class="btn btn-sm" data-dr="drop">${icon('trash')}すてる</button></div></div>`;
+    $$('[data-dr]', card).forEach(b => b.onclick = () => SavePath.draftAction(b.dataset.dr));
+  },
+  draftAction(a) {
+    const o = E.draftOffer;
+    if (!o) return;
+    if (a === 'drop') {
+      Draft.remove(o.id);
+      E.draftOffer = null;
+      SavePath.drawDraftCard();
+      UI.toast('書きかけをすてました。');
+      return;
+    }
+    if (a === 'copy') { UI.copy(SavePath.plain(o.data)); return; }
+    SavePath.restore(o);
+  },
+  restore(o) {
+    const d = o.data;
+    if (!E.rec) {
+      if (d.facilityId && (d.facilityId === 'ALL' || (S.boot.facilities || []).some(f => f.id === d.facilityId))) E.facilityId = d.facilityId;
+      if (typeof d.classId === 'string') E.classId = d.classId;
+      if (d.templateId && d.templateId !== E.templateId && typeof resolveTemplate === 'function') {
+        const t = resolveTemplate(E.docType, E.facilityId, d.templateId);
+        if (t) { E.template = t; E.templateId = t.id; }
+      }
+      // 同じ画面のキーで続ける（前の保存が届いていたら、サーバーは同じ記録への保存にする）
+      if (d.clientKey) E.clientKey = d.clientKey;
+    } else {
+      E.draftBase = d.baseVersion;
+    }
+    if (d.prevSaveId) E.lastSaveId = d.prevSaveId;
+    E.content = Object.assign({}, E.content || {}, d.content || {});
+    E.input = d.input || E.input || '';
+    // 書きかけを書いたときの書式が、いまの書式とちがう（そのあいだに書式が変わった・消された）、またはその書式から項目が外された：
+    // 今の書式にない項目に書いた文を画面に出し、保存ではその書式も送る（サーバーがその文を捨てない）。前は、今ある記録では書きかけの書式を
+    // 見ず、新しい記録でも消された書式は探せずに、その文を黙って捨て、保存のあと書きかけも消していた（見直し3・G4）
+    if (typeof Editor.keepFrom === 'function') {
+      Editor.keepFrom([d.templateId || ''].concat(Array.isArray(d.opened) ? d.opened : []), d.content || {}, d.labels && typeof d.labels === 'object' ? d.labels : null);
+    }
+    const extra = typeof Editor.extraList === 'function' ? Editor.extraList() : [];
+    E.draftOffer = null;
+    E.draftTouched = true;
+    S.dirty = true;
+    Editor.render($('#view'));
+    UI.toast(extra.length
+      ? '書きかけを戻しました。いまの書式にない項目に書いた文は、下の「今の書式にない項目」に出しています。「保存」を押すと記録に残ります。'
+      : '書きかけを戻しました。「保存」を押すと記録に残ります。');
+  },
+  /** メモだけの書きかけを「話した内容・メモ」の欄に戻す → 戻せたか（欄がない・ほかのことが書いてあるときは戻さない） */
+  restoreMemo(d) {
+    const inp = $('#mk-input');
+    const text = String(d.input || '');
+    if (!inp || !text.trim() || (inp.value.trim() && inp.value !== text)) return false;
+    inp.value = text;
+    E.input = text;
+    E.spInput0 = text; // この端末にもう残っている（移動しても「保存していない内容」とは言わない）
+    // 今ある記録では入力パネルがたたまれているので、開いて見せる
+    const det = inp.closest('details');
+    if (det && !det.open) { det.open = true; E.panelOpen = true; }
+    autosize(inp);
+    if (typeof EditorInput !== 'undefined' && EditorInput.updateFillMode) EditorInput.updateFillMode();
+    UI.toast('「話した内容・メモ」を戻しました（この端末にだけ残っています。記録には入っていません）。');
+    return true;
+  },
+  /** 書きかけを文字にする（戻せないときのコピー用） */
+  plain(d) {
+    const fields = (E.template && E.template.fields) || [];
+    const lines = [];
+    fields.forEach(f => {
+      const v = (d.content || {})[f.key];
+      const t = typeof Conflict !== 'undefined' ? Conflict.text(f, v) : (Array.isArray(v) ? JSON.stringify(v) : String(v === undefined || v === null ? '' : v));
+      if (String(t).trim()) lines.push('【' + f.label + '】\n' + t);
+    });
+    // いまの書式にない項目に書いた文も（書きかけを書いたときの書式の項目。見直し3・G4）
+    const have = {};
+    fields.forEach(f => { have[f.key] = true; });
+    const labels = d.labels && typeof d.labels === 'object' ? d.labels : {};
+    Object.keys(labels).forEach(k => {
+      const v = (d.content || {})[k];
+      if (have[k] || !Editor.hasValue(v)) return;
+      lines.push('【' + labels[k] + '】\n' + Editor.valueText(v));
+    });
+    if (String(d.input || '').trim()) lines.push('【話した内容・メモ】\n' + d.input);
+    return lines.join('\n\n');
+  },
+
+  /* ---------- 同じ書類がもうあるとき（N3） ---------- */
+  async findCheck() {
+    if (typeof E === 'undefined' || E.rec || SavePath.FIND_TYPES.indexOf(E.docType) < 0 || !SavePath.active()) return;
+    const dk = ((S.boot.docTypes || {})[E.docType] || {}).dateKey;
+    const inp = dk ? $(`#mk-fields [data-key="${dk}"]`) : null;
+    const date = String((inp && inp.value) || (E.content || {})[dk] || '');
+    const sel = $('#mk-class');
+    const classId = (sel && sel.value) || E.classId || '';
+    if (!classId || !date) return;
+    // 書式を選び直したら、もう一度探す（週のはじめの曜日が変わることがある）
+    const key = [E.docType, classId, date, E.templateId || ''].join('|');
+    if (E.findAsked === key) return;
+    E.findAsked = key;
+    const seq = S.viewSeq;
+    let res = null;
+    // 書式（日曜から始まる週案簿など）と園も送る：サーバーが、その書式の週のはじめで同じ週を探す（見直し1）
+    try { res = await call('records.find', { docType: E.docType, classId, date, templateId: E.templateId || '', facilityId: E.facilityId || '' }); } catch (e) { return; } // 探せないときは、ふつうに作れる
+    if (seq !== S.viewSeq || E.rec || E.findAsked !== key) return;
+    if (!res || !res.match) { E.slotFree = key; return; }
+    SavePath.findModal(res.match, date);
+  },
+  /** 「うさぎ組の 12/01 の日誌は、先生 二郎さんがもう作っています」 */
+  findText(m, date) {
+    const cls = m.className || className(m.classId);
+    const d = dUtc(String(m.date || date).slice(0, 10)) || dUtc(String(date).slice(0, 10));
+    const p2 = n => String(n).padStart(2, '0');
+    const what = !d ? docLabel(m.docType)
+      : m.docType === 'weekly' ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}からの週の週案`
+      : m.docType === 'monthly' ? `${d.getUTCMonth() + 1}月の月案`
+      : `${p2(d.getUTCMonth() + 1)}/${p2(d.getUTCDate())} の日誌`;
+    // 共有アカウント（クラスのiPad）では、同じアカウントで別の先生が書いていることがあるので、記入者の名前で言う。
+    // 記入者の名前がない（共有アカウントの名前しか分からない）ときは「あなた」と言わない
+    const shared = !!(user().shared || S.sharedAccount);
+    if (!m.mine) return `${cls}の ${what}は、${m.byName ? m.byName + 'さん' : 'ほかの人'}がもう作っています`;
+    if (!shared) return `${cls}の ${what}は、あなたがもう作っています`;
+    if (m.byName && m.byName !== user().name) return `${cls}の ${what}は、${m.byName}さんがもう作っています`;
+    return `${cls}の ${what}は、この共有アカウントでもう作られています`;
+  },
+  findModal(m, date) {
+    const short = { diary: '日誌', weekly: '週案', monthly: '月案' }[m.docType] || docLabel(m.docType);
+    const st = (S.boot.statuses || {})[m.status] ? statusChip(m.status) : '';
+    const mm = UI.modal('同じ' + short + 'があります', `
+      <p class="find-msg" style="margin-top:0"><b>${softBreak(SavePath.findText(m, date))}</b></p>
+      <p class="small muted">${st ? st + ' ' : ''}${esc(m.title || '')}</p>
+      <p class="small">別に新しく作ると、あとで保存したときに「別保存」になります（見くらべて、元の${esc(short)}に反映できます）。</p>
+      <div class="btn-row end"><button type="button" class="btn" data-find="new">別に新しく作る</button><button type="button" class="btn btn-primary" data-find="open">${icon('file')}その${esc(short)}を開く</button></div>`);
+    mm.el.dataset.view = '1'; // ほかの画面へ移ったら閉じる（js_core の render）
+    $('[data-find="new"]', mm.el).onclick = () => mm.close();
+    $('[data-find="open"]', mm.el).onclick = () => {
+      mm.close();
+      SavePath.flush(true); // もう書いていたら、書きかけとして残す（もう一度新しく開くと戻せる）
+      go('/record/' + m.id, { force: true });
+    };
+  },
+
+  /* ---------- 日付が変わったとき（N4） ---------- */
+  dayChanged(prev, today) {
+    if (!SavePath.active() || E.rec || E.docType !== 'diary') return;
+    const inp = $('#mk-fields [data-key="date"]');
+    const v = inp ? inp.value : String((E.content || {}).date || '');
+    if (v !== prev) return;
+    const d = dUtc(today);
+    const m = UI.alert('今日の日誌にしますか？', `<p class="day-msg" style="margin:0">日付が変わりました。今日（${d.getUTCMonth() + 1}/${d.getUTCDate()}）の日誌にしますか？</p>`, [
+      { label: 'このまま' },
+      { label: '今日にする', primary: true, fn: () => {
+        if (!SavePath.active() || E.rec) return;
+        const f = $('#mk-fields [data-key="date"]');
+        E.content = Object.assign({}, E.content || {}, { date: today });
+        if (f) { f.value = today; f.dispatchEvent(new Event('change', { bubbles: true })); }
+        S.dirty = true;
+        UI.toast('今日（' + (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + '）の日誌にしました。');
+      } }
+    ]);
+    m.el.dataset.view = '1'; // ほかの画面へ移ったら閉じる
+  }
+};
+/* この行までが js_savepath。この行が読み込まれたら「部品がそろった」と数え、ファイルの版を HOIKU_PV に入れます */
+(window.HOIKU_PARTS = window.HOIKU_PARTS || []).push('js_savepath'); (window.HOIKU_PV = window.HOIKU_PV || {}).js_savepath = '6.0.0';
+</script>

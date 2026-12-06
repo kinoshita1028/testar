@@ -1,0 +1,17 @@
+{
+  "name": "hoiku-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "保育園・こども園向け AIアシスタント（Google Apps Script + Google サイト）",
+  "scripts": {
+    "dev": "node dev/server.js",
+    "test": "node dev/tools/static-checks.js && node dev/test-server.js",
+    "e2e": "node dev/e2e.js dev/shots",
+    "push": "clasp push",
+    "check": "node dev/tools/static-checks.js",
+    "bump": "node dev/tools/bump-version.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.48.0"
+  }
+}

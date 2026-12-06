@@ -1,0 +1,22 @@
+{
+  "name": "hoiku-aws",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "dev": "node server/main.ts",
+    "start": "node server/main.ts",
+    "seed": "node tools/seed.ts",
+    "cli": "node tools/cli.ts",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@hono/node-server": "2.1.11",
+    "fflate": "0.8.3",
+    "hono": "4.13.23",
+    "pdfjs-dist": "6.5.438",
+    "pg": "8.23.1"
+  }
+}

@@ -1,0 +1,158 @@
+/* 業務の画面：シフト・職員台帳・給与の目安・各園の状況。
+   色は legacy.css の変数を使う（テーマの CSS が変数を上書きすると、ここも いっしょに変わる）。 */
+
+/* ---------- 園と月を選ぶ帯（共通） ---------- */
+.bz-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 14px; }
+.bz-nur { flex: 1 1 200px; min-width: 0; max-width: 340px; }
+.bz-nur-name { font-size: 16.5px; font-weight: 900; margin-right: auto; overflow-wrap: anywhere; }
+.bz-month { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.bz-month > b { min-width: 6.6em; text-align: center; font-size: 17px; font-weight: 900; white-space: nowrap; }
+.bz-trial { margin-top: 10px; }
+
+/* ---------- 勤務の型の色（c-<色>） ---------- */
+.c-blue { --c: var(--cr-blue); } .c-teal { --c: var(--cr-teal); } .c-green { --c: var(--cr-green); } .c-orange { --c: var(--cr-orange); } .c-pink { --c: var(--cr-pink); } .c-purple { --c: var(--cr-purple); }
+.c-brown { --c: var(--cr-brown); } .c-gray { --c: var(--cr-gray); } .c-indigo { --c: var(--cr-indigo); } .c-sky { --c: var(--cr-sky); } .c-yellow { --c: var(--cr-yellow); } .c-red { --c: var(--cr-red); }
+
+/* ---------- シフト：上の帯 ---------- */
+.sh-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.sh-status .chip { transform: none; }
+.sh-modes { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.sh-pens { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 4px; }
+.sh-pen { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 12px 4px 6px; border-radius: 999px; border: 2px solid var(--line-strong); background: var(--surface); color: var(--text); font: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; }
+.sh-pen > b { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: color-mix(in srgb, var(--c, var(--cr-gray)) 45%, var(--surface)); border: 2px solid var(--ink); font-weight: 900; }
+.sh-pen small { font-size: 12.5px; color: var(--text-2); font-weight: 600; }
+.sh-pen.on { border-color: var(--ink); box-shadow: 0 0 0 3px var(--focus); background: var(--surface-2); }
+.sh-pen.pen-wish > b { background: var(--surface); border-style: dashed; color: var(--danger); }
+.sh-pen.pen-clear > b { background: var(--surface); }
+.sh-pen:focus-visible, .sh-daybtn:focus-visible, .sh-rm:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* ---------- シフト：月の表（行＝人、列＝日。左の名前と上の日付は、動かしても残る） ---------- */
+.sh-wrap { max-height: 78vh; overflow: auto; margin-top: 8px; -webkit-overflow-scrolling: touch; }
+.sh-table { border-collapse: separate; border-spacing: 0; font-size: 14.5px; }
+.sh-table th, .sh-table td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0; text-align: center; background: var(--surface); }
+.sh-table thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-2); }
+.sh-table .sh-name { position: sticky; left: 0; z-index: 1; min-width: 104px; max-width: 150px; padding: 6px 26px 6px 10px; text-align: left; background: var(--surface-2); border-right: 2px solid var(--line-strong); }
+.sh-table thead .sh-name { z-index: 3; }
+.sh-name b { display: block; font-size: 14.5px; font-weight: 900; line-height: 1.35; overflow-wrap: anywhere; }
+.sh-name small { display: block; font-size: 12.5px; color: var(--text-2); font-weight: 600; }
+.sh-rm { position: absolute; right: 2px; top: 50%; margin-top: -14px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; background: transparent; color: var(--text-2); cursor: pointer; border-radius: 8px; }
+.sh-rm .icon { width: 16px; height: 16px; }
+.sh-day { min-width: 38px; height: 46px; cursor: pointer; border-top: 5px solid transparent; }
+.sh-day span { display: block; font-weight: 900; line-height: 1.2; }
+.sh-day small { display: block; font-size: 12px; font-weight: 700; color: var(--text-2); }
+.sh-day.sun span, .sh-day.sun small, .sh-daybtn.sun, .sh-plist li.sun .sh-date { color: var(--danger); }
+.sh-day.sat span, .sh-day.sat small, .sh-daybtn.sat, .sh-plist li.sat .sh-date { color: var(--info); }
+.sh-table thead th.st-short { border-top-color: var(--danger); background: var(--danger-soft); }
+.sh-table thead th.st-ok { border-top-color: var(--ok); }
+.sh-table thead th.st-over { border-top-color: var(--info); background: var(--info-soft); }
+.sh-day.today span { display: inline-block; min-width: 24px; border-radius: 999px; background: var(--ink); color: var(--surface); }
+.sh-cell { width: 38px; min-width: 38px; height: 42px; font-weight: 900; font-size: 15px; }
+.sh-table td.sh-cell[class*="c-"] { background: color-mix(in srgb, var(--c) 38%, var(--surface)); }
+.sh-table td.sh-cell.is-off { background: color-mix(in srgb, var(--c, var(--cr-gray)) 16%, var(--surface)); color: var(--text-2); }
+.sh-cell.wish { box-shadow: inset 0 0 0 2.5px var(--danger); }
+.can-edit .sh-cell { cursor: pointer; }
+.can-edit .sh-cell:hover { outline: 2px solid var(--ink); outline-offset: -2px; }
+.sh-table .sh-sum { min-width: 52px; padding: 0 8px; font-size: 13.5px; font-weight: 700; white-space: nowrap; background: var(--surface-2); }
+.sh-cov td { height: 34px; font-size: 13.5px; font-weight: 700; color: var(--text-2); }
+.sh-cov td small { font-size: 11.5px; }
+.sh-table .sh-cov td.low { background: var(--danger-soft); color: var(--danger); font-weight: 900; }
+.sh-table tfoot tr:first-child th, .sh-table tfoot tr:first-child td { border-top: 2px solid var(--line-strong); }
+.sh-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 8px 2px 0; }
+.sh-legend .lg { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sh-legend .lg::before { content: ""; width: 18px; height: 12px; border-radius: 3px; border-top: 5px solid var(--line-strong); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.sh-legend .st-short::before { border-top-color: var(--danger); background: var(--danger-soft); }
+.sh-legend .st-ok::before { border-top-color: var(--ok); }
+.sh-legend .st-over::before { border-top-color: var(--info); background: var(--info-soft); }
+.sh-legend .wish-lg::before { border: 0; box-shadow: inset 0 0 0 2.5px var(--danger); height: 16px; }
+.sh-acts { margin-top: 16px; }
+.sh-acts2 { margin-top: 10px; }
+
+/* ---------- シフト：日ごと・人ごと（スマホで見やすい形） ---------- */
+.sh-days { display: flex; gap: 6px; overflow-x: auto; padding: 4px 2px 10px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+.sh-daybtn { flex: none; width: 46px; min-height: 56px; display: grid; place-items: center; align-content: center; border-radius: 14px; border: 2px solid var(--line-strong); border-top-width: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; scroll-snap-align: center; }
+.sh-daybtn b { font-size: 16px; font-weight: 900; line-height: 1.2; }
+.sh-daybtn small { font-size: 12px; font-weight: 700; }
+.sh-daybtn.st-short { border-top-color: var(--danger); background: var(--danger-soft); }
+.sh-daybtn.st-ok { border-top-color: var(--ok); }
+.sh-daybtn.st-over { border-top-color: var(--info); }
+.sh-daybtn.on { border-color: var(--ink); box-shadow: 0 0 0 3px var(--focus); }
+.sh-daycard h2 { flex-wrap: wrap; }
+.sh-state { transform: none; font-size: 14px; min-height: 26px; padding: 0 10px; }
+.sh-state.st-short { background: var(--danger-soft); color: var(--danger); border: 2px solid var(--danger); }
+.sh-state.st-ok { background: var(--ok-soft); color: var(--ok); border: 2px solid var(--ok); }
+.sh-state.st-over { background: var(--info-soft); color: var(--info); border: 2px solid var(--info); }
+.sh-slots { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.sh-slots li { display: grid; justify-items: center; min-width: 84px; padding: 6px 12px; border-radius: 12px; background: var(--surface-2); font-size: 14px; font-weight: 700; }
+.sh-slots li b { font-size: 18px; font-weight: 900; }
+.sh-slots li small { font-size: 12.5px; color: var(--text-2); }
+.sh-slots li.low { background: var(--danger-soft); color: var(--danger); }
+.sh-slots li.low small { color: var(--danger); }
+.sh-people, .sh-plist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sh-people li, .sh-plist li { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 10px; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 1.5px var(--line); }
+.sh-people li > div { flex: 1 1 auto; min-width: 0; }
+.sh-people li b, .sh-plist li > b { font-size: 15.5px; font-weight: 900; overflow-wrap: anywhere; }
+.sh-people li small { display: block; font-size: 13px; color: var(--text-2); font-weight: 600; }
+.sh-people li.is-off, .sh-plist li.is-off { opacity: .72; }
+.sh-plist li.blank { min-height: 40px; box-shadow: none; background: transparent; border-bottom: 1px dashed var(--line); border-radius: 0; }
+.sh-badge { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: color-mix(in srgb, var(--c, var(--cr-gray)) 45%, var(--surface)); border: 2px solid var(--ink); font-weight: 900; font-size: 15px; }
+.sh-time { margin-left: auto; flex: none; font-size: 14.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sh-date { flex: none; width: 46px; display: flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; }
+.sh-date b { font-size: 16px; font-weight: 900; }
+.sh-date small { font-size: 12.5px; font-weight: 700; }
+.sh-plist li > b { flex: 1 1 auto; min-width: 0; }
+
+/* ---------- シフト：勤務の型・必要な人数の設定 ---------- */
+.set-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+/* スマホ：1 段目＝名前・しるし・休み、2 段目＝始まり・終わり、3 段目＝休憩・色・消す */
+.set-row > .s-name { grid-column: span 3; } .set-row > .s-short { grid-column: span 1; } .set-row > .s-offl { grid-column: span 2; }
+.set-row > .s-start, .set-row > .s-end { grid-column: span 3; } .set-row > .s-break { grid-column: span 2; } .set-row > .s-color { grid-column: span 3; }
+.set-row.slot > .s-name { grid-column: span 6; } .set-row.slot > .s-num, .set-row.slot > .s-del { grid-column: span 2; } .set-row.slot > .s-del { justify-self: end; }
+.set-row .input { min-width: 0; padding-left: 10px; padding-right: 10px; }
+.set-row select.input { padding-right: 34px; }
+.set-row .s-offl { min-height: 44px; gap: 6px; font-size: 14.5px; white-space: nowrap; }
+.set-row .s-num { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.set-row .s-num .input { width: 64px; }
+@media (min-width: 720px) {
+  .set-row > *, .set-row.slot > * { grid-column: auto !important; }
+  .set-row { grid-template-columns: minmax(0, 1.3fr) 70px auto 118px 118px 84px 116px 44px; }
+  .sh-name b { white-space: nowrap; } .sh-table .sh-name { max-width: none; }
+  .set-row.slot { grid-template-columns: minmax(0, 1.2fr) 118px 118px auto auto 44px; }
+}
+
+/* ---------- 職員台帳 ---------- */
+.st-tbl tr.st-off td { opacity: .6; }
+.im-map { margin: 10px 0; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); }
+.im-map summary { cursor: pointer; font-weight: 800; font-size: 14.5px; min-height: 36px; display: flex; align-items: center; }
+.im-map-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 12px; margin: 8px 0 12px; }
+.im-map-grid label { display: grid; gap: 4px; font-size: 14px; font-weight: 800; }
+
+/* ---------- 給与の目安 ---------- */
+.pay-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; margin: 0 0 12px; border-radius: 14px; background: var(--warn-soft); border: 2px solid var(--warn); font-size: 15px; line-height: 1.7; }
+.pay-note .icon { width: 24px; height: 24px; flex: none; margin-top: 2px; }
+.pay-warn { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; font-size: 14.5px; font-weight: 700; color: var(--danger); }
+.pay-warn .icon { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+.pay-tbl td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pay-tbl tr.pay-total td { background: var(--surface-2); font-weight: 800; }
+.rf-pair { display: flex; align-items: center; gap: 6px; }
+.rf-pair .input { min-width: 0; }
+
+/* ---------- 各園の状況 ---------- */
+.os-grid { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; }
+.os-grid .card + .card { margin-top: 0; }
+.os-list { margin: 0; display: grid; gap: 10px; }
+.os-list > div { padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.os-list > div:last-child { border-bottom: 0; }
+.os-list dt { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; color: var(--text-2); }
+.os-list dt .icon { width: 18px; height: 18px; }
+.os-list dd { margin: 4px 0 0; font-size: 15.5px; line-height: 1.6; }
+.os-list dd small { display: block; font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.os-list dd small.warn-text { color: var(--danger); }
+.os-bar { height: 10px; margin: 6px 0 4px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1.5px var(--line-strong); overflow: hidden; }
+.os-bar i { display: block; height: 100%; background: var(--ok); border-radius: 999px; }
+.os-login { display: block; font-size: 14.5px; }
+
+@media (max-width: 480px) {
+  .bz-month { margin-left: 0; width: 100%; justify-content: space-between; }
+  .sh-acts .btn { flex: 1 1 100%; }
+  .sh-table .sh-name { min-width: 84px; max-width: 108px; padding-left: 6px; }
+}
