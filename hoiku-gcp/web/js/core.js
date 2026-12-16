@@ -1,5 +1,6 @@
 // 画面の土台：サーバーとのやりとり、ページの切りかえ、共通の部品（お知らせ・小窓）、外わく。
 import { icon, mascot, burst, reduceMotion } from './icons.js';
+import { sprout } from './portal-art.js';
 
 export const S = { me: null, org: null, today: '', fiscalYear: 0, classes: [], auditors: [], unlocks: [], aiReal: false, aiSample: false, features: [], storage: { kind: 'builtin', trial: false, folderName: '' }, kids: false, portal: null };
 try { S.kids = sessionStorage.getItem('hoiku_kids') === '1'; } catch { /* 使えない環境では、こどもモードは覚えない */ }
@@ -29,7 +30,7 @@ export function addEntry(e) {
 /** 役割ごとの、最初の並び（オーナーの決め）。機能キーか入口の key で書く。ここに無いものは、登録した順で後ろに並ぶ。 */
 const ROLE_ORDER = {
   staff: ['consult', 'docs', 'play', 'shift_view'],                                               // 職員＝相談／書類／あそび／シフト
-  leader: ['ai_search', 'consult', 'docs', 'docs_leader', 'shift_view', 'shift_edit', 'payroll', 'nursery_ops'],   // 園長・主任＝AI検索／書類／シフト・園運営
+  leader: ['ai_search', 'consult', 'docs', 'docs_leader', 'shift_view', 'shift_edit', 'payroll', 'nursery_ops', 'people'],   // 園長・主任＝AI検索／書類／シフト・園運営
   hq: ['labor', 'people', 'org_status', 'docs', 'docs_hq'],                                        // 本部＝労務・職員／各園の状況／書類
 };
 const roleGroup = () => (S.me?.role === 'hq' ? 'hq' : S.me?.role === 'staff' ? 'staff' : 'leader');
@@ -67,7 +68,7 @@ const NOT_HQ = ['director', 'chief', 'staff']; const LEADERS = ['director', 'chi
 /* ---------- 見た目のテーマ（C01）：ボタンの配置と機能は同じで、見た目だけを切りかえる ---------- */
 // html の data-theme に名前を入れ、web/css/themes/ の CSS が色と形を上書きする。画面の JS は テーマを知らなくてよい。
 export const THEMES = [
-  { key: 'current', label: 'いまのデザイン', note: 'クレヨンと紙の、にぎやかな見た目' },
+  { key: 'current', label: '木もれび', note: '園の風景と、落ち着いた緑の見た目' },
   { key: 'simple', label: 'シンプル', note: '白地に細い線。落ち着いた業務向け' },
   { key: 'kawaii', label: 'かわいい', note: 'パステルで丸く、やわらかい見た目' },
 ];
@@ -293,13 +294,13 @@ export const Shell = {
   mount() {
     if (Shell.mounted && $('#view')) return;
     const u = S.me; const items = navItems(); const tabs = items.filter((i) => i.tab).slice(0, 3);
+    const accountName = u.isShared ? (u.role === 'staff' ? '職員' : ROLE[u.role]) + '（共有）' : u.name;
     const where = u.role === 'hq' ? '本部' : u.nurseryName;
     document.getElementById('app').className = '';
     document.getElementById('app').innerHTML = `
       <div class="shell">
         <nav class="sidebar" aria-label="メニュー">
-          <div class="side-brand"><span class="brand-mark">ほ</span><div><b>ほいくAI</b><small>${esc(S.org.name)}</small></div></div>
-          <div class="side-blocks" aria-hidden="true"><span>ほ</span><span>い</span><span>く</span><span>A</span><span>I</span></div>
+          <div class="side-brand">${sprout}<b class="side-blocks"><span>ほ</span><span>い</span><span>く</span><span>A</span><span>I</span></b></div>
           <div id="side-nav">${items.map((i) => `<button class="side-link" data-path="${i.path}" style="--sc:var(--cr-${i.color})">${icon(i.icon)}<span>${esc(i.label)}</span></button>`).join('')}</div>
           <div id="side-links" class="side-links"></div>
           <div class="side-toybox" id="toybox">${['mimi', 'piyo', 'mojapo', 'moko', 'ho'].map((m, i) => mascot(m, '', 'side-m' + (i + 1))).join('')}<div class="side-box"></div></div>
@@ -307,10 +308,11 @@ export const Shell = {
         <div class="main">
           <header class="topbar">
             <button class="btn btn-ghost btn-icon" id="btn-back" aria-label="戻る">${icon('back')}</button>
-            <div class="brand" id="brand"><span class="brand-mark">ほ</span></div>
+            <div class="brand" id="brand"><span class="compact-brand">${sprout}ほいくAI</span><span class="location">${icon('home')}${esc(isHq() ? S.org.name : where)}${isHq() ? '' : `<small>${esc(S.org.name)}</small>`}</span></div>
             <h1 id="page-title"></h1>
             <button class="who" id="btn-who" aria-label="${esc(u.name)}さんでログイン中。デザインの切りかえと ログアウトは ここから">
-              <span class="who-name"><b>${esc(u.name)}</b><small>${esc(u.role === 'hq' ? where : ROLE[u.role] + '・' + where)}</small></span><span class="who-swap">${icon('user')}メニュー</span>
+              <span class="who-avatar">${icon('user')}</span>
+              <span class="who-name"><b>${esc(accountName)}</b><small>${esc(u.isShared ? where : ROLE[u.role] + '・' + (isHq() ? S.org.name : where))}</small></span>${icon('down')}
             </button>
           </header>
           <main class="content" id="view"></main>
@@ -338,16 +340,23 @@ export const Shell = {
   unmount() { Shell.mounted = false; import('./surprise.js').then((m) => m.stopSurprise()).catch(() => {}); },
   mark(path, title) {
     const top = '/' + (path.split('/')[1] || '');
-    $$('.side-link, .bottomnav button').forEach((b) => b.classList.toggle('on', b.dataset.path === top || (b.dataset.path === '/menu' && !$$('.bottomnav button').some((x) => x.dataset.path === top) && b.closest('.bottomnav'))));
+    const inTabs = $$('.bottomnav button').some((x) => x.dataset.path === top);
+    $$('.side-link, .bottomnav button').forEach((b) => {
+      const active = b.dataset.path === top || (b.dataset.path === '/menu' && !inTabs);
+      b.classList.toggle('on', active);
+      if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
     Shell.title(title ?? '');
-    $('#btn-back').style.visibility = path === '/' ? 'hidden' : '';
+    if (path === '/') $('#page-title').setAttribute('aria-label', 'ホーム');
+    else $('#page-title').removeAttribute('aria-label');
+    $('#btn-back').hidden = path === '/';
     $('#brand').style.display = path === '/' ? '' : 'none';
   },
   title(t) { const h = $('#page-title'); if (h) h.textContent = t; document.title = t ? `${t}｜ほいくAI` : 'ほいくAI'; },
   /** いまログインしているアカウントを見せて、ログアウトできるようにする（ワンタップ交代は やめた。共有アカウントは園で 1 つ） */
   async who() {
     const u = S.me;
-    const m = UI.modal('いま使っている人', `<div class="who-card">${mascot(u.prefs?.buddy || 'piyo', 'wave')}<div><b>${esc(u.name)}</b> さん<br><span class="muted small">${esc(u.role === 'hq' ? '本部' : ROLE[u.role] + '・' + u.nurseryName)}</span></div></div>
+    const m = UI.modal('いま使っている人', `<div class="muted small">${esc(S.org.name)}</div><div class="who-card">${mascot(u.prefs?.buddy || 'piyo', 'wave')}<div><b>${esc(u.name)}</b> さん<br><span class="muted small">${esc(u.role === 'hq' ? '本部' : ROLE[u.role] + '・' + u.nurseryName)}</span></div></div>
       <p class="muted small">${u.isShared ? 'みんなで使うアカウントです。相談の履歴も、このアカウントを使う人どうしで見えます。' : '使いおわったら、ログアウトしてください。'}</p>
       <div class="who-theme"><h3>${icon('sparkle')}デザイン</h3>${themePicker(u.theme || '', true)}<p class="hint">ボタンの場所と はたらきは同じで、見た目だけが かわります。</p></div>
       <div class="stack"><button class="btn btn-primary btn-lg btn-block" data-close="out">${icon('user')}ログアウトする</button><button class="btn btn-block" data-close>このまま使う</button></div>`);

@@ -22,7 +22,7 @@ export async function docsListView(_p, view) {
 
 const KIND = { xlsx: 'Excel', docx: 'Word' };
 const optChips = (b) => `${b.fileKind ? `<span class="chip">${KIND[b.fileKind] ?? ''}</span>` : '<span class="chip draft">ひな形なし</span>'}${b.standard ? '<span class="chip">標準</span>' : ''}${b.needReview ? '<span class="chip submitted">確認あり</span>' : ''}${b.needGrounding ? '<span class="chip recheck">裏付けチェック</span>' : ''}`;
-const steps = (n) => `<ol class="doc-steps" aria-label="すすみ具合">${['業務をえらぶ', '書類をえらぶ', 'ひな形を確かめる'].map((t, i) => `<li class="${i + 1 === n ? 'on' : i + 1 < n ? 'done' : ''}"><span>${i + 1}</span>${t}</li>`).join('')}</ol>`;
+const steps = (n) => `<ol class="doc-steps" aria-label="すすみ具合">${['業務を選ぶ', '書類を選ぶ', 'ひな形を確認'].map((t, i) => `<li class="${i + 1 === n ? 'on' : i + 1 < n ? 'done' : ''}"><span>${i + 1}</span>${t}</li>`).join('')}</ol>`;
 
 /** 業務カテゴリー → 書類 → ひな形の確認、の順で選ぶ（D01）。よく使う書類は「お気に入り」に置ける。 */
 export async function docNewView(_p, view) {

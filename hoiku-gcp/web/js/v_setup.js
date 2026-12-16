@@ -133,7 +133,7 @@ export const withSetup = (home) => async (p, view) => {
   if (S.setup?.open && can('setup') && !$('.home-setup', view)) {
     const note = document.createElement('div'); note.className = 'notice small home-setup';
     note.innerHTML = `${icon('flag')}<div><b>はじめの設定が、まだ途中です</b><br>保存先・園とアカウント・書類のひな形などを、順番に整えられます。<br><button class="linklike" data-go="/setup">${icon('next')}はじめの設定の つづきへ</button></div>`;
-    const hello = $('.hello', view); if (hello) hello.after(note); else view.prepend(note);
+    const start = $('.home-start', view); if (start) start.after(note); else view.prepend(note);
   }
   return cleanup;
 };
