@@ -30,13 +30,13 @@ import { decodeText, parseCsv } from './lib/extract/textfiles.ts';
 import { cleanText, cellText } from './lib/extract/blocks.ts';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
 const COOKIE = 'hoiku_sid';
 
 /** 使うほど開く機能。毎日の仕事に要るものは入れない（便利さとあそびだけ）。 */
 export const UNLOCKS = [
   { key: 'play_friends', title: 'あそびばに なかまが ふえる', hint: '書類を 1 回つくる', counter: 'docs', need: 1 },
-  { key: 'play_colors', title: 'でんしゃの 色が ふえる', hint: 'AIに 3 回相談する', counter: 'consults', need: 3 },
+  { key: 'play_colors', title: 'おはなしに 森の色が ふえる', hint: 'AIに 3 回相談する', counter: 'consults', need: 3 },
   { key: 'pin_templates', title: 'よく使う書式を ホームに置ける', hint: '書類を 3 回つくる', counter: 'docs', need: 3 },
   { key: 'quick_questions', title: 'よく聞くことを ホームに置ける', hint: 'AIに 5 回相談する', counter: 'consults', need: 5 },
   { key: 'buddy', title: 'ホームの なかまを えらべる', hint: 'あそびばを 3 回ひらく', counter: 'plays', need: 3 },

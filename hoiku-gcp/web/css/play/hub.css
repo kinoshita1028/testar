@@ -1,275 +1,561 @@
-.toyroom {
+/* こもれびのもり：写真の布地を一枚の遊び場として扱う */
+body:has(.grove) {
+  margin: 0;
+  overflow: hidden;
+  background: #ead8b8;
+}
+#app.grove {
+  --ink: #553513;
+  --paper: #fff9e8;
+  --pine: #355637;
   position: fixed;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  background: #fffaea;
-  color: #3c3740;
-  font-family: var(--f-body), sans-serif;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  font:
+    700 17px/1.4 'Zen Maru Gothic',
+    'Hiragino Maru Gothic ProN',
+    sans-serif;
+  color: var(--ink);
+  background: #bda27e;
   user-select: none;
   -webkit-user-select: none;
-  overscroll-behavior: none;
-}
-.toyroom button {
-  font: inherit;
-  font-weight: 800;
-  line-height: 1.25;
-  border: 0;
-  background: #fff;
-  cursor: pointer;
-  color: inherit;
-  min-height: 44px;
-  padding: 8px 14px;
-  border-radius: 22px;
-  box-shadow: 0 3px 0 #ddcfae;
-  touch-action: manipulation;
-}
-.toyroom button:active {
-  transform: translateY(2px);
-  box-shadow: none;
-}
-.toybar,
-.toyfoot,
-.toytools {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 11px max(12px, env(safe-area-inset-right));
-}
-.toybar {
-  padding-top: calc(9px + env(safe-area-inset-top));
-  justify-content: space-between;
-  position: relative;
-  flex-wrap: nowrap;
-}
-.toybar h1 {
-  font-weight: 900;
-  margin: 0;
-  font-size: clamp(19px, 3vw, 36px);
-  letter-spacing: 0.06em;
-  line-height: 1.2;
-}
-.toybar h1 span {
-  display: inline-block;
-  transform: rotate(-6deg);
-  color: #ea7450;
-}
-.toybar h1 span:nth-child(2) {
-  color: #489d85;
-  transform: rotate(6deg);
-}
-.toybar h1 span:nth-child(3) {
-  color: #edab24;
-}
-.toybar h1 span:nth-child(4) {
-  color: #689bd4;
-  transform: rotate(7deg);
-}
-.toybar > div {
-  display: flex;
-  gap: 8px;
-}
-#p-lock {
-  background: #ffe19a;
-  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
 }
-#p-lock.pressing {
-  background: linear-gradient(90deg, #6fce96 50%, #ffe19a 50%);
-  background-size: 210% 100%;
-  animation: holdtoy 2s linear forwards;
+.grove:before {
+  content: '';
+  position: fixed;
+  inset: -40px;
+  background: url(/assets/grove/cover.webp) center/cover;
+  filter: blur(25px);
+  z-index: -1;
+  opacity: 0.6;
 }
-@keyframes holdtoy {
-  from {
-    background-position: 100%;
+.grove button {
+  font: inherit;
+  color: inherit;
+  line-height: 1.25;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  background: none;
+  letter-spacing: 0.025em;
+}
+.grove button:focus-visible {
+  outline: 4px solid #174666;
+  outline-offset: 1px;
+}
+.grove .grove-cover,
+.grove .grove-room {
+  position: relative;
+  width: min(100%, 183dvh);
+  height: 100dvh;
+  overflow: hidden;
+  background: #fbecd0;
+  box-shadow: 0 0 35px #3c24082f;
+}
+.grove .grove-cover {
+  background: url(/assets/grove/cover.webp) center/100% 100% no-repeat;
+}
+.grove-head,
+.grove-rail,
+.grove-bottom,
+.grove-extras {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  position: relative;
+  z-index: 3;
+}
+.grove-head {
+  padding: max(10px, env(safe-area-inset-top)) max(3%, env(safe-area-inset-right)) 8px
+    max(3%, env(safe-area-inset-left));
+}
+.grove-head h1 {
+  margin: 0;
+  line-height: 1.25;
+  font:
+    900 clamp(22px, 4.3vmin, 46px)/1.24 'Zen Maru Gothic',
+    sans-serif;
+  letter-spacing: 0.1em;
+  text-align: center;
+  color: #344d2c;
+}
+.grove .grove-cover h1 {
+  font-size: clamp(29px, 5.8vmin, 68px);
+  letter-spacing: 0.11em;
+  text-shadow: 0 2px 0 #fff8d8;
+  transform: rotate(-2deg);
+}
+.grove-cover .grove-head {
+  padding-top: max(2.8dvh, env(safe-area-inset-top));
+}
+.grove .grove-invite {
+  position: absolute;
+  top: 13%;
+  width: 100%;
+  text-align: center;
+  margin: 0;
+  font-size: clamp(16px, 2.55vmin, 30px);
+  letter-spacing: 0.12em;
+}
+.grove-head button,
+.grove-bottom button,
+.grove-rail > button,
+.grove-extras button,
+.grove-guide button,
+.grove-stop span {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  white-space: nowrap;
+  border-radius: 28px;
+  padding: 9px 1.15em;
+  min-height: 44px;
+  background: var(--paper);
+  box-shadow:
+    0 3px 0 #bd9660,
+    0 5px 10px #512b062c;
+  font-size: clamp(14px, 2vmin, 19px);
+  font-weight: 900;
+}
+.grove-head button:after,
+.grove-bottom button:after,
+.grove-stop span:after,
+.grove-extras button:after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 1.5px dashed #c29b68;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.grove .grove-stop {
+  position: absolute;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  width: 46%;
+  height: 36%;
+  top: 15%;
+  left: 2%;
+  border-radius: 35%;
+  font-size: 1em;
+}
+.grove-stop[data-g='echo'],
+.grove-stop[data-g='story'] {
+  left: 52%;
+}
+.grove-stop[data-g='pond'],
+.grove-stop[data-g='story'] {
+  top: 54%;
+  height: 35%;
+}
+.grove .grove-stop span {
+  padding: 0.36em 1.4em 0.44em;
+  color: #543212;
+  font-size: clamp(18px, 3.15vmin, 35px);
+  letter-spacing: 0.075em;
+  transition: translate 0.18s ease;
+}
+.grove-stop:active span,
+.grove-head button:active,
+.grove-rail button:active {
+  translate: 0 2px;
+}
+@media (hover: hover) {
+  .grove-stop:hover span {
+    translate: 0 -5px;
   }
-  to {
-    background-position: 0;
-  }
 }
-#toy-sky {
-  color: #c97414;
-  font-size: 24px;
-  padding: 4px;
-  width: 48px;
+.grove-bottom {
+  position: absolute;
+  bottom: max(2.3%, env(safe-area-inset-bottom));
+  left: 0;
+  right: 0;
+  justify-content: center;
+  gap: 20px;
 }
-.toys {
-  flex: 1;
+.grove-bottom small {
+  font-size: 14px;
+  background: var(--paper);
+  padding: 6px 12px;
+  border-radius: 24px;
+}
+.grove-bottom #kids,
+.grove .grove-guide button {
+  background: var(--pine);
+  color: white;
+}
+.grove #kids:after {
+  border-color: #c2d5a4;
+}
+.grove #p-lock.pressing {
+  box-shadow: inset 0 0 0 6px #698353;
+  transition: box-shadow 2s linear;
+}
+.grove-guide {
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+  max-width: min(560px, 93vw);
+  max-height: 85dvh;
+  border-radius: 24px;
+  padding: 0 22px 20px;
+  overscroll-behavior: contain;
+  font-size: 16px;
+  line-height: 1.8;
+}
+.grove-guide::backdrop {
+  background: #36250985;
+}
+.grove-guide > div {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 0;
+  background: var(--paper);
+}
+.grove-guide h2,
+.grove-guide h3 {
+  margin: 0;
+  font-size: 1.18em;
+  color: var(--pine);
+  font-weight: 900;
+}
+.grove-guide p {
+  margin: 8px 0;
+}
+.grove-guide section {
+  padding: 12px 0;
+  border-block-start: 1px dashed #bda484;
+}
+.grove-guide section b {
+  color: #8a3e1d;
+}
+.grove .grove-room {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: #fff6e2;
+}
+.grove-room .grove-head {
+  padding-block-end: 14px;
+}
+.grove-room .grove-head button,
+.grove-rail > button {
+  background: #f6e9cb;
+  box-shadow: 0 2px 0 #bfa27c;
+}
+.grove-mat {
+  position: relative;
+  background: url(/assets/grove/mats.webp) 0 0/201% 201%;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-auto-rows: minmax(115px, 1fr);
-  gap: clamp(12px, 2.2vw, 28px);
-  padding: clamp(12px, 2vw, 28px);
-  max-width: 1440px;
-  width: 100%;
-  margin: auto;
-  overflow: auto;
-  background: radial-gradient(#edc97f61 1.8px, transparent 2px) 0 0 / 26px 26px;
-}
-.toys button {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  padding: 7px;
-  gap: 5px;
-  min-width: 0;
-  border-radius: 26px;
-  box-shadow:
-    0 5px 0 #d7b67f73,
-    0 12px 23px #92744818;
-  transition: transform 0.18s;
-}
-.toys button:hover {
-  transform: translateY(-3px);
-}
-.toys canvas {
-  display: block;
-  flex: 1;
-  width: 100%;
-  height: 0;
-  min-height: 0;
-  border-radius: 20px;
-}
-.toys b {
-  font-size: clamp(17px, 2vw, 27px);
-  letter-spacing: 0.05em;
-  font-weight: 900;
-  line-height: 1.55;
-}
-.toyfoot,
-.toytools {
-  padding-bottom: calc(14px + env(safe-area-inset-bottom));
-}
-.toyfoot {
-  font-size: 14px;
-}
-#kids {
-  background: #276653;
-  box-shadow: 0 3px 0 #174737;
-  color: white;
-}
-.toyroom.dusk {
-  background: #333059;
-}
-.dusk .toyfoot {
-  color: white;
-}
-.toyframe {
-  position: relative;
-  flex: 1;
-  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
 }
-#toy {
+.grove-mat[data-place='echo'] {
+  background-position: 100% 0;
+}
+.grove-mat[data-place='pond'] {
+  background-position: 0 100%;
+}
+.grove-mat[data-place='story'] {
+  background-position: 100% 100%;
+}
+.grove-hint {
+  justify-self: center;
+  align-self: start;
+  margin: 2dvh 8px 0;
+  max-width: 96%;
+  padding: 7px 1em 9px;
+  text-align: center;
+  font-size: clamp(16px, 3.35vmin, 30px);
+  font-weight: 900;
+  background: #fffbebed;
+  border-radius: 30px;
+  box-shadow: 0 4px 18px #643b0812;
+  z-index: 1;
+}
+.grove-rail {
+  padding: 12px max(2%, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom))
+    max(2%, env(safe-area-inset-left));
+}
+.grove-modes {
+  display: flex;
+  gap: 4px;
+}
+.grove .grove-modes button {
+  min-height: 48px;
+  padding: 6px 1.2em;
+  border-radius: 30px;
+  font-size: clamp(16px, 2.7vmin, 24px);
+  font-weight: 900;
+}
+.grove-modes [aria-pressed='true'] {
+  background: var(--pine);
+  color: white;
+}
+.grove-extras:not(:empty) {
+  justify-content: center;
+  padding: 0 8px 16px;
+  flex-wrap: wrap;
+}
+.grove-stage {
+  position: relative;
+  touch-action: none;
+  container-type: size;
+  min-height: 0;
+}
+.grove-stage .felt {
   position: absolute;
-  inset: 0;
+  translate: -50% -50%;
+  width: max(46px, min(var(--w), var(--h)));
+  aspect-ratio: 1;
+  touch-action: none;
+  border-radius: 30%;
+  cursor: pointer;
+  transition: filter 0.14s;
+}
+.grove .felt:disabled,
+.grove .felt.still {
+  cursor: default;
+  pointer-events: none;
+  opacity: 1;
+}
+.grove .felt i,
+.grove-squirrel {
+  background: url(/assets/grove/toys.webp) 0 0/400% 400%;
   display: block;
   width: 100%;
   height: 100%;
-  touch-action: none;
-  cursor: pointer;
-  -webkit-touch-callout: none;
-}
-.toyhint {
-  position: absolute;
   pointer-events: none;
-  left: 50%;
-  top: 10px;
-  transform: translateX(-50%);
-  max-width: 96%;
-  width: max-content;
-  background: #fffdf4da;
-  padding: 5px 14px;
-  border-radius: 24px;
-  font-size: clamp(12px, 1.6vw, 18px);
-  font-weight: 800;
+  filter: drop-shadow(1px 5px 3px #57331138);
 }
-.toytools {
-  max-height: 30%;
-  overflow: auto;
+.grove .felt.picked i,
+.grove .felt.playing i {
+  filter: drop-shadow(0 0 5px white) drop-shadow(0 0 10px #ffe395) drop-shadow(1px 7px 4px #57331152);
 }
-.toytools .selected {
-  outline: 3px solid #2e7659;
-  outline-offset: 1px;
+.grove .felt.picked {
+  z-index: 10;
+  cursor: grabbing;
 }
-.toytools .pt-pen {
-  width: 44px;
-  height: 44px;
-  background: var(--paint);
-  border: 3px solid white;
+.grove .felt.picked:before,
+.grove .felt.playing:before {
+  content: '';
+  position: absolute;
+  inset: -4%;
+  border: 3px dashed #73421b;
   border-radius: 50%;
 }
-@media (min-width: 860px) {
-  .toybar > div {
-    flex: 1;
-  }
-  .toybar > div:last-child {
-    justify-content: end;
-  }
+.grove .ripple {
+  position: absolute;
+  pointer-events: none;
+  translate: -50% -50%;
+  width: 14cqmin;
+  aspect-ratio: 1.6;
+  border-radius: 50%;
+  border: 3px solid #fff9ddaa;
+  box-shadow: 0 3px 0 #238a984f;
+}
+.grove .grove-stage [data-floating] {
+  transition: none;
+  pointer-events: none;
 }
 @media (max-aspect-ratio: 11/10) {
-  .toys {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+  .grove .grove-cover {
+    background-image: url(/assets/grove/tall.webp);
+  }
+  .grove-cover .grove-head h1 {
+    position: absolute;
+    top: 12dvh;
+    left: 0;
+    right: 0;
+    font-size: 8.7vw;
+  }
+  .grove .grove-invite {
+    top: 20%;
+    font-size: 4vw;
+  }
+  .grove .grove-stop {
+    top: 24%;
+    height: 23%;
+  }
+  .grove-stop[data-g='pond'],
+  .grove-stop[data-g='story'] {
+    top: 54%;
+    height: 23%;
+  }
+  .grove .grove-stop span {
+    font-size: clamp(16px, 4.3vw, 28px);
+    padding: 0.48em 0.88em;
+  }
+  .grove .grove-bottom {
+    bottom: max(6%, env(safe-area-inset-bottom));
   }
 }
-@media (max-width: 620px), (max-height: 500px) {
-  .toybar,
-  .toytools,
-  .toyfoot {
-    padding-inline: 8px;
-    gap: 7px;
+@media (min-aspect-ratio: 7/10) and (max-aspect-ratio: 11/10) {
+  .grove .grove-cover {
+    background-size: 100% 128%;
   }
-  .toyroom button {
+  .grove-cover .grove-head h1 {
+    top: 6%;
+    position: relative;
+    font-size: 6vw;
+  }
+  .grove .grove-invite {
+    top: 12.5%;
+  }
+  .grove .grove-stop {
+    top: 17%;
+    height: 28%;
+  }
+  .grove-stop[data-g='pond'],
+  .grove-stop[data-g='story'] {
+    top: 55%;
+    height: 29%;
+  }
+  .grove .grove-bottom {
+    bottom: 4%;
+  }
+}
+@media (max-width: 620px) {
+  .grove .grove-rail {
+    flex-wrap: wrap;
+    gap: 5px 0;
+    padding: 6px 12px max(env(safe-area-inset-bottom), 10px);
+  }
+  .grove .grove-modes {
+    order: -1;
+    width: 100%;
+    justify-content: center;
+  }
+  .grove .grove-modes button {
+    padding: 4px 14px;
+    min-height: 44px;
+  }
+  .grove .grove-head button,
+  .grove .grove-rail > button,
+  .grove .grove-bottom button,
+  .grove .grove-extras button {
     font-size: 14px;
-    padding: 6px 9px;
+    padding: 6px 13px;
   }
-  .toybar > div {
-    gap: 5px;
+  .grove .grove-guide {
+    padding-inline: 14px;
   }
-  .toybar h1 {
-    font-size: clamp(16px, 4.4vw, 21px);
-    letter-spacing: 0;
-    text-align: center;
+  .grove .grove-guide h2 {
+    font-size: 16px;
   }
-  .toys button {
-    border-radius: 20px;
-    padding: 5px;
-    gap: 1px;
-  }
-  .toys canvas {
-    border-radius: 16px;
-  }
-  .toyfoot span {
-    display: none;
-  }
-  .toytools {
-    padding-top: 6px;
-  }
-  .toytools .pt-pen {
-    width: 37px;
-    min-height: 37px;
-    height: 37px;
+  .grove-bottom {
+    gap: 10px;
   }
 }
-@media (max-height: 500px) {
-  .toybar {
-    padding-block: 4px 7px;
+@media (max-height: 530px) and (orientation: landscape) {
+  .grove .grove-head,
+  .grove .grove-rail {
+    padding-block: 4px 6px;
   }
-  .toys {
-    grid-auto-rows: minmax(94px, 1fr);
-    padding: 8px;
-    gap: 9px;
+  .grove .grove-cover h1 {
+    font-size: 6.4dvh;
   }
-  .toyfoot {
-    padding-block: 4px 8px;
+  .grove .grove-invite {
+    top: 12%;
+    font-size: 4dvh;
+  }
+  .grove .grove-stop span,
+  .grove .grove-bottom button,
+  .grove .grove-head button,
+  .grove .grove-extras button,
+  .grove .grove-rail button {
+    min-height: 34px;
+    padding: 6px 15px;
+    font-size: 14px;
+  }
+  .grove .grove-bottom {
+    bottom: 2%;
+  }
+  .grove .grove-rail {
+    flex-wrap: nowrap;
+  }
+  .grove .grove-modes {
+    width: auto;
+    order: 0;
+  }
+  .grove .grove-stop span {
+    font-size: 16px;
+  }
+  .grove-hint {
+    margin-top: 3px;
+    padding: 3px 18px;
+  }
+  .grove-extras:not(:empty) {
+    padding-bottom: 5px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .toys button {
-    transition: none;
+  .grove * {
+    transition: none !important;
+  }
+}
+@media (orientation: portrait) {
+  .grove-mat {
+    background-image: url(/assets/grove/mats-tall.webp);
+  }
+}
+.grove-guide label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--pine);
+  padding: 10px;
+  background: #ecebd0;
+  border-radius: 15px;
+  cursor: pointer;
+}
+.grove-guide input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--pine);
+}
+.grove button[hidden] {
+  display: none;
+}
+.grove .grove-stage .felt.prop {
+  background: #fffcf080;
+  box-shadow: 0 3px 8px #65461b22;
+  border-radius: 25%;
+  padding: 0.6cqmin;
+}
+.grove .grove-stage .felt.prop.picked {
+  background: #fffada;
+}
+.grove .grove-stage .felt.in-basket {
+  width: min(15cqw, 16cqh);
+}
+.grove .grove-stage .felt.in-basket i {
+  filter: drop-shadow(0 3px 2px #532b1433);
+}
+.grove .grove-extras button:disabled {
+  opacity: 0.8;
+}
+@media (max-width: 360px) {
+  .grove-head h1 {
+    font-size: 17px;
+    letter-spacing: 0.01em;
+  }
+  .grove .grove-head button {
+    padding-inline: 10px;
+  }
+}
+@media (max-height: 470px) and (orientation: landscape) {
+  .grove .grove-stage .felt.prop {
+    width: max(42px, min(13cqw, 21cqh));
   }
 }

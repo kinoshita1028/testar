@@ -1,7 +1,7 @@
 // ログイン（4 つの入り方）と、はじめてのパスワード決め。
 //   1. 法人コード → ログインID とパスワード（園の共有アカウントは これ）  2. メールアドレスとパスワード
 //   3. Google でログイン  4. Microsoft でログイン（3・4 は、提供元が設定したときだけボタンが出る。登録済みのメールと一致した人だけ入れる）
-import { S, $, esc, api, go, store, UI, loadMe, icon, mascot, burst, setOrgTheme } from './core.js';
+import { S, $, esc, api, go, store, UI, loadMe, icon, burst, setOrgTheme } from './core.js';
 
 import { sprout } from './portal-art.js';
 
@@ -12,7 +12,7 @@ const welcome = () => `<div class="intro">
   <p>職員・園長・主任・本部、<span>それぞれの仕事をAIがお手伝いします。</span></p>
   <img class="welcome" src="/assets/nursery.png" alt="">
 </div>`;
-const playDoor = `<button class="play-door" id="to-play"><span class="pd-art" aria-hidden="true">${mascot('piyo', 'cheer')}</span><b>あそびば</b><small>ログインせずに子どもと遊べます</small>${icon('next')}</button>`;
+const playDoor = `<button class="play-door" id="to-play"><span class="pd-art" aria-hidden="true"><span class="grove-squirrel"></span></span><b>あそびば</b><small>ログインせずに子どもと遊べます</small>${icon('next')}</button>`;
 
 /* ---------- ほかの入り方（メール・Google・Microsoft） ---------- */
 let ssoOpts = null;
