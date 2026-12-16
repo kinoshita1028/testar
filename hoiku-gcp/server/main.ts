@@ -11,6 +11,14 @@ import { installJsonConsole } from './log.ts';
 import { makeShutdown } from './shutdown.ts';
 
 installJsonConsole();
+if (process.env.AWS_DEPLOYMENT === '1') {
+  const e=process.env;
+  if (!e.DB_HOST || !e.DB_PASSWORD || e.DATABASE_URL || e.INSTANCE_CONNECTION_NAME || e.DB_SSL!=='verify-full' || !e.DB_SSL_CA ||
+      e.COOKIE_SECURE!=='1' || e.SEED_DEMO==='1' || e.AI_SAMPLE!=='0' || e.OPERATOR_DEV || e.HOIKU_LAB ||
+      !e.APP_BASE_URL?.startsWith('https://') || !makeAi().real) {
+    throw new Error('AWS 設定不足。DB・TLS・AI・認証とデモ無効化を確認してください。');
+  }
+}
 if (onCloudRun() && !hasRealDb()) console.error('Cloud SQL の設定（INSTANCE_CONNECTION_NAME など）がありません。このままでは、台が止まるたびにデータが消えます。');
 if (onCloudRun() && process.env.COOKIE_SECURE !== '1') console.warn('COOKIE_SECURE=1 が入っていません。Cloud Run では必ず入れてください。');
 const db = await openDb();

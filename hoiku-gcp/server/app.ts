@@ -1,4 +1,5 @@
 // アプリ本体：ログイン・ホーム・基本データ（園・クラス・職員）・権限の付与・設定。相談と書類は別ファイル。
+import { trialLab } from './trial.ts';
 import { Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { readFile } from 'node:fs/promises';
@@ -21,6 +22,7 @@ import { operatorRoutes, orgUsageRoutes } from './operator.ts';
 import { taskRoutes } from './tasks.ts';
 import { logEvent, traceOf } from './log.ts';
 import { canPremium } from './usage.ts';
+import { operationRoutes } from './operations.ts';
 import { bizRoutes } from './biz.ts';
 import { setupRoutes, setupBrief } from './setup.ts';
 import { extractXlsx } from './lib/extract/xlsx.ts';
@@ -281,6 +283,8 @@ export function makeBasics(db: Db, now: () => Date) {
 
 export function createApp(deps: Deps): Hono<Env> {
   const { db } = deps;
+  const lab = trialLab(deps, COOKIE);
+  if (lab) deps = lab.deps;
   const { saveClass, createUser, planImport, commitImport } = makeBasics(db, deps.now);
   const app = new Hono<Env>();
   const secure = process.env.COOKIE_SECURE === '1';
@@ -318,6 +322,7 @@ export function createApp(deps: Deps): Hono<Env> {
     if (c.req.method !== 'GET' && c.req.header('x-hoiku') !== '1') throw new HttpError(403, 'CSRF', 'この操作はできません。画面を読み込み直してください。');
     await next();
   });
+  app.get('/api/demo', c => c.json({ enabled: !!lab }));
   app.get('/api/org/:code', async (c) => {
     const o = await db.one('select name, settings from orgs where code = $1', [c.req.param('code').toLowerCase()]);
     if (!o) throw new HttpError(404, 'NO_ORG', '法人コードが見つかりません。もう一度たしかめてください。');
@@ -340,6 +345,7 @@ export function createApp(deps: Deps): Hono<Env> {
     if (!ok) throw wrong;
     if (await db.one('select 1 as x from orgs where id = $1 and stopped_at is not null', [u.org_id])) throw new HttpError(403, 'ORG_STOPPED', 'この法人は、いま利用を止めています。提供元に問い合わせてください。');
     const personal = !!b.personal && u.settings?.allowPersonal !== false;
+    lab?.clear(c);
     const token = await createSession(db, u, personal);
     setCookie(c, COOKIE, token, { httpOnly: true, sameSite: 'Lax', path: '/', secure, maxAge: personal ? 60 * 60 * 24 * 30 : undefined });
     await audit(db, { orgId: u.org_id, id: u.id }, 'login', '', { via: email ? 'email' : 'id' });
@@ -347,6 +353,7 @@ export function createApp(deps: Deps): Hono<Env> {
   });
   loginRoutes(app, deps, { cookie: COOKIE, secure });   // Google／Microsoft でログイン（鍵があるときだけ）
   app.post('/api/logout', async (c) => {
+    lab?.clear(c);
     const t = getCookie(c, COOKIE); if (t) await dropSession(db, t);
     deleteCookie(c, COOKIE, { path: '/' }); c.header('clear-site-data', '"cache", "storage"');
     return c.json({ ok: true });
@@ -357,14 +364,16 @@ export function createApp(deps: Deps): Hono<Env> {
     const me = await loadSession(db, getCookie(c, COOKIE), deps.now());
     if (!me) throw new HttpError(401, 'NEED_LOGIN', 'ログインしてください。');
     const path = new URL(c.req.url).pathname;
+    if (me.kids && !['/api/play/unlock','/api/play/lock'].includes(path)) throw new HttpError(423, 'KIDS', 'こどもモード中です。');
     if (me.mustChange && !['/api/me', '/api/password'].includes(path)) throw new HttpError(403, 'MUST_CHANGE', 'はじめに、自分のパスワードを決めてください。');
     me.features = featuresOf(me);
-    const feat = featureForPath(path); if (feat && !feat.split('|').some((f) => me.features.includes(f))) throw forbidden();   // 本部が止めた機能は、API でも使えない
+    const feat = featureForPath(path); if (path !== '/api/play/unlock' && feat && !feat.split('|').some((f) => me.features.includes(f))) throw forbidden();   // 本部が止めた機能は、API でも使えない
     guardPath(me, c.req.method, path);   // 職員・資料・書式・連携・利用のようす も、機能キーで守る
     c.set('me', me);
     await next();
   });
 
+  lab?.routes(app);
   const myClasses = (me: Me, fy: number) => db.q(`select c.id, c.name, c.age, c.headcount, c.nursery_id, (cs.user_id is not null) as mine
     from classes c left join class_staff cs on cs.class_id = c.id and cs.user_id = $2
     where c.org_id = $1 and c.fiscal_year = $3 and ($4::uuid is null or c.nursery_id = $4) order by (cs.user_id is null), c.sort, c.name`, [me.orgId, me.id, fy, me.role === 'hq' ? null : me.nurseryId]);
@@ -375,7 +384,7 @@ export function createApp(deps: Deps): Hono<Env> {
     return c.json({
       user: { id: me.id, name: me.name, loginId: me.loginId, role: me.role, nurseryId: me.nurseryId, nurseryName: me.nurseryName, isOwner: me.isOwner, canAudit: me.canAudit, mustChange: me.mustChange, prefs: me.prefs, personal: me.personal,
         isShared: me.isShared, email: me.email, tier: me.tier, theme: me.theme },
-      features: me.features ?? featuresOf(me), storage: await storageInfo(db, me.orgId), aiSample: deps.ai.sample, aiPremium: canPremium(me) /* 相談で「高性能」を選べる人か */, setup: setupBrief(me) /* はじめの設定の案内 */,
+      lab: lab?.info(c), features: me.features ?? featuresOf(me), storage: await storageInfo(db, me.orgId), aiSample: deps.ai.sample, aiPremium: canPremium(me) /* 相談で「高性能」を選べる人か */, setup: setupBrief(me) /* はじめの設定の案内 */,
       org: { code: me.orgCode, name: me.orgName, settings: { theme: cleanTheme(me.orgSettings.theme), idleMinutes: idleMinutes(me), unlockAll: !!me.orgSettings.unlockAll, allowPersonal: me.orgSettings.allowPersonal !== false } },
       today, fiscalYear: fy, classes: me.mustChange ? [] : await myClasses(me, fy), auditors: auditors.map((a) => a.name), unlocks: unlocksOf(me), aiReal: deps.ai.real,
     });
@@ -403,6 +412,10 @@ export function createApp(deps: Deps): Hono<Env> {
     if (Array.isArray(b.seenUnlocks)) p.seenUnlocks = UNLOCKS.map((u) => u.key).filter((k) => b.seenUnlocks.includes(k));   // 「あたらしく ひらきました」を見たしるし（入り直しても、もう出さない）
     await db.q('update users set prefs = $2::jsonb where id = $1', [me.id, JSON.stringify(p)]);
     return c.json({ prefs: p });
+  });
+  for (const action of ['lock','unlock']) app.post('/api/play/'+action, async c => {
+    await db.q('update sessions set kids=$2 where token_hash=$1',[sessionHash(getCookie(c,COOKIE)!),action==='lock']);
+    return c.json({ok:true});
   });
   app.post('/api/play/ping', async (c) => { await bump(db, c.get('me'), 'plays'); return c.json({ ok: true }); });
 
@@ -621,6 +634,7 @@ export function createApp(deps: Deps): Hono<Env> {
   portalRoutes(app, deps);     // テーマ・お知らせ・外部リンク・ホームの並べ替え・カレンダー
   accountRoutes(app, deps);
   orgUsageRoutes(app, deps);
+  operationRoutes(app, deps);
   bizRoutes(app, deps);         // 業務：職員台帳・シフト・給与の目安・各園の状況
   setupRoutes(app, deps);       // はじめの設定（F10）：7 つの段の 済み／まだ と、動作確認
   app.all('/api/*', () => { throw notFound(); });

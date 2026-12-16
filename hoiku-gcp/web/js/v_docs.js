@@ -167,7 +167,17 @@ export async function docView({ id }, view) {
     } else bar = dl;
     view.innerHTML = `${head}${note}${memo}${body}${review}
       <div class="actionbar"><span class="save-state" id="ss"></span>${bar}</div>
-      <p class="entry-foot">${askButtonHtml('ask-doc')}${d.mine && ['draft', 'returned', 'done'].includes(d.status) ? ` <button class="linklike danger" id="del">${icon('trash')}この書類を消す</button>` : ''}</p>`;
+      <p class="entry-foot"><button class="linklike" id="doc-print">印刷・PDF保存（確認用）</button>　${askButtonHtml('ask-doc')}${d.mine && ['draft', 'returned', 'done'].includes(d.status) ? ` <button class="linklike danger" id="del">${icon('trash')}この書類を消す</button>` : ''}</p>`;
+    $('#doc-print',view).onclick=()=>{
+      if (dirty || d.flags.some(f=>!f.resolved)) return UI.toast(dirty?'先に保存してください。':'未確認の内容を確認してください。');
+      const paper=document.createElement('article'); paper.id='print-copy';
+      paper.innerHTML=`<h1>${esc(d.title)}</h1><p>${esc(d.templateName)}　${esc(d.statusLabel)}　${esc(d.doc_date)}</p>${d.fields.map(f=>`<section><h2>${esc(f.label)}</h2><div>${esc((f.kind==='auto'?d.auto:d.vals)[f.key]||'')}</div></section>`).join('')}`;
+      document.body.append(paper);
+      const close=()=>paper.remove();
+      window.addEventListener('afterprint',close,{once:true});
+      window.print();
+      if (!window.matchMedia('print').matches) close();
+    };
     $('#ask-doc', view)?.addEventListener('click', () => { const cur = d.mine ? collect() : d.vals;   // E04：この書類のことを AI に相談（中身を文脈として渡す）
       askAbout({ feature: 'docs', title: d.title, context: `書類「${d.title}」（${d.templateName}・${d.statusLabel}）\n【メモ】\n${memoVal()}\n【欄】\n${textFields().map((f) => `${f.label}：${cur[f.key] ?? ''}`).join('\n')}` }); });
     stopVoice = attachVoice($('#mic', view), $('#memo', view));

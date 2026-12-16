@@ -116,7 +116,7 @@ export const store = {
 /* ---------- サーバーとのやりとり ---------- */
 export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
 export async function api(path, opts = {}) {
-  const init = { method: opts.method ?? (opts.body || opts.form ? 'POST' : 'GET'), headers: { 'x-hoiku': '1' }, credentials: 'same-origin' };
+  const init = { method: opts.method ?? (opts.body || opts.form ? 'POST' : 'GET'), headers: { ...(S.lab ? {'x-hoiku-provider':S.lab.active||'sample'} : {}), 'x-hoiku': '1' }, credentials: 'same-origin' };
   if (opts.form) init.body = opts.form;
   else if (opts.body !== undefined) { init.headers['content-type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
   let res;
@@ -124,6 +124,9 @@ export async function api(path, opts = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const e = data.error ?? {};
+    if (res.status===423 && e.code==='KIDS') {
+      setKids(true); sessionStorage.setItem('hoiku_kid_session','1'); location.replace('/play');
+    }
     if (res.status === 401 && e.code === 'NEED_LOGIN' && S.me) { S.me = null; toLogin('しばらく使っていなかったので、ログアウトしました。'); }
     throw new ApiError(res.status, e.code ?? 'ERROR', e.message ?? 'うまくいきませんでした。もう一度ためしてください。');
   }
@@ -131,7 +134,7 @@ export async function api(path, opts = {}) {
 }
 /** 答えが少しずつ流れてくる呼び出し（相談） */
 export async function apiStream(path, body, on) {
-  const res = await fetch('/api' + path, { method: 'POST', headers: { 'x-hoiku': '1', 'content-type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
+  const res = await fetch('/api' + path, { method: 'POST', headers: { ...(S.lab ? {'x-hoiku-provider':S.lab.active||'sample'} : {}), 'x-hoiku': '1', 'content-type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
   if (!res.ok || !res.body) { const d = await res.json().catch(() => ({})); throw new ApiError(res.status, d.error?.code ?? 'ERROR', d.error?.message ?? 'うまくいきませんでした。もう一度ためしてください。'); }
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
   for (;;) {
@@ -237,7 +240,7 @@ export async function render() {
     const m = r.re.exec(path); if (!m) continue;
     const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
     if (r.opts.public) { document.getElementById('app').className = ''; cleanup = (await r.handler(params, document.getElementById('app'))) || null; return; }
-    if (!S.me) { if (!(await loadMe())) { toLogin(); return; } }
+    if (!S.me) { if (!(await loadMe())) { if(!S.kids) toLogin(); return; } }
     if (S.me.mustChange && path !== '/first') { history.replaceState({}, '', '/first'); return render(); }
     if (r.opts.bare) { cleanup = (await r.handler(params, document.getElementById('app'))) || null; return; }
     Shell.mount(); Shell.mark(path, r.opts.title);
@@ -252,7 +255,7 @@ export async function render() {
 export async function loadMe() {
   try {
     const d = await api('/me');
-    Object.assign(S, { me: d.user, org: d.org, today: d.today, fiscalYear: d.fiscalYear, classes: d.classes, auditors: d.auditors, unlocks: d.unlocks, aiReal: d.aiReal, aiSample: !!d.aiSample, aiPremium: !!d.aiPremium, features: d.features ?? [], storage: d.storage ?? S.storage, setup: d.setup ?? null });
+    Object.assign(S, { me: d.user, lab:d.lab, org: d.org, today: d.today, fiscalYear: d.fiscalYear, classes: d.classes, auditors: d.auditors, unlocks: d.unlocks, aiReal: d.aiReal, aiSample: !!d.aiSample, aiPremium: !!d.aiPremium, features: d.features ?? [], storage: d.storage ?? S.storage, setup: d.setup ?? null });
     store.set('hoiku_org', d.org.code); store.set('hoiku_theme_org', themeName(d.org.settings?.theme)); applyTheme();
     document.documentElement.classList.toggle('quiet', !!d.user.prefs?.quiet);
     Idle.start();

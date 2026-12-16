@@ -19,6 +19,12 @@ const need = (ok, view) => async (p, el) => (ok() ? view(p, el) : go('/', { repl
 const notStaff = () => S.me.role !== 'staff';
 const hq = () => S.me.role === 'hq';
 
+import { books, operationsView } from './v_operations.js';
+import { labView } from './v_lab.js';
+import { demoView } from './try-demo.js';
+for (const [kind,[title]] of Object.entries(books)) route('/'+kind,need(()=>can(kind)&&!S.me.isShared,(_p,view)=>operationsView(kind,view)),{title});
+route('/lab', need(()=>!!S.lab,labView), { title:'AI接続テスト' });
+route('/demo', demoView, { public: true });
 route('/login', orgView, { public: true });
 route('/login/mail', mailLoginView, { public: true });
 route('/o/:code', loginView, { public: true });

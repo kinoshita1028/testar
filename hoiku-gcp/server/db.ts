@@ -76,6 +76,7 @@ export function dbTarget(env: Env = process.env, opts: { url?: string; dataDir?:
  */
 function sslFor(env: Env, fromUrl: boolean): Record<string, any> | undefined {
   const mode = (env.DB_SSL ?? '').trim().toLowerCase(); const caPath = (env.DB_SSL_CA ?? '').trim();
+  if (mode === 'verify-full') return { ...(caPath ? {ca: readFileSync(caPath,'utf8')} : {}), rejectUnauthorized:true };
   if (mode === 'disable' || mode === '0' || mode === 'off') return undefined;
   if (caPath) return { ca: readFileSync(caPath, 'utf8'), rejectUnauthorized: true, checkServerIdentity: () => undefined };
   return mode === 'require' || mode === '1' || fromUrl ? { rejectUnauthorized: false } : undefined;

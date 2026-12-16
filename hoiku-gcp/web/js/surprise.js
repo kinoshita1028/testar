@@ -3,7 +3,9 @@
 //  ・ボタン・入力・文字・小窓・相談・書類の中では 何もしない（押したことを横取りもしない）
 //  ・さわっていないのに 音は出さない。しずかモードでは 何もしない
 //  ・待っている間に動く時計は持たない（さわったあとの 短い片づけだけ）
-import { S, tone, noise, melody, NOTES, quiet, reduceMotion, sticker, mascot, pick } from './play/kit.js';
+import { S, mascot } from './core.js';
+import { sticker } from './icons.js';
+import { tone, noise, melody, NOTES, quiet, reduceMotion, pick } from './play/kit.js';
 
 let on = false; let layer = null; let peeker = null;
 const timers = new Set();

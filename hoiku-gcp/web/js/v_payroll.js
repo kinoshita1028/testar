@@ -83,6 +83,7 @@ export async function statusView(_p, view) {
       <div><dt>${icon('board')}必須タスク</dt><dd>${taskHtml}</dd></div>
       <div><dt>${icon('stamp')}確認待ちの書類</dt><dd><b class="${r.docsWaiting ? 'warn-text' : ''}">${r.docsWaiting}件</b></dd></div>
       <div><dt>${icon('sparkle')}AI を使った回数（${+st.month.slice(5)}月）</dt><dd><b>${r.aiCount}回</b></dd></div>
+      ${Object.entries(r.operations||{}).map(([key,num])=>`<div><dt>${icon('doc')}${({contracts:'契約・手続き',inspection:'監査対応',allowance:'処遇改善'})[key]}</dt><dd><a href="/${key}?n=${r.nursery.id}">${num.closed} / ${num.count} 件 ${key==='contracts'?'終了':'確認済み'}</a></dd></div>`).join('')}
       <div><dt>${icon('user')}共有アカウントの最終ログイン</dt><dd>${r.shared.length ? r.shared.map((s) => { const n = days(s.lastLogin); return `<span class="os-login ${n === null || n >= 14 ? 'warn-text' : ''}">${esc(s.label)}：${s.lastLogin ? `${esc(fmtWhen(s.lastLogin))}${n >= 1 ? `（${n}日前）` : ''}` : 'まだ ありません'}</span>`; }).join('') : '<span class="muted">共有アカウントは ありません</span>'}</dd></div></dl></div>`;
   };
   const load = async () => {

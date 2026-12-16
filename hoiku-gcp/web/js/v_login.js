@@ -5,6 +5,7 @@ import { S, $, esc, api, go, store, UI, loadMe, icon, mascot, burst, setOrgTheme
 
 import { sprout } from './portal-art.js';
 
+const tryDemo = async () => (await api('/demo').catch(()=>null))?.enabled ? '<a class="btn btn-primary btn-block try-login" href="/demo">入力せずにデモを試す</a>' : '';
 const welcome = () => `<div class="intro">
   <div class="wordmark">${sprout}ほいくAI</div>
   <h1>保育の相談も、書類づくりも。</h1>
@@ -43,7 +44,7 @@ export async function orgView(_p, app) {
   if (saved && location.pathname !== '/login') { history.replaceState({}, '', `/o/${saved}`); return loginView({ code: saved }, app); }
   document.title = 'ほいくAI'; const o = await loadOpts();
   app.innerHTML = `<div class="content login">${welcome()}
-    <div class="card"><h2>法人コードでログイン</h2>${ssoMessage()}
+    <div class="card"><h2>法人コードでログイン</h2>${await tryDemo()}${ssoMessage()}
       <p>法人から伝えられた「法人コード」を入れてください。</p>
       <form id="f"><div class="field"><label for="code">法人コード</label><input class="input" id="code" autocomplete="organization" autocapitalize="none" spellcheck="false" placeholder="例：mihon" value="${esc(saved ?? '')}" required></div>
       <p class="field-err" id="err" hidden></p>
@@ -64,7 +65,7 @@ export async function loginView({ code }, app) {
   document.title = `${org.name}｜ほいくAI`; const o = await loadOpts();
   app.innerHTML = `<div class="content login">${welcome()}
     <div class="card"><h2>ログイン</h2>
-      <p class="login-org">${esc(org.name)}</p>
+      <p class="login-org">${esc(org.name)}</p>${code === 'mihon' && org.aiSample ? await tryDemo() : ''}
       ${msg ? `<div class="notice ok small">${icon('check')}<div>${esc(msg)}</div></div>` : ''}
       <form id="f" autocomplete="on">
         <div class="field"><label for="lid">ログインID</label><input class="input" id="lid" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
@@ -83,7 +84,7 @@ export async function loginView({ code }, app) {
     e.preventDefault(); const btn = $('#go'); btn.disabled = true; $('#err').hidden = true;
     try {
       await api('/login', { body: { orgCode: code, loginId: $('#lid').value.trim(), password: $('#pw').value, personal: !!$('#personal')?.checked } });
-      if (await loadMe()) go('/', { replace: true });
+      if (await loadMe()) go('/', { replace: true }); else throw new Error('ログイン状態を確認できません。Cookieを利用できるブラウザで開いてください。');
     } catch (er) { $('#err').textContent = er.message; $('#err').hidden = false; $('#pw').value = ''; $('#pw').focus({ preventScroll: true }); } finally { btn.disabled = false; }
   };
 }
@@ -108,7 +109,7 @@ export async function mailLoginView(_p, app) {
     e.preventDefault(); const btn = $('#go'); btn.disabled = true; $('#err').hidden = true;
     try {
       await api('/login', { body: { email: $('#em').value.trim(), password: $('#pw').value } });
-      if (await loadMe()) go('/', { replace: true });
+      if (await loadMe()) go('/', { replace: true }); else throw new Error('ログイン状態を確認できません。Cookieを利用できるブラウザで開いてください。');
     } catch (er) { $('#err').textContent = er.message; $('#err').hidden = false; $('#pw').value = ''; $('#pw').focus({ preventScroll: true }); } finally { btn.disabled = false; }
   };
 }

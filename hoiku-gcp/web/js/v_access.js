@@ -15,7 +15,7 @@ export async function accessView(_p, view) {
   const groups = () => [...new Set(feats().map((f) => f.group))];
   /** いまの入・切と、もとの決まり（base）から、「足す・外す」を作る */
   const diff = (base, on) => ({ add: on.filter((k) => !base.includes(k)), remove: base.filter((k) => !on.includes(k)) });
-  const boxes = (on, base, staffLike) => groups().map((g) => `<h4 class="acc-group">${esc(g)}から使える機能</h4><div class="acc-list">${feats().filter((f) => f.group === g).map((f) => {
+  const boxes = (on, base, staffLike, who = role) => groups().map((g) => `<h4 class="acc-group">${esc(g)}から使える機能</h4><div class="acc-list">${feats().filter((f) => f.group === g && (who === 'director' || !['inspection', 'allowance'].includes(f.key))).map((f) => {
     const lock = staffLike && LEADER_ONLY.includes(f.key); const changed = on.includes(f.key) !== base.includes(f.key);
     return `<label class="check acc-item ${lock ? 'locked' : ''}"><input type="checkbox" value="${f.key}" ${on.includes(f.key) ? 'checked' : ''} ${lock ? 'disabled' : ''}><span>${esc(f.label)}${changed ? '<span class="chip std">変えています</span>' : ''}${lock ? '<br><span class="hint">登録は、園長・主任から</span>' : ''}</span></label>`;
   }).join('')}</div>`).join('');
@@ -52,7 +52,7 @@ export async function accessView(_p, view) {
   const editUser = (u) => {
     const base = d.roles[u.role];
     const m = UI.modal(`${u.name} の機能`, `<p class="small muted">${esc(u.nursery)}・${roleLabel(u)}。チェックを入れた機能を使えます。「${ROLES.find(([k]) => k === u.role)?.[1] ?? ''}」の決まりとちがう所だけが、このアカウントの増減として残ります。</p>
-      <form id="af">${boxes(u.features, base, u.role === 'staff')}
+      <form id="af">${boxes(u.features, base, u.role === 'staff', u.role)}
       <div class="btn-row end" style="margin-top:14px"><button type="button" class="btn" id="a-reset">${icon('undo')}役割の決まりに戻す</button><button class="btn btn-primary">決める</button></div></form>`, { wide: true, sticky: true });
     $('#a-reset', m.el).onclick = () => { m.close(); put({ user: { id: u.id, add: [], remove: [] } }, '役割の決まりに戻しました'); };
     $('#af', m.el).onsubmit = (e) => { e.preventDefault(); const on = $$('input[type=checkbox]', m.el).filter((x) => x.checked).map((x) => x.value); m.close(); put({ user: { id: u.id, ...diff(base, on) } }, '決めました'); };

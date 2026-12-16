@@ -70,6 +70,8 @@ function homeStart(items, role) {
       <time datetime="${esc(S.today)}">${icon('calendar')}${esc(S.today.slice(0, 4))}年${esc(fmtDate(S.today))}</time>
     </div><img src="/assets/nursery.png" alt=""></div>
     ${items.length ? `<section class="shortcuts" aria-label="仕事の入口">${items.join('')}</section>` : ''}
+    ${(can('inspection') || can('allowance') || can('contracts')) && !S.me.isShared ? `<div class="lab-tools">${[['contracts','雇用契約'],['inspection','監査対応'],['allowance','処遇改善・加算']].filter(([key])=>can(key)).map(([key,label])=>`<button class="btn btn-sm" data-go="/${key}">${label}</button>`).join('')}</div>` : ''}
+    ${S.lab ? `<div class="lab-tools"><button class="btn btn-sm" data-go="/lab">AI接続テスト　${({openai:'OpenAI 使用中',gemini:'Gemini 使用中'})[S.lab.active]||'見本から切り替える'}</button></div>` : ''}
     ${trialNote()}
   </div>`;
 }

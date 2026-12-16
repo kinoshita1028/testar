@@ -19,12 +19,15 @@ ENV NODE_ENV=production PORT=8080 DATA_DIR=/tmp/hoiku-data
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
+COPY certs ./certs
 COPY server ./server
 COPY web ./web
 COPY tools ./tools
 # 版が足りない Node で作ってしまったら、ここで止める
 RUN node -e "const [a,b]=process.versions.node.split('.').map(Number); if(a<22||(a===22&&b<18)){console.error('Node 22.18+ required: '+process.version);process.exit(1)}"
 # root でない利用者で動かす
+# 作業元が 0600 の環境でも、実行ユーザーから読み取れるようにする。書き込みは許可しない。
+RUN chmod -R a+rX,go-w package.json server web tools certs
 USER node
 EXPOSE 8080
 # 手元の docker 用（Cloud Run は これを見ない。Cloud Run の確かめは infra/ の startup／liveness probe）

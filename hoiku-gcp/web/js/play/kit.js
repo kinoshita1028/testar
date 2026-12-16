@@ -1,13 +1,13 @@
 // あそびばの共通の部品：音・マイク・くりかえし・ちいさな道具。
-// それぞれの遊び（play/<id>.js）は、ここから取りこんで使う。このファイルは遊びの都合で書きかえない。
-import { S, $, $$, esc, api, go, unlocked, icon, mascot, burst, reduceMotion } from '../core.js';
-import { sticker, prop, confetti } from '../icons.js';
-
-export { S, $, $$, esc, api, go, unlocked, icon, mascot, sticker, prop, burst, confetti, reduceMotion };
+import { unlocked, reduceMotion } from '../core.js';
+export { unlocked, reduceMotion };
 
 /** しずかモード（設定）。音は鳴らさず、動きも少なくする */
 export const quiet = () => document.documentElement.classList.contains('quiet');
 
+let silent;
+export function muted(){ return silent ?? (quiet() || reduceMotion()); }
+export function setMute(on){ silent=on; }
 let actx = null;
 /** みんなで使う AudioContext。音が出せない端末では null */
 export function audio() {
@@ -16,7 +16,7 @@ export function audio() {
 
 /** みじかい音。slide は終わりの高さとの差（Hz） */
 export function tone(freq, dur = 0.16, type = 'sine', vol = 0.12, slide = 0, delay = 0) {
-  if (quiet()) return;
+  if (location.pathname.startsWith('/play') ? muted() : quiet()) return;
   const a = audio(); if (!a) return;
   try {
     const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + delay;
@@ -28,7 +28,7 @@ export function tone(freq, dur = 0.16, type = 'sine', vol = 0.12, slide = 0, del
 
 /** ざーっという音（水・風・花火など）。freq はこもり具合 */
 export function noise(dur = 0.3, vol = 0.1, freq = 1200, q = 0.8, delay = 0) {
-  if (quiet()) return;
+  if (location.pathname.startsWith('/play') ? muted() : quiet()) return;
   const a = audio(); if (!a) return;
   try {
     const n = Math.floor(a.sampleRate * dur), buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0);
@@ -64,6 +64,7 @@ export function loop(fn) {
 export async function openMic() {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
   const a = audio(); if (!a) { stream.getTracks().forEach((t) => t.stop()); throw new Error('no audio'); }
+  try {
   await a.resume();
   const analyser = a.createAnalyser(); analyser.fftSize = 1024; const data = new Uint8Array(analyser.fftSize);
   const src = a.createMediaStreamSource(stream); src.connect(analyser);
@@ -73,6 +74,7 @@ export async function openMic() {
     level(gain = 4.5) { analyser.getByteTimeDomainData(data); let sum = 0; for (const v of data) { const x = (v - 128) / 128; sum += x * x; } smooth += (Math.min(1, Math.sqrt(sum / data.length) * gain) - smooth) * 0.35; return smooth; },
     stop() { try { src.disconnect(); } catch { /* もう切れている */ } stream.getTracks().forEach((t) => t.stop()); },
   };
+  } catch(e) { stream.getTracks().forEach(t=>t.stop()); throw e; }
 }
 
 /** 場面の中での位置（px）。e はポインターのできごと */

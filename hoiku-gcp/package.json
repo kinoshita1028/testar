@@ -6,6 +6,7 @@
   "engines": { "node": ">=22.18" },
   "scripts": {
     "dev": "node server/main.ts",
+    "trial": "node tools/trial.ts",
     "start": "node server/main.ts",
     "seed": "node tools/seed.ts",
     "cli": "node tools/cli.ts",

@@ -69,7 +69,7 @@ export function makeImager(env: NodeJS.ProcessEnv = process.env): Imager {
           catch (e) { if (e instanceof GcpAuthError) throw fail('AI_KEY', 'AI の設定（Google Cloud の権限）が正しくありません。提供元に知らせてください。'); throw e; }
         } else base = (env[BASE[provider]![0]] || BASE[provider]![1]).replace(/\/$/, '');
         try {
-          res = await fetch(base + path, { method: 'POST', signal: AbortSignal.timeout(120_000), body: JSON.stringify(body),
+          res = await fetch(base + path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(120_000), body: JSON.stringify(body),
             headers: { 'content-type': 'application/json', ...(provider === 'gemini' ? { 'x-goog-api-key': key } : { authorization: `Bearer ${key}` }) } });
         } catch { throw fail('AI_NETWORK', 'AI につながりませんでした。少し待ってから、もう一度ためしてください。'); }
         if (res.ok) return res.json();

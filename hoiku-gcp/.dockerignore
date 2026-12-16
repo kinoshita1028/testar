@@ -17,3 +17,5 @@ cloudbuild.yaml
 *.tfstate
 *.tfstate.*
 .terraform
+
+aws

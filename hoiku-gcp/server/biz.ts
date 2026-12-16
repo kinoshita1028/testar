@@ -395,6 +395,8 @@ export function bizRoutes(app: Hono<Env>, deps: Deps): void {
   app.get('/api/org-status', async (c) => {
     const me = requireFeature(c, 'org_status'); const today = todayJst(deps.now()); const q = c.req.query('month'); const month = isMonth(q) ? q : today.slice(0, 7);
     const ns = await nurseriesOf(me.orgId); const first = `${month}-01`; const [y, m] = month.split('-').map(Number); const next = `${m === 12 ? y! + 1 : y}-${String(m === 12 ? 1 : m! + 1).padStart(2, '0')}-01`;
+    const operations = me.role==='hq' ? await db.q<{scope:string;kind:string;stats:{count:number;closed:number}}>(
+      "select scope,kind,stats from biz_files where org_id=$1 and kind in ('contracts','inspection','allowance') and period=''",[me.orgId]) : [];
     const shifts = await db.q<{ scope: string; status: string; stats: any; updated_at: string }>(`select scope, status, stats, updated_at from biz_files where org_id = $1 and kind = 'shift' and period = $2`, [me.orgId, month]);
     const users = await db.q<{ id: string; role: string; nursery_id: string | null; is_shared: boolean; login_id: string }>(`select id, role, nursery_id, is_shared, login_id from users where org_id = $1 and status = 'active' and nursery_id is not null`, [me.orgId]);
     const waiting = await db.q<{ nursery_id: string; n: number }>(`select nursery_id, count(*)::int as n from documents where org_id = $1 and status = 'requested' and nursery_id is not null group by nursery_id`, [me.orgId]);
@@ -416,6 +418,7 @@ export function bizRoutes(app: Hono<Env>, deps: Deps): void {
         for (const u of mine) { if (tr.length && !tr.includes(u.role)) continue; total++; if (doneSet.has(`${t.id}:${u.id}`)) ok++; }
       }
       return { nursery: n,
+        operations: Object.fromEntries(operations.filter(item=>item.scope===n.id).map(item=>[item.kind,{count:item.stats.count,closed:item.stats.closed}])),
         shift: sh ? { exists: true, status: sh.status, filledPct: Number(sh.stats?.filledPct) || 0, shortDays: Number(sh.stats?.shortDays) || 0, people: Number(sh.stats?.rows) || 0, updatedAt: sh.updated_at } : { exists: false },
         tasks: tasks === null ? null : { total, done: ok },
         docsWaiting: waiting.find((w) => w.nursery_id === n.id)?.n ?? 0,

@@ -23,6 +23,9 @@ export const FEATURES: FeatureDef[] = [
   { key: 'templates', label: '書式・ひな形の登録', min: 'leader', group: '園長・主任' },
   { key: 'people', label: 'クラスと職員', min: 'leader', group: '園長・主任' },
   { key: 'connect', label: 'ドライブ連携', min: 'leader', group: '園長・主任' },
+  { key: 'contracts', label: '雇用契約の管理', min: 'hq', group: '本部', fixed:true },
+  { key: 'inspection', label: '監査対応（園長・本部）', min: 'leader', group: '園長・主任' },
+  { key: 'allowance', label: '処遇改善の試算（園長・本部）', min: 'leader', group: '園長・主任' },
   { key: 'labor', label: '労務・職員・契約', min: 'hq', group: '本部' },
   { key: 'org_status', label: '各園の状況', min: 'hq', group: '本部' },
   { key: 'docs_hq', label: '本部向けの書類', min: 'hq', group: '本部' },
@@ -40,7 +43,8 @@ const defOf = (key: string) => FEATURES.find((f) => f.key === key);
 
 export interface Override { add?: string[]; remove?: string[] }
 /** 役割の既定（上の役割は下の機能を含む） */
-export const defaultFeatures = (role: string): string[] => FEATURES.filter((f) => MIN_RANK[f.min] <= (RANK[role] ?? 0)).map((f) => f.key);
+export const defaultFeatures = (role: string): string[] => FEATURES.filter((f) => MIN_RANK[f.min] <= (RANK[role] ?? 0)
+  && (role === 'director' || role === 'hq' || !['inspection', 'allowance'].includes(f.key))).map((f) => f.key);
 const apply = (set: Set<string>, o: Override | null | undefined) => {
   for (const k of Array.isArray(o?.add) ? o!.add! : []) { const d = defOf(k); if (d && !d.fixed) set.add(k); }
   for (const k of Array.isArray(o?.remove) ? o!.remove! : []) set.delete(k);
@@ -51,6 +55,7 @@ export function featuresOf(u: { role: string; orgSettings?: Record<string, any>;
   const set = new Set(defaultFeatures(u.role));
   apply(set, u.orgSettings?.features?.[u.role]);
   apply(set, u.featureOverride);
+  if (u.role !== 'director') { set.delete('inspection'); set.delete('allowance'); }
   return FEATURES.map((f) => f.key).filter((k) => set.has(k));
 }
 export const hasFeature = (me: Pick<Me, 'role'> & Partial<Me>, key: string): boolean => (Array.isArray(me.features) ? me.features : featuresOf(me)).includes(key);

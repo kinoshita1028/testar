@@ -475,3 +475,6 @@ create table if not exists task_runs (
   ok boolean,
   result jsonb not null default '{}'::jsonb
 );
+
+-- あそびばに渡した端末のセッションだけ、業務APIを止める
+alter table sessions add column if not exists kids boolean not null default false;

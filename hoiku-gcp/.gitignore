@@ -9,3 +9,6 @@ data/
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+
+cdk.out/
+cdk.context.json

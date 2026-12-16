@@ -13,3 +13,5 @@ infra
 *.tfstate
 *.tfstate.*
 .terraform
+
+aws

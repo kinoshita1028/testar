@@ -178,7 +178,7 @@ export function makeAi(env: NodeJS.ProcessEnv = process.env): Ai {
         try { base = await vertexBase(env); key = await accessToken(env); }
         catch (e) { if (e instanceof GcpAuthError) throw new AiError('AI_KEY', 'AI の設定（Google Cloud の権限）が正しくありません。提供元に知らせてください。'); throw e; }
       }
-      try { res = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...PROVIDERS[t.provider]!.headers(key) }, body: JSON.stringify(body), signal: signal ?? AbortSignal.timeout(120_000) }); }
+      try { res = await fetch(base + path, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json', ...PROVIDERS[t.provider]!.headers(key) }, body: JSON.stringify(body), signal: signal ?? AbortSignal.timeout(120_000) }); }
       catch (e) { if (i < 1 && !signal?.aborted) continue; throw new AiError('AI_NETWORK', 'AI につながりませんでした。少し待ってから、もう一度ためしてください。'); }
       if (res.ok) return res;
       const text = await res.text().catch(() => '');

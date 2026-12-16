@@ -313,3 +313,59 @@ html[data-theme] .sidebar a.side-ext { padding-inline:3px; gap:6px; font-size:14
   .trial-info summary { gap:2px; padding:8px 4px; }
   .trial-info summary .icon:last-child { width:14px; }
 }
+
+/* この環境だけのデモ入口 */
+.try-demo { max-width:680px; padding:24px 18px 36px; margin:0 auto; text-align:center; }
+.try-demo header { font-size:26px; font-weight:900; display:flex; gap:7px; align-items:center; justify-content:center; }
+.try-art { width:80%; max-width:360px; margin:10px 0 0; }
+.try-demo h1 { font-size:clamp(22px,5vw,31px); margin:8px auto; font-weight:900; }
+.try-demo p { margin:8px auto 18px; font-size:15px; text-wrap:pretty; }
+.try-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.try-grid button { border:1px solid #204b3a19; background:#d9f3e4; color:#113b2a; padding:20px 12px; border-radius:18px; cursor:pointer; line-height:1.5; }
+.try-grid button:nth-child(2){background:#dfedff}
+.try-grid button:nth-child(3){background:#ffe7d7}
+.try-grid button:nth-child(4){background:#fff2bc}
+.try-grid button:hover,.try-grid button:focus-visible { outline:2px solid #166b4c; }
+.try-grid b { display:block; font-size:22px; font-weight:900; }
+.try-grid span { font-size:14px; }
+.try-note { text-align:left; padding:12px 16px; background:#fff; border:1px solid #dde6db; border-radius:12px; }
+#try-state { color:var(--danger); font-size:15px; font-weight:bold; padding-top:10px; }
+.try-login { margin-bottom:20px; }
+@media(max-width:530px) {
+  .try-demo {padding-top:12px}
+  .try-demo p {font-size:14px}
+  .try-grid {grid-template-columns:1fr;gap:9px}
+  .try-grid button {display:flex; align-items:center; gap:12px; padding:14px 12px; text-align:left}
+  .try-grid b {font-size:19px; flex:none}
+  .try-grid span {font-size:13px}
+  .try-art {max-width:240px}
+}
+.lab-tools { display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px }
+.lab-panel { display:grid;gap:16px;max-width:760px;margin:auto }
+.lab-panel .card { min-width:0;overflow-wrap:anywhere;line-height:1.75 }
+.lab-panel summary { cursor:pointer; padding:12px 0; font-weight:700 }
+.lab-panel .field { display:block; margin:14px 0 }
+.lab-panel .input { display:block;width:100%;margin-top:6px }
+.lab-panel [role=status] {color:var(--ink);font-weight:bold}
+.ops,.op-grid{display:grid;gap:16px;min-width:0}
+.ops>* ,.op-grid>*{min-width:0}
+.ops .input{max-width:100%;width:auto;min-width:0;flex:1 1 170px}
+.ops .btn-row {margin-block:10px}
+.op-row {display:grid;gap:6px;min-width:0;text-align:left;line-height:1.55;flex:1;color:inherit;border:0;background:none;cursor:pointer;overflow-wrap:anywhere}
+.op-row span {font-size:.9rem}
+.op-row:hover b {text-decoration:underline}
+.op-grid {grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));margin-bottom:18px}
+.op-grid .input {display:block;width:100%;min-width:0;margin-top:6px}
+.op-grid .field {margin:0;display:block}
+.op-wide {grid-column:1/-1;overflow-wrap:anywhere}
+#op-checks label {padding:10px;display:block}
+#op-sum {padding:12px;border-radius:14px;background:#e4f5e9;color:#254837;font-weight:700}
+#print-copy{display:none}
+@media print {
+  body:has(#print-copy)>*:not(#print-copy){display:none!important}
+  body:has(#print-copy){background:white!important;overflow:visible;height:auto}
+  #print-copy {display:block;color:#111;font:11pt/1.65 sans-serif;overflow-wrap:anywhere}
+  #print-copy h1{font-size:18pt}
+  #print-copy h2{font-size:12pt;border-bottom:1px solid #555;break-after:avoid}
+  #print-copy section{break-inside:avoid;white-space:pre-wrap}
+}

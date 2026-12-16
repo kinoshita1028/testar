@@ -31,7 +31,7 @@ export interface Me {
   /** アカウントごとの機能の増減（本部が決める） */
   featureOverride: { add?: string[]; remove?: string[] };
   /** 使える機能キー（features.ts の featuresOf で決まる。API の入口で入れる） */
-  features?: string[];
+  features?: string[]; kids?: boolean;
 }
 export const isLeader = (me: Me) => me.role === 'director' || me.role === 'chief';
 export const idleMinutes = (me: { orgSettings: Record<string, any>; personal: boolean }) => (me.personal ? 60 * 24 * 30 : Number(me.orgSettings.idleMinutes ?? 15));
@@ -43,18 +43,18 @@ export async function createSession(db: Db, user: { id: string; org_id: string }
 }
 export async function loadSession(db: Db, token: string | undefined, now = new Date()): Promise<Me | null> {
   if (!token) return null;
-  const r = await db.one(`select s.personal, s.last_seen, u.id, u.org_id, u.login_id, u.name, u.role, u.nursery_id, u.is_owner, u.can_audit, u.must_change, u.counters, u.prefs, u.status, u.is_shared, u.email, u.tier, u.theme, u.features,
+  const r = await db.one(`select s.kids, s.personal, s.last_seen, u.id, u.org_id, u.login_id, u.name, u.role, u.nursery_id, u.is_owner, u.can_audit, u.must_change, u.counters, u.prefs, u.status, u.is_shared, u.email, u.tier, u.theme, u.features,
       o.code as org_code, o.name as org_name, o.settings as org_settings, o.stopped_at as org_stopped_at, o.op_settings as org_op_settings, coalesce(n.name,'') as nursery_name
     from sessions s join users u on u.id = s.user_id join orgs o on o.id = u.org_id left join nurseries n on n.id = u.nursery_id
     where s.token_hash = $1`, [sha(token)]);
   if (!r || r.status !== 'active' || r.org_stopped_at) return null;   // 運営者が止めた法人は、入れない
   // 共有アカウントの名前は「○○園 主任」「○○園 職員」（人の名前ではない）
   const name = r.is_shared && r.nursery_name ? `${r.nursery_name} ${r.role === 'chief' ? '主任' : '職員'}` : r.name;
-  const me: Me = { id: r.id, orgId: r.org_id, orgCode: r.org_code, orgName: r.org_name, orgSettings: { ...(r.org_settings ?? {}), ai: r.org_op_settings ?? {} } /* ai＝運営者だけが決める設定（本部の API からは変えられない） */, loginId: r.login_id, name, role: r.role,
+  const me: Me = { kids:!!r.kids, id: r.id, orgId: r.org_id, orgCode: r.org_code, orgName: r.org_name, orgSettings: { ...(r.org_settings ?? {}), ai: r.org_op_settings ?? {} } /* ai＝運営者だけが決める設定（本部の API からは変えられない） */, loginId: r.login_id, name, role: r.role,
     nurseryId: r.nursery_id, nurseryName: r.nursery_name, isOwner: r.is_owner, canAudit: r.can_audit && r.role === 'hq', mustChange: r.must_change, counters: r.counters ?? {}, prefs: r.prefs ?? {}, personal: r.personal,
     isShared: !!r.is_shared, email: r.email ?? '', tier: r.tier === 'premium' ? 'premium' : 'standard', theme: r.theme ?? '', featureOverride: r.features ?? {} };
   if (now.getTime() - new Date(r.last_seen).getTime() > idleMinutes(me) * 60_000) { await db.q('delete from sessions where token_hash = $1', [sha(token)]); return null; }
-  if (now.getTime() - new Date(r.last_seen).getTime() > 30_000) await db.q('update sessions set last_seen = $2 where token_hash = $1', [sha(token), now]);
+  if (!r.kids && now.getTime() - new Date(r.last_seen).getTime() > 30_000) await db.q('update sessions set last_seen = $2 where token_hash = $1', [sha(token), now]);
   return me;
 }
 export const dropSession = (db: Db, token: string) => db.q('delete from sessions where token_hash = $1', [sha(token)]);
