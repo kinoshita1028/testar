@@ -18,7 +18,7 @@
 - **業務**：シフト（見る・つくる）、職員台帳、給与の目安、雇用契約、監査対応、処遇改善・加算の試算、各園の状況（数だけ）
 - **はじめの設定**（`/setup`）：導入のときに することを、7 つの段で順番に案内する
 - **運営者画面**（`/operator`）：法人の作成・停止、モデルの設定、単価表、利用量と原価（CSV）。相談・書類・資料の中身は見えない
-- **あそびば**：「こもれびのもり」全4場面、8通りの遊び。ログイン不要で、保育者向けの声かけと実物遊びのヒント付き
+- **あそびば**：「こもれびのもり」全4場面の8通りと、「にじいろひろば」の8冊の絵本。ログイン不要で、保育者向けの声かけと実物遊びのヒント付き
 
 園児・保護者の台帳は持ちません。法人が Google Workspace を契約している必要は ありません（OneDrive の法人も、どちらも つながない試用モードの法人も使えます）。
 
@@ -529,7 +529,7 @@ PROJECT_ID=my-project infra/devcost.sh status
 - AI の下書きは、入力したメモにあることだけ。メモにない数字・「」の発言・名前には印が付く。
 - 個人情報：名前だけでは止めない。名前と、持病・アレルギー・住所などが組み合わさったら警告を出す（**送信は止めない**）。言葉の組み合わせで見つけるだけなので、見のがしがある。
 - はじめの設定：`server/setup.ts`・`web/js/v_setup.js`。覚え書きは `orgs.settings.setup`（済み／あとで／まだ と、動作確認の成否だけ）。
-- あそびば：入口とロックは `web/js/v_play.js`、遊びと保育者向けのヒントは `web/js/play/index.js`、人形と背景は `web/assets/grove/`。
+- あそびば：入口とロックは `web/js/v_play.js`、森は `web/js/play/index.js` と `web/assets/grove/`、ひろばは `web/js/play/atelier.js`、`journey.js`、`studio.js` と `web/assets/atelier/`。[各遊びの使い方](docs/trial-aws.md#あそびば)。
 - 配置：`Dockerfile`（Node 22 slim・root でない利用者・`node` を直接起動するので SIGTERM がアプリに届く）、`cloudbuild.yaml`、`infra/deploy.sh`、`infra/terraform/`。設計の説明は `docs/spec/50-infra-ops.md`。
 
 ### ログインの試行制限と、運営者のパスワード出し直し（運用の決まり）

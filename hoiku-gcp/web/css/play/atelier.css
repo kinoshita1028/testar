@@ -1,0 +1,410 @@
+/* 絵本を選ぶところと、画面いっぱいの見開き */
+.grove .other-world {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  min-height: 44px;
+  color: #18496a;
+  font-weight: 900;
+}
+.grove-cover .other-world {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 8px 8px;
+  font-size: clamp(14px, 1.6vw, 23px);
+  color: #18496a;
+}
+.other-world i {
+  display: block;
+  width: clamp(66px, 10vmin, 108px);
+  aspect-ratio: 1;
+  background: url(/assets/atelier/fronts.webp) left top/406% 203%;
+  border: 4px solid #fffdf5;
+  border-radius: 50%;
+  box-shadow: 0 3px 9px #662f163d;
+}
+.other-world b {
+  display: block;
+  background: #fffdf4;
+  border-radius: 22px;
+  padding: 0.52em 0.84em 0.64em;
+  box-shadow: 0 3px 0 #caa272;
+  margin-top: -0.3em;
+  white-space: nowrap;
+}
+#app.grove.atelier {
+  --ink: #173c55;
+  --paper: #fffdf3;
+  background: #f9efdc;
+}
+.grove.atelier:before {
+  background: url(/assets/atelier/fronts.webp) center/cover;
+  opacity: 0.2;
+  filter: blur(60px);
+}
+.atelier .grove-head h1 {
+  color: #145078;
+  font-size: clamp(18px, 3.65vmin, 40px);
+  letter-spacing: 0.07em;
+}
+.atelier .grove-head button:after {
+  display: none;
+}
+.atelier .grove-head {
+  padding: max(9px, env(safe-area-inset-top)) max(2%, env(safe-area-inset-right)) 12px
+    max(2%, env(safe-area-inset-left));
+}
+.atelier .grove-head button,
+.atelier .grove-bottom button,
+.book-room button {
+  box-shadow: 0 3px 0 #d8bd95;
+  background: #fffcf3;
+  min-height: 42px;
+  border-radius: 28px;
+  font-size: clamp(15px, 1.95vmin, 21px);
+  padding: 6px 1em;
+  font-weight: 900;
+}
+.rainbow-shelf,
+.book-room {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  background: #fff6df;
+}
+.rainbow-shelf {
+  background: radial-gradient(ellipse at top, #fffbec, #fbecd0);
+  justify-items: center;
+}
+.rainbow-shelf .grove-head {
+  align-self: stretch;
+  width: 100%;
+  padding-bottom: 1.5dvh;
+}
+.rainbow-shelf .grove-head h1 {
+  font-size: clamp(20px, 5.7vmin, 60px);
+  transform: rotate(-1.5deg);
+  letter-spacing: 0.14em;
+}
+.bookcase {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  width: min(95vw, 151dvh);
+  min-height: 0;
+  gap: clamp(10px, 2.8vmin, 40px);
+  padding: 6px 0 12px;
+}
+.bookcase button {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  overflow: hidden;
+  border-radius: 4% 6% 6% 4%;
+  background: #fffdf5;
+  box-shadow:
+    0 3px 0 #d5bc90,
+    0 5px 0 #fff9eb,
+    0 7px 0 #b6a181,
+    0 9px 18px #7e4a1721;
+  position: relative;
+  isolation: isolate;
+  transition: translate 0.16s;
+}
+.bookcase button:after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  background: linear-gradient(90deg, #31190027, transparent 2%, #48210c18 4%, #fff2 5%, transparent 7%);
+}
+.bookcase button:nth-child(odd) {
+  rotate: -1deg;
+}
+.bookcase button:nth-child(2n) {
+  rotate: 1deg;
+}
+.bookcase button i {
+  container-type: size;
+  position: relative;
+  overflow: hidden;
+  display: block;
+}
+.bookcase button i:before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: 102%;
+  height: 102%;
+  width: max(102%, 90cqh);
+  height: max(102%, 80cqw);
+  background: url(/assets/atelier/fronts.webp) var(--x) var(--y) / 400% 200%;
+}
+.bookcase button b {
+  font-size: clamp(18px, 3.2vmin, 33px);
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  line-height: 1.65;
+  padding-bottom: 0.1em;
+}
+@media (hover: hover) {
+  .bookcase button:hover,
+  .grove .other-world:hover {
+    translate: 0 -4px;
+  }
+  .grove-cover .other-world:hover {
+    translate: -50% calc(-50% - 4px);
+  }
+}
+.rainbow-shelf .grove-bottom {
+  position: relative;
+  bottom: auto;
+  padding-bottom: max(env(safe-area-inset-bottom), 12px);
+}
+.rainbow-shelf .other-world {
+  font-size: clamp(15px, 2.2vmin, 26px);
+  text-decoration: underline;
+  text-underline-offset: 5px;
+  margin-bottom: 5px;
+}
+.book-room {
+  width: min(100%, 195dvh);
+  box-shadow: 0 0 36px #b3833b33;
+}
+.book-scene {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+#page-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: pointer;
+  outline-offset: -4px;
+}
+.book-hint {
+  position: absolute;
+  pointer-events: none;
+  top: 2.4%;
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: 94%;
+  border-radius: 40px;
+  color: #213e50;
+  background: #fffdf2ed;
+  font-weight: 900;
+  text-align: center;
+  margin: 0 auto;
+  padding: 0.35em 1em 0.5em;
+  font-size: clamp(15px, 2.7vmin, 28px);
+}
+.book-tools,
+.book-foot,
+#book-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.book-tools:not(:empty) {
+  padding: 9px 8px 5px;
+}
+.book-tools button {
+  color: #1c4258;
+  min-width: 44px;
+}
+.book-tools button[aria-pressed='true'],
+#book-actions button[aria-pressed='true'] {
+  background: #195779;
+  color: white;
+  box-shadow: 0 3px 0 #0f405b;
+}
+.book-foot {
+  justify-content: space-between;
+  padding: 10px max(2%, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    max(2%, env(safe-area-inset-left));
+}
+.book-foot > button {
+  background: #f4e5c2;
+}
+.book-tools .pigment {
+  width: 44px;
+  min-height: 44px;
+  border: 4px solid #fff;
+  box-shadow: 0 1px 3px #86694366;
+}
+.book-tools .pigment[aria-pressed='true'] {
+  outline: 3px solid #284359;
+  outline-offset: 1px;
+}
+.paintbox {
+  display: flex;
+  gap: 9px;
+  width: 100%;
+  justify-content: center;
+}
+@media (max-aspect-ratio: 11/10) {
+  .grove-cover .other-world {
+    top: 83%;
+    flex-direction: row;
+    gap: 0;
+    font-size: clamp(15px, 4.1vw, 23px);
+    padding: 0;
+  }
+  .grove-cover .other-world i {
+    position: relative;
+    width: clamp(44px, 6dvh, 62px);
+    z-index: 1;
+  }
+  .grove-cover .other-world b {
+    margin: 0 0 0 -14px;
+    padding-left: 22px;
+  }
+  .grove-cover .grove-bottom {
+    bottom: max(2.1%, env(safe-area-inset-bottom));
+  }
+  .bookcase {
+    width: min(88vw, 50dvh);
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: repeat(4, 1fr);
+    gap: 1.8dvh 4vw;
+  }
+  .bookcase button b {
+    font-size: clamp(15px, 2.28dvh, 24px);
+  }
+  .rainbow-shelf .grove-head h1 {
+    font-size: 5.3vw;
+    letter-spacing: 0.04em;
+  }
+}
+@media (min-aspect-ratio: 7/10) and (max-aspect-ratio: 11/10) {
+  .grove-cover .other-world {
+    top: 15%;
+    left: 50%;
+  }
+  .grove-cover .grove-invite {
+    display: none;
+  }
+}
+@media (min-aspect-ratio: 9/10) and (max-aspect-ratio: 11/10) {
+  .bookcase {
+    width: 93vw;
+    gap: 2.3dvh 1.8vw;
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    height: min(62vw, 100%);
+    align-self: center;
+  }
+}
+@media (max-width: 650px) {
+  .book-room button,
+  .rainbow-shelf .grove-head button {
+    font-size: 14px;
+    padding: 5px 11px;
+  }
+  .atelier .grove-head h1 {
+    letter-spacing: 0;
+    font-size: clamp(16px, 5.1vw, 28px);
+  }
+  .book-tools,
+  .book-foot,
+  #book-actions {
+    gap: 6px;
+  }
+  .book-tools button {
+    min-height: 40px;
+  }
+  .book-foot {
+    padding-top: 7px;
+  }
+  #book-actions:not(:empty) {
+    order: -1;
+    width: 100%;
+    margin-bottom: 4px;
+  }
+  .book-tools .pigment {
+    width: min(11vw, 42px);
+    min-width: 0;
+    min-height: 0;
+    aspect-ratio: 1;
+  }
+  .paintbox {
+    gap: 2vw;
+  }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  .grove-cover .other-world i {
+    width: 56px;
+  }
+  .grove-cover .other-world b {
+    font-size: 13px;
+  }
+  .atelier .grove-head,
+  .book-foot {
+    padding-block: 4px 7px;
+  }
+  .book-room button,
+  .atelier .grove-head button,
+  .atelier .grove-bottom button,
+  .rainbow-shelf .other-world {
+    min-height: 34px;
+    padding: 4px 11px;
+    font-size: 14px;
+    margin: 0;
+  }
+  .rainbow-shelf {
+    grid-template-rows: auto 1fr auto;
+    grid-template-columns: auto auto;
+  }
+  .rainbow-shelf .grove-head,
+  .bookcase {
+    grid-column: 1/-1;
+  }
+  .bookcase {
+    width: min(87vw, 160dvh);
+    gap: 14px;
+  }
+  .bookcase button b {
+    font-size: 15px;
+  }
+  .rainbow-shelf .grove-bottom {
+    padding: 5px 0 9px;
+  }
+  #book-actions:not(:empty) {
+    order: 0;
+    width: auto;
+    margin: 0;
+  }
+  .book-tools:not(:empty) {
+    padding: 4px 0;
+  }
+  .paintbox {
+    width: auto;
+    gap: 5px;
+  }
+  .book-tools .pigment {
+    min-height: 30px;
+    min-width: 0;
+    width: 30px;
+  }
+}
+
+@media (max-width: 650px) {
+  .book-tools:has(.paintbox) button:not(.pigment) {
+    padding-inline: 8px;
+  }
+}

@@ -16,7 +16,7 @@ export async function demoView(_p, app) {
     <div class="try-grid">${accounts.map(([id, role, work]) => `<button type="button" data-demo="${id}"><b>${role}</b><span>${work}</span></button>`).join('')}</div>
     <div role="status" id="try-state"></div>
     <p class="try-note">ホームの「AI接続テスト」で実際のAIに切り替えられます。最初の回答と画像は見本です。入力内容は試用環境に保存されます。架空の名前や資料でお試しください。</p>
-    <p><a class="btn" href="/play">あそびばを開く</a></p><a href="/o/mihon">通常のログイン画面へ</a>
+    <p><a class="btn" href="/play">こもれびのもり</a> <a class="btn" href="/play/atelier">にじいろひろば</a></p><a href="/o/mihon">通常のログイン画面へ</a>
   </main>`;
   const area = $('.try-grid', app),
     status = $('#try-state', app);
